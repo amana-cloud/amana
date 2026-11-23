@@ -47,8 +47,9 @@ export function Sidebar({
         'flex min-h-0 flex-col bg-sidebar p-3 text-sidebar-fg',
         // Keys shown on the dark green: outlined, not raised.
         '[&_kbd]:border-sidebar-line [&_kbd]:border-b [&_kbd]:bg-transparent [&_kbd]:text-sidebar-fg',
-        'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:w-[272px] max-lg:transition-transform max-lg:duration-200 max-lg:ease-[ease]',
-        open ? 'max-lg:shadow-lg' : 'max-lg:-translate-x-full',
+        'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:w-[272px] max-lg:transition-[translate,visibility] max-lg:duration-200 max-lg:ease-[ease]',
+        // Closed on small screens: off screen, and hidden so Tab and screen readers skip it too.
+        open ? 'max-lg:shadow-lg' : 'max-lg:invisible max-lg:-translate-x-full',
       )}
     >
       <Wordmark className="text-sidebar-fg-active mt-1 mb-5 h-10 px-2" />

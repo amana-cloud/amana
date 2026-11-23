@@ -80,3 +80,15 @@ test('the floating button writes a new message, on small screens', async ({ mail
   await mailbox.page.locator('main ~ button[aria-label="Nouveau message"]').click();
   await expect(page.getByRole('dialog', { name: 'Nouveau message' })).toBeVisible();
 });
+
+test('the closed menu is hidden from the keyboard and screen readers, on small screens', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'small screens only');
+  const sidebar = page.getByRole('complementary');
+  await expect(sidebar).toBeHidden();
+  await mailbox.list.getByRole('button', { name: 'Menu' }).click();
+  await expect(sidebar).toBeVisible();
+});

@@ -26,11 +26,11 @@ export class Mailbox {
     await expect(this.reader.getByRole('heading', { level: 1, name: subject })).toBeVisible();
   }
 
-  /** A sidebar button; on small screens, the sidebar opens from the menu first. */
+  /** A sidebar button; on small screens, the sidebar opens from the menu first if it is closed. */
   async sidebarButton(name: string | RegExp): Promise<Locator> {
-    const menu = this.list.getByRole('button', { name: 'Menu' });
-    if (await menu.isVisible()) await menu.click();
-    return this.page.getByRole('complementary').getByRole('button', { name });
+    const sidebar = this.page.getByRole('complementary');
+    if (!(await sidebar.isVisible())) await this.list.getByRole('button', { name: 'Menu' }).click();
+    return sidebar.getByRole('button', { name });
   }
 
   async goTo(folder: string) {
