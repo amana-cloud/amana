@@ -694,7 +694,7 @@ export default function App({ source, initial, onSignOut }: Props) {
   const allChecked = checkedConversations.length === conversations.length;
 
   return (
-    <div className="bg-sidebar grid h-dvh grid-cols-[248px_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]">
+    <div className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]">
       <Sidebar
         view={view}
         labels={labels}

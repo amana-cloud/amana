@@ -17,6 +17,16 @@ test('search narrows the list', async ({ mailbox }) => {
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
 });
 
+test('undo brings an archived conversation back', async ({ mailbox }) => {
+  await mailbox.list.getByRole('checkbox', { name: new RegExp(TEAM_MEETING) }).check();
+  await mailbox.list.getByTitle('Archiver (E)').click();
+  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+  await expect(mailbox.toast).toContainText('Conversation archivée');
+
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+});
+
 test('stars a conversation, which then shows in Favorites', async ({ mailbox }) => {
   const star = mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Ajouter aux favoris' });
   await star.click();

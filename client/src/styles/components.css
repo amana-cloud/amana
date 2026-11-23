@@ -23,6 +23,7 @@
   --overlay-backdrop-bgColor: rgb(0 0 0 / 0.4);
 
   /* The sidebar: Amana's deep green, the same in both themes (a touch deeper in dark). */
+  --sidebar-width: 248px;
   --sidebar-bgColor: var(--base-color-green-8);
   --sidebar-fgColor-rest: color-mix(in srgb, var(--base-color-white) 72%, transparent);
   --sidebar-fgColor-active: var(--base-color-white);

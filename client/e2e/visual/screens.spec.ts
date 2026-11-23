@@ -44,6 +44,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(mailbox.list).toHaveScreenshot(`${colorScheme}-row-actions.png`);
     });
 
+    test('undo notification', async ({ mailbox, page }) => {
+      await mailbox.list.getByRole('checkbox', { name: /Point d'équipe de jeudi/ }).check();
+      // The bulk action (title with its shortcut), not the archive button of the hovered row.
+      await mailbox.list.getByTitle('Archiver (E)').click();
+      await expect(mailbox.toast).toBeVisible();
+      await screenshot(page, `${colorScheme}-toast.png`);
+    });
+
     test('composer', async ({ mailbox, page }) => {
       await (await mailbox.sidebarButton('Nouveau message')).click();
       await page.getByRole('dialog', { name: 'Nouveau message' }).getByRole('combobox').fill('cam');
