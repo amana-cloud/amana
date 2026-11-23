@@ -75,3 +75,7 @@ bun run test:e2e:stack    # against the running stack, with the accounts above
 Details in [client/README.md](client/README.md#tests).
 
 The sync service has its own unit tests: `cd sync && cargo test`.
+
+Continuous integration (`.github/workflows/ci.yml`) runs what needs no stack:
+the web app checks and build, the demo tests in Chromium, and the sync service
+format, lint and tests.
