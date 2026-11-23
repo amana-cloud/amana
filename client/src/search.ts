@@ -82,17 +82,35 @@ function operator(op: string, value: string): Matcher | null {
   return null;
 }
 
+/** One term of a query: an operator and its value, or a free word or phrase (`op` null). */
+export interface Term {
+  op: string | null;
+  /** As typed, quotes removed: what a server is asked. */
+  raw: string;
+  /** Accents and case removed: what the local match compares. */
+  value: string;
+}
+
+/** Unknown operators ("re:", "http:") are plain text, searched as typed. */
+export function searchTerms(query: string): Term[] {
+  const terms: Term[] = [];
+  for (const token of tokenize(query)) {
+    const [, op, value] = token.match(/^([a-z]+):(.+)$/i) ?? [];
+    const name = op?.toLowerCase();
+    const known = name && OPERATORS.has(name) ? name : null;
+    const raw = (known ? value : token).replaceAll('"', '').trim();
+    if (raw) terms.push({ op: known, raw, value: normalize(raw) });
+  }
+  return terms;
+}
+
 /** Returns null for an empty query, so callers can skip filtering entirely. */
 export function parseSearch(query: string): Matcher | null {
   const tests: Matcher[] = [];
-  for (const token of tokenize(query)) {
-    const [, op, raw] = token.match(/^([a-z]+):(.+)$/i) ?? [];
-    const value = normalize((raw ?? token).replaceAll('"', ''));
-    if (!value) continue;
-    // Unknown operators ("re:", "http:") are searched as plain text.
-    const test = op ? operator(op.toLowerCase(), value) : null;
-    const word = normalize(token.replaceAll('"', ''));
-    tests.push(test ?? ((e) => indexed(e).all.includes(word)));
+  for (const { op, value } of searchTerms(query)) {
+    // An operator with a value it doesn't know ("is:later") is searched as text, whole.
+    const text = op ? `${op}:${value}` : value;
+    tests.push((op && operator(op, value)) || ((e) => indexed(e).all.includes(text)));
   }
   if (tests.length === 0) return null;
   return (email) => tests.every((test) => test(email));
@@ -119,16 +137,10 @@ export function toggleToken(query: string, token: string): string {
 
 /** Free words and `subject:` values of a query, normalized: what the list highlights. */
 export function highlightTerms(query: string): string[] {
-  const terms: string[] = [];
-  for (const token of tokenize(query)) {
-    const [, op, raw] = token.match(/^([a-z]+):(.+)$/i) ?? [];
-    const name = op?.toLowerCase();
-    // Other operators filter on fields the row doesn't show as text (or not text at all).
-    if (name && name !== 'subject' && OPERATORS.has(name)) continue;
-    const value = normalize((name === 'subject' ? raw : token).replaceAll('"', ''));
-    if (value) terms.push(value);
-  }
-  return terms;
+  // Other operators filter on fields the row doesn't show as text (or not text at all).
+  return searchTerms(query)
+    .filter((term) => term.op === null || term.op === 'subject')
+    .map((term) => term.value);
 }
 
 /**
