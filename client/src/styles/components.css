@@ -16,6 +16,8 @@
   --button-primary-bgColor-hover: var(--base-color-green-5);
   --button-primary-fgColor-rest: var(--fgColor-onEmphasis);
   --button-star-iconColor: var(--fgColor-attention);
+  /* Searched terms, marked in the list. */
+  --search-highlight-bgColor: color-mix(in srgb, var(--fgColor-attention) 28%, transparent);
 
   --switch-track-bgColor-rest: var(--borderColor-emphasis);
   --switch-track-bgColor-checked: var(--bgColor-accent-emphasis);

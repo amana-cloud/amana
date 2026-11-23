@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LucideIcon } from 'lucide-react';
-import { Check, Inbox, Menu, Paperclip, Search, Star } from 'lucide-react';
+import { Check, Menu, Paperclip, Search, SearchX, Star, X } from 'lucide-react';
 import {
   type MouseEvent,
   type PointerEvent,
@@ -14,11 +14,12 @@ import {
 import { cx } from '../cx';
 import { excerpt } from '../format';
 import { useI18n } from '../i18n';
-import { hasToken, QUICK_FILTERS, toggleToken } from '../search';
+import { findTerms, hasToken, highlightTerms, QUICK_FILTERS, toggleToken } from '../search';
 import type { Density } from '../settings';
 import { type Conversation, splitQuote } from '../threads';
 import type { Contact, Label } from '../types';
 import { Avatar } from './Avatar';
+import { Highlight } from './Highlight';
 import { IconButton } from './IconButton';
 import { LabelChips } from './LabelChips';
 
@@ -37,7 +38,8 @@ interface Props {
   toolbar?: ReactNode;
   /** Optional bar rendered under the search field (e.g. category tabs). */
   tabs?: ReactNode;
-  emptyText?: string;
+  /** Shown when the folder (not a search) has no conversations. */
+  empty: { icon: LucideIcon; title: string; hint: string };
   me: Contact;
   searchRef: RefObject<HTMLInputElement | null>;
   onQuery: (query: string) => void;
@@ -54,6 +56,15 @@ interface Props {
 /** How far a row must be swiped, in pixels, for the action to run when released. */
 const SWIPE_DISTANCE = 96;
 
+/** The excerpt shows the first searched term, even past the start of the message. */
+function excerptAround(body: string, terms: string[]): string {
+  const text = excerpt(body, 10_000);
+  const first = findTerms(text, terms)[0];
+  if (!first || first[0] < 60) return text.slice(0, 140);
+  const start = text.lastIndexOf(' ', first[0] - 30) + 1;
+  return `…${text.slice(start, start + 140)}`;
+}
+
 export function MessageList({
   title,
   conversations,
@@ -66,7 +77,7 @@ export function MessageList({
   query,
   toolbar,
   tabs,
-  emptyText,
+  empty,
   me,
   searchRef,
   onQuery,
@@ -83,6 +94,7 @@ export function MessageList({
   const anchorRef = useRef<number | null>(null);
   const unread = useMemo(() => conversations.filter((c) => c.unread).length, [conversations]);
   const compact = density === 'compact';
+  const terms = useMemo(() => highlightTerms(query), [query]);
 
   // Touch swipe on one row: where it started, and how far it went (negative: to the left).
   const gesture = useRef<{ id: string; x: number; y: number; active: boolean } | null>(null);
@@ -211,12 +223,25 @@ export function MessageList({
           <input
             ref={searchRef}
             type="search"
-            className="text-fg min-w-0 flex-1 border-0 bg-transparent outline-0"
+            // The browser's own clear button differs between engines: ours follows the design.
+            className="text-fg min-w-0 flex-1 border-0 bg-transparent outline-0 [&::-webkit-search-cancel-button]:appearance-none"
             placeholder={t.searchPlaceholder}
             value={query}
             onChange={(e) => onQuery(e.target.value)}
           />
-          {!query && <kbd>/</kbd>}
+          {query ? (
+            <IconButton
+              icon={X}
+              label={t.clearSearch}
+              className="-mr-2 size-8"
+              onClick={() => {
+                onQuery('');
+                searchRef.current?.focus();
+              }}
+            />
+          ) : (
+            <kbd>/</kbd>
+          )}
         </label>
         {/* Quick filters write search operators, so they combine with typed text. */}
         <fieldset className="-mt-1 flex min-w-0 flex-wrap gap-1" aria-label={t.filters}>
@@ -246,10 +271,17 @@ export function MessageList({
       </header>
 
       {conversations.length === 0 ? (
-        <div className="text-fg-muted flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-          <Inbox size={40} strokeWidth={1.25} />
-          <p>{query ? t.noResults : (emptyText ?? t.emptyFolder)}</p>
-        </div>
+        <EmptyState
+          icon={query.trim() ? SearchX : empty.icon}
+          title={query.trim() ? t.noResults(query.trim()) : empty.title}
+          hint={query.trim() ? t.noResultsHint : empty.hint}
+        >
+          {query.trim() && (
+            <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={() => onQuery('')}>
+              {t.clearSearch}
+            </button>
+          )}
+        </EmptyState>
       ) : (
         <div className="flex-1 overflow-y-auto overscroll-contain" ref={scrollRef}>
           <ul className="relative list-none" style={{ height: virtualizer.getTotalSize() }}>
@@ -345,14 +377,14 @@ export function MessageList({
                         <span
                           className={cx('truncate', conversation.unread ? 'font-semibold text-fg' : 'text-fg-muted')}
                         >
-                          {conversation.subject}
+                          <Highlight text={conversation.subject} terms={terms} />
                         </span>
                         {conversation.hasAttachments ? (
                           <Paperclip size={14} className="text-fg-muted flex-none" />
                         ) : null}
                       </div>
                       <p className={cx('truncate pr-7 text-fg-muted text-sm', compact && 'hidden')}>
-                        {excerpt(splitQuote(latest.body).main)}
+                        <Highlight text={excerptAround(splitQuote(latest.body).main, terms)} terms={terms} />
                       </p>
                       {conversation.labels.length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">
@@ -405,5 +437,28 @@ export function MessageList({
         </div>
       )}
     </section>
+  );
+}
+
+function EmptyState({
+  icon: Icon,
+  title,
+  hint,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  hint: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-1 p-8 pb-[15%] text-center">
+      <span className="bg-accent-muted text-fg-accent mb-3 grid size-16 place-items-center rounded-full">
+        <Icon size={28} strokeWidth={1.5} />
+      </span>
+      <p className="text-fg max-w-[28ch] text-lg font-medium text-balance">{title}</p>
+      <p className="text-fg-muted max-w-[34ch] text-sm text-balance">{hint}</p>
+      {children}
+    </div>
   );
 }

@@ -17,6 +17,8 @@ export type QuickFilter = (typeof QUICK_FILTERS)[number];
 
 const FOLDERS = new Set<string>(['inbox', 'drafts', 'sent', 'archive', 'spam', 'trash'] satisfies FolderId[]);
 
+const OPERATORS = new Set(['from', 'to', 'subject', 'has', 'is', 'in', 'label', 'before', 'after']);
+
 const normalize = (value: string) => stripAccents(value).toLowerCase();
 
 const people = (contacts: Contact[]) => normalize(contacts.map((c) => `${c.name} ${c.email}`).join('\n'));
@@ -113,4 +115,48 @@ export function toggleToken(query: string, token: string): string {
   const words = query.split(/\s+/).filter(Boolean);
   const next = words.includes(token) ? words.filter((w) => w !== token) : [...words, token];
   return next.join(' ');
+}
+
+/** Free words and `subject:` values of a query, normalized: what the list highlights. */
+export function highlightTerms(query: string): string[] {
+  const terms: string[] = [];
+  for (const token of tokenize(query)) {
+    const [, op, raw] = token.match(/^([a-z]+):(.+)$/i) ?? [];
+    const name = op?.toLowerCase();
+    // Other operators filter on fields the row doesn't show as text (or not text at all).
+    if (name && name !== 'subject' && OPERATORS.has(name)) continue;
+    const value = normalize((name === 'subject' ? raw : token).replaceAll('"', ''));
+    if (value) terms.push(value);
+  }
+  return terms;
+}
+
+/**
+ * Where the terms occur in `text`, as [start, end) ranges of the original string,
+ * sorted and merged. Accents and case are ignored, as in the search itself.
+ */
+export function findTerms(text: string, terms: string[]): [number, number][] {
+  if (terms.length === 0) return [];
+  // Normalized text, with the original index of each normalized character.
+  let flat = '';
+  const origin: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const n = normalize(text[i]);
+    flat += n;
+    for (let k = 0; k < n.length; k++) origin.push(i);
+  }
+  const ranges: [number, number][] = [];
+  for (const term of terms) {
+    for (let at = flat.indexOf(term); at !== -1; at = flat.indexOf(term, at + term.length)) {
+      ranges.push([origin[at], origin[at + term.length - 1] + 1]);
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+    else merged.push(range);
+  }
+  return merged;
 }

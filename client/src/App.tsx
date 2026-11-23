@@ -758,7 +758,10 @@ export default function App({ source, initial, onSignOut }: Props) {
             ) : undefined
           }
           tabs={tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />}
-          emptyText={tabsActive ? t.emptyTab : undefined}
+          empty={{
+            icon: label ? Tag : FOLDER_ICONS[view as FolderId],
+            ...(tabsActive ? t.emptyTab : label ? t.emptyLabel : t.empty[view as FolderId]),
+          }}
           me={me}
           searchRef={searchRef}
           onQuery={changeQuery}

@@ -44,6 +44,26 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(mailbox.list).toHaveScreenshot(`${colorScheme}-row-actions.png`);
     });
 
+    test('search results', async ({ mailbox, page }) => {
+      await mailbox.list.getByRole('searchbox').fill('budget');
+      await expect(mailbox.list.getByRole('heading', { name: 'Résultats de recherche' })).toBeVisible();
+      await screenshot(page, `${colorScheme}-search.png`);
+    });
+
+    test('no results', async ({ mailbox, page }) => {
+      await mailbox.list.getByRole('searchbox').fill('introuvable');
+      await expect(mailbox.list.getByText('Effacer la recherche')).toBeVisible();
+      await screenshot(page, `${colorScheme}-no-results.png`);
+    });
+
+    test('empty label', async ({ mailbox, page }) => {
+      await (await mailbox.sidebarButton('Nouveau libellé')).click();
+      await page.getByRole('dialog').getByLabel('Nom').fill('Associations');
+      await page.getByRole('dialog').getByRole('button', { name: 'Créer' }).click();
+      await mailbox.goTo('Associations');
+      await screenshot(page, `${colorScheme}-empty-label.png`);
+    });
+
     test('undo notification', async ({ mailbox, page }) => {
       await mailbox.list.getByRole('checkbox', { name: /Point d'équipe de jeudi/ }).check();
       // The bulk action (title with its shortcut), not the archive button of the hovered row.

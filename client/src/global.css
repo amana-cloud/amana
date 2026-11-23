@@ -33,6 +33,7 @@
   --color-primary-hover: var(--button-primary-bgColor-hover);
   --color-on-primary: var(--button-primary-fgColor-rest);
   --color-star: var(--button-star-iconColor);
+  --color-highlight: var(--search-highlight-bgColor);
   --color-focus: var(--focus-outlineColor);
   --color-backdrop: var(--overlay-backdrop-bgColor);
   --color-switch-track: var(--switch-track-bgColor-rest);

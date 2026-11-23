@@ -8,13 +8,38 @@ test('opens a conversation from the list', async ({ mailbox }) => {
   await expect(mailbox.reader).toContainText('Camille Laurent');
 });
 
-test('search narrows the list', async ({ mailbox }) => {
+test('search narrows the list, and its clear button brings it back', async ({ mailbox }) => {
   await mailbox.list.getByRole('searchbox').fill('budget');
   await expect(mailbox.row(BUDGET)).toBeVisible();
   await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
 
-  await mailbox.list.getByRole('searchbox').fill('');
+  await mailbox.list.getByRole('button', { name: 'Effacer la recherche' }).click();
+  await expect(mailbox.list.getByRole('searchbox')).toHaveValue('');
+  await expect(mailbox.list.getByRole('searchbox')).toBeFocused();
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+});
+
+test('search marks the searched words in the list, ignoring accents', async ({ mailbox }) => {
+  await mailbox.list.getByRole('searchbox').fill('previsionnel');
+  await expect(mailbox.row(BUDGET).locator('mark').first()).toHaveText('prévisionnel');
+});
+
+test('a search with no results offers to clear it', async ({ mailbox }) => {
+  await mailbox.list.getByRole('searchbox').fill('introuvable');
+  await expect(mailbox.list).toContainText('Aucun résultat pour « introuvable »');
+
+  // The labelled button under the message (the field's own clear button is an icon).
+  await mailbox.list.getByText('Effacer la recherche').click();
+  await expect(mailbox.list.getByRole('searchbox')).toHaveValue('');
+  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+});
+
+test('an empty folder says what belongs there', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Nouveau libellé')).click();
+  await page.getByRole('dialog').getByLabel('Nom').fill('Associations');
+  await page.getByRole('dialog').getByRole('button', { name: 'Créer' }).click();
+  await mailbox.goTo('Associations');
+  await expect(mailbox.list).toContainText('Aucune conversation avec ce libellé');
 });
 
 test('undo brings an archived conversation back', async ({ mailbox }) => {
