@@ -92,16 +92,6 @@ test('stars a conversation, which then shows in Favorites', async ({ mailbox }) 
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
 });
 
-test('archives the open conversation with the "e" shortcut', async ({ mailbox, page, isMobile }) => {
-  test.skip(isMobile, 'keyboard shortcuts');
-  await mailbox.openConversation(TEAM_MEETING);
-  await page.keyboard.press('e');
-  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
-
-  await mailbox.goTo('Archives');
-  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
-});
-
 test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
   await (await mailbox.sidebarButton('Nouveau message')).click();
   const composer = page.getByRole('dialog', { name: 'Nouveau message' });
@@ -131,14 +121,6 @@ test('the account panel shows who is signed in, their role, storage and shared m
   await expect(panel.getByRole('link', { name: /Gérer mon compte/ })).toHaveCount(0);
 });
 
-test('Escape closes the account panel and gives the focus back to its button', async ({ mailbox, page, isMobile }) => {
-  test.skip(isMobile, 'keyboard');
-  await mailbox.openAccount();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'Compte' })).toBeHidden();
-  await expect(page.getByRole('button', { name: /moi@amana\.local/ })).toBeFocused();
-});
-
 test('a sender moved to Primary stays there after a reload', async ({ mailbox, page }) => {
   const promotion = 'Black Friday : -40 % sur tout le site';
   await mailbox.list.getByRole('tab', { name: /^Promotions/ }).click();
@@ -157,36 +139,58 @@ test('leaving the demo goes back to sign-in', async ({ mailbox }) => {
   await expect(mailbox.page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
 });
 
-test('swiping a row to the left archives it, on touch screens', async ({ mailbox, isMobile }) => {
-  test.skip(!isMobile, 'touch gesture');
-  const row = mailbox.row(TEAM_MEETING).getByRole('button').first();
-  const box = await row.boundingBox();
-  if (!box) throw new Error('row not visible');
-  const y = box.y + box.height / 2;
-  const at = (x: number) => ({ pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y });
-  await row.dispatchEvent('pointerdown', at(box.x + box.width - 20));
-  for (const x of [box.width - 40, box.width - 100, box.width - 180])
-    await row.dispatchEvent('pointermove', at(box.x + x));
-  await row.dispatchEvent('pointerup', at(box.x + box.width - 180));
+// Skipped by a condition on the device, before the mailbox fixture builds the demo:
+// under load, setting it up only to skip could time out.
+test.describe('with a keyboard', () => {
+  test.skip(({ isMobile }) => isMobile, 'keyboard shortcuts');
 
-  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
-  await expect(mailbox.toast).toBeVisible();
+  test('archives the open conversation with the "e" shortcut', async ({ mailbox, page }) => {
+    await mailbox.openConversation(TEAM_MEETING);
+    await page.keyboard.press('e');
+    await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+
+    await mailbox.goTo('Archives');
+    await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+  });
+
+  test('Escape closes the account panel and gives the focus back to its button', async ({ mailbox, page }) => {
+    await mailbox.openAccount();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Compte' })).toBeHidden();
+    await expect(page.getByRole('button', { name: /moi@amana\.local/ })).toBeFocused();
+  });
 });
 
-test('the floating button writes a new message, on small screens', async ({ mailbox, page, isMobile }) => {
-  test.skip(!isMobile, 'small screens only');
-  await mailbox.page.locator('main ~ button[aria-label="Nouveau message"]').click();
-  await expect(page.getByRole('dialog', { name: 'Nouveau message' })).toBeVisible();
-});
+test.describe('on touch screens', () => {
+  test.skip(({ isMobile }) => !isMobile, 'small touch screens only');
 
-test('the closed menu is hidden from the keyboard and screen readers, on small screens', async ({
-  mailbox,
-  page,
-  isMobile,
-}) => {
-  test.skip(!isMobile, 'small screens only');
-  const sidebar = page.getByRole('complementary');
-  await expect(sidebar).toBeHidden();
-  await mailbox.list.getByRole('button', { name: 'Menu' }).click();
-  await expect(sidebar).toBeVisible();
+  test('swiping a row to the left archives it, on touch screens', async ({ mailbox }) => {
+    const row = mailbox.row(TEAM_MEETING).getByRole('button').first();
+    const box = await row.boundingBox();
+    if (!box) throw new Error('row not visible');
+    const y = box.y + box.height / 2;
+    const at = (x: number) => ({ pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y });
+    await row.dispatchEvent('pointerdown', at(box.x + box.width - 20));
+    for (const x of [box.width - 40, box.width - 100, box.width - 180])
+      await row.dispatchEvent('pointermove', at(box.x + x));
+    await row.dispatchEvent('pointerup', at(box.x + box.width - 180));
+
+    await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+    await expect(mailbox.toast).toBeVisible();
+  });
+
+  test('the floating button writes a new message, on small screens', async ({ mailbox, page }) => {
+    await mailbox.page.locator('main ~ button[aria-label="Nouveau message"]').click();
+    await expect(page.getByRole('dialog', { name: 'Nouveau message' })).toBeVisible();
+  });
+
+  test('the closed menu is hidden from the keyboard and screen readers, on small screens', async ({
+    mailbox,
+    page,
+  }) => {
+    const sidebar = page.getByRole('complementary');
+    await expect(sidebar).toBeHidden();
+    await mailbox.list.getByRole('button', { name: 'Menu' }).click();
+    await expect(sidebar).toBeVisible();
+  });
 });

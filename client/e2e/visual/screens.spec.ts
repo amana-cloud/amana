@@ -51,10 +51,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await screenshot(page, `${colorScheme}-selection.png`);
     });
 
-    test('row actions on hover', async ({ mailbox, isMobile }) => {
-      test.skip(isMobile, 'no hover on touch screens');
-      await mailbox.row("Point d'équipe de jeudi").hover();
-      await expect(mailbox.list).toHaveScreenshot(`${colorScheme}-row-actions.png`);
+    test.describe('with a pointer', () => {
+      // Before the mailbox fixture builds the demo, as in e2e/demo.
+      test.skip(({ isMobile }) => isMobile, 'no hover on touch screens');
+
+      test('row actions on hover', async ({ mailbox }) => {
+        await mailbox.row("Point d'équipe de jeudi").hover();
+        await expect(mailbox.list).toHaveScreenshot(`${colorScheme}-row-actions.png`);
+      });
     });
 
     test('search results', async ({ mailbox, page }) => {
