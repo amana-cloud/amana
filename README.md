@@ -79,3 +79,7 @@ The sync service has its own unit tests: `cd sync && cargo test`.
 Continuous integration (`.github/workflows/ci.yml`) runs what needs no stack:
 the web app checks and build, the demo tests in Chromium, and the sync service
 format, lint and tests.
+
+## License
+
+[MIT](LICENSE), copyright (c) 2026 Mlanawo MBECHEZI.
