@@ -1,0 +1,827 @@
+import {
+  Inbox,
+  Keyboard,
+  Languages,
+  Moon,
+  PanelRight,
+  Pencil,
+  Plus,
+  Rows3,
+  Settings as SettingsIcon,
+  Sun,
+  Tag,
+} from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { CATEGORIES, type Category, classify, type SenderRules } from './categories';
+import { BulkBar } from './components/BulkBar';
+import { CategoryTabs } from './components/CategoryTabs';
+import { type Command, CommandPalette } from './components/CommandPalette';
+import { Composer } from './components/Composer';
+import {
+  ConversationActions,
+  type ConversationHandlers,
+  primaryAction,
+  QuickActions,
+} from './components/ConversationActions';
+import { LabelDialog } from './components/LabelDialog';
+import { MessageList } from './components/MessageList';
+import { SettingsDialog } from './components/SettingsDialog';
+import { ShortcutsDialog } from './components/ShortcutsDialog';
+import { Sidebar } from './components/Sidebar';
+import { ThreadView } from './components/ThreadView';
+import { Toast } from './components/Toast';
+import { collectContacts } from './contacts';
+import { cx } from './cx';
+import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
+import { sameAddress } from './format';
+import { LANGUAGES, useI18n } from './i18n';
+import type { Forms } from './i18n/fr';
+import { AuthError, type Mailbox, type MailSource } from './mail/source';
+import { useMailbox } from './mail/useMailbox';
+import { parseSearch, searchScope } from './search';
+import { type Settings, useSettings } from './settings';
+import {
+  buildConversations,
+  type Conversation,
+  groupThreads,
+  isHidden,
+  labelOf,
+  quoteMessage,
+  replyTarget,
+  type Scope,
+  threadOf,
+} from './threads';
+import type { Attachment, Contact, Draft, Email, FolderId, StorageFolder, View } from './types';
+
+interface ToastState {
+  id: number;
+  text: string;
+  undo?: () => void;
+}
+
+type DialogId = 'settings' | 'shortcuts' | 'palette' | 'label';
+
+const emptyDraft: Draft = { to: [], cc: [], subject: '', body: '', attachments: [] };
+
+function isEmptyDraft(draft: Draft): boolean {
+  return (
+    !draft.to.length && !draft.cc.length && !draft.subject.trim() && !draft.body.trim() && !draft.attachments.length
+  );
+}
+
+const replySubject = (subject: string) => (/^re\s*:/i.test(subject) ? subject : `Re: ${subject}`);
+
+const noUnread = (): Record<Category, number> => ({ primary: 0, social: 0, promotions: 0, newsletters: 0 });
+
+const messageIds = (c: Conversation) => new Set(c.messages.map((m) => m.id));
+
+/** Where a message goes when its conversation moves: my own mail stays in "Sent" unless thrown away. */
+function relocate(email: Email, folder: StorageFolder, fromMe: boolean): Email {
+  if (email.folder === 'drafts') return email;
+  const target = fromMe && folder !== 'trash' ? 'sent' : folder;
+  return email.folder === target ? email : { ...email, folder: target };
+}
+
+/** Mail list references so a reply stays in its conversation. */
+const referencesOf = (email: Email) => [...(email.references ?? []), ...(email.messageId ? [email.messageId] : [])];
+
+interface Props {
+  source: MailSource;
+  /** Mailbox as first loaded; then kept in sync by useMailbox. */
+  initial: Mailbox;
+  /** `expired`: the server no longer accepts the session. */
+  onSignOut: (expired?: boolean) => void;
+}
+
+export default function App({ source, initial, onSignOut }: Props) {
+  const { me } = initial;
+  const isMe = (c: Contact) => sameAddress(c, me);
+  const [view, setView] = useState<View>('inbox');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [query, setQuery] = useState('');
+  const [draft, setDraft] = useState<{ key: number; value: Draft } | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [dialog, setDialog] = useState<DialogId | null>(null);
+  /** Conversations a label created from the "Labels" menu gets applied to. */
+  const [labelTargets, setLabelTargets] = useState<string[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [category, setCategory] = useState<Category>('primary');
+  const [senderRules, setSenderRules] = useState<SenderRules>({});
+  const [settings, updateSettings] = useSettings();
+  const { t, lang, setLang, formatFull, displayName, plural } = useI18n();
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const {
+    emails,
+    setEmails,
+    labels,
+    createLabel: saveLabel,
+  } = useMailbox(source, initial, (error, failed) => {
+    if (error instanceof AuthError) return onSignOut(true);
+    console.error(error);
+    // A message the server refused goes back to the editor instead of being lost.
+    const unsaved = failed.find((c) => c.type === 'create');
+    if (unsaved?.type === 'create') {
+      const { email } = unsaved;
+      setDraft({
+        key: Date.now(),
+        value: {
+          threadId: email.threadId,
+          to: email.to,
+          cc: email.cc ?? [],
+          subject: email.subject === t.noSubject ? '' : email.subject,
+          body: email.body,
+          attachments: email.attachments ?? [],
+          references: email.references,
+        },
+      });
+      notify(email.folder === 'sent' ? t.sendFailed : t.syncError);
+      return;
+    }
+    notify(t.syncError);
+  });
+
+  const download = source.download
+    ? async (attachment: Attachment) => {
+        try {
+          const blob = await source.download?.(attachment);
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = attachment.name;
+          link.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        } catch (error) {
+          console.error(error);
+          notify(t.downloadFailed(attachment.name));
+        }
+      }
+    : undefined;
+
+  const labelsById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
+
+  // Typing stays responsive: filtering 10k messages runs on the deferred value.
+  const deferredQuery = useDeferredValue(query.trim());
+  const match = useMemo(() => parseSearch(deferredQuery), [deferredQuery]);
+  // Like Gmail, a search looks through all mail (minus spam and trash), not only the open folder.
+  // From spam or trash, it stays there.
+  const scope: Scope = !deferredQuery || view === 'spam' || view === 'trash' ? view : searchScope(deferredQuery);
+
+  const label = labelOf(view);
+  const title = deferredQuery
+    ? t.searchResults
+    : label
+      ? (labelsById.get(label)?.name ?? t.label)
+      : t.folders[view as FolderId];
+  // Tabs only split the inbox, and a search always looks across every tab.
+  const tabsActive = settings.categories && view === 'inbox' && !deferredQuery;
+
+  const threads = useMemo(() => groupThreads(emails), [emails]);
+
+  const conversations = useMemo(
+    () =>
+      buildConversations(threads, scope, {
+        match,
+        category: tabsActive ? category : null,
+        rules: senderRules,
+      }),
+    [threads, scope, match, tabsActive, category, senderRules],
+  );
+
+  const selected = useMemo(() => conversations.find((c) => c.id === selectedId) ?? null, [conversations, selectedId]);
+
+  // Checked ids can outlive their conversation (archived, filtered out): only visible ones count.
+  const checkedConversations = useMemo(
+    () => (checked.size > 0 ? conversations.filter((c) => checked.has(c.id)) : []),
+    [conversations, checked],
+  );
+  const visibleChecked = useMemo(() => new Set(checkedConversations.map((c) => c.id)), [checkedConversations]);
+
+  /** What actions apply to: the checked conversations, else the open one. */
+  const targets = checkedConversations.length > 0 ? checkedConversations : selected ? [selected] : [];
+
+  const composing = draft !== null;
+  const contacts = useMemo(() => (composing ? collectContacts(emails, me) : []), [composing, emails, me]);
+
+  // Badges count unread conversations, like the list does.
+  const { counts, categoryUnread } = useMemo(() => {
+    const counts: Partial<Record<View, number>> = {};
+    const categoryUnread = noUnread();
+    const bump = (key: View, by = 1) => (counts[key] = (counts[key] ?? 0) + by);
+
+    for (const messages of threads.values()) {
+      const drafts = messages.filter((m) => m.folder === 'drafts').length;
+      if (drafts) bump('drafts', drafts);
+
+      const unread = messages.filter((m) => !m.read);
+      if (unread.length === 0) continue;
+
+      const inbox = messages.filter((m) => m.folder === 'inbox');
+      if (unread.some((m) => m.folder === 'inbox')) {
+        const tab = classify(inbox[inbox.length - 1], senderRules);
+        categoryUnread[tab]++;
+        // With tabs on, the inbox badge only counts what lands in "Principale".
+        if (!settings.categories || tab === 'primary') bump('inbox');
+      }
+      if (unread.some((m) => m.folder === 'spam')) bump('spam');
+
+      const labelled = new Set(unread.filter((m) => !isHidden(m)).flatMap((m) => m.labels));
+      for (const label of labelled) bump(`label:${label}`);
+    }
+    return { counts, categoryUnread };
+  }, [threads, settings.categories, senderRules]);
+
+  const notify = (text: string, undo?: () => void) => setToast({ id: Date.now(), text, undo });
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  // ---------- Conversation actions (all take a list: one conversation or a selection) ----------
+
+  /** Applies a per-conversation change to every message of those conversations. */
+  const updateConversations = (
+    targets: Conversation[],
+    change: (conversation: Conversation) => (email: Email) => Email | null,
+  ) => {
+    const changes = new Map(targets.map((c) => [c.id, change(c)]));
+    setEmails((list) =>
+      list.flatMap((email) => {
+        const apply = changes.get(threadOf(email));
+        if (!apply) return [email];
+        const next = apply(email);
+        return next ? [next] : [];
+      }),
+    );
+  };
+
+  const open = (id: string) => {
+    setSelectedId(id);
+    setEmails((list) => list.map((e) => (!e.read && threadOf(e) === id ? { ...e, read: true } : e)));
+  };
+
+  /** Opens the first conversation after the open one that is not being removed (or before it). */
+  const openNeighbour = (removed: Set<string>) => {
+    const index = conversations.findIndex((c) => c.id === selectedId);
+    const keep = (c: Conversation) => !removed.has(c.id);
+    const next = conversations.slice(index + 1).find(keep) ?? conversations.slice(0, index).findLast(keep);
+    if (next) open(next.id);
+    else setSelectedId(null);
+  };
+
+  /** Toast whose "Undo" runs `restore` and puts selection back as it was. */
+  const notifyUndo = (text: string, restore: () => void) => {
+    const previous = { selectedId, checked };
+    notify(text, () => {
+      restore();
+      setSelectedId(previous.selectedId);
+      setChecked(previous.checked);
+      setToast(null);
+    });
+  };
+
+  /** A change that takes conversations out of the list, with "Undo". */
+  const withUndo = (
+    targets: Conversation[],
+    text: Forms,
+    change: (conversation: Conversation) => (email: Email) => Email | null,
+  ) => {
+    if (targets.length === 0) return;
+    const snapshot = emails;
+    notifyUndo(plural(targets.length, text), () => setEmails(snapshot));
+    const ids = new Set(targets.map((c) => c.id));
+    if (selectedId && ids.has(selectedId)) openNeighbour(ids);
+    setChecked(new Set());
+    updateConversations(targets, change);
+  };
+
+  const trash = (targets: Conversation[]) => {
+    if (scope === 'trash') {
+      withUndo(targets, t.deletedForever, (c) => {
+        const shown = messageIds(c);
+        return (e) => (shown.has(e.id) ? null : e);
+      });
+    } else {
+      withUndo(targets, t.trashed, (c) => {
+        const shown = messageIds(c);
+        return (e) => (shown.has(e.id) ? { ...e, folder: 'trash' } : e);
+      });
+    }
+  };
+
+  const moved: Record<Exclude<StorageFolder, 'drafts' | 'sent' | 'trash'>, Forms> = {
+    inbox: t.movedToInbox,
+    archive: t.archived,
+    spam: t.movedToSpam,
+  };
+
+  const move = (targets: Conversation[], folder: StorageFolder) => {
+    if (folder === 'trash') return trash(targets);
+    if (folder === 'drafts' || folder === 'sent') return;
+    withUndo(targets, moved[folder], (c) => {
+      const shown = messageIds(c);
+      return (e) => (shown.has(e.id) ? relocate(e, folder, isMe(e.from)) : e);
+    });
+  };
+
+  const markRead = (targets: Conversation[], read: boolean) => {
+    if (read) {
+      updateConversations(targets, () => (e) => (e.read ? e : { ...e, read: true }));
+      return;
+    }
+    updateConversations(targets, (c) => (e) => (e.id === c.latest.id ? { ...e, read: false } : e));
+    // Leaving it open would make it read again as soon as it's opened.
+    if (selectedId && targets.some((c) => c.id === selectedId)) setSelectedId(null);
+  };
+
+  const toggleStar = (targets: Conversation[]) => {
+    const star = !targets.every((c) => c.starred);
+    updateConversations(targets, (c) =>
+      star
+        ? (e) => (e.id === c.latest.id && !e.starred ? { ...e, starred: true } : e)
+        : (e) => (e.starred ? { ...e, starred: false } : e),
+    );
+  };
+
+  /** Adds the label to every conversation, or removes it if they all have it. */
+  const toggleLabel = (targets: Conversation[], labelId: string) => {
+    const add = !targets.every((c) => c.labels.includes(labelId));
+    updateConversations(targets, (c) => {
+      const shown = messageIds(c);
+      return (e) => {
+        const has = e.labels.includes(labelId);
+        if (add) return shown.has(e.id) && !has ? { ...e, labels: [...e.labels, labelId] } : e;
+        return has ? { ...e, labels: e.labels.filter((l) => l !== labelId) } : e;
+      };
+    });
+  };
+
+  const openLabelDialog = (targets: Conversation[] = []) => {
+    setLabelTargets(targets.map((c) => c.id));
+    setDialog('label');
+  };
+
+  const createLabel = async (name: string, hue: number) => {
+    const targets = conversations.filter((c) => labelTargets.includes(c.id));
+    setDialog(null);
+    try {
+      const created = await saveLabel(name, hue);
+      if (targets.length > 0) toggleLabel(targets, created.id);
+      notify(t.labelCreated(name));
+    } catch (error) {
+      console.error(error);
+      notify(t.syncError);
+    }
+  };
+
+  const moveToPrimary = (c: Conversation) => {
+    const { from } = c.latest;
+    const previous = senderRules;
+    notifyUndo(t.senderToPrimary(from.name), () => setSenderRules(previous));
+    openNeighbour(new Set([c.id]));
+    setSenderRules((rules) => ({ ...rules, [from.email.toLowerCase()]: 'primary' }));
+  };
+
+  const handlers: ConversationHandlers = {
+    onMove: move,
+    onTrash: trash,
+    onMarkRead: markRead,
+    onToggleLabel: toggleLabel,
+    onCreateLabel: openLabelDialog,
+  };
+
+  const check = (ids: string[], value: boolean) =>
+    setChecked((previous) => {
+      const next = new Set(previous);
+      for (const id of ids) {
+        if (value) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+
+  // ---------- Composing ----------
+
+  const compose = (value: Draft = emptyDraft) => {
+    setDraft({ key: Date.now(), value });
+  };
+
+  const quote = (email: Email) =>
+    `\n\n\n${quoteMessage(email, t.quoteHeader(formatFull(email.date), displayName(email.from, me)))}`;
+
+  /** Replying to my own message goes to its recipients; "all" adds everyone else (minus me) in Cc. */
+  const replyDraft = (email: Email, all: boolean): Draft => {
+    const fromMe = isMe(email.from);
+    const others = [...email.to, ...(email.cc ?? [])].filter((c) => !isMe(c) && !sameAddress(c, email.from));
+    return {
+      threadId: threadOf(email),
+      to: fromMe ? email.to : [email.from],
+      cc: all ? (fromMe ? (email.cc ?? []) : others) : [],
+      subject: replySubject(email.subject),
+      body: quote(email),
+      attachments: [],
+      references: referencesOf(email),
+    };
+  };
+
+  const reply = (email: Email) => compose(replyDraft(email, false));
+  const replyAll = (email: Email) => compose(replyDraft(email, true));
+
+  const forward = (email: Email) =>
+    compose({
+      ...emptyDraft,
+      subject: `Fwd: ${email.subject}`,
+      body: quote(email),
+      attachments: email.attachments ?? [],
+    });
+
+  const editDraft = (email: Email) =>
+    compose({
+      id: email.id,
+      threadId: email.threadId,
+      to: email.to,
+      cc: email.cc ?? [],
+      subject: email.subject,
+      body: email.body,
+      attachments: email.attachments ?? [],
+      references: email.references,
+    });
+
+  const storeAs = (value: Draft, folder: StorageFolder): Email => {
+    const id = value.id ?? crypto.randomUUID();
+    return {
+      id,
+      threadId: value.threadId ?? id,
+      folder,
+      from: me,
+      to: value.to,
+      cc: value.cc,
+      subject: value.subject.trim() || t.noSubject,
+      body: value.body,
+      date: new Date().toISOString(),
+      read: true,
+      starred: false,
+      labels: [],
+      attachments: value.attachments.length > 0 ? value.attachments : undefined,
+      references: value.references,
+    };
+  };
+
+  /** Replaces the stored draft (if any) with `email`, or just removes it. */
+  const replaceDraft = (draftId: string | undefined, email: Email | null) =>
+    setEmails((list) => {
+      const rest = draftId ? list.filter((e) => e.id !== draftId) : list;
+      return email ? [...rest, email] : rest;
+    });
+
+  const send = (value: Draft) => {
+    setDraft(null);
+    replaceDraft(value.id, storeAs({ ...value, id: undefined }, 'sent'));
+    notify(t.sent);
+  };
+
+  const closeComposer = (value: Draft) => {
+    setDraft(null);
+    if (isEmptyDraft(value)) {
+      replaceDraft(value.id, null);
+      return;
+    }
+    replaceDraft(value.id, storeAs(value, 'drafts'));
+    notify(t.draftSaved);
+  };
+
+  const discardDraft = (value: Draft) => {
+    setDraft(null);
+    replaceDraft(value.id, null);
+    notify(t.draftDeleted);
+  };
+
+  // ---------- Navigation ----------
+
+  const changeView = (next: View) => {
+    setView(next);
+    setSelectedId(null);
+    setChecked(new Set());
+    setQuery('');
+    setCategory('primary');
+    setSidebarOpen(false);
+  };
+
+  const changeCategory = (next: Category) => {
+    setCategory(next);
+    setSelectedId(null);
+    setChecked(new Set());
+  };
+
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    setChecked(new Set());
+  };
+
+  const changeSettings = (patch: Partial<Settings>) => {
+    updateSettings(patch);
+    if (patch.categories !== undefined) setCategory('primary');
+  };
+
+  const step = (delta: number) => {
+    if (conversations.length === 0) return;
+    const index = conversations.findIndex((c) => c.id === selectedId);
+    const target = index === -1 ? 0 : Math.min(Math.max(index + delta, 0), conversations.length - 1);
+    open(conversations[target].id);
+  };
+
+  /** Action bound to a key, given what is on screen. */
+  const shortcut = (key: string): (() => void) | undefined => {
+    switch (key) {
+      case 'j':
+      case 'ArrowDown':
+        return () => step(1);
+      case 'k':
+      case 'ArrowUp':
+        return () => step(-1);
+      case 'c':
+        return () => compose();
+      case '/':
+        return () => searchRef.current?.focus();
+      case '?':
+        return () => setDialog('shortcuts');
+      case 'z':
+        return toast?.undo;
+      case 'Escape':
+        if (checked.size > 0) return () => setChecked(new Set());
+        if (sidebarOpen) return () => setSidebarOpen(false);
+        return () => setSelectedId(null);
+    }
+    // 1 to 4 switch inbox tabs.
+    const tab = CATEGORIES[Number(key) - 1];
+    if (tabsActive && tab) return () => changeCategory(tab.id);
+
+    // These act on the checked conversations, or the open one.
+    if (targets.length > 0) {
+      switch (key) {
+        case 'e':
+          return () => move(targets, archiveTarget(scope, targets));
+        case '#':
+        case 'Delete':
+          return () => trash(targets);
+        case 's':
+          return () => toggleStar(targets);
+        case 'u':
+          return () => markRead(targets, false);
+        case 'I':
+          return () => markRead(targets, true);
+      }
+    }
+
+    if (!selected) return undefined;
+    switch (key) {
+      case 'x':
+        return () => check([selected.id], !checked.has(selected.id));
+      case 'r':
+        return () => reply(replyTarget(selected));
+      case 'a':
+        return () => replyAll(replyTarget(selected));
+      case 'f':
+        return () => forward(replyTarget(selected));
+    }
+    return undefined;
+  };
+
+  // Keyboard shortcuts. Re-bound on each render so handlers see fresh state.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setDialog((d) => (d === 'palette' ? null : 'palette'));
+        return;
+      }
+      // Dialogs handle their own keys (Escape closes them natively).
+      if (dialog) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) {
+        if (e.key === 'Escape' && target === searchRef.current) searchRef.current.blur();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || draft) return;
+
+      const action = shortcut(e.key);
+      if (action) {
+        e.preventDefault();
+        action();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const searchFromPalette = useCallback((text: string) => {
+    setQuery(text);
+    setChecked(new Set());
+  }, []);
+
+  const commands = (): Command[] => {
+    const otherLang = lang === 'fr' ? 'en' : 'fr';
+    return [
+      { id: 'compose', group: t.actions, label: t.compose, icon: Pencil, shortcut: 'C', run: () => compose() },
+      ...FOLDERS.map((id) => ({
+        id: `go:${id}`,
+        group: t.goTo,
+        label: t.folders[id],
+        icon: FOLDER_ICONS[id],
+        run: () => changeView(id),
+      })),
+      ...labels.map((l) => ({
+        id: `go:label:${l.id}`,
+        group: t.goTo,
+        label: l.name,
+        icon: Tag,
+        run: () => changeView(`label:${l.id}`),
+      })),
+      { id: 'new-label', group: t.actions, label: t.newLabel, icon: Plus, run: () => openLabelDialog() },
+      {
+        id: 'theme',
+        group: t.preferences,
+        label: settings.theme === 'dark' ? t.lightTheme : t.darkTheme,
+        icon: settings.theme === 'dark' ? Sun : Moon,
+        run: () => changeSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' }),
+      },
+      {
+        id: 'density',
+        group: t.preferences,
+        label: settings.density === 'compact' ? t.useComfortable : t.useCompact,
+        icon: Rows3,
+        run: () => changeSettings({ density: settings.density === 'compact' ? 'comfortable' : 'compact' }),
+      },
+      {
+        id: 'pane',
+        group: t.preferences,
+        label: settings.readingPane === 'right' ? t.hidePane : t.showPane,
+        icon: PanelRight,
+        run: () => changeSettings({ readingPane: settings.readingPane === 'right' ? 'off' : 'right' }),
+      },
+      {
+        id: 'tabs',
+        group: t.preferences,
+        label: settings.categories ? t.disableTabs : t.enableTabs,
+        icon: Inbox,
+        run: () => changeSettings({ categories: !settings.categories }),
+      },
+      {
+        id: 'lang',
+        group: t.preferences,
+        label: LANGUAGES[otherLang],
+        icon: Languages,
+        run: () => setLang(otherLang),
+      },
+      {
+        id: 'settings',
+        group: t.preferences,
+        label: t.settings,
+        icon: SettingsIcon,
+        run: () => setDialog('settings'),
+      },
+      {
+        id: 'shortcuts',
+        group: t.preferences,
+        label: t.shortcuts,
+        icon: Keyboard,
+        shortcut: '?',
+        run: () => setDialog('shortcuts'),
+      },
+    ];
+  };
+
+  const allChecked = checkedConversations.length === conversations.length;
+
+  return (
+    <div className="bg-sidebar grid h-dvh grid-cols-[248px_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]">
+      <Sidebar
+        view={view}
+        labels={labels}
+        counts={counts}
+        open={sidebarOpen}
+        onSelect={changeView}
+        onCompose={() => {
+          setSidebarOpen(false);
+          compose();
+        }}
+        onOpenSettings={() => setDialog('settings')}
+        onOpenShortcuts={() => setDialog('shortcuts')}
+        onOpenPalette={() => setDialog('palette')}
+        account={source.kind === 'demo' ? null : me.email}
+        onSignOut={() => onSignOut()}
+        onCreateLabel={() => openLabelDialog()}
+      />
+      {sidebarOpen && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={t.closeMenu}
+          className="max-lg:bg-backdrop hidden max-lg:fixed max-lg:inset-0 max-lg:z-25 max-lg:block max-lg:cursor-default"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <main
+        className={cx(
+          'mt-2 grid min-h-0 overflow-hidden rounded-tl-xl bg-canvas max-lg:m-0 max-lg:rounded-none',
+          // Reading pane off (and on small screens): the list takes the whole panel, a conversation
+          // replaces it. Both stay laid out in the same cell (visibility, not display: none) so the
+          // virtualized list keeps its row measurements and scroll position.
+          settings.readingPane === 'off'
+            ? cx('grid-cols-[minmax(0,1fr)] *:[grid-area:1/1]', selected ? '*:first:invisible' : '*:last:invisible')
+            : cx(
+                'grid-cols-[minmax(320px,400px)_minmax(0,1fr)] max-xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:*:[grid-area:1/1]',
+                selected ? 'max-md:*:first:invisible' : 'max-md:*:last:invisible',
+              ),
+        )}
+      >
+        <MessageList
+          title={title}
+          conversations={conversations}
+          selectedId={selected?.id ?? null}
+          checked={visibleChecked}
+          labelsById={labelsById}
+          showRecipient={scope === 'sent' || scope === 'drafts'}
+          density={settings.density}
+          resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}`}
+          query={query}
+          toolbar={
+            checkedConversations.length > 0 ? (
+              <BulkBar
+                count={checkedConversations.length}
+                total={conversations.length}
+                onToggleAll={() => setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)))}
+              >
+                <ConversationActions conversations={checkedConversations} view={scope} labels={labels} {...handlers} />
+              </BulkBar>
+            ) : undefined
+          }
+          tabs={tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />}
+          emptyText={tabsActive ? t.emptyTab : undefined}
+          me={me}
+          searchRef={searchRef}
+          onQuery={changeQuery}
+          onSelect={open}
+          onCheck={check}
+          onToggleStar={(c) => toggleStar([c])}
+          onOpenMenu={() => setSidebarOpen(true)}
+          rowActions={(c) => <QuickActions conversation={c} view={scope} {...handlers} />}
+          swipe={{
+            ...primaryAction(scope, archiveTarget(scope, []), t),
+            run: (c) => handlers.onMove([c], archiveTarget(scope, [c])),
+          }}
+        />
+        <ThreadView
+          conversation={selected}
+          view={scope}
+          me={me}
+          labels={labels}
+          labelsById={labelsById}
+          canMoveToPrimary={tabsActive && category !== 'primary'}
+          showBack={settings.readingPane === 'off'}
+          onBack={() => setSelectedId(null)}
+          onToggleStar={(c) => toggleStar([c])}
+          onMoveToPrimary={moveToPrimary}
+          onReply={reply}
+          onReplyAll={replyAll}
+          onForward={forward}
+          onEditDraft={editDraft}
+          onDownload={download}
+          {...handlers}
+        />
+      </main>
+
+      {/* Small screens: writing is one tap away, not behind the menu. */}
+      {!draft && !selected && (
+        <button
+          type="button"
+          className="bg-primary text-on-primary fixed right-4 bottom-4 z-10 hidden size-14 place-items-center rounded-[18px] shadow-lg max-lg:grid"
+          aria-label={t.compose}
+          title={t.compose}
+          onClick={() => compose()}
+        >
+          <Pencil size={22} />
+        </button>
+      )}
+      {draft && (
+        <Composer
+          key={draft.key}
+          initial={draft.value}
+          contacts={contacts}
+          onSend={send}
+          onClose={closeComposer}
+          onDiscard={discardDraft}
+        />
+      )}
+      {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
+
+      {dialog === 'settings' && <SettingsDialog settings={settings} onChange={changeSettings} onClose={closeDialog} />}
+      {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+      {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
+      {dialog === 'palette' && (
+        <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,221 @@
+import { AuthError } from './source';
+
+/**
+ * OpenID Connect sign-in with the identity provider (issuerd): authorization
+ * code + PKCE (RFC 7636) for a public client declared in the realm. The
+ * password only ever goes to the provider's sign-in page; the app keeps a
+ * refresh token (revoked on sign-out) and holds the access token in memory.
+ * The mail server accepts the provider's access tokens as bearer tokens.
+ *
+ * Configuration: VITE_OIDC_ISSUER (issuer URL, discovery is read from it) and
+ * VITE_OIDC_CLIENT_ID. The provider must allow this app's origin (CORS).
+ */
+
+const ISSUER = import.meta.env.VITE_OIDC_ISSUER;
+const CLIENT_ID = import.meta.env.VITE_OIDC_CLIENT_ID;
+const SCOPE = 'openid profile email offline_access';
+const STORAGE_KEY = 'amana-oidc';
+const PENDING_KEY = 'amana-oidc-pending';
+
+interface Metadata {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  revocation_endpoint?: string;
+}
+
+interface TokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+}
+
+/** Kept between visits: the refresh token, and which provider issued it. */
+interface Stored {
+  issuer: string;
+  refreshToken: string;
+}
+
+const redirectUri = () => `${location.origin}/`;
+
+function read<T>(storage: Storage, key: string): T | null {
+  try {
+    return JSON.parse(storage.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+function write(storage: Storage, key: string, value: unknown) {
+  try {
+    if (value === null) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage unavailable: the user signs in again next time.
+  }
+}
+
+const base64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/, '');
+
+const randomString = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
+
+async function challengeOf(verifier: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return base64url(new Uint8Array(digest));
+}
+
+let metadata: Promise<Metadata> | null = null;
+
+function discover(): Promise<Metadata> {
+  if (!ISSUER || !CLIENT_ID) {
+    return Promise.reject(new Error('VITE_OIDC_ISSUER and VITE_OIDC_CLIENT_ID must be set'));
+  }
+  metadata ??= fetch(`${ISSUER.replace(/\/$/, '')}/.well-known/openid-configuration`).then((res) => {
+    if (!res.ok) throw new Error(`OIDC discovery: ${res.status}`);
+    return res.json();
+  });
+  return metadata;
+}
+
+async function token(params: Record<string, string>): Promise<TokenResponse> {
+  const { token_endpoint } = await discover();
+  const res = await fetch(token_endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: CLIENT_ID ?? '', ...params }),
+  });
+  if (res.status === 400 || res.status === 401) throw new AuthError();
+  if (!res.ok) throw new Error(`OIDC token: ${res.status}`);
+  return res.json();
+}
+
+/** Leaves the app for the provider's sign-in page. */
+export async function startSignIn(): Promise<void> {
+  const { authorization_endpoint } = await discover();
+  const verifier = randomString();
+  const state = randomString();
+  write(sessionStorage, PENDING_KEY, { verifier, state });
+
+  const url = new URL(authorization_endpoint);
+  url.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: CLIENT_ID ?? '',
+    redirect_uri: redirectUri(),
+    scope: SCOPE,
+    state,
+    code_challenge: await challengeOf(verifier),
+    code_challenge_method: 'S256',
+  }).toString();
+  location.assign(url);
+}
+
+/** Access token holder: refreshes it when expired, or when the server says so. */
+export interface Session {
+  authorization(): Promise<string>;
+  /** Called after a 401: gets a new access token, or throws AuthError. */
+  renew(): Promise<void>;
+  signOut(): Promise<void>;
+}
+
+function createSession(issuer: string, initial: TokenResponse): Session {
+  let access = initial.access_token;
+  let refreshToken = initial.refresh_token;
+  let expiresAt = Date.now() + (initial.expires_in ?? 300) * 1000;
+  let renewing: Promise<void> | null = null;
+
+  const remember = () =>
+    write(localStorage, STORAGE_KEY, refreshToken ? ({ issuer, refreshToken } satisfies Stored) : null);
+  remember();
+
+  const renew = () => {
+    renewing ??= (async () => {
+      if (!refreshToken) throw new AuthError();
+      const next = await token({ grant_type: 'refresh_token', refresh_token: refreshToken });
+      access = next.access_token;
+      refreshToken = next.refresh_token ?? refreshToken;
+      expiresAt = Date.now() + (next.expires_in ?? 300) * 1000;
+      remember();
+    })().finally(() => {
+      renewing = null;
+    });
+    return renewing;
+  };
+
+  return {
+    async authorization() {
+      // Some margin: a token about to expire is renewed first.
+      if (Date.now() > expiresAt - 30_000) await renew();
+      return `Bearer ${access}`;
+    },
+    renew,
+    async signOut() {
+      write(localStorage, STORAGE_KEY, null);
+      if (!refreshToken) return;
+      try {
+        const { revocation_endpoint } = await discover();
+        if (!revocation_endpoint) return;
+        await fetch(revocation_endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            token: refreshToken,
+            token_type_hint: 'refresh_token',
+            client_id: CLIENT_ID ?? '',
+          }),
+        });
+      } catch {
+        // Signed out locally anyway; the token expires on its own.
+      }
+    },
+  };
+}
+
+/** Back from the sign-in page (`?code=…&state=…`): exchanges the code. Null when not a callback. */
+export async function completeSignIn(): Promise<Session | null> {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('code') && !params.has('error')) return null;
+  history.replaceState(null, '', location.pathname);
+
+  const pending = read<{ verifier: string; state: string }>(sessionStorage, PENDING_KEY);
+  write(sessionStorage, PENDING_KEY, null);
+  const code = params.get('code');
+  if (!code || !pending || params.get('state') !== pending.state) {
+    console.warn(
+      'Sign-in refused',
+      JSON.stringify({ error: params.get('error'), description: params.get('error_description') }),
+    );
+    throw new AuthError();
+  }
+
+  const { issuer } = await discover();
+  const tokens = await token({
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri(),
+    code_verifier: pending.verifier,
+  });
+  return createSession(issuer, tokens);
+}
+
+/** Session from a refresh token kept by a previous sign-in, if still valid. */
+export async function resumeSession(): Promise<Session | null> {
+  const stored = read<Stored>(localStorage, STORAGE_KEY);
+  if (!stored) return null;
+  const { issuer } = await discover();
+  // Issued by another provider (configuration changed): sign in again.
+  if (stored.issuer !== issuer) {
+    write(localStorage, STORAGE_KEY, null);
+    return null;
+  }
+  try {
+    const tokens = await token({ grant_type: 'refresh_token', refresh_token: stored.refreshToken });
+    return createSession(issuer, { ...tokens, refresh_token: tokens.refresh_token ?? stored.refreshToken });
+  } catch (error) {
+    if (error instanceof AuthError) write(localStorage, STORAGE_KEY, null);
+    throw error;
+  }
+}

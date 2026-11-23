@@ -1,0 +1,163 @@
+@import "tailwindcss";
+@import "./styles/base.css";
+@import "./styles/functional.css";
+@import "./styles/components.css";
+
+/* Dark theme: data-theme="dark" on <html> (see settings.ts), not the system setting. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * Utilities from the design tokens, and only those: no default palette, sizes or
+ * shadows, so a value outside the system cannot be written by accident.
+ * `inline`: utilities read the token itself, which follows the theme.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-fg: var(--fgColor-default);
+  --color-fg-muted: var(--fgColor-muted);
+  --color-fg-disabled: var(--fgColor-disabled);
+  --color-fg-accent: var(--fgColor-accent);
+  --color-fg-danger: var(--fgColor-danger);
+  --color-fg-on-emphasis: var(--fgColor-onEmphasis);
+  --color-canvas: var(--bgColor-default);
+  --color-canvas-muted: var(--bgColor-muted);
+  --color-canvas-inset: var(--bgColor-inset);
+  --color-accent-muted: var(--bgColor-accent-muted);
+  --color-accent-emphasis: var(--bgColor-accent-emphasis);
+  --color-danger-muted: var(--bgColor-danger-muted);
+  --color-danger-emphasis: var(--borderColor-danger-emphasis);
+  --color-line: var(--borderColor-default);
+  --color-line-emphasis: var(--borderColor-emphasis);
+  --color-hover: var(--control-transparent-bgColor-hover);
+  --color-primary: var(--button-primary-bgColor-rest);
+  --color-primary-hover: var(--button-primary-bgColor-hover);
+  --color-on-primary: var(--button-primary-fgColor-rest);
+  --color-star: var(--button-star-iconColor);
+  --color-focus: var(--focus-outlineColor);
+  --color-backdrop: var(--overlay-backdrop-bgColor);
+  --color-switch-track: var(--switch-track-bgColor-rest);
+  --color-switch-track-checked: var(--switch-track-bgColor-checked);
+  --color-sidebar: var(--sidebar-bgColor);
+  --color-sidebar-fg: var(--sidebar-fgColor-rest);
+  --color-sidebar-fg-active: var(--sidebar-fgColor-active);
+  --color-sidebar-hover: var(--sidebar-bgColor-hover);
+  --color-sidebar-active: var(--sidebar-bgColor-active);
+  --color-sidebar-line: var(--sidebar-borderColor);
+  --color-sidebar-button: var(--sidebar-button-bgColor-rest);
+  --color-sidebar-button-hover: var(--sidebar-button-bgColor-hover);
+  --color-sidebar-button-fg: var(--sidebar-button-fgColor-rest);
+
+  --font-sans: var(--fontStack-sansSerif);
+
+  --text-*: initial;
+  --text-xs: var(--text-caption-size);
+  --text-sm: var(--text-body-size-small);
+  --text-base: var(--text-body-size-medium);
+  --text-lg: var(--text-body-size-large);
+  --text-xl: var(--text-title-size-medium);
+  --text-2xl: var(--text-title-size-large);
+
+  --radius-*: initial;
+  --radius-sm: var(--borderRadius-small);
+  --radius-md: var(--borderRadius-medium);
+  --radius-lg: var(--borderRadius-large);
+  --radius-xl: 1rem;
+
+  --shadow-*: initial;
+  --shadow-sm: var(--shadow-resting-small);
+  --shadow-lg: var(--shadow-floating-large);
+
+  --breakpoint-*: initial;
+  --breakpoint-sm: 30rem;
+  --breakpoint-md: 45rem;
+  --breakpoint-lg: 60rem;
+  --breakpoint-xl: 73.75rem;
+
+  --default-transition-duration: var(--duration-fast);
+  --default-transition-timing-function: ease;
+
+  --animate-toast-enter: toast-enter 160ms ease-out;
+  --animate-reader-enter: reader-enter 180ms ease-out;
+  --animate-dialog-enter: dialog-enter 160ms ease-out;
+  @keyframes dialog-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.98);
+    }
+  }
+  @keyframes reader-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes toast-enter {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 8px);
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--text-body-lineHeight-medium);
+    color: var(--color-fg);
+    background: var(--color-canvas-inset);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  ::placeholder {
+    color: var(--control-fgColor-placeholder);
+  }
+
+  :focus-visible {
+    outline: var(--outline-focus-width) solid var(--color-focus);
+    outline-offset: var(--outline-focus-offset);
+  }
+
+  kbd {
+    @apply inline-grid h-5 min-w-5 place-items-center rounded-sm border border-b-2 border-line-emphasis bg-canvas px-[5px] font-[inherit] text-[11px] text-fg-muted;
+  }
+}
+
+/* Shared building blocks, used across components. */
+@layer components {
+  .btn {
+    @apply inline-flex h-(--control-medium-size) items-center justify-center gap-2 rounded-md border border-transparent px-(--control-paddingInline-normal) text-base font-medium whitespace-nowrap transition-[background,border-color] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-sm {
+    @apply h-(--control-small-size) px-(--control-paddingInline-condensed) text-sm;
+  }
+
+  .btn-primary {
+    @apply bg-primary text-on-primary enabled:hover:bg-primary-hover;
+  }
+
+  .btn-secondary {
+    @apply border-line-emphasis bg-canvas hover:bg-hover;
+  }
+
+  .icon-btn {
+    @apply inline-grid size-[34px] flex-none place-items-center rounded-md border-0 bg-transparent text-fg-muted transition-[background,color] hover:bg-hover hover:text-fg aria-pressed:text-star;
+  }
+
+  /* A label, colored from its hue (--hue). */
+  .chip {
+    @apply inline-flex h-5 items-center rounded-full bg-[hsl(var(--hue)_70%_94%)] px-2 text-xs font-medium text-[hsl(var(--hue)_50%_30%)] dark:bg-[hsl(var(--hue)_30%_20%)] dark:text-[hsl(var(--hue)_60%_78%)];
+  }
+}

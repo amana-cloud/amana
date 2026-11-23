@@ -1,0 +1,116 @@
+import { stripAccents } from './format';
+import type { Contact, Email, FolderId } from './types';
+
+/**
+ * Gmail-like search: free words plus operators.
+ *   from:camille  to:hugo  subject:devis  has:attachment
+ *   is:unread  is:read  is:starred  before:2026-01-01  after:2025-06
+ *   in:archive  label:travail  "exact phrase"  from:"Camille Laurent"
+ * Every term must match the same message. Accents and case are ignored.
+ * Like Gmail, a search covers all mail except spam and trash (see searchScope).
+ */
+export type Matcher = (email: Email) => boolean;
+
+/** Tokens toggled by the quick filter chips. */
+export const QUICK_FILTERS = ['is:unread', 'is:starred', 'has:attachment'] as const;
+export type QuickFilter = (typeof QUICK_FILTERS)[number];
+
+const FOLDERS = new Set<string>(['inbox', 'drafts', 'sent', 'archive', 'spam', 'trash'] satisfies FolderId[]);
+
+const normalize = (value: string) => stripAccents(value).toLowerCase();
+
+const people = (contacts: Contact[]) => normalize(contacts.map((c) => `${c.name} ${c.email}`).join('\n'));
+
+interface Indexed {
+  from: string;
+  to: string;
+  subject: string;
+  all: string;
+}
+
+// Normalized fields, cached per message object (messages are immutable).
+const index = new WeakMap<Email, Indexed>();
+
+function indexed(email: Email): Indexed {
+  let entry = index.get(email);
+  if (!entry) {
+    const from = people([email.from]);
+    const to = people([...email.to, ...(email.cc ?? [])]);
+    const subject = normalize(email.subject);
+    const files = normalize((email.attachments ?? []).map((a) => a.name).join('\n'));
+    entry = { from, to, subject, all: [subject, normalize(email.body), from, to, files].join('\n') };
+    index.set(email, entry);
+  }
+  return entry;
+}
+
+/** Splits on spaces, keeping `"quoted phrases"` and `op:"quoted values"` whole. */
+function tokenize(query: string): string[] {
+  return query.match(/(?:[^\s"]+:)?"[^"]*"|\S+/g) ?? [];
+}
+
+function operator(op: string, value: string): Matcher | null {
+  switch (op) {
+    case 'from':
+      return (e) => indexed(e).from.includes(value);
+    case 'to':
+      return (e) => indexed(e).to.includes(value);
+    case 'subject':
+      return (e) => indexed(e).subject.includes(value);
+    case 'has':
+      return value === 'attachment' ? (e) => Boolean(e.attachments?.length) : null;
+    case 'is':
+      if (value === 'unread') return (e) => !e.read;
+      if (value === 'read') return (e) => e.read;
+      if (value === 'starred') return (e) => e.starred;
+      return null;
+    case 'in':
+      if (value === 'starred') return (e) => e.starred;
+      return FOLDERS.has(value) ? (e) => e.folder === value : null;
+    case 'label':
+      return (e) => e.labels.includes(value);
+    case 'before':
+    case 'after': {
+      const time = Date.parse(value);
+      if (Number.isNaN(time)) return null;
+      const iso = new Date(time).toISOString();
+      return op === 'before' ? (e) => e.date < iso : (e) => e.date >= iso;
+    }
+  }
+  return null;
+}
+
+/** Returns null for an empty query, so callers can skip filtering entirely. */
+export function parseSearch(query: string): Matcher | null {
+  const tests: Matcher[] = [];
+  for (const token of tokenize(query)) {
+    const [, op, raw] = token.match(/^([a-z]+):(.+)$/i) ?? [];
+    const value = normalize((raw ?? token).replaceAll('"', ''));
+    if (!value) continue;
+    // Unknown operators ("re:", "http:") are searched as plain text.
+    const test = op ? operator(op.toLowerCase(), value) : null;
+    const word = normalize(token.replaceAll('"', ''));
+    tests.push(test ?? ((e) => indexed(e).all.includes(word)));
+  }
+  if (tests.length === 0) return null;
+  return (email) => tests.every((test) => test(email));
+}
+
+/** Spam and trash are left out of searches unless asked for with `in:spam` / `in:trash`. */
+export function searchScope(query: string): 'all' | 'spam' | 'trash' {
+  const words = tokenize(query).map((w) => w.toLowerCase());
+  if (words.includes('in:trash')) return 'trash';
+  if (words.includes('in:spam')) return 'spam';
+  return 'all';
+}
+
+export function hasToken(query: string, token: string): boolean {
+  return query.split(/\s+/).includes(token);
+}
+
+/** Adds the token to the query, or removes it if already there. */
+export function toggleToken(query: string, token: string): string {
+  const words = query.split(/\s+/).filter(Boolean);
+  const next = words.includes(token) ? words.filter((w) => w !== token) : [...words, token];
+  return next.join(' ');
+}

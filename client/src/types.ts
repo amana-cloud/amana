@@ -1,0 +1,67 @@
+export type FolderId = 'inbox' | 'drafts' | 'sent' | 'starred' | 'archive' | 'spam' | 'trash';
+
+/** Folders a message can physically live in ("starred" is a virtual view). */
+export type StorageFolder = Exclude<FolderId, 'starred'>;
+
+export type View = FolderId | `label:${string}`;
+
+export interface Contact {
+  name: string;
+  email: string;
+}
+
+export interface Label {
+  id: string;
+  name: string;
+  hue: number;
+}
+
+export interface Attachment {
+  name: string;
+  /** In bytes. */
+  size: number;
+  type?: string;
+  /** Server-side content, once uploaded (or for received attachments). */
+  blobId?: string;
+  /** Picked in the composer and not uploaded yet. */
+  file?: File;
+}
+
+export interface Email {
+  id: string;
+  /** Messages sharing a thread id form one conversation (defaults to the id). */
+  threadId?: string;
+  folder: StorageFolder;
+  from: Contact;
+  to: Contact[];
+  cc?: Contact[];
+  subject: string;
+  body: string;
+  date: string;
+  read: boolean;
+  starred: boolean;
+  labels: string[];
+  attachments?: Attachment[];
+  /** Message-ID header, and the ones it replies to: replies use them to stay in the thread. */
+  messageId?: string;
+  references?: string[];
+  /** Subset of the mail headers used for inbox categorisation. */
+  headers?: {
+    listUnsubscribe?: boolean;
+    precedence?: 'bulk' | 'list';
+  };
+}
+
+export interface Draft {
+  /** Set when the draft is already stored in the drafts folder. */
+  id?: string;
+  /** Conversation the draft replies to, if any. */
+  threadId?: string;
+  to: Contact[];
+  cc: Contact[];
+  subject: string;
+  body: string;
+  attachments: Attachment[];
+  /** Message-IDs of the conversation, oldest first, when replying. */
+  references?: string[];
+}

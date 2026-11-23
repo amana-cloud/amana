@@ -1,0 +1,95 @@
+/*
+ * Functional tokens: what components use. Colors follow the theme.
+ * Grammar: property-role-variant, e.g. bgColor-accent-muted.
+ * - default / muted / emphasis: normal, softer, stronger.
+ * - Text on an emphasis background is always fgColor-onEmphasis.
+ * - Every text color reaches 4.5:1 on bgColor-muted.
+ */
+:root {
+  color-scheme: light;
+
+  --fgColor-default: var(--base-color-neutral-12);
+  --fgColor-muted: var(--base-color-neutral-8);
+  --fgColor-disabled: var(--base-color-neutral-6);
+  --fgColor-onEmphasis: var(--base-color-neutral-0);
+  --fgColor-accent: var(--base-color-green-5);
+  --fgColor-danger: var(--base-color-red-5);
+  --fgColor-attention: var(--base-color-yellow-5);
+
+  --bgColor-default: var(--base-color-neutral-0);
+  --bgColor-muted: var(--base-color-neutral-1);
+  --bgColor-inset: var(--base-color-neutral-2);
+  --bgColor-accent-muted: var(--base-color-green-0);
+  --bgColor-accent-emphasis: var(--base-color-green-4);
+  --bgColor-danger-muted: color-mix(in srgb, var(--base-color-red-5) 10%, transparent);
+
+  --borderColor-default: var(--base-color-neutral-3);
+  --borderColor-emphasis: var(--base-color-neutral-4);
+  --borderColor-accent-emphasis: var(--base-color-green-4);
+  --borderColor-danger-emphasis: var(--base-color-red-5);
+
+  --shadow-resting-small: 0 1px 2px rgb(16 24 40 / 0.04);
+  --shadow-floating-large: 0 12px 32px rgb(16 24 40 / 0.16), 0 2px 6px rgb(16 24 40 / 0.08);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --fgColor-default: var(--base-color-neutral-3);
+  --fgColor-muted: var(--base-color-neutral-5);
+  --fgColor-disabled: var(--base-color-neutral-7);
+  --fgColor-onEmphasis: var(--base-color-green-7);
+  --fgColor-accent: var(--base-color-green-1);
+  --fgColor-danger: var(--base-color-red-3);
+  --fgColor-attention: var(--base-color-yellow-3);
+
+  --bgColor-default: var(--base-color-neutral-12);
+  --bgColor-muted: var(--base-color-neutral-13);
+  --bgColor-inset: var(--base-color-neutral-14);
+  --bgColor-accent-muted: var(--base-color-green-6);
+  --bgColor-accent-emphasis: var(--base-color-green-3);
+  --bgColor-danger-muted: color-mix(in srgb, var(--base-color-red-3) 14%, transparent);
+
+  --borderColor-default: var(--base-color-neutral-10);
+  --borderColor-emphasis: var(--base-color-neutral-9);
+  --borderColor-accent-emphasis: var(--base-color-green-3);
+  --borderColor-danger-emphasis: var(--base-color-red-3);
+
+  --shadow-resting-small: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-floating-large: 0 16px 40px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.3);
+}
+
+:root {
+  /* Layout */
+  --stack-gap-condensed: var(--base-size-8);
+  --stack-gap-normal: var(--base-size-16);
+  --stack-gap-spacious: var(--base-size-24);
+  --stack-padding-condensed: var(--base-size-8);
+  --stack-padding-normal: var(--base-size-16);
+  --stack-padding-spacious: var(--base-size-24);
+
+  --borderRadius-small: 6px;
+  --borderRadius-medium: 8px;
+  --borderRadius-large: 12px;
+  --borderRadius-full: 9999px;
+  --borderRadius-default: var(--borderRadius-medium);
+  --borderWidth-thin: 1px;
+  --borderWidth-thick: 2px;
+  --borderWidth-default: var(--borderWidth-thin);
+
+  --outline-focus-width: 2px;
+  --outline-focus-offset: -2px;
+
+  /* Typography */
+  --fontStack-sansSerif: "Onest Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-caption-size: 0.75rem;
+  --text-body-size-small: 0.8125rem;
+  --text-body-size-medium: 0.875rem;
+  --text-body-size-large: 1rem;
+  --text-title-size-medium: 1.25rem;
+  --text-title-size-large: 1.625rem;
+  --text-body-lineHeight-medium: 1.5;
+
+  /* Motion */
+  --duration-fast: var(--base-duration-fast);
+}

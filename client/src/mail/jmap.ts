@@ -1,0 +1,478 @@
+import { hueOf } from '../format';
+import type { Attachment, Contact, Email, Label, StorageFolder } from '../types';
+import type { Session as AuthSession } from './oauth';
+import { AuthError, type Change, type Mailbox, type MailSource, type PushOptions } from './source';
+
+/**
+ * JMAP client (RFC 8620 core, RFC 8621 mail) for the Stalwart server.
+ * Requests go to the page's own origin: the dev server proxies /jmap.
+ *
+ * The first load fetches every message (paged); later loads only fetch what
+ * changed since (Email/changes), so new mail stays cheap on a big mailbox.
+ */
+
+const CORE = 'urn:ietf:params:jmap:core';
+const MAIL = 'urn:ietf:params:jmap:mail';
+const SUBMISSION = 'urn:ietf:params:jmap:submission';
+const METADATA = 'urn:ietf:params:jmap:metadata';
+
+/** Message ids fetched per Email/query page. */
+const PAGE_SIZE = 1000;
+
+/** Mailbox metadata namespace where the app keeps label colours. */
+const APP_NAMESPACE = 'app.amana';
+
+type Invocation = [name: string, args: Record<string, unknown>, callId: string];
+type Args = Record<string, unknown>;
+
+interface JmapSession {
+  apiUrl: string;
+  uploadUrl: string;
+  downloadUrl: string;
+  eventSourceUrl: string;
+  accountId: string;
+  maxObjectsInGet: number;
+  maxCallsInRequest: number;
+}
+
+interface JmapMailbox {
+  id: string;
+  name: string;
+  role: string | null;
+  metadata?: Record<string, Record<string, string>>;
+}
+
+interface JmapAddress {
+  name: string | null;
+  email: string;
+}
+
+interface JmapPart {
+  partId: string | null;
+  blobId: string | null;
+  size: number;
+  name: string | null;
+  type: string;
+}
+
+interface JmapEmail {
+  id: string;
+  threadId: string;
+  mailboxIds: Record<string, boolean>;
+  keywords: Record<string, boolean>;
+  from: JmapAddress[] | null;
+  to: JmapAddress[] | null;
+  cc: JmapAddress[] | null;
+  subject: string | null;
+  receivedAt: string;
+  messageId: string[] | null;
+  references: string[] | null;
+  attachments: JmapPart[];
+  textBody: JmapPart[];
+  bodyValues: Record<string, { value: string }>;
+  'header:List-Unsubscribe:asRaw': string | null;
+  'header:Precedence:asText': string | null;
+}
+
+/** What is kept of a message between loads: its fields, with the body already turned into text. */
+type Cached = Omit<JmapEmail, 'textBody' | 'bodyValues'> & { text: string };
+
+const EMAIL_PROPERTIES = [
+  'id',
+  'threadId',
+  'mailboxIds',
+  'keywords',
+  'from',
+  'to',
+  'cc',
+  'subject',
+  'receivedAt',
+  'messageId',
+  'references',
+  'attachments',
+  'textBody',
+  'bodyValues',
+  'header:List-Unsubscribe:asRaw',
+  'header:Precedence:asText',
+];
+
+/** JMAP mailbox roles (RFC 8621) behind the app's folders. */
+const ROLES: Record<StorageFolder, string> = {
+  inbox: 'inbox',
+  drafts: 'drafts',
+  sent: 'sent',
+  archive: 'archive',
+  spam: 'junk',
+  trash: 'trash',
+};
+
+/** When a message sits in several role mailboxes, the first one wins. */
+const FOLDER_PRIORITY: StorageFolder[] = ['drafts', 'trash', 'spam', 'inbox', 'sent', 'archive'];
+
+/** The server advertises absolute URLs for its public hostname: keep only the path, on our origin. */
+const onOrigin = (url: string) => url.replace(/^[a-z]+:\/\/[^/]+/i, '');
+
+function htmlToText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function toCached({ textBody, bodyValues, ...email }: JmapEmail): Cached {
+  const text = textBody
+    .map((part) => {
+      const value = (part.partId && bodyValues[part.partId]?.value) || '';
+      return part.type === 'text/html' ? htmlToText(value) : value;
+    })
+    .join('\n\n')
+    .trim();
+  return { ...email, text };
+}
+
+const toContact = (a: JmapAddress): Contact => ({ name: a.name || a.email.split('@')[0], email: a.email });
+const toAddress = (c: Contact): JmapAddress => ({ name: c.name || null, email: c.email });
+
+const chunks = <T>(list: T[], size: number) =>
+  Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+/** Opens a JMAP session with the signed-in user's token. */
+export async function connectJmap(auth: AuthSession): Promise<MailSource> {
+  /** fetch with the access token; a 401 renews it once, then gives up with AuthError. */
+  async function authFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set('authorization', await auth.authorization());
+    const res = await fetch(url, { ...init, headers });
+    if (res.status !== 401) return res;
+    if (!retry) throw new AuthError();
+    await auth.renew();
+    return authFetch(url, init, false);
+  }
+
+  const response = await authFetch('/jmap/session');
+  if (!response.ok) throw new Error(`JMAP session: ${response.status}`);
+  const raw = await response.json();
+  const session: JmapSession = {
+    apiUrl: onOrigin(raw.apiUrl),
+    uploadUrl: onOrigin(raw.uploadUrl),
+    downloadUrl: onOrigin(raw.downloadUrl),
+    eventSourceUrl: onOrigin(raw.eventSourceUrl),
+    accountId: raw.primaryAccounts[MAIL],
+    maxObjectsInGet: raw.capabilities[CORE]?.maxObjectsInGet ?? 500,
+    maxCallsInRequest: raw.capabilities[CORE]?.maxCallsInRequest ?? 16,
+  };
+  const { accountId } = session;
+  const hasMetadata = METADATA in raw.capabilities;
+
+  async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {
+    const res = await authFetch(session.apiUrl, {
+      ...init,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ using: [CORE, ...using], methodCalls: calls }),
+    });
+    if (!res.ok) throw new Error(`JMAP ${res.status}: ${await res.text()}`);
+    const { methodResponses } = (await res.json()) as { methodResponses: Invocation[] };
+    return methodResponses.map(([name, args]) => {
+      if (name === 'error') throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+      for (const key of ['notCreated', 'notUpdated', 'notDestroyed']) {
+        if (args[key]) throw new Error(`JMAP ${name} ${key}: ${JSON.stringify(args[key])}`);
+      }
+      return args;
+    });
+  }
+
+  /** Several Email/get calls per request, as many as the server allows. */
+  async function getEmails(ids: string[]): Promise<Cached[]> {
+    const calls: Invocation[] = chunks(ids, session.maxObjectsInGet).map((chunk, i) => [
+      'Email/get',
+      { accountId, ids: chunk, properties: EMAIL_PROPERTIES, fetchTextBodyValues: true, maxBodyValueBytes: 256_000 },
+      `g${i}`,
+    ]);
+    const results: Cached[] = [];
+    for (const batch of chunks(calls, session.maxCallsInRequest)) {
+      for (const result of await request([MAIL], batch)) {
+        results.push(...(result.list as JmapEmail[]).map(toCached));
+      }
+    }
+    return results;
+  }
+
+  // Mailboxes, refreshed on every load. Role mailboxes are folders, the others are labels.
+  let mailboxes: JmapMailbox[] = [];
+  let identityId = '';
+  let me: Contact = { name: raw.username, email: raw.username };
+  const roleMailbox = (folder: StorageFolder) => mailboxes.find((m) => m.role === ROLES[folder])?.id;
+  const isLabel = (m: JmapMailbox) => !m.role || !Object.values(ROLES).includes(m.role);
+
+  /** Messages known locally, and the server state they reflect. */
+  const cache = new Map<string, Cached>();
+  let emailState: string | null = null;
+
+  async function loadMailboxes() {
+    const [mailboxResult, identityResult] = await request(
+      [MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : [])],
+      [
+        ['Mailbox/get', { accountId, properties: ['name', 'role', ...(hasMetadata ? ['metadata'] : [])] }, 'm'],
+        ['Identity/get', { accountId }, 'i'],
+      ],
+    );
+    mailboxes = mailboxResult.list as JmapMailbox[];
+    const identity = (identityResult.list as { id: string; name: string; email: string }[])[0];
+    if (identity) {
+      identityId = identity.id;
+      me = { name: identity.name || identity.email.split('@')[0], email: identity.email };
+    }
+    // Stalwart creates no archive mailbox by default; the app needs one.
+    if (!roleMailbox('archive')) {
+      const [created] = await request(
+        [MAIL],
+        [['Mailbox/set', { accountId, create: { archive: { name: 'Archive', role: 'archive' } } }, 'c']],
+      );
+      const { id } = (created.created as Record<string, { id: string }>).archive;
+      mailboxes.push({ id, name: 'Archive', role: 'archive' });
+    }
+  }
+
+  /** Every message id, newest first, page by page. */
+  async function loadAll() {
+    // Changes are asked from a state read before the messages: nothing slips between the two.
+    const [before] = await request([MAIL], [['Email/get', { accountId, ids: [] }, 's']]);
+    const ids: string[] = [];
+    for (let position = 0; ; position += PAGE_SIZE) {
+      const [page] = await request(
+        [MAIL],
+        [
+          [
+            'Email/query',
+            {
+              accountId,
+              sort: [{ property: 'receivedAt', isAscending: false }],
+              position,
+              limit: PAGE_SIZE,
+              calculateTotal: true,
+            },
+            'q',
+          ],
+        ],
+      );
+      ids.push(...(page.ids as string[]));
+      if (ids.length >= (page.total as number) || (page.ids as string[]).length === 0) break;
+    }
+    cache.clear();
+    for (const email of await getEmails(ids)) cache.set(email.id, email);
+    emailState = before.state as string;
+  }
+
+  /** Applies what changed on the server since the last load. Returns false when it can't tell. */
+  async function loadChanges(): Promise<boolean> {
+    for (;;) {
+      let result: Args;
+      try {
+        [result] = await request(
+          [MAIL],
+          [['Email/changes', { accountId, sinceState: emailState, maxChanges: 1000 }, 'c']],
+        );
+      } catch (error) {
+        if ((error as { type?: string }).type === 'cannotCalculateChanges') return false;
+        throw error;
+      }
+      for (const id of result.destroyed as string[]) cache.delete(id);
+      const changed = [...(result.created as string[]), ...(result.updated as string[])];
+      for (const email of await getEmails(changed)) cache.set(email.id, email);
+      emailState = result.newState as string;
+      if (!result.hasMoreChanges) return true;
+    }
+  }
+
+  function toEmail(e: Cached, labelIds: Set<string>): Email {
+    const roles = new Set(Object.keys(e.mailboxIds).map((id) => mailboxes.find((m) => m.id === id)?.role));
+    const folder = e.keywords.$draft ? 'drafts' : (FOLDER_PRIORITY.find((f) => roles.has(ROLES[f])) ?? 'archive');
+    const precedence = e['header:Precedence:asText']?.trim().toLowerCase();
+    const attachments: Attachment[] = e.attachments.map((a) => ({
+      name: a.name ?? 'attachment',
+      size: a.size,
+      type: a.type,
+      blobId: a.blobId ?? undefined,
+    }));
+    return {
+      id: e.id,
+      threadId: e.threadId,
+      folder,
+      from: e.from?.[0] ? toContact(e.from[0]) : { name: '', email: '' },
+      to: (e.to ?? []).map(toContact),
+      cc: e.cc?.length ? e.cc.map(toContact) : undefined,
+      subject: e.subject ?? '',
+      body: e.text,
+      date: e.receivedAt,
+      read: Boolean(e.keywords.$seen),
+      starred: Boolean(e.keywords.$flagged),
+      labels: Object.keys(e.mailboxIds).filter((id) => labelIds.has(id)),
+      attachments: attachments.length > 0 ? attachments : undefined,
+      messageId: e.messageId?.[0],
+      references: e.references ?? undefined,
+      headers: {
+        listUnsubscribe: Boolean(e['header:List-Unsubscribe:asRaw']),
+        precedence: precedence === 'bulk' || precedence === 'list' ? precedence : undefined,
+      },
+    };
+  }
+
+  async function load(): Promise<Mailbox> {
+    await loadMailboxes();
+    if (emailState === null || !(await loadChanges())) await loadAll();
+
+    const labelMailboxes = mailboxes.filter(isLabel);
+    const labelIds = new Set(labelMailboxes.map((m) => m.id));
+    const emails = [...cache.values()].map((e) => toEmail(e, labelIds));
+    const labels: Label[] = labelMailboxes
+      .map((m) => {
+        const hue = Number(m.metadata?.[APP_NAMESPACE]?.hue);
+        return { id: m.id, name: m.name, hue: Number.isFinite(hue) ? hue : hueOf(m.name) };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { emails, labels, me };
+  }
+
+  async function upload(file: File): Promise<{ blobId: string; type: string }> {
+    const res = await authFetch(session.uploadUrl.replace('{accountId}', accountId), {
+      method: 'POST',
+      headers: { 'content-type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    if (!res.ok) throw new Error(`Upload ${file.name}: ${res.status}`);
+    return res.json();
+  }
+
+  async function download(attachment: Attachment): Promise<Blob> {
+    if (attachment.file) return attachment.file;
+    if (!attachment.blobId) throw new Error(`${attachment.name} has no content`);
+    const type = attachment.type || 'application/octet-stream';
+    const url = session.downloadUrl
+      .replace('{accountId}', encodeURIComponent(accountId))
+      .replace('{blobId}', encodeURIComponent(attachment.blobId))
+      .replace('{name}', encodeURIComponent(attachment.name))
+      .replace('{type}', encodeURIComponent(type));
+    const res = await authFetch(url);
+    if (!res.ok) throw new Error(`Download ${attachment.name}: ${res.status}`);
+    return res.blob();
+  }
+
+  function mailboxIdsOf(email: Email): Record<string, boolean> {
+    const folder = roleMailbox(email.folder);
+    if (!folder) throw new Error(`No mailbox for ${email.folder}`);
+    return Object.fromEntries([folder, ...email.labels].map((id) => [id, true]));
+  }
+
+  /** A draft or a message to send, as a JMAP Email (always created as a draft first). */
+  async function toJmap(email: Email): Promise<Args> {
+    const drafts = roleMailbox('drafts');
+    if (!drafts) throw new Error('No drafts mailbox');
+    const attachments = [];
+    for (const a of email.attachments ?? []) {
+      // Demo attachments have no content: nothing to send.
+      const blob = a.blobId ? { blobId: a.blobId, type: a.type } : a.file ? await upload(a.file) : null;
+      if (blob) attachments.push({ blobId: blob.blobId, type: blob.type, name: a.name, disposition: 'attachment' });
+    }
+    const references = email.references ?? [];
+    return {
+      mailboxIds: { [drafts]: true },
+      keywords: { $draft: true, $seen: true },
+      from: [toAddress(me)],
+      // Empty headers are left out: Stalwart rejects null or empty address lists.
+      ...(email.to.length > 0 && { to: email.to.map(toAddress) }),
+      ...(email.cc?.length && { cc: email.cc.map(toAddress) }),
+      subject: email.subject,
+      ...(references.length > 0 && { inReplyTo: [references[references.length - 1]], references }),
+      bodyValues: { body: { value: email.body } },
+      textBody: [{ partId: 'body', type: 'text/plain' }],
+      attachments,
+    };
+  }
+
+  async function push(changes: Change[], { keepalive = false }: PushOptions = {}) {
+    const update: Args = {};
+    const destroy: string[] = [];
+    const create: Args = {};
+    const submissions: Args = {};
+    const afterSend: Args = {};
+
+    for (const [i, change] of changes.entries()) {
+      if (change.type === 'destroy') {
+        destroy.push(change.id);
+      } else if (change.type === 'update') {
+        const { email } = change;
+        update[email.id] = {
+          mailboxIds: mailboxIdsOf(email),
+          'keywords/$seen': email.read || null,
+          'keywords/$flagged': email.starred || null,
+        };
+      } else {
+        const key = `new${i}`;
+        create[key] = await toJmap(change.email);
+        if (change.email.folder === 'sent') {
+          // Sent from the drafts mailbox, then moved to "sent" once accepted by the server.
+          submissions[`send${i}`] = { emailId: `#${key}`, identityId };
+          afterSend[`#send${i}`] = {
+            [`mailboxIds/${roleMailbox('drafts')}`]: null,
+            [`mailboxIds/${roleMailbox('sent')}`]: true,
+            'keywords/$draft': null,
+          };
+        }
+      }
+    }
+
+    const calls: Invocation[] = [['Email/set', { accountId, update, destroy, create }, 'e']];
+    if (Object.keys(submissions).length > 0) {
+      calls.push(['EmailSubmission/set', { accountId, create: submissions, onSuccessUpdateEmail: afterSend }, 's']);
+    }
+    await request([MAIL, SUBMISSION], calls, { keepalive });
+  }
+
+  async function createLabel(name: string, hue: number): Promise<Label> {
+    const label = { name, ...(hasMetadata && { metadata: { [APP_NAMESPACE]: { hue: String(hue) } } }) };
+    const [result] = await request(
+      [MAIL, ...(hasMetadata ? [METADATA] : [])],
+      [['Mailbox/set', { accountId, create: { label } }, 'c']],
+    );
+    const { id } = (result.created as Record<string, { id: string }>).label;
+    mailboxes.push({ id, name, role: null });
+    return { id, name, hue };
+  }
+
+  /** Server-sent events (RFC 8620 §7.3), read with fetch since EventSource can't send a token. */
+  function subscribe(onChange: () => void): () => void {
+    const controller = new AbortController();
+    let retry: number | undefined;
+    const url = session.eventSourceUrl.replace('{types}', '*').replace('{closeafter}', 'no').replace('{ping}', '30');
+
+    const connect = async () => {
+      try {
+        const res = await authFetch(url, { headers: { accept: 'text/event-stream' }, signal: controller.signal });
+        if (!res.ok || !res.body) throw new Error(`Event source: ${res.status}`);
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += value.replaceAll('\r', '');
+          let end = buffer.indexOf('\n\n');
+          while (end !== -1) {
+            if (/^event:\s*state$/m.test(buffer.slice(0, end))) onChange();
+            buffer = buffer.slice(end + 2);
+            end = buffer.indexOf('\n\n');
+          }
+        }
+      } catch {
+        // Network error or abort: retried below unless unsubscribed.
+      }
+      if (!controller.signal.aborted) retry = window.setTimeout(connect, 5000);
+    };
+    connect();
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(retry);
+    };
+  }
+
+  return { kind: 'jmap', load, push, createLabel, subscribe, download, signOut: auth.signOut };
+}

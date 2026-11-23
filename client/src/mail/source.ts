@@ -1,0 +1,45 @@
+import type { Attachment, Contact, Email, Label } from '../types';
+
+/** Everything the app shows, as loaded from a source. */
+export interface Mailbox {
+  emails: Email[];
+  labels: Label[];
+  me: Contact;
+}
+
+/**
+ * Local edits, as found by `diff()`: the app changes its in-memory list and
+ * the source only has to replay the difference on the server.
+ */
+export type Change =
+  /** Folder, labels, read or starred changed. */
+  | { type: 'update'; email: Email }
+  /** A draft saved, or a message sent (folder "sent"). */
+  | { type: 'create'; email: Email }
+  | { type: 'destroy'; id: string };
+
+export interface PushOptions {
+  /** Lets the request finish after the page is closed. */
+  keepalive?: boolean;
+}
+
+export interface MailSource {
+  kind: 'demo' | 'jmap';
+  load(): Promise<Mailbox>;
+  push(changes: Change[], options?: PushOptions): Promise<void>;
+  createLabel(name: string, hue: number): Promise<Label>;
+  /** Calls back when the server state changes (new mail, another client). Returns an unsubscribe function. */
+  subscribe(onChange: () => void): () => void;
+  /** Content of an attachment; absent when attachments have none (demo). */
+  download?(attachment: Attachment): Promise<Blob>;
+  /** Ends the session on the server (token revoked). */
+  signOut?(): Promise<void>;
+}
+
+/** The server rejected the credentials (wrong password, or session gone). */
+export class AuthError extends Error {
+  constructor() {
+    super('Authentication failed');
+    this.name = 'AuthError';
+  }
+}

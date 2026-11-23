@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import App from './App';
+import { Logo, Wordmark } from './components/Logo';
+import { useI18n } from './i18n';
+import { createDemoSource } from './mail/demo';
+import { connectJmap } from './mail/jmap';
+import { completeSignIn, resumeSession, type Session, startSignIn } from './mail/oauth';
+import { AuthError, type Mailbox, type MailSource } from './mail/source';
+
+/** The demo is remembered for this tab; a real session through its refresh token. */
+const DEMO_KEY = 'amana-demo';
+
+function setDemo(on: boolean) {
+  try {
+    if (on) sessionStorage.setItem(DEMO_KEY, '1');
+    else sessionStorage.removeItem(DEMO_KEY);
+  } catch {
+    // Not remembered: a reload shows the sign-in screen.
+  }
+}
+
+function isDemo(): boolean {
+  try {
+    return sessionStorage.getItem(DEMO_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+type Problem = 'signInFailed' | 'serverUnreachable' | 'sessionExpired';
+
+type State =
+  | { phase: 'signIn'; problem?: Problem }
+  | { phase: 'loading' }
+  | { phase: 'ready'; source: MailSource; mailbox: Mailbox; key: number };
+
+/** Signs in (or opens the demo), loads the mailbox, then hands over to the app. */
+export function Root() {
+  const { t } = useI18n();
+  const [state, setState] = useState<State>({ phase: 'loading' });
+
+  const open = useCallback(async (connect: () => Promise<MailSource>) => {
+    setState({ phase: 'loading' });
+    try {
+      const source = await connect();
+      const mailbox = await source.load();
+      setState({ phase: 'ready', source, mailbox, key: Date.now() });
+    } catch (error) {
+      console.error(error);
+      setDemo(false);
+      setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
+    }
+  }, []);
+
+  const openSession = useCallback((session: Session) => open(() => connectJmap(session)), [open]);
+  const openDemo = useCallback(() => {
+    setDemo(true);
+    open(async () => createDemoSource());
+  }, [open]);
+
+  // Back from the sign-in page, or a session kept from last time. Once, even under StrictMode.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    if (isDemo()) return openDemo();
+    (async () => {
+      try {
+        const session = (await completeSignIn()) ?? (await resumeSession());
+        if (session) openSession(session);
+        else setState({ phase: 'signIn' });
+      } catch (error) {
+        console.error(error);
+        setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
+      }
+    })();
+  }, [openDemo, openSession]);
+
+  const signOut = useCallback(
+    (expired = false) => {
+      if (state.phase === 'ready') state.source.signOut?.();
+      setDemo(false);
+      setState({ phase: 'signIn', problem: expired ? 'sessionExpired' : undefined });
+    },
+    [state],
+  );
+
+  if (state.phase === 'ready') {
+    return <App key={state.key} source={state.source} initial={state.mailbox} onSignOut={signOut} />;
+  }
+  if (state.phase === 'loading') {
+    // The sidebar's green: no flash between this screen and the app.
+    return (
+      <div className="bg-sidebar text-sidebar-fg grid min-h-dvh place-items-center">
+        <div className="flex flex-col items-center gap-4">
+          <Logo className="size-12 motion-safe:animate-pulse" />
+          <p role="status">{t.loadingMailbox}</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="bg-canvas grid min-h-dvh grid-cols-[minmax(0,5fr)_minmax(0,6fr)] max-lg:grid-cols-1 max-lg:grid-rows-[auto_1fr]">
+      <section className="bg-sidebar text-sidebar-fg-active relative flex flex-col justify-between gap-16 overflow-hidden p-10 max-lg:gap-8 max-lg:p-6">
+        {/* The mark, large and faint, bleeding off the corner. */}
+        <svg
+          viewBox="0 0 32 32"
+          className="stroke-sidebar-line pointer-events-none absolute top-1/2 -right-[38%] w-[95%] max-w-[640px] -translate-y-1/2 max-lg:hidden"
+          aria-hidden="true"
+        >
+          <path
+            d="M8 22.5 16 9.5l8 13M11.2 17.5h9.6"
+            fill="none"
+            strokeWidth="1.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <Wordmark />
+        <div className="relative max-w-[26rem]">
+          <p className="text-[2.5rem] leading-[1.1] font-semibold tracking-[-0.03em] text-balance max-lg:text-2xl">
+            {t.signInTagline}
+          </p>
+          <p className="text-sidebar-fg mt-4 text-lg text-pretty max-lg:text-base">{t.signInPitch}</p>
+        </div>
+      </section>
+
+      <section className="flex items-center justify-center p-10 max-lg:items-start max-lg:p-6">
+        <div className="flex w-full max-w-sm flex-col gap-4">
+          <h1 className="text-2xl font-semibold tracking-[-0.02em]">{t.signInTitle}</h1>
+          <p className="text-fg-muted -mt-2">{t.signInHint}</p>
+
+          {state.problem && (
+            <p className="bg-danger-muted text-fg-danger rounded-md px-3 py-2 text-sm" role="alert">
+              {t[state.problem]}
+            </p>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-primary mt-2 h-11 text-lg"
+            onClick={() =>
+              startSignIn().catch((error) => {
+                console.error(error);
+                setState({ phase: 'signIn', problem: 'serverUnreachable' });
+              })
+            }
+          >
+            {t.signIn}
+          </button>
+          <button type="button" className="btn btn-secondary h-11" onClick={openDemo}>
+            {t.tryDemo}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}

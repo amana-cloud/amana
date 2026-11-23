@@ -1,0 +1,64 @@
+/*
+ * Base tokens: raw values. Never use them in components: only the functional
+ * and component tokens reference them. They do not change with the theme.
+ */
+:root {
+  /* Neutral scale, light to dark. */
+  --base-color-neutral-0: #ffffff;
+  --base-color-neutral-1: #f7f8fa;
+  --base-color-neutral-2: #f3f4f6;
+  --base-color-neutral-3: #e6e8ec;
+  --base-color-neutral-4: #d4d8de;
+  --base-color-neutral-5: #a3aab4;
+  --base-color-neutral-6: #8b939e;
+  --base-color-neutral-7: #737b86;
+  --base-color-neutral-8: #5d6570;
+  --base-color-neutral-9: #383d44;
+  --base-color-neutral-10: #2a2e34;
+  --base-color-neutral-11: #23272c;
+  --base-color-neutral-12: #1b1e22;
+  --base-color-neutral-13: #171a1d;
+  --base-color-neutral-14: #131518;
+  --base-color-black: #000000;
+
+  /* Amana green, light to dark. */
+  --base-color-green-0: #e5f3ef;
+  --base-color-green-1: #63d4b5;
+  --base-color-green-2: #43c4a2;
+  --base-color-green-3: #2fb391;
+  --base-color-green-4: #0f7a63;
+  --base-color-green-5: #0c6853;
+  --base-color-green-6: #163029;
+  --base-color-green-7: #0a1d18;
+  --base-color-green-8: #0c3b31;
+  --base-color-green-9: #0a2621;
+  --base-color-white: #ffffff;
+
+  --base-color-red-3: #ef6b5d;
+  --base-color-red-5: #c0392b;
+
+  --base-color-yellow-3: #f2c14e;
+  --base-color-yellow-5: #e3a008;
+
+  /* Sizes: spacing, dimensions. */
+  --base-size-2: 0.125rem;
+  --base-size-4: 0.25rem;
+  --base-size-6: 0.375rem;
+  --base-size-8: 0.5rem;
+  --base-size-12: 0.75rem;
+  --base-size-16: 1rem;
+  --base-size-20: 1.25rem;
+  --base-size-24: 1.5rem;
+  --base-size-28: 1.75rem;
+  --base-size-32: 2rem;
+  --base-size-36: 2.25rem;
+  --base-size-40: 2.5rem;
+  --base-size-48: 3rem;
+
+  --base-text-weight-normal: 400;
+  --base-text-weight-medium: 500;
+  --base-text-weight-semibold: 600;
+  --base-text-weight-bold: 700;
+
+  --base-duration-fast: 120ms;
+}
