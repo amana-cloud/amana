@@ -1,9 +1,14 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../demo/fixtures';
 
-/** The pointer moved out of the way first: no hover state left from the last click. */
+/**
+ * The pointer moved out of the way first (no hover state left from the last
+ * click), and fonts loaded (under load, a screen right after navigation can be
+ * captured in the fallback font).
+ */
 async function screenshot(page: Page, name: string) {
   await page.mouse.move(0, 0);
+  await page.evaluate(() => document.fonts.ready);
   await expect(page).toHaveScreenshot(name);
 }
 
