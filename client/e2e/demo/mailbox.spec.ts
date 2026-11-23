@@ -139,6 +139,18 @@ test('Escape closes the account panel and gives the focus back to its button', a
   await expect(page.getByRole('button', { name: /moi@amana\.local/ })).toBeFocused();
 });
 
+test('a sender moved to Primary stays there after a reload', async ({ mailbox, page }) => {
+  const promotion = 'Black Friday : -40 % sur tout le site';
+  await mailbox.list.getByRole('tab', { name: /^Promotions/ }).click();
+  await mailbox.openConversation(promotion);
+  await mailbox.reader.getByRole('button', { name: 'Déplacer vers Principale' }).click();
+  await expect(mailbox.row(promotion)).toHaveCount(0);
+
+  await page.reload();
+  await expect(mailbox.list.getByRole('tab', { name: /^Principale/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(mailbox.row(promotion)).toBeVisible();
+});
+
 test('leaving the demo goes back to sign-in', async ({ mailbox }) => {
   const panel = await mailbox.openAccount();
   await panel.getByRole('button', { name: 'Quitter la démo' }).click();

@@ -12,7 +12,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { CATEGORIES, type Category, classify, type SenderRules } from './categories';
+import { CATEGORIES, type Category, classify } from './categories';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
 import { type Command, CommandPalette } from './components/CommandPalette';
@@ -39,7 +39,7 @@ import type { Forms } from './i18n/fr';
 import { AuthError, type Mailbox, type MailSource } from './mail/source';
 import { useMailbox } from './mail/useMailbox';
 import { parseSearch, searchScope } from './search';
-import { type Settings, useSettings } from './settings';
+import { type Settings, useSenderRules, useSettings } from './settings';
 import {
   buildConversations,
   type Conversation,
@@ -107,7 +107,7 @@ export default function App({ source, initial, onSignOut }: Props) {
   const [labelTargets, setLabelTargets] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [category, setCategory] = useState<Category>('primary');
-  const [senderRules, setSenderRules] = useState<SenderRules>({});
+  const [senderRules, setSenderRules] = useSenderRules(me.email.toLowerCase());
   const [settings, updateSettings] = useSettings();
   const { t, lang, setLang, formatFull, displayName, plural } = useI18n();
   const searchRef = useRef<HTMLInputElement>(null);

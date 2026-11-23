@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from 'react';
+import { CATEGORIES, type SenderRules } from './categories';
 
 export type Theme = 'light' | 'dark';
 export type Density = 'comfortable' | 'compact';
@@ -56,4 +57,35 @@ export function useSettings(): [Settings, (patch: Partial<Settings>) => void] {
 
   const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
   return [settings, update];
+}
+
+const RULES_KEY = 'amana-sender-rules';
+
+/** Rules saved for this account only: the same sender can be sorted differently elsewhere. */
+function loadSenderRules(account: string): SenderRules {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`${RULES_KEY}:${account}`) ?? '{}');
+    const ids: string[] = CATEGORIES.map((c) => c.id);
+    return Object.fromEntries(
+      Object.entries(stored ?? {}).filter(([, category]) => ids.includes(category as string)),
+    ) as SenderRules;
+  } catch {
+    // Storage unavailable or corrupted: no rules.
+    return {};
+  }
+}
+
+/** The "this sender goes to …" choices of the user, kept across visits. */
+export function useSenderRules(account: string): [SenderRules, Dispatch<SetStateAction<SenderRules>>] {
+  const [rules, setRules] = useState(() => loadSenderRules(account));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`${RULES_KEY}:${account}`, JSON.stringify(rules));
+    } catch {
+      // Ignore: the rules last until the page is closed.
+    }
+  }, [account, rules]);
+
+  return [rules, setRules];
 }
