@@ -1,0 +1,219 @@
+//! The mail server's management API (JMAP, `urn:stalwart:jmap`).
+
+use std::collections::BTreeMap;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use ureq::Agent;
+
+use crate::config::StalwartConfig;
+use crate::http::{self, Result};
+
+/// A mail server account (user or group), as the sync needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MailAccount {
+    pub id: String,
+    /// "User", "Group", or another account type the sync does not manage.
+    pub kind: String,
+    pub name: String,
+    pub domain_id: String,
+    pub description: Option<String>,
+    /// Directory id of the user or group this account follows; none when not managed by the sync.
+    pub external_id: Option<String>,
+    pub member_group_ids: BTreeMap<String, bool>,
+    /// Mail server administrator: never touched by the sync.
+    pub admin: bool,
+}
+
+/// Writable fields of an account; unset fields are left as they are.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountFields {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_group_ids: Option<BTreeMap<String, bool>>,
+}
+
+impl AccountFields {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewAccount {
+    #[serde(rename = "@type")]
+    pub kind: &'static str,
+    pub name: String,
+    pub domain_id: String,
+    #[serde(flatten)]
+    pub fields: AccountFields,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawAccount {
+    id: String,
+    #[serde(rename = "@type")]
+    kind: Option<String>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    domain_id: Option<String>,
+    description: Option<String>,
+    external_id: Option<String>,
+    member_group_ids: Option<BTreeMap<String, bool>>,
+    roles: Option<Roles>,
+}
+
+#[derive(Deserialize)]
+struct Roles {
+    #[serde(rename = "@type")]
+    kind: Option<String>,
+}
+
+// '@type' is only returned when asked for once properties are listed.
+const ACCOUNT_PROPERTIES: &[&str] =
+    &["@type", "name", "domainId", "description", "externalId", "memberGroupIds", "roles"];
+
+pub struct Stalwart {
+    url: String,
+    authorization: String,
+    agent: Agent,
+    management_account: Option<String>,
+}
+
+impl Stalwart {
+    pub fn new(config: StalwartConfig) -> Self {
+        Self {
+            authorization: format!("Basic {}", STANDARD.encode(&config.admin)),
+            url: config.url,
+            agent: http::agent(),
+            management_account: None,
+        }
+    }
+
+    /// Id of the management account, under which every management object lives.
+    pub fn account_id(&mut self) -> Result<String> {
+        if let Some(id) = &self.management_account {
+            return Ok(id.clone());
+        }
+        let url = format!("{}/jmap/session", self.url);
+        let response = self
+            .agent
+            .get(&url)
+            .header("authorization", &self.authorization)
+            .call()
+            .map_err(http::unreachable("Stalwart", &url))?;
+        #[derive(Deserialize)]
+        struct Session {
+            #[serde(rename = "primaryAccounts")]
+            primary_accounts: BTreeMap<String, String>,
+        }
+        let session: Session = http::json("Stalwart session (setup wizard done?)", response)?;
+        let id = session
+            .primary_accounts
+            .get("urn:stalwart:jmap")
+            .cloned()
+            .ok_or("Stalwart session: no management account")?;
+        self.management_account = Some(id.clone());
+        Ok(id)
+    }
+
+    /// Runs method calls; fails on any error or rejected change.
+    pub fn call(&self, calls: Value) -> Result<Vec<Value>> {
+        let url = format!("{}/jmap/", self.url);
+        let body = json!({ "using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], "methodCalls": calls });
+        let response = self
+            .agent
+            .post(&url)
+            .header("authorization", &self.authorization)
+            .send_json(&body)
+            .map_err(http::unreachable("Stalwart", &url))?;
+        #[derive(Deserialize)]
+        struct Reply {
+            #[serde(rename = "methodResponses")]
+            method_responses: Vec<(String, Value, String)>,
+        }
+        let reply: Reply = http::json("Stalwart", response)?;
+        let rejected = |args: &Value, key: &str| args.get(key).is_some_and(|v| !v.is_null() && v != &json!({}));
+        let mut results = Vec::new();
+        for (method, args, _) in reply.method_responses {
+            if method == "error" || ["notCreated", "notUpdated", "notDestroyed"].iter().any(|k| rejected(&args, k)) {
+                return Err(format!("Stalwart {method}: {args}").into());
+            }
+            results.push(args);
+        }
+        Ok(results)
+    }
+
+    /// Objects of a management type; all of them when `ids` is none.
+    pub fn get(&mut self, kind: &str, ids: Option<&[&str]>, properties: Option<&[&str]>) -> Result<Vec<Value>> {
+        let mut args = json!({ "accountId": self.account_id()?, "ids": ids });
+        if let Some(properties) = properties {
+            args["properties"] = json!(properties);
+        }
+        let mut results = self.call(json!([[format!("x:{kind}/get"), args, "g"]]))?;
+        match results.pop().and_then(|mut r| r.get_mut("list").map(Value::take)) {
+            Some(Value::Array(list)) => Ok(list),
+            _ => Err(format!("Stalwart x:{kind}/get: no list in the response").into()),
+        }
+    }
+
+    pub fn domain_id(&mut self, name: &str) -> Result<String> {
+        self.get("Domain", None, Some(&["name"]))?
+            .iter()
+            .find(|d| d["name"] == name)
+            .and_then(|d| d["id"].as_str().map(str::to_owned))
+            .ok_or_else(|| format!("Domain {name} not found on the mail server (setup wizard done?)").into())
+    }
+
+    pub fn accounts(&mut self) -> Result<Vec<MailAccount>> {
+        let list = self.get("Account", None, Some(ACCOUNT_PROPERTIES))?;
+        list.into_iter()
+            .map(|value| {
+                let a: RawAccount = serde_json::from_value(value)?;
+                // Matching relies on the type: never guess it.
+                let kind = a.kind.ok_or_else(|| format!("Stalwart account {}: no @type in the response", a.id))?;
+                Ok(MailAccount {
+                    id: a.id,
+                    kind,
+                    name: a.name,
+                    domain_id: a.domain_id.unwrap_or_default(),
+                    description: a.description,
+                    external_id: a.external_id,
+                    member_group_ids: a.member_group_ids.unwrap_or_default(),
+                    admin: a.roles.and_then(|r| r.kind).as_deref() == Some("Admin"),
+                })
+            })
+            .collect()
+    }
+
+    /// Creates and updates accounts in one request.
+    pub fn set_accounts(
+        &mut self,
+        create: &BTreeMap<String, NewAccount>,
+        update: &BTreeMap<String, AccountFields>,
+    ) -> Result<()> {
+        if create.is_empty() && update.is_empty() {
+            return Ok(());
+        }
+        let account_id = self.account_id()?;
+        self.call(json!([["x:Account/set", { "accountId": account_id, "create": create, "update": update }, "s"]]))?;
+        Ok(())
+    }
+
+    /// Applies settings changed in the data store (directories, milters) without a restart.
+    pub fn reload_settings(&mut self) -> Result<()> {
+        let account_id = self.account_id()?;
+        let create = json!({ "reload": { "@type": "ReloadSettings" } });
+        self.call(json!([["x:Action/set", { "accountId": account_id, "create": create }, "r"]]))?;
+        Ok(())
+    }
+}
