@@ -1,0 +1,76 @@
+# Amana
+
+Open-source webmail for an organization that hosts its own mail. People sign in
+with the organization's identity provider; nobody outside reads their messages.
+
+## How it fits together
+
+```
+ browser ──► client/ (React web app)
+               │  sign-in (OpenID Connect)        mail (JMAP)
+               ▼                                   ▼
+            issuerd ◄──── sync/ (Rust) ────►  Stalwart ──► ClamAV
+       identity provider                     mail server    antivirus
+```
+
+| Part | Role |
+| --- | --- |
+| `client/` | The web app. Talks JMAP to the mail server with the user's access token. See [client/README.md](client/README.md). |
+| `sync/` | Keeps the mail server in step with the identity provider: an account for every user, a shared mailbox for every group. Also configures the mail server (OIDC directory, antivirus) and the claims of the web app's tokens. |
+| `issuerd/` | Identity provider configuration: realm, web client, `amana-admin` role, development users and groups. |
+| `clamav/` | Antivirus milter configuration: every incoming message is scanned. |
+| `scripts/seed-mail.ts` | Fills the development accounts with a few conversations. |
+
+## Running it locally
+
+Requirements: Docker with Compose, [Bun](https://bun.sh).
+
+```sh
+docker compose up -d            # mail server, identity provider, antivirus, sync
+docker compose logs -f sync     # wait for the first sync to finish
+bun scripts/seed-mail.ts        # optional: some mail to read (--reset starts over)
+
+cd client
+bun install
+bun run dev                     # http://127.0.0.1:5317
+```
+
+The first start of ClamAV downloads its signatures (about 300 MB) and can take a
+few minutes.
+
+Development accounts (all with the password `amana-dev`):
+
+| User | Address | Group |
+| --- | --- | --- |
+| `moi` | moi@amana.test | `direction` |
+| `camille` | camille@amana.test | `support` |
+| `hugo` | hugo@amana.test | `support` |
+
+Each group is also a shared mailbox (`direction@amana.test`, `support@amana.test`)
+that its members can open.
+
+Ports, all bound to `127.0.0.1`:
+
+| Port | Service |
+| --- | --- |
+| 5317 | Web app (Vite dev server) |
+| 8080 | Identity provider, admin console at `/admin/console` |
+| 8580 | Mail server: JMAP and web admin |
+| 2525 / 5870 | SMTP incoming / submission |
+| 1430 | IMAP, to compare with a regular mail client |
+
+No stack at hand? The sign-in page offers a demo with generated mail that runs
+entirely in the browser.
+
+## Tests
+
+```sh
+cd client
+bun run test:e2e          # the app on demo data: Chromium, Firefox, WebKit, mobile
+bun run test:visual       # reference screenshots, light and dark, desktop and mobile
+bun run test:e2e:stack    # against the running stack, with the accounts above
+```
+
+Details in [client/README.md](client/README.md#tests).
+
+The sync service has its own unit tests: `cd sync && cargo test`.

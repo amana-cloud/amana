@@ -1,0 +1,110 @@
+# Amana web app
+
+React app that reads and sends mail over JMAP. It runs against the stack described
+in the [root README](../README.md), or entirely in the browser on generated demo
+data.
+
+```sh
+bun install
+bun run dev         # http://127.0.0.1:5317 (fixed: the identity provider redirects there)
+bun run build       # typecheck, lint, production build in dist/
+bun run lint        # Biome: lint and format check
+bun run format      # Biome: apply fixes, including Tailwind class order
+```
+
+## Configuration
+
+Read by Vite from `.env.development` (or the environment):
+
+| Variable | Development value |
+| --- | --- |
+| `VITE_OIDC_ISSUER` | `http://issuerd.localhost:8080/realms/amana` |
+| `VITE_OIDC_CLIENT_ID` | `amana-web` |
+
+In development, Vite proxies `/jmap` to the mail server on port 8580, so the app
+and the mail API share one origin.
+
+## Code map
+
+| Path | Content |
+| --- | --- |
+| `src/Root.tsx` | Sign-in screen, then the app once a mail source is ready. |
+| `src/App.tsx` | Layout, current folder and search, actions and their undo, keyboard shortcuts. |
+| `src/components/` | UI components, one per file. |
+| `src/mail/` | Mail sources behind one interface (`source.ts`): JMAP (`jmap.ts`, `oauth.ts`) and the demo (`demo.ts`). |
+| `src/threads.ts` | Groups messages into conversations, filters them by folder or search. |
+| `src/search.ts` | Search syntax (`from:`, `is:unread`, `"exact phrase"`…) and highlighting of the searched words. |
+| `src/i18n/` | French (reference) and English messages. A missing key fails the typecheck. |
+| `src/styles/`, `src/global.css` | Design tokens and their Tailwind mapping, see below. |
+
+## Design system
+
+The structure follows [GitHub Primer's token model](https://primer.style/foundations/primitives/token-names);
+the look is Amana's own (deep green sidebar, white sheet, Onest typeface).
+
+### Three layers of tokens
+
+| File | Layer | Example | Used by |
+| --- | --- | --- | --- |
+| `src/styles/base.css` | Base: raw values, never themed | `--base-color-green-8` | Functional and component tokens only |
+| `src/styles/functional.css` | Functional: a role, follows the theme | `--bgColor-accent-muted` | Everything |
+| `src/styles/components.css` | Component: one component's own need | `--sidebar-bgColor`, `--control-medium-size` | That component |
+
+Functional names read `property-role-variant`. Variants go `default` → `muted`
+(softer) → `emphasis` (stronger); text on an emphasis background is always
+`fgColor-onEmphasis`. The dark theme redefines functional and component tokens
+under `:root[data-theme="dark"]`; base tokens never change.
+
+### Tailwind
+
+`src/global.css` maps the tokens to Tailwind utilities with `@theme inline`, after
+removing Tailwind's default palette, type sizes, radii, shadows and breakpoints.
+Only values from the system can be written: `bg-canvas`, `text-fg-muted`,
+`border-line`, `rounded-lg`, `shadow-lg`… Arbitrary values (`text-[15px]`,
+`w-[560px]`) stay the exception, for one-off sizes. Colors
+always come from a token, except label colors, computed from each label's hue.
+
+The dark theme is a variant (`dark:`), driven by `data-theme` on `<html>`. It is
+set before the first render from the user's setting, which starts from the
+system preference and is theirs to change in Settings.
+
+Shared building blocks live in `@layer components`: `.btn` (with `.btn-sm`,
+`.btn-primary`, `.btn-secondary`), `.icon-btn` and `.chip`.
+
+### Adding a color
+
+1. If the raw value is new, add it to `base.css`.
+2. Add a functional token (or a component token if only one component needs it)
+   in both the light and dark blocks.
+3. Map it in the `@theme inline` block of `global.css` to get a utility.
+
+### Rules of thumb
+
+- One accent, green. Yellow is reserved for stars and search highlights, red for
+  danger.
+- Sentence case everywhere, no uppercase labels.
+- Motion only answers an action (opening a dialog or a conversation, a
+  notification), and only under `motion-safe:`.
+- Focus is a 2px outline in the accent color (`:focus-visible`), never removed.
+
+## Tests
+
+[Playwright](https://playwright.dev) projects, configured in `playwright.config.ts`:
+
+| Command | What runs |
+| --- | --- |
+| `bun run test:e2e` | `e2e/demo`: the app on demo data in Chromium, Firefox, WebKit and a mobile viewport. No server needed. |
+| `bun run test:visual` | `e2e/visual`: reference screenshots of every main screen, light and dark, desktop and mobile. |
+| `bun run test:e2e:stack` | `e2e/stack`: sign-in and mail against the running stack, one test at a time. |
+| `bun run typecheck` | TypeScript, app and tests. |
+
+The dev server starts on its own if it is not running. WebKit needs system
+libraries on Linux: `bunx playwright install-deps webkit`.
+
+Visual tests compare against the PNGs in `e2e/visual/screens.spec.ts-snapshots/`.
+When a change moves pixels on purpose, look at the diff in the report, then
+refresh the references and commit them with the change:
+
+```sh
+bun run test:visual --update-snapshots
+```
