@@ -52,6 +52,34 @@ test('undo brings an archived conversation back', async ({ mailbox }) => {
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
 });
 
+test('an HTML message shows in a frame without scripts, its images hidden until asked', async ({ mailbox, page }) => {
+  const STATEMENT = 'Votre relevé de novembre est disponible';
+  // No request may reach the sender's images (here, served by the app) before the reader agrees.
+  const imageRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/demo/')) imageRequests.push(request.url());
+  });
+
+  await mailbox.openConversation(STATEMENT);
+  const iframe = mailbox.reader.locator('iframe');
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+  const frame = mailbox.reader.frameLocator('iframe');
+  await expect(frame.getByRole('heading', { name: STATEMENT })).toBeVisible();
+  await expect(frame.getByRole('link', { name: 'Accéder à mon espace' })).toHaveAttribute('target', '_blank');
+  // The attachment is still listed under the message.
+  await expect(mailbox.reader).toContainText('releve-novembre.pdf');
+
+  // By its alt text: while hidden, the image is out of the accessibility tree, as it should be.
+  const logo = frame.locator('img[alt="Banque Horizon"]');
+  await expect(logo).not.toHaveAttribute('src');
+  expect(imageRequests).toEqual([]);
+
+  await mailbox.reader.getByRole('button', { name: 'Afficher les images' }).click();
+  await expect(logo).toHaveAttribute('src', /\/demo\/banque-horizon\.svg$/);
+  await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(mailbox.reader.getByRole('button', { name: 'Afficher les images' })).toHaveCount(0);
+});
+
 test('stars a conversation, which then shows in Favorites', async ({ mailbox }) => {
   const star = mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Ajouter aux favoris' });
   await star.click();

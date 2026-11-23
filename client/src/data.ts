@@ -99,6 +99,7 @@ const curated: Email[] = [
     from: { name: 'Banque Horizon', email: 'notifications@banque-horizon.exemple' },
     to: [me],
     subject: 'Votre relevé de novembre est disponible',
+    hasHtml: true,
     body: 'Bonjour,\n\nVotre relevé de compte du mois de novembre est disponible dans votre espace client.\n\nVous le trouverez également en pièce jointe de ce message.\n\nCordialement,\nLe service client',
     date: ago(2 * HOUR),
     read: false,
@@ -453,6 +454,43 @@ function generatedCount(): number {
     // Fall back to the default volume.
   }
   return 10_000;
+}
+
+/**
+ * HTML versions of demo messages, by id: what a bank's mailing really looks
+ * like, remote logo and tracking pixel included. Images are "remote" (served
+ * from the app's public folder by absolute URL): hidden until the reader asks.
+ */
+export function demoHtml(id: string): string | null {
+  if (id !== 'm2') return null;
+  const asset = `${location.origin}/demo/banque-horizon.svg`;
+  return `<!doctype html>
+<html><head><style>
+  .card { max-width: 560px; margin: 0 auto; border: 1px solid #e3e7ef; border-radius: 8px; }
+  .cta { display: inline-block; padding: 12px 22px; background: #1d3a6e; color: #ffffff; border-radius: 6px; text-decoration: none; font-weight: 600; }
+</style></head>
+<body style="background:#f4f6fa; padding:24px 12px; font-family: Helvetica, Arial, sans-serif; color:#28344a;">
+  <table class="card" role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;">
+    <tr><td style="padding:24px 28px; border-bottom:3px solid #f2c14e;">
+      <img src="${asset}" width="180" height="40" alt="Banque Horizon">
+    </td></tr>
+    <tr><td style="padding:28px;">
+      <h1 style="margin:0 0 12px; font-size:22px; color:#1d3a6e;">Votre relevé de novembre est disponible</h1>
+      <p style="margin:0 0 16px; line-height:1.6;">Bonjour,</p>
+      <p style="margin:0 0 16px; line-height:1.6;">Votre relevé de compte du mois de novembre est disponible dans votre espace client. Vous le trouverez également en pièce jointe de ce message.</p>
+      <table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px; width:100%; border-collapse:collapse; font-size:14px;">
+        <tr><td style="padding:8px 0; border-bottom:1px solid #e3e7ef;">Solde au 30 novembre</td><td style="padding:8px 0; border-bottom:1px solid #e3e7ef; text-align:right; font-weight:600;">2 418,36 €</td></tr>
+        <tr><td style="padding:8px 0;">Opérations du mois</td><td style="padding:8px 0; text-align:right;">27</td></tr>
+      </table>
+      <a class="cta" href="https://banque-horizon.exemple/espace-client">Accéder à mon espace</a>
+      <p style="margin:24px 0 0; line-height:1.6;">Cordialement,<br>Le service client</p>
+    </td></tr>
+    <tr><td style="padding:16px 28px; background:#f4f6fa; font-size:12px; color:#6b7689; border-radius:0 0 8px 8px;">
+      Banque Horizon ne vous demandera jamais vos codes par e-mail.
+    </td></tr>
+  </table>
+  <img src="${location.origin}/demo/pixel.gif?m=m2" width="1" height="1" alt="">
+</body></html>`;
 }
 
 export const initialEmails: Email[] = [...curated, ...generateEmails(generatedCount(), me)];

@@ -16,12 +16,14 @@ import { useState } from 'react';
 import { cx } from '../cx';
 import { excerpt } from '../format';
 import { useI18n } from '../i18n';
+import type { MessageHtml } from '../mail/source';
 import { type Conversation, replyTarget as findReplyTarget, type Scope, splitQuote } from '../threads';
 import type { Attachment, Contact, Email, Label } from '../types';
 import { Avatar } from './Avatar';
 import { ConversationActions, type ConversationHandlers } from './ConversationActions';
 import { IconButton } from './IconButton';
 import { LabelChips } from './LabelChips';
+import { MessageHtmlView } from './MessageHtml';
 import { Recipients } from './Recipients';
 
 interface Props extends ConversationHandlers {
@@ -43,6 +45,8 @@ interface Props extends ConversationHandlers {
   onEditDraft: (email: Email) => void;
   /** Saves an attachment; absent when attachments have no content (demo data). */
   onDownload?: (attachment: Attachment) => void;
+  /** HTML body of a message that has one. */
+  loadHtml: (email: Email) => Promise<MessageHtml>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -89,6 +93,7 @@ function Thread({
   onForward,
   onEditDraft,
   onDownload,
+  loadHtml,
   ...handlers
 }: Props & { conversation: Conversation }) {
   const { t, plural, displayName } = useI18n();
@@ -119,6 +124,7 @@ function Thread({
       onToggle={() => toggle(m)}
       onEditDraft={onEditDraft}
       onDownload={onDownload}
+      loadHtml={loadHtml}
     />
   );
 
@@ -242,14 +248,45 @@ interface CardProps {
   onToggle: () => void;
   onEditDraft: (email: Email) => void;
   onDownload?: (attachment: Attachment) => void;
+  loadHtml: (email: Email) => Promise<MessageHtml>;
 }
 
-function MessageCard({ email, me, expanded, collapsible, onToggle, onEditDraft, onDownload }: CardProps) {
+function MessageCard({ email, me, expanded, collapsible, onToggle, onEditDraft, onDownload, loadHtml }: CardProps) {
   const { t, formatShort, formatFull, plural, displayName, formatSize } = useI18n();
   const [showQuote, setShowQuote] = useState(false);
   const { main, quote } = splitQuote(email.body);
   const senderName = displayName(email.from, me);
   const isDraft = email.folder === 'drafts';
+
+  const textBody = (
+    <div className="max-w-[68ch] pt-5 pb-2 pl-[52px] text-[15px] leading-[1.7] wrap-anywhere @max-[560px]/reader:pl-0 [&_p]:mb-4 [&_p]:whitespace-pre-line">
+      {main.split(/\n{2,}/).map((paragraph, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs of an immutable body never reorder.
+        <p key={i}>{paragraph}</p>
+      ))}
+      {quote && (
+        <>
+          <button
+            type="button"
+            className="border-line bg-canvas-muted text-fg-muted hover:bg-hover hover:text-fg mb-3 grid h-[18px] w-8 place-items-center rounded-sm border"
+            aria-expanded={showQuote}
+            aria-label={showQuote ? t.hideQuote : t.showQuote}
+            title={showQuote ? t.hideQuote : t.showQuote}
+            onClick={() => setShowQuote((v) => !v)}
+          >
+            <MoreHorizontal size={16} />
+          </button>
+          {showQuote && (
+            <blockquote className="border-line-emphasis text-fg-muted mb-4 border-l-[3px] pl-3 text-base whitespace-pre-line">
+              {quote}
+            </blockquote>
+          )}
+        </>
+      )}
+    </div>
+  );
+  // Images shown inside an HTML message are not files to list.
+  const files = email.hasHtml ? email.attachments?.filter((a) => !a.inline) : email.attachments;
 
   const header = (
     <>
@@ -316,40 +353,25 @@ function MessageCard({ email, me, expanded, collapsible, onToggle, onEditDraft, 
         <Recipients me={me} to={email.to} cc={email.cc} />
       </div>
 
-      <div className="max-w-[68ch] pt-5 pb-2 pl-[52px] text-[15px] leading-[1.7] wrap-anywhere @max-[560px]/reader:pl-0 [&_p]:mb-4 [&_p]:whitespace-pre-line">
-        {main.split(/\n{2,}/).map((paragraph, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs of an immutable body never reorder.
-          <p key={i}>{paragraph}</p>
-        ))}
-        {quote && (
-          <>
-            <button
-              type="button"
-              className="border-line bg-canvas-muted text-fg-muted hover:bg-hover hover:text-fg mb-3 grid h-[18px] w-8 place-items-center rounded-sm border"
-              aria-expanded={showQuote}
-              aria-label={showQuote ? t.hideQuote : t.showQuote}
-              title={showQuote ? t.hideQuote : t.showQuote}
-              onClick={() => setShowQuote((v) => !v)}
-            >
-              <MoreHorizontal size={16} />
-            </button>
-            {showQuote && (
-              <blockquote className="border-line-emphasis text-fg-muted mb-4 border-l-[3px] pl-3 text-base whitespace-pre-line">
-                {quote}
-              </blockquote>
-            )}
-          </>
-        )}
-      </div>
+      {email.hasHtml ? (
+        <MessageHtmlView
+          email={email}
+          load={loadHtml}
+          fallback={textBody}
+          className="pt-5 pb-4 pl-[52px] @max-[560px]/reader:pl-0"
+        />
+      ) : (
+        textBody
+      )}
 
-      {email.attachments?.length ? (
+      {files?.length ? (
         <div className="pb-4 pl-[52px] @max-[560px]/reader:pl-0">
           <div className="text-fg-muted mb-2 flex items-center gap-2 text-sm font-medium">
             <Paperclip size={14} />
-            {plural(email.attachments.length, t.attachments)}
+            {plural(files.length, t.attachments)}
           </div>
           <ul className="flex flex-wrap gap-2">
-            {email.attachments.map((file, i) => {
+            {files.map((file, i) => {
               const content = (
                 <>
                   <span className="bg-accent-muted text-fg-accent grid size-8 flex-none place-items-center rounded-sm">

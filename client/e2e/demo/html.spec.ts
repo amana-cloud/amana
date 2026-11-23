@@ -1,0 +1,116 @@
+import { expect, type Page, test } from '@playwright/test';
+
+/**
+ * The sanitizer (src/html.ts), run in each real browser through the dev
+ * server: what reaches the message frame, for hostile and ordinary HTML.
+ */
+
+interface Options {
+  remoteImages: boolean;
+  inline?: Record<string, string>;
+}
+
+async function prepare(page: Page, html: string, options: Options = { remoteImages: false }) {
+  return page.evaluate(
+    async ([html, options]) => {
+      // A variable path: resolved by the dev server in the page, not by the test's TypeScript.
+      const path = '/src/html.ts';
+      const { prepareHtml } = await import(/* @vite-ignore */ path);
+      return prepareHtml(html, options) as { document: string; blockedImages: number };
+    },
+    [html, options] as const,
+  );
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+});
+
+test('removes scripts and event handlers', async ({ page }) => {
+  const { document } = await prepare(
+    page,
+    '<p onclick="steal()">Bonjour</p><script>steal()</script><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onerror="steal()"><svg><script>steal()</script></svg>',
+  );
+  expect(document).toContain('Bonjour');
+  expect(document).not.toMatch(/<script|onclick|onerror|steal/i);
+});
+
+test('removes javascript: links, forms, and head elements that act on the page', async ({ page }) => {
+  const { document } = await prepare(
+    page,
+    `<html><head>
+      <meta http-equiv="refresh" content="0;url=https://evil.example">
+      <base href="https://evil.example/"><link rel="stylesheet" href="https://evil.example/s.css">
+    </head><body>
+      <a href="javascript:steal()">Lien</a>
+      <form action="https://evil.example/login"><input name="password"><button>Valider</button></form>
+    </body></html>`,
+  );
+  expect(document).not.toMatch(/javascript:|<form|<input|<button|refresh|<base|<link|evil\.example/i);
+});
+
+test('hides remote images, relative ones included, and counts them', async ({ page }) => {
+  const { document, blockedImages } = await prepare(
+    page,
+    `<img src="https://tracker.example/open.gif" alt="pixel">
+     <img src="images/logo.png" alt="logo">
+     <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="embedded">
+     <table><tr><td background="https://tracker.example/bg.png">x</td></tr></table>
+     <div style="background:url('https://tracker.example/div.png')">y</div>`,
+  );
+  expect(blockedImages).toBe(4);
+  expect(document).not.toContain('tracker.example/open.gif');
+  expect(document).not.toContain('images/logo.png');
+  expect(document).not.toContain('tracker.example/bg.png');
+  // Embedded images are part of the message: they stay.
+  expect(document).toContain('data:image/gif');
+  // The CSS background stays in the markup, the policy blocks it: no remote image source allowed.
+  expect(document).toContain(`img-src data: blob:"`);
+});
+
+test('loads remote images once the reader asks', async ({ page }) => {
+  const { document, blockedImages } = await prepare(page, '<img src="https://cdn.example/logo.png">', {
+    remoteImages: true,
+  });
+  expect(blockedImages).toBe(0);
+  expect(document).toContain('src="https://cdn.example/logo.png"');
+  expect(document).toContain('img-src data: blob: https: http:');
+});
+
+test('always sets a policy that allows no scripts, connections or frames', async ({ page }) => {
+  const { document } = await prepare(page, '<p>Texte</p>', { remoteImages: true });
+  expect(document).toMatch(/<meta http-equiv="Content-Security-Policy" content="default-src 'none';/);
+  expect(document).not.toMatch(/script-src|connect-src|frame-src/);
+});
+
+test('shows inline images from their Content-ID, and drops unknown ones', async ({ page }) => {
+  const { document } = await prepare(page, '<img src="cid:logo@banque" alt="logo"><img src="cid:missing@x" alt="x">', {
+    remoteImages: false,
+    inline: { 'logo@banque': 'blob:http://127.0.0.1:5317/1234' },
+  });
+  expect(document).toContain('src="blob:http://127.0.0.1:5317/1234"');
+  expect(document).not.toContain('cid:');
+});
+
+test('opens links in a new tab without a referrer, but keeps in-message anchors', async ({ page }) => {
+  const { document } = await prepare(page, '<a href="https://exemple.fr">Site</a><a href="#bas">Bas</a>');
+  expect(document).toContain('<a href="https://exemple.fr" target="_blank" rel="noopener noreferrer">');
+  expect(document).toContain('<a href="#bas">');
+});
+
+test('keeps the message styles', async ({ page }) => {
+  const { document } = await prepare(
+    page,
+    '<html><head><style>.cta { color: #1d3a6e; }</style></head><body><p class="cta">Bonjour</p></body></html>',
+  );
+  expect(document).toContain('.cta { color: #1d3a6e; }');
+});
+
+test('does not let a style close its element', async ({ page }) => {
+  const { document } = await prepare(
+    page,
+    '<html><head><style>p { color: #1d3a6e; } /* </style><script>steal()</script> */</style></head><body><p>Bonjour</p></body></html>',
+  );
+  expect(document).not.toMatch(/<script|steal/);
+  expect(document).toContain('Bonjour');
+});

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { cleanUp, expect, PREFIX, setStorageLimit, signedIn, signIn, test } from './stack';
+import { cleanUp, deliver, expect, PREFIX, setStorageLimit, signedIn, signIn, test } from './stack';
 
 test.afterAll(() => cleanUp(['moi', 'camille']));
 
@@ -24,6 +24,47 @@ test('a message sent by one user reaches another, live', async ({ browser }) => 
   // No reload: the push from the mail server brings it in.
   const inbox = camille.getByRole('region', { name: 'Conversations' });
   await expect(inbox.getByText(subject, { exact: true })).toBeVisible({ timeout: 15_000 });
+});
+
+/** A 1×1 red PNG: the inline image of the HTML message below. */
+const RED_PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+
+test('an HTML message shows with its inline image, which is not listed as an attachment', async ({ page }) => {
+  const subject = `${PREFIX} HTML ${Date.now()}`;
+  await deliver(
+    'moi',
+    `From: Banque Horizon <notifications@banque-horizon.exemple>
+To: moi@amana.test
+Subject: ${subject}
+Date: ${new Date().toUTCString()}
+Message-ID: <${Date.now()}@banque-horizon.exemple>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="related"
+
+--related
+Content-Type: text/html; charset=utf-8
+
+<html><body><h1>Relevé disponible</h1><p><img src="cid:logo@banque" alt="Logo" width="20" height="20"></p></body></html>
+--related
+Content-Type: image/png; name="logo.png"
+Content-Transfer-Encoding: base64
+Content-ID: <logo@banque>
+Content-Disposition: inline; filename="logo.png"
+
+${RED_PIXEL}
+--related--
+`,
+  );
+
+  await signIn(page, 'moi');
+  await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
+  const reader = page.getByRole('region', { name: 'Lecture' });
+  const frame = reader.frameLocator('iframe');
+  await expect(frame.getByRole('heading', { name: 'Relevé disponible' })).toBeVisible();
+  const logo = frame.getByRole('img', { name: 'Logo' });
+  await expect(logo).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  await expect(reader).not.toContainText('logo.png');
 });
 
 /** Opens the account panel of the signed-in user. */

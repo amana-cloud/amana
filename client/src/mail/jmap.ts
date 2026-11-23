@@ -1,7 +1,7 @@
 import { hueOf } from '../format';
 import type { AccountDetails, Attachment, Contact, Email, Label, StorageFolder } from '../types';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
-import { AuthError, type Change, type Mailbox, type MailSource, type PushOptions } from './source';
+import { AuthError, type Change, type Mailbox, type MailSource, type MessageHtml, type PushOptions } from './source';
 
 /**
  * JMAP client (RFC 8620 core, RFC 8621 mail) for the Stalwart server.
@@ -54,6 +54,8 @@ interface JmapPart {
   size: number;
   name: string | null;
   type: string;
+  cid: string | null;
+  disposition: string | null;
 }
 
 interface JmapEmail {
@@ -70,6 +72,8 @@ interface JmapEmail {
   references: string[] | null;
   attachments: JmapPart[];
   textBody: JmapPart[];
+  /** Part list only: the HTML values are fetched when a message is opened. */
+  htmlBody: JmapPart[];
   bodyValues: Record<string, { value: string }>;
   'header:List-Unsubscribe:asRaw': string | null;
   'header:Precedence:asText': string | null;
@@ -91,7 +95,7 @@ export function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
   return { used: tightest.used, limit: tightest.hardLimit };
 }
 
-type Cached = Omit<JmapEmail, 'textBody' | 'bodyValues'> & { text: string };
+type Cached = Omit<JmapEmail, 'textBody' | 'htmlBody' | 'bodyValues'> & { text: string; hasHtml: boolean };
 
 const EMAIL_PROPERTIES = [
   'id',
@@ -107,6 +111,7 @@ const EMAIL_PROPERTIES = [
   'references',
   'attachments',
   'textBody',
+  'htmlBody',
   'bodyValues',
   'header:List-Unsubscribe:asRaw',
   'header:Precedence:asText',
@@ -133,7 +138,9 @@ function htmlToText(html: string): string {
   return (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function toCached({ textBody, bodyValues, ...email }: JmapEmail): Cached {
+const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+function toCached({ textBody, htmlBody, bodyValues, ...email }: JmapEmail): Cached {
   const text = textBody
     .map((part) => {
       const value = (part.partId && bodyValues[part.partId]?.value) || '';
@@ -141,7 +148,7 @@ function toCached({ textBody, bodyValues, ...email }: JmapEmail): Cached {
     })
     .join('\n\n')
     .trim();
-  return { ...email, text };
+  return { ...email, text, hasHtml: htmlBody.some((part) => part.type === 'text/html') };
 }
 
 const toContact = (a: JmapAddress): Contact => ({ name: a.name || a.email.split('@')[0], email: a.email });
@@ -314,6 +321,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       size: a.size,
       type: a.type,
       blobId: a.blobId ?? undefined,
+      inline: Boolean(a.cid) && a.disposition !== 'attachment' && a.type.startsWith('image/'),
     }));
     return {
       id: e.id,
@@ -324,6 +332,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       cc: e.cc?.length ? e.cc.map(toContact) : undefined,
       subject: e.subject ?? '',
       body: e.text,
+      hasHtml: e.hasHtml,
       date: e.receivedAt,
       read: Boolean(e.keywords.$seen),
       starred: Boolean(e.keywords.$flagged),
@@ -376,6 +385,58 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     const res = await authFetch(url);
     if (!res.ok) throw new Error(`Download ${attachment.name}: ${res.status}`);
     return res.blob();
+  }
+
+  /** The HTML parts of one message, and object URLs for the inline images it references. */
+  async function html(email: Email): Promise<MessageHtml> {
+    const [result] = await request(
+      [MAIL],
+      [
+        [
+          'Email/get',
+          {
+            accountId,
+            ids: [email.id],
+            properties: ['htmlBody', 'attachments', 'bodyValues'],
+            fetchHTMLBodyValues: true,
+            maxBodyValueBytes: 5_000_000,
+          },
+          'h',
+        ],
+      ],
+    );
+    const [message] = result.list as Pick<JmapEmail, 'htmlBody' | 'attachments' | 'bodyValues'>[];
+    if (!message) throw new Error(`Message ${email.id} not found`);
+    const value = (part: JmapPart) => (part.partId && message.bodyValues[part.partId]?.value) || '';
+    // A mixed message can interleave plain text parts with the HTML ones.
+    const content = message.htmlBody
+      .filter((part) => part.type === 'text/html' || part.type === 'text/plain')
+      .map((part) => (part.type === 'text/html' ? value(part) : `<pre>${escapeHtml(value(part))}</pre>`))
+      .join('\n');
+
+    // Only the images the HTML refers to are downloaded. One that fails is left out, not the message.
+    const referenced = new Map<string, JmapPart>();
+    for (const part of [...message.htmlBody, ...message.attachments]) {
+      const cid = part.cid?.replace(/^<|>$/g, '');
+      if (cid && part.blobId && content.includes(`cid:${cid}`)) referenced.set(cid, part);
+    }
+    const inline: Record<string, string> = {};
+    await Promise.all(
+      [...referenced].map(async ([cid, part]) => {
+        try {
+          const blob = await download({
+            name: part.name ?? cid,
+            size: part.size,
+            type: part.type,
+            blobId: part.blobId ?? '',
+          });
+          inline[cid] = URL.createObjectURL(blob);
+        } catch (error) {
+          console.warn(`Inline image ${cid} unavailable`, error);
+        }
+      }),
+    );
+    return { html: content, inline };
   }
 
   function mailboxIdsOf(email: Email): Record<string, boolean> {
@@ -515,5 +576,5 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     return { admin: info.admin, shared, storage, manageUrl: ACCOUNT_URL };
   }
 
-  return { kind: 'jmap', load, push, createLabel, subscribe, download, account, signOut: auth.signOut };
+  return { kind: 'jmap', load, push, createLabel, subscribe, html, download, account, signOut: auth.signOut };
 }

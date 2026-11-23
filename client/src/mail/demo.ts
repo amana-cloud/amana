@@ -1,4 +1,4 @@
-import { initialEmails, labels, me } from '../data';
+import { demoHtml, initialEmails, labels, me } from '../data';
 import { stripAccents } from '../format';
 import type { Label } from '../types';
 import type { MailSource } from './source';
@@ -37,6 +37,7 @@ export function createDemoSource(): MailSource {
       return label;
     },
     subscribe: () => () => {},
+    html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {} }),
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({
       admin: true,

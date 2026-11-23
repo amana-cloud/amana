@@ -50,9 +50,34 @@ badge is information only; the servers enforce what the role allows.
 | `src/components/` | UI components, one per file. |
 | `src/mail/` | Mail sources behind one interface (`source.ts`): JMAP (`jmap.ts`, `oauth.ts`) and the demo (`demo.ts`). |
 | `src/threads.ts` | Groups messages into conversations, filters them by folder or search. |
+| `src/html.ts`, `src/components/MessageHtml.tsx` | Received HTML messages: sanitizing and display, see below. |
 | `src/search.ts` | Search syntax (`from:`, `is:unread`, `"exact phrase"`…) and highlighting of the searched words. |
 | `src/i18n/` | French (reference) and English messages. A missing key fails the typecheck. |
 | `src/styles/`, `src/global.css` | Design tokens and their Tailwind mapping, see below. |
+
+## HTML messages
+
+The list only knows whether a message has an HTML version (`hasHtml`); the HTML
+and its inline images are fetched when the message is opened. Mail HTML is
+treated as hostile, with one layer per threat:
+
+1. [DOMPurify](https://github.com/cure53/DOMPurify) removes scripts, event
+   handlers, `javascript:` links, forms, and the head elements that act on the
+   page (`meta` refresh, `base`, `link`).
+2. Remote images are taken out until the reader clicks *Show images*: loading
+   one tells the sender the message was opened, and from where. Relative
+   sources count as remote, since they would resolve against the app's server.
+3. A Content-Security-Policy inside the message document blocks every other
+   request (scripts, connections, frames, remote CSS and fonts).
+4. The iframe is sandboxed without `allow-scripts`. `allow-same-origin` only lets
+   the app measure the content to size the frame; nothing runs inside to use it.
+
+Inline images (`cid:`) are downloaded with the user's token and shown through
+object URLs, released when the message closes. They are not listed as
+attachments. The message keeps its own light page in both themes, as senders
+design for it.
+
+`e2e/demo/html.spec.ts` runs the sanitizer against hostile HTML in each browser.
 
 ## Design system
 

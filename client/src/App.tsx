@@ -793,6 +793,7 @@ export default function App({ source, initial, onSignOut }: Props) {
           onForward={forward}
           onEditDraft={editDraft}
           onDownload={download}
+          loadHtml={source.html}
           {...handlers}
         />
       </main>

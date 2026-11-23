@@ -38,6 +38,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await screenshot(page, `${colorScheme}-conversation.png`);
     });
 
+    test('html message', async ({ mailbox, page }) => {
+      await mailbox.openConversation('Votre relevé de novembre est disponible');
+      await expect(
+        mailbox.reader.frameLocator('iframe').getByRole('heading', { name: 'Votre relevé de novembre est disponible' }),
+      ).toBeVisible();
+      await screenshot(page, `${colorScheme}-html-message.png`);
+    });
+
     test('selection', async ({ mailbox, page }) => {
       await mailbox.list.getByRole('checkbox', { name: /Point d'équipe de jeudi/ }).check();
       await screenshot(page, `${colorScheme}-selection.png`);

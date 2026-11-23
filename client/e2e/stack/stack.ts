@@ -75,6 +75,39 @@ async function token(username: string): Promise<string> {
   return ((await response.json()) as { access_token: string }).access_token;
 }
 
+/**
+ * Puts a raw message (RFC 5322) straight into a user's inbox, as if it had
+ * been received: uploaded, then imported with JMAP (Email/import).
+ */
+export async function deliver(username: string, raw: string) {
+  const authorization = `Bearer ${await token(username)}`;
+  const jmap = async (methodCalls: unknown[]) => {
+    const response = await fetch(`${JMAP_URL}/`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ using: MAIL, methodCalls }),
+    });
+    return (await response.json()).methodResponses;
+  };
+  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
+  const accountId = session.primaryAccounts['urn:ietf:params:jmap:mail'];
+
+  const upload = await fetch(`${JMAP_URL}/upload/${accountId}/`, {
+    method: 'POST',
+    headers: { authorization, 'content-type': 'message/rfc822' },
+    // Mail lines end with CRLF.
+    body: raw.replaceAll(/\r?\n/g, '\r\n'),
+  });
+  if (!upload.ok) throw new Error(`Upload for ${username}: ${upload.status}`);
+  const { blobId } = await upload.json();
+
+  const [[, inbox]] = await jmap([['Mailbox/query', { accountId, filter: { role: 'inbox' } }, 'q']]);
+  const [[, result]] = await jmap([
+    ['Email/import', { accountId, emails: { m: { blobId, mailboxIds: { [inbox.ids[0]]: true } } } }, 'i'],
+  ]);
+  if (!result.created?.m) throw new Error(`Import for ${username}: ${JSON.stringify(result.notCreated)}`);
+}
+
 /** Deletes the messages tests sent, from every listed account. */
 export async function cleanUp(usernames: string[]) {
   for (const username of usernames) {

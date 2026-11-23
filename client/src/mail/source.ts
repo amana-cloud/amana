@@ -18,6 +18,13 @@ export type Change =
   | { type: 'create'; email: Email }
   | { type: 'destroy'; id: string };
 
+/** HTML body of a message, with its inline images. */
+export interface MessageHtml {
+  html: string;
+  /** Inline images by Content-ID, as object URLs: whoever shows the message revokes them. */
+  inline: Record<string, string>;
+}
+
 export interface PushOptions {
   /** Lets the request finish after the page is closed. */
   keepalive?: boolean;
@@ -30,6 +37,8 @@ export interface MailSource {
   createLabel(name: string, hue: number): Promise<Label>;
   /** Calls back when the server state changes (new mail, another client). Returns an unsubscribe function. */
   subscribe(onChange: () => void): () => void;
+  /** HTML body of a message whose `hasHtml` is set. */
+  html(email: Email): Promise<MessageHtml>;
   /** Content of an attachment; absent when attachments have none (demo). */
   download?(attachment: Attachment): Promise<Blob>;
   /** Role, shared mailboxes and storage, read when the account panel opens (always current). */

@@ -1,0 +1,108 @@
+import { ImageOff } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { cx } from '../cx';
+import { prepareHtml } from '../html';
+import { useI18n } from '../i18n';
+import type { MessageHtml } from '../mail/source';
+import type { Email } from '../types';
+
+interface Props {
+  email: Email;
+  load: (email: Email) => Promise<MessageHtml>;
+  /** The plain text version, laid out on its own, shown if the HTML can't be loaded. */
+  fallback: ReactNode;
+  /** Spacing around the HTML content (the fallback has its own). */
+  className?: string;
+}
+
+const revoke = (content: MessageHtml) => {
+  for (const url of Object.values(content.inline)) URL.revokeObjectURL(url);
+};
+
+/**
+ * An HTML message, sanitized (see html.ts) and shown in a sandboxed iframe:
+ * no scripts (no allow-scripts), links open in a new tab outside the sandbox.
+ * allow-same-origin only lets the app measure the content to size the frame;
+ * without scripts inside, nothing in the message can use it.
+ */
+export function MessageHtmlView({ email, load, fallback, className }: Props) {
+  const { t } = useI18n();
+  const [content, setContent] = useState<MessageHtml | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [remoteImages, setRemoteImages] = useState(false);
+  const [height, setHeight] = useState(0);
+  const observer = useRef<ResizeObserver | null>(null);
+
+  // Loaded once per message: reloads of the list replace the email object, not its content.
+  const request = useRef({ email, load });
+  request.current = { email, load };
+  const { id } = email;
+  useEffect(() => {
+    let current = true;
+    let loaded: MessageHtml | null = null;
+    request.current
+      .load(request.current.email)
+      .then((result) => {
+        loaded = result;
+        if (current) setContent(result);
+        else revoke(result);
+      })
+      .catch((error) => {
+        console.warn(`HTML of message ${id} unavailable`, error);
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+      if (loaded) revoke(loaded);
+    };
+  }, [id]);
+
+  useEffect(() => () => observer.current?.disconnect(), []);
+
+  const prepared = useMemo(
+    () => content && prepareHtml(content.html, { remoteImages, inline: content.inline }),
+    [content, remoteImages],
+  );
+
+  if (failed) {
+    return (
+      <>
+        <p className={cx('text-fg-muted text-sm', className)}>{t.htmlUnavailable}</p>
+        {fallback}
+      </>
+    );
+  }
+
+  return (
+    <div className={cx('min-h-24', className)} aria-busy={!prepared}>
+      {prepared && prepared.blockedImages > 0 && !remoteImages && (
+        <div className="border-line bg-canvas-muted text-fg-muted mb-4 flex items-center gap-3 rounded-md border py-2 pr-2 pl-3 text-sm max-sm:flex-wrap">
+          <ImageOff size={16} className="flex-none" />
+          <span className="min-w-0 flex-1">{t.imagesBlocked}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRemoteImages(true)}>
+            {t.showImages}
+          </button>
+        </div>
+      )}
+      {prepared && (
+        <iframe
+          title={t.messageContent(email.subject)}
+          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+          referrerPolicy="no-referrer"
+          srcDoc={prepared.document}
+          className="block w-full overflow-hidden rounded-lg border-0"
+          style={{ height }}
+          onLoad={(e) => {
+            // The frame takes its content's height, and follows it as images load.
+            const root = e.currentTarget.contentDocument?.documentElement;
+            if (!root) return;
+            observer.current?.disconnect();
+            observer.current = new ResizeObserver(() => setHeight(root.scrollHeight));
+            observer.current.observe(root);
+            setHeight(root.scrollHeight);
+          }}
+        />
+      )}
+    </div>
+  );
+}

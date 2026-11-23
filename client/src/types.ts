@@ -37,6 +37,8 @@ export interface Attachment {
   blobId?: string;
   /** Picked in the composer and not uploaded yet. */
   file?: File;
+  /** An image shown inside the message (Content-ID), not a file to download. */
+  inline?: boolean;
 }
 
 export interface Email {
@@ -48,7 +50,10 @@ export interface Email {
   to: Contact[];
   cc?: Contact[];
   subject: string;
+  /** Plain text: the text part, or the HTML one turned into text. Search and replies use it. */
   body: string;
+  /** Has an HTML version, loaded when the message is opened (MailSource.html). */
+  hasHtml?: boolean;
   date: string;
   read: boolean;
   starred: boolean;

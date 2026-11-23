@@ -1,0 +1,135 @@
+import DOMPurify from 'dompurify';
+
+/**
+ * Prepares a received HTML message for display in a sandboxed iframe.
+ *
+ * Mail HTML is hostile by default: scripts, tracking pixels, forms posing as
+ * sign-in pages. Several layers, each enough on its own for its threat:
+ *   1. DOMPurify removes scripts, event handlers, `javascript:` links, forms,
+ *      and the head elements that act on the page (meta refresh, base, link).
+ *   2. Remote images are taken out unless the reader asked for them: loading
+ *      one tells the sender the message was opened, and from where.
+ *   3. A Content-Security-Policy in the document blocks any other request
+ *      (remote CSS, fonts, background images) the same way.
+ *   4. The iframe itself is sandboxed without scripts (see MessageHtml).
+ */
+
+export interface PrepareOptions {
+  /** Load images from other servers (the reader clicked "Show images"). */
+  remoteImages: boolean;
+  /** Inline images (`cid:` references) and the URLs serving their content. */
+  inline?: Record<string, string>;
+}
+
+export interface PreparedHtml {
+  /** Complete document, for the iframe's `srcdoc`. */
+  document: string;
+  /** Remote images left out: when more than zero, the reader offers to load them. */
+  blockedImages: number;
+}
+
+/** Image sources served by the message itself or the app; anything else is fetched from elsewhere. */
+const LOCAL = /^(data|blob|cid):/i;
+const REMOTE_CSS_URL = /url\(\s*['"]?\s*(https?:)?\/\//i;
+
+/** The message's own page: always light, as senders design for it, whatever the app's theme. */
+function baseStyle(): string {
+  // Read from the base tokens (raw values, the same in both themes).
+  const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return `
+    html { color-scheme: light; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: ${token('--base-color-white') || '#fff'};
+      color: ${token('--base-color-neutral-12') || '#23272c'};
+      font: 15px/1.6 system-ui, sans-serif;
+      overflow-wrap: anywhere;
+      overflow-x: auto;
+    }
+    a { color: ${token('--base-color-green-4') || '#0f7a63'}; }
+    img { max-width: 100%; height: auto; }
+    /* A hidden remote image keeps its room (the layout doesn't jump) without a broken-image icon. */
+    img:not([src]) { visibility: hidden; }
+    pre { white-space: pre-wrap; }
+  `;
+}
+
+/** A DOMPurify instance of our own: its hooks don't leak into other uses. */
+const purify = DOMPurify(window);
+
+/** State of the current `prepareHtml` call, read by the hooks (sanitizing is synchronous). */
+let current: { options: PrepareOptions; blocked: number } | null = null;
+
+purify.addHook('afterSanitizeAttributes', (node) => {
+  if (!current || !(node instanceof Element)) return;
+  const { options } = current;
+
+  const href = node.getAttribute('href');
+  if (node.tagName === 'A' && href && !href.startsWith('#')) {
+    // Links open outside the app, without telling the target where they came from.
+    node.setAttribute('target', '_blank');
+    node.setAttribute('rel', 'noopener noreferrer');
+  }
+
+  if (node.tagName === 'IMG') {
+    const src = node.getAttribute('src') ?? '';
+    if (src.toLowerCase().startsWith('cid:')) {
+      const url = options.inline?.[src.slice(4)];
+      if (url) node.setAttribute('src', url);
+      else node.removeAttribute('src');
+    } else if (src && !LOCAL.test(src) && !options.remoteImages) {
+      // Relative sources included: they would resolve against the app's own server.
+      node.removeAttribute('src');
+      current.blocked++;
+    }
+    // Candidates of a responsive image are remote too: the src above is enough.
+    node.removeAttribute('srcset');
+  }
+
+  // Table backgrounds from old-school newsletters.
+  const background = node.getAttribute('background');
+  if (background && !LOCAL.test(background) && !options.remoteImages) {
+    node.removeAttribute('background');
+    current.blocked++;
+  }
+
+  // CSS backgrounds stay, the policy blocks them: count them for the reader.
+  const style = node.getAttribute('style');
+  if (style && REMOTE_CSS_URL.test(style) && !options.remoteImages) current.blocked++;
+});
+
+export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml {
+  current = { options, blocked: 0 };
+  try {
+    const root = purify.sanitize(html, {
+      WHOLE_DOCUMENT: true,
+      RETURN_DOM: true,
+      FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'option', 'meta', 'base', 'link', 'title'],
+      // Forms are gone; these would still act on submit or navigate.
+      FORBID_ATTR: ['action', 'formaction', 'http-equiv'],
+    }) as HTMLElement;
+
+    const styles = [...root.querySelectorAll('style')];
+    for (const style of styles) {
+      if (REMOTE_CSS_URL.test(style.textContent ?? '') && !options.remoteImages) current.blocked++;
+      style.remove();
+    }
+    // The whole body element: senders often set the background and spacing on it.
+    const body = root.querySelector('body')?.outerHTML ?? `<body>${root.innerHTML}</body>`;
+
+    const images = options.remoteImages ? ' https: http:' : '';
+    const policy = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:${images}`;
+    const document = [
+      '<!doctype html><html><head><meta charset="utf-8">',
+      `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
+      `<style>${baseStyle()}</style>`,
+      // "<" has no use in CSS: escaped, a "</style>" in the content can't close the element.
+      ...styles.map((style) => `<style>${(style.textContent ?? '').replaceAll('<', '\\3C ')}</style>`),
+      `</head>${body}</html>`,
+    ].join('');
+    return { document, blockedImages: current.blocked };
+  } finally {
+    current = null;
+  }
+}
