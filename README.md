@@ -31,6 +31,7 @@ docker compose logs -f sync     # wait for the first sync to finish
 bun scripts/seed-mail.ts        # optional: some mail to read (--reset starts over)
 
 cd client
+cp .env.example .env.development # where the app finds the identity provider
 bun install
 bun run dev                     # http://127.0.0.1:5317
 ```

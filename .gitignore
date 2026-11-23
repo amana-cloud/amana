@@ -4,3 +4,7 @@ dist
 # Playwright
 test-results
 playwright-report
+
+# Web app configuration: local copies of client/.env.example
+client/.env.development
+client/.env*.local

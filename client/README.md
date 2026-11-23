@@ -14,7 +14,9 @@ bun run format      # Biome: apply fixes, including Tailwind class order
 
 ## Configuration
 
-Read by Vite from `.env.development` (or the environment):
+Read by Vite from `.env.development` (or the environment). Create it from the
+development values: `cp .env.example .env.development`. Without it the demo still
+works, but signing in can't reach the identity provider.
 
 | Variable | Development value |
 | --- | --- |
