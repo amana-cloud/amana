@@ -1,9 +1,10 @@
-import { Command, Keyboard, LogOut, Pencil, Plus, Settings } from 'lucide-react';
+import { Command, Keyboard, Pencil, Plus, Settings } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
 import { cx } from '../cx';
 import { FOLDER_ICONS, FOLDERS } from '../folders';
 import { useI18n } from '../i18n';
-import type { Label, View } from '../types';
+import type { AccountDetails, Contact, Label, View } from '../types';
+import { AccountMenu } from './AccountMenu';
 import { Wordmark } from './Logo';
 
 const FOOTER_BUTTON =
@@ -20,8 +21,9 @@ interface Props {
   onOpenShortcuts: () => void;
   onOpenPalette: () => void;
   onCreateLabel: () => void;
-  /** Signed-in address, or null in demo mode. */
-  account: string | null;
+  me: Contact;
+  demo: boolean;
+  loadAccount: () => Promise<AccountDetails>;
   onSignOut: () => void;
 }
 
@@ -36,7 +38,9 @@ export function Sidebar({
   onOpenShortcuts,
   onOpenPalette,
   onCreateLabel,
-  account,
+  me,
+  demo,
+  loadAccount,
   onSignOut,
 }: Props) {
   const { t } = useI18n();
@@ -116,10 +120,9 @@ export function Sidebar({
           <Settings size={16} />
           {t.settings}
         </button>
-        <button type="button" className={FOOTER_BUTTON} onClick={onSignOut} title={account ?? undefined}>
-          <LogOut size={16} />
-          <span className="min-w-0 truncate">{account ? t.signOut : t.leaveDemo}</span>
-        </button>
+      </div>
+      <div className="border-sidebar-line mt-3 border-t pt-3">
+        <AccountMenu me={me} demo={demo} loadDetails={loadAccount} onSignOut={onSignOut} />
       </div>
     </aside>
   );

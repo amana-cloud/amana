@@ -7,13 +7,18 @@ import { AuthError } from './source';
  * refresh token (revoked on sign-out) and holds the access token in memory.
  * The mail server accepts the provider's access tokens as bearer tokens.
  *
- * Configuration: VITE_OIDC_ISSUER (issuer URL, discovery is read from it) and
- * VITE_OIDC_CLIENT_ID. The provider must allow this app's origin (CORS).
+ * Configuration: VITE_OIDC_ISSUER (issuer URL, discovery is read from it),
+ * VITE_OIDC_CLIENT_ID, and optionally VITE_OIDC_ACCOUNT_URL (the provider's
+ * account page). The provider must allow this app's origin (CORS).
  */
 
 const ISSUER = import.meta.env.VITE_OIDC_ISSUER;
 const CLIENT_ID = import.meta.env.VITE_OIDC_CLIENT_ID;
 const SCOPE = 'openid profile email offline_access';
+/** The provider's page where people manage their own account, if configured. */
+export const ACCOUNT_URL = import.meta.env.VITE_OIDC_ACCOUNT_URL || null;
+/** Realm role of the organization's administrators (see issuerd/provision.yaml). */
+const ADMIN_ROLE = 'amana-admin';
 const STORAGE_KEY = 'amana-oidc';
 const PENDING_KEY = 'amana-oidc-pending';
 
@@ -21,6 +26,7 @@ interface Metadata {
   issuer: string;
   authorization_endpoint: string;
   token_endpoint: string;
+  userinfo_endpoint?: string;
   revocation_endpoint?: string;
 }
 
@@ -118,7 +124,14 @@ export interface Session {
   authorization(): Promise<string>;
   /** Called after a 401: gets a new access token, or throws AuthError. */
   renew(): Promise<void>;
+  /** Claims about the signed-in person, read from the provider's userinfo endpoint. */
+  userInfo(): Promise<UserInfo>;
   signOut(): Promise<void>;
+}
+
+/** The userinfo claims the app reads; the sync service adds roles and groups to them. */
+export interface UserInfo {
+  admin: boolean;
 }
 
 function createSession(issuer: string, initial: TokenResponse): Session {
@@ -145,13 +158,28 @@ function createSession(issuer: string, initial: TokenResponse): Session {
     return renewing;
   };
 
+  const authorization = async () => {
+    // Some margin: a token about to expire is renewed first.
+    if (Date.now() > expiresAt - 30_000) await renew();
+    return `Bearer ${access}`;
+  };
+
   return {
-    async authorization() {
-      // Some margin: a token about to expire is renewed first.
-      if (Date.now() > expiresAt - 30_000) await renew();
-      return `Bearer ${access}`;
-    },
+    authorization,
     renew,
+    async userInfo() {
+      const { userinfo_endpoint } = await discover();
+      if (!userinfo_endpoint) throw new Error('OIDC discovery: no userinfo endpoint');
+      const get = async () => fetch(userinfo_endpoint, { headers: { authorization: await authorization() } });
+      let res = await get();
+      if (res.status === 401) {
+        await renew();
+        res = await get();
+      }
+      if (!res.ok) throw new Error(`OIDC userinfo: ${res.status}`);
+      const claims = (await res.json()) as { realm_access?: { roles?: string[] } };
+      return { admin: claims.realm_access?.roles?.includes(ADMIN_ROLE) ?? false };
+    },
     async signOut() {
       write(localStorage, STORAGE_KEY, null);
       if (!refreshToken) return;

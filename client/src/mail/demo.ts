@@ -37,5 +37,12 @@ export function createDemoSource(): MailSource {
       return label;
     },
     subscribe: () => () => {},
+    // Everything the panel can show, so the demo shows all of it.
+    account: async () => ({
+      admin: true,
+      shared: ['equipe@amana.local'],
+      storage: { used: Math.round(1.3 * 1024 ** 3), limit: 5 * 1024 ** 3 },
+      manageUrl: null,
+    }),
   };
 }

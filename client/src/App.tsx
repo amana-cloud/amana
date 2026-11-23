@@ -708,7 +708,9 @@ export default function App({ source, initial, onSignOut }: Props) {
         onOpenSettings={() => setDialog('settings')}
         onOpenShortcuts={() => setDialog('shortcuts')}
         onOpenPalette={() => setDialog('palette')}
-        account={source.kind === 'demo' ? null : me.email}
+        me={me}
+        demo={source.kind === 'demo'}
+        loadAccount={source.account}
         onSignOut={() => onSignOut()}
         onCreateLabel={() => openLabelDialog()}
       />

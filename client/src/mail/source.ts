@@ -1,4 +1,4 @@
-import type { Attachment, Contact, Email, Label } from '../types';
+import type { AccountDetails, Attachment, Contact, Email, Label } from '../types';
 
 /** Everything the app shows, as loaded from a source. */
 export interface Mailbox {
@@ -32,6 +32,8 @@ export interface MailSource {
   subscribe(onChange: () => void): () => void;
   /** Content of an attachment; absent when attachments have none (demo). */
   download?(attachment: Attachment): Promise<Blob>;
+  /** Role, shared mailboxes and storage, read when the account panel opens (always current). */
+  account(): Promise<AccountDetails>;
   /** Ends the session on the server (token revoked). */
   signOut?(): Promise<void>;
 }

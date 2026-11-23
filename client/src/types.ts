@@ -5,6 +5,18 @@ export type StorageFolder = Exclude<FolderId, 'starred'>;
 
 export type View = FolderId | `label:${string}`;
 
+/** What the account panel shows beyond the person's name and address. */
+export interface AccountDetails {
+  /** Administers the organization. Display only: the servers enforce what it allows. */
+  admin: boolean;
+  /** Addresses of the other mailboxes this person can open (their groups'). */
+  shared: string[];
+  /** Mail storage in bytes, when the server sets a limit. */
+  storage: { used: number; limit: number } | null;
+  /** Page where the person changes their password and sessions, at the identity provider. */
+  manageUrl: string | null;
+}
+
 export interface Contact {
   name: string;
   email: string;

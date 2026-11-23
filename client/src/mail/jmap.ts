@@ -1,6 +1,6 @@
 import { hueOf } from '../format';
-import type { Attachment, Contact, Email, Label, StorageFolder } from '../types';
-import type { Session as AuthSession } from './oauth';
+import type { AccountDetails, Attachment, Contact, Email, Label, StorageFolder } from '../types';
+import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import { AuthError, type Change, type Mailbox, type MailSource, type PushOptions } from './source';
 
 /**
@@ -15,6 +15,7 @@ const CORE = 'urn:ietf:params:jmap:core';
 const MAIL = 'urn:ietf:params:jmap:mail';
 const SUBMISSION = 'urn:ietf:params:jmap:submission';
 const METADATA = 'urn:ietf:params:jmap:metadata';
+const QUOTA = 'urn:ietf:params:jmap:quota';
 
 /** Message ids fetched per Email/query page. */
 const PAGE_SIZE = 1000;
@@ -75,6 +76,21 @@ interface JmapEmail {
 }
 
 /** What is kept of a message between loads: its fields, with the body already turned into text. */
+/** RFC 9425 quota, the fields the app reads. */
+export interface JmapQuota {
+  resourceType: string;
+  used: number;
+  hardLimit: number;
+}
+
+/** Storage to show: of the size limits (octets), the one closest to being reached. */
+export function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
+  const sizes = quotas.filter((q) => q.resourceType === 'octets' && q.hardLimit > 0);
+  if (sizes.length === 0) return null;
+  const tightest = sizes.reduce((a, b) => (b.used / b.hardLimit > a.used / a.hardLimit ? b : a));
+  return { used: tightest.used, limit: tightest.hardLimit };
+}
+
 type Cached = Omit<JmapEmail, 'textBody' | 'bodyValues'> & { text: string };
 
 const EMAIL_PROPERTIES = [
@@ -161,6 +177,12 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
   };
   const { accountId } = session;
   const hasMetadata = METADATA in raw.capabilities;
+  const hasQuota = QUOTA in raw.capabilities;
+  // Other accounts with mail in the session: the shared mailboxes of the user's groups.
+  const shared = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
+    .filter(([id, account]) => id !== accountId && MAIL in account.accountCapabilities)
+    .map(([, account]) => account.name)
+    .sort();
 
   async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {
     const res = await authFetch(session.apiUrl, {
@@ -474,5 +496,24 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     };
   }
 
-  return { kind: 'jmap', load, push, createLabel, subscribe, download, signOut: auth.signOut };
+  /** Each part fails on its own: the panel still shows what could be read. */
+  async function account(): Promise<AccountDetails> {
+    const [info, storage] = await Promise.all([
+      auth.userInfo().catch((error) => {
+        console.warn('Account role unavailable', error);
+        return { admin: false };
+      }),
+      hasQuota
+        ? request([QUOTA], [['Quota/get', { accountId }, 'q']])
+            .then(([result]) => storageOf(result.list as JmapQuota[]))
+            .catch((error) => {
+              console.warn('Storage quota unavailable', error);
+              return null;
+            })
+        : null,
+    ]);
+    return { admin: info.admin, shared, storage, manageUrl: ACCOUNT_URL };
+  }
+
+  return { kind: 'jmap', load, push, createLabel, subscribe, download, account, signOut: auth.signOut };
 }

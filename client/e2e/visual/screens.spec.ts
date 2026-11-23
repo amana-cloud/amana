@@ -72,6 +72,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await screenshot(page, `${colorScheme}-toast.png`);
     });
 
+    test('account panel', async ({ mailbox, page }) => {
+      await mailbox.openAccount();
+      // Details load when the panel opens: wait for them before the screenshot.
+      await expect(page.getByRole('dialog', { name: 'Compte' })).toContainText('Admin');
+      await screenshot(page, `${colorScheme}-account.png`);
+    });
+
     test('composer', async ({ mailbox, page }) => {
       await (await mailbox.sidebarButton('Nouveau message')).click();
       await page.getByRole('dialog', { name: 'Nouveau message' }).getByRole('combobox').fill('cam');

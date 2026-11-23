@@ -89,8 +89,31 @@ test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
   await expect(mailbox.row('Test Playwright')).toBeVisible();
 });
 
+test('the account panel shows who is signed in, their role, storage and shared mailboxes', async ({ mailbox }) => {
+  const panel = await mailbox.openAccount();
+  await expect(panel).toContainText('moi@amana.local');
+  await expect(panel).toContainText('Admin');
+  const meter = panel.getByRole('meter', { name: 'Stockage' });
+  await expect(meter).toHaveAttribute('max', String(5 * 1024 ** 3));
+  await expect(meter).toHaveAttribute('value', String(Math.round(1.3 * 1024 ** 3)));
+  await expect(panel).toContainText('1,3 Go sur 5 Go');
+  await expect(panel.getByRole('region', { name: 'Boîtes partagées' })).toContainText('equipe@amana.local');
+  await expect(panel).toContainText('Compte de démonstration');
+  // No identity provider in the demo: nothing to manage.
+  await expect(panel.getByRole('link', { name: /Gérer mon compte/ })).toHaveCount(0);
+});
+
+test('Escape closes the account panel and gives the focus back to its button', async ({ mailbox, page, isMobile }) => {
+  test.skip(isMobile, 'keyboard');
+  await mailbox.openAccount();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Compte' })).toBeHidden();
+  await expect(page.getByRole('button', { name: /moi@amana\.local/ })).toBeFocused();
+});
+
 test('leaving the demo goes back to sign-in', async ({ mailbox }) => {
-  await (await mailbox.sidebarButton('Quitter la démo')).click();
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: 'Quitter la démo' }).click();
   await expect(mailbox.page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
 });
 

@@ -9,6 +9,40 @@ const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';
 const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
 
+/** Mail server administrator from the root docker-compose.yml (STALWART_RECOVERY_ADMIN). */
+const ADMIN = `Basic ${btoa('admin:amana-dev')}`;
+
+/**
+ * Sets a user's storage limit on the mail server, through its management API
+ * (JMAP, urn:stalwart:jmap); null removes it.
+ */
+export async function setStorageLimit(username: string, bytes: number | null) {
+  const jmap = async (body: unknown) => {
+    const response = await fetch(`${JMAP_URL}/`, {
+      method: 'POST',
+      headers: { authorization: ADMIN, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return response.json();
+  };
+  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization: ADMIN } })).json();
+  const accountId = session.primaryAccounts['urn:stalwart:jmap'];
+  const using = ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'];
+  const { methodResponses } = await jmap({
+    using,
+    methodCalls: [['x:Account/get', { accountId, ids: null, properties: ['name'] }, 'g']],
+  });
+  const account = methodResponses[0][1].list.find((a: { name: string }) => a.name === username);
+  if (!account) throw new Error(`No mail account named ${username}`);
+  const quotas = bytes === null ? {} : { maxDiskQuota: bytes };
+  const result = await jmap({
+    using,
+    methodCalls: [['x:Account/set', { accountId, update: { [account.id]: { quotas } } }, 's']],
+  });
+  const [, args] = result.methodResponses[0];
+  if (args.notUpdated) throw new Error(`Storage limit for ${username}: ${JSON.stringify(args.notUpdated)}`);
+}
+
 /** Subjects of the messages tests send start with this: cleaned up after each run. */
 export const PREFIX = '[e2e]';
 

@@ -20,9 +20,26 @@ Read by Vite from `.env.development` (or the environment):
 | --- | --- |
 | `VITE_OIDC_ISSUER` | `http://issuerd.localhost:8080/realms/amana` |
 | `VITE_OIDC_CLIENT_ID` | `amana-web` |
+| `VITE_OIDC_ACCOUNT_URL` | `http://issuerd.localhost:8080/realms/amana/account` (optional: the identity provider's page for password and sessions, linked from the account panel) |
 
 In development, Vite proxies `/jmap` to the mail server on port 8580, so the app
 and the mail API share one origin.
+
+## Account panel
+
+The account button at the bottom of the sidebar opens a panel. Its details are
+read each time it opens, from the servers that own them:
+
+| Shown | Source |
+| --- | --- |
+| Name, address | JMAP identity |
+| Admin badge | `amana-admin` in the identity provider's userinfo (`realm_access.roles`) |
+| Shared mailboxes | The other mail accounts of the JMAP session (the user's groups) |
+| Storage | JMAP `Quota/get` (RFC 9425), shown only when a limit is set |
+| Manage my account | `VITE_OIDC_ACCOUNT_URL`, shown only when set |
+
+Each source can fail on its own: the panel shows what it could read. The admin
+badge is information only; the servers enforce what the role allows.
 
 ## Code map
 
