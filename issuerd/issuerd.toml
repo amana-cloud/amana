@@ -1,0 +1,26 @@
+# Identity provider for local development (root docker-compose.yml).
+# Single node, SQLite storage, plain HTTP.
+
+bind = "0.0.0.0"
+port = 8080
+
+# Same name for the browser (*.localhost resolves to this machine) and for the
+# mail server container (Docker network alias): token issuers must match.
+issuer_url = "http://issuerd.localhost:8080"
+
+# Realm "amana", its users and the web app client; applied once, at first start.
+provision = "/etc/issuerd/provision.yaml"
+
+[storage.sqlite]
+path = "/home/nonroot/issuerd.db"
+
+[cors]
+# The web app calls the token endpoint from its own origin.
+allowed_origins = ["http://127.0.0.1:5317"]
+
+[logging]
+format = "pretty"
+level = "info"
+
+[web_ui]
+enabled = true

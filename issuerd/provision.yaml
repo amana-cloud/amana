@@ -1,0 +1,85 @@
+# Development realm for Amana. Every user's password is "amana-dev".
+#
+# issuerd applies this file once per marker. Bump the marker to apply new
+# objects to an existing database: objects that already exist are skipped,
+# including their group memberships (set those through the admin console).
+marker: amana-3
+
+realms:
+  - name: amana
+    display_name: Amana
+    enabled: true
+    ssl_required: none
+    login_with_email_allowed: true
+    registration_enabled: false
+    reset_password_allowed: false
+    remember_me_enabled: true
+    access_token_lifespan: 300
+    sso_session_idle_timeout: 1800
+    sso_session_max_lifespan: 36000
+    offline_session_idle_timeout: 2592000
+
+clients:
+  # The web app: public client, authorization code + PKCE.
+  - realm: amana
+    client_id: amana-web
+    name: Amana
+    public_client: true
+    redirect_uris:
+      - http://127.0.0.1:5317/
+    web_origins:
+      - http://127.0.0.1:5317
+    default_scopes: [openid, profile, email]
+    optional_scopes: [offline_access]
+    consent_required: false
+
+roles:
+  # Administers the organization in Amana (tokens carry it in realm_access.roles).
+  - realm: amana
+    name: amana-admin
+    description: Administers the organization in Amana
+
+# Each group becomes a shared mailbox (name@domain) that its members can open.
+groups:
+  - realm: amana
+    name: direction
+  - realm: amana
+    name: support
+
+users:
+  - realm: amana
+    username: moi
+    email: moi@amana.test
+    email_verified: true
+    first_name: Moi
+    enabled: true
+    password: amana-dev
+    groups: [direction]
+    realm_roles: [amana-admin]
+  - realm: amana
+    username: camille
+    email: camille@amana.test
+    email_verified: true
+    first_name: Camille
+    last_name: Laurent
+    enabled: true
+    password: amana-dev
+    groups: [support]
+  - realm: amana
+    username: hugo
+    email: hugo@amana.test
+    email_verified: true
+    first_name: Hugo
+    last_name: Bernard
+    enabled: true
+    password: amana-dev
+    groups: [support]
+
+  # Directory sync service (sync/): reads users and groups, and adds the
+  # roles and groups claims to the web app's tokens (manage-clients).
+  # Admin roles only take effect in the master realm.
+  - realm: master
+    username: amana-sync
+    enabled: true
+    password: amana-dev
+    realm_roles: [view-users, view-realm, view-clients, manage-clients]

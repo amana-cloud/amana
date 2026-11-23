@@ -1,0 +1,92 @@
+# Local development stack:
+#   - stalwart: mail server, JMAP API and web admin on http://localhost:8580
+#   - issuerd:  identity provider (OpenID Connect), consoles on http://issuerd.localhost:8080
+#   - clamav:   antivirus, called by the mail server as a milter on every message
+#   - sync:     sets up the mail server, then gives every issuerd user and group a mail account
+services:
+  stalwart:
+    image: stalwartlabs/stalwart:v1.1
+    restart: unless-stopped
+    environment:
+      # Development-only admin, reachable from this machine only (ports bound to 127.0.0.1).
+      STALWART_RECOVERY_ADMIN: admin:amana-dev
+    ports:
+      - "127.0.0.1:8580:8080" # HTTP: JMAP + web admin
+      - "127.0.0.1:2525:25" # SMTP (incoming)
+      - "127.0.0.1:5870:587" # SMTP submission
+      - "127.0.0.1:1430:143" # IMAP, for testing with a regular mail client
+    volumes:
+      - stalwart-config:/etc/stalwart
+      - stalwart-data:/var/lib/stalwart
+
+  clamav:
+    image: clamav/clamav:1.4
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "false"
+    volumes:
+      - ./clamav/clamav-milter.conf:/etc/clamav/clamav-milter.conf:ro
+      # Virus signatures (~300 MB), kept between restarts; freshclam updates them.
+      - clamav-data:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # The first start downloads the signatures before the scanner answers.
+      start_period: 5m
+
+  issuerd:
+    image: issuerd/issuerd:0.2.5
+    restart: unless-stopped
+    environment:
+      # Development-only master realm admin (admin console at /admin/console).
+      ISSUERD_BOOTSTRAP_ADMIN_PASSWORD: amana-dev
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./issuerd/issuerd.toml:/etc/issuerd/issuerd.toml:ro
+      - ./issuerd/provision.yaml:/etc/issuerd/provision.yaml:ro
+      # The image runs as "nonroot": its home directory is writable, a new mount point would not be.
+      - issuerd-data:/home/nonroot
+    networks:
+      default:
+        # The issuer name, resolvable from the mail server too.
+        aliases: [issuerd.localhost]
+    healthcheck:
+      test: ["CMD", "issuerd", "healthcheck", "--url", "http://localhost:8080/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  sync:
+    build: ./sync
+    restart: unless-stopped
+    # Forwards stop signals to the binary, which runs as PID 1.
+    init: true
+    environment:
+      ISSUERD_URL: http://issuerd:8080
+      ISSUERD_REALM: amana
+      # Master realm user from issuerd/provision.yaml (view-users, view-realm).
+      ISSUERD_SYNC_USERNAME: amana-sync
+      ISSUERD_SYNC_PASSWORD: amana-dev
+      STALWART_URL: http://stalwart:8080
+      STALWART_ADMIN: admin:amana-dev
+      MAIL_DOMAIN: amana.test
+      # Issuer as the browser sees it: tokens name it, the mail server checks it.
+      OIDC_ISSUER: http://issuerd.localhost:8080/realms/amana
+      OIDC_AUDIENCE: amana-web
+      MILTER: clamav:7357
+      SYNC_INTERVAL: "30"
+    depends_on:
+      issuerd:
+        condition: service_healthy
+      stalwart:
+        condition: service_started
+
+volumes:
+  stalwart-config:
+  stalwart-data:
+  issuerd-data:
+  clamav-data:
