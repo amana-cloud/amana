@@ -108,6 +108,29 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       });
   }, [emails, source, refresh]);
 
+  /** Texts already read: a message's content never changes (an edited draft is a new message). */
+  const textCache = useRef(new Map<string, string>());
+
+  /** Whole texts of messages, by id: known locally, cached, or read from the source in one go. */
+  const texts = useCallback(
+    async (messages: Email[]): Promise<Record<string, string>> => {
+      const cache = textCache.current;
+      const missing = messages.filter((m) => m.body === undefined && !cache.has(m.id)).map((m) => m.id);
+      if (missing.length > 0) {
+        for (const [id, text] of Object.entries(await source.texts(missing))) cache.set(id, text);
+      }
+      return Object.fromEntries(
+        messages.map((m) => {
+          const text = m.body ?? cache.get(m.id);
+          // Gone from the server meanwhile: said, rather than shown empty.
+          if (text === undefined) throw new Error(`No text for message ${m.id}`);
+          return [m.id, text];
+        }),
+      );
+    },
+    [source],
+  );
+
   const createLabel = useCallback(
     async (name: string, hue: number): Promise<Label> => {
       const label = await source.createLabel(name, hue);
@@ -117,5 +140,5 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     [source],
   );
 
-  return { emails, setEmails, labels, createLabel };
+  return { emails, setEmails, labels, createLabel, texts };
 }

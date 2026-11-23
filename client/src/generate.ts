@@ -1,7 +1,7 @@
 import { stripAccents } from './format';
 import { createI18n } from './i18n';
 import { quoteMessage } from './threads';
-import type { Attachment, Contact, Email, StorageFolder } from './types';
+import type { Attachment, Contact, DemoEmail, StorageFolder } from './types';
 
 /**
  * Deterministic generator for a realistic, high-volume mailbox: human threads
@@ -242,7 +242,7 @@ const SPAN = 3 * 365 * DAY;
 // Generated mail is French, whatever the interface language.
 const { formatFull, t } = createI18n('fr');
 
-export function generateEmails(count: number, me: Contact, seed = 42): Email[] {
+export function generateEmails(count: number, me: Contact, seed = 42): DemoEmail[] {
   const rand = mulberry32(seed);
   const pick = <T>(list: T[]): T => list[Math.floor(rand() * list.length)];
   const chance = (p: number) => rand() < p;
@@ -276,7 +276,7 @@ export function generateEmails(count: number, me: Contact, seed = 42): Email[] {
   };
   const isRead = (age: number) => (age > 3 * DAY ? !chance(0.03) : !chance(0.5));
 
-  const emails: Email[] = [];
+  const emails: DemoEmail[] = [];
   let thread = 0;
 
   while (emails.length < count) {
@@ -292,7 +292,7 @@ export function generateEmails(count: number, me: Contact, seed = 42): Email[] {
       const label = chance(0.35) ? [pick(['travail', 'perso', 'voyages'])] : [];
       let age = randomAge();
       const folder = receivedFolder(age);
-      let previous: Email | null = null;
+      let previous: DemoEmail | null = null;
 
       for (let i = 0; i < length && emails.length < count; i++) {
         const fromMe = i % 2 === 1;
@@ -300,9 +300,9 @@ export function generateEmails(count: number, me: Contact, seed = 42): Email[] {
         const text =
           i === 0 ? `Bonjour,\n\n${paragraphs().join('\n\n')}\n\n${author.name.split(' ')[0]}` : pick(REPLIES);
         const quote = previous
-          ? `\n\n${quoteMessage(previous, t.quoteHeader(formatFull(previous.date), previous.from.name))}`
+          ? `\n\n${quoteMessage(previous.body, t.quoteHeader(formatFull(previous.date), previous.from.name))}`
           : '';
-        const email: Email = {
+        const email: DemoEmail = {
           id: `g${emails.length}`,
           threadId,
           folder: fromMe ? 'sent' : folder,

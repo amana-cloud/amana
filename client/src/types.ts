@@ -50,8 +50,13 @@ export interface Email {
   to: Contact[];
   cc?: Contact[];
   subject: string;
-  /** Plain text: the text part, or the HTML one turned into text. Search and replies use it. */
-  body: string;
+  /** Start of the text, as the server summarizes it: what the list shows. */
+  preview: string;
+  /**
+   * Plain text: the text part, or the HTML one turned into text. Only known up
+   * front for messages written here; otherwise loaded when needed (MailSource.texts).
+   */
+  body?: string;
   /** Has an HTML version, loaded when the message is opened (MailSource.html). */
   hasHtml?: boolean;
   date: string;
@@ -68,6 +73,9 @@ export interface Email {
     precedence?: 'bulk' | 'list';
   };
 }
+
+/** A message of the demo data: its whole text is there, the preview is made from it. */
+export type DemoEmail = Omit<Email, 'preview' | 'body'> & { body: string };
 
 export interface Draft {
   /** Set when the draft is already stored in the drafts folder. */

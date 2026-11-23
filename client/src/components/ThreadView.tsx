@@ -12,7 +12,7 @@ import {
   ReplyAll,
   Star,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { excerpt } from '../format';
 import { useI18n } from '../i18n';
@@ -47,6 +47,8 @@ interface Props extends ConversationHandlers {
   onDownload?: (attachment: Attachment) => void;
   /** HTML body of a message that has one. */
   loadHtml: (email: Email) => Promise<MessageHtml>;
+  /** Whole texts of messages, by id (lists only carry previews). */
+  loadTexts: (emails: Email[]) => Promise<Record<string, string>>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -94,11 +96,32 @@ function Thread({
   onEditDraft,
   onDownload,
   loadHtml,
+  loadTexts,
   ...handlers
 }: Props & { conversation: Conversation }) {
   const { t, plural, displayName } = useI18n();
   const { messages } = conversation;
   const last = messages[messages.length - 1];
+
+  // Texts of the whole conversation in one request; again when a message joins it (cached).
+  const [texts, setTexts] = useState<Record<string, string> | 'failed' | null>(null);
+  const request = useRef({ messages, loadTexts });
+  request.current = { messages, loadTexts };
+  const ids = messages.map((m) => m.id).join(' ');
+  useEffect(() => {
+    if (!ids) return;
+    let current = true;
+    request.current
+      .loadTexts(request.current.messages)
+      .then((loaded) => current && setTexts(loaded))
+      .catch((error) => {
+        console.warn('Message texts unavailable', error);
+        if (current) setTexts('failed');
+      });
+    return () => {
+      current = false;
+    };
+  }, [ids]);
 
   // Expanded by default: the last message and whatever was unread on opening.
   const [initiallyUnread] = useState(() => new Set(messages.filter((m) => !m.read).map((m) => m.id)));
@@ -125,6 +148,8 @@ function Thread({
       onEditDraft={onEditDraft}
       onDownload={onDownload}
       loadHtml={loadHtml}
+      text={texts === 'failed' ? undefined : texts?.[m.id]}
+      textFailed={texts === 'failed'}
     />
   );
 
@@ -252,17 +277,35 @@ interface CardProps {
   onEditDraft: (email: Email) => void;
   onDownload?: (attachment: Attachment) => void;
   loadHtml: (email: Email) => Promise<MessageHtml>;
+  /** Whole text, once loaded: until then, the preview stands in. */
+  text: string | undefined;
+  textFailed: boolean;
 }
 
-function MessageCard({ email, me, expanded, collapsible, onToggle, onEditDraft, onDownload, loadHtml }: CardProps) {
+function MessageCard({
+  email,
+  me,
+  expanded,
+  collapsible,
+  onToggle,
+  onEditDraft,
+  onDownload,
+  loadHtml,
+  text,
+  textFailed,
+}: CardProps) {
   const { t, formatShort, formatFull, plural, displayName, formatSize } = useI18n();
   const [showQuote, setShowQuote] = useState(false);
-  const { main, quote } = splitQuote(email.body);
+  const { main, quote } = splitQuote(text ?? email.preview);
   const senderName = displayName(email.from, me);
   const isDraft = email.folder === 'drafts';
 
   const textBody = (
-    <div className="max-w-[68ch] pt-5 pb-2 pl-[52px] text-[15px] leading-[1.7] wrap-anywhere @max-[560px]/reader:pl-0 [&_p]:mb-4 [&_p]:whitespace-pre-line">
+    <div
+      className="max-w-[68ch] pt-5 pb-2 pl-[52px] text-[15px] leading-[1.7] wrap-anywhere @max-[560px]/reader:pl-0 [&_p]:mb-4 [&_p]:whitespace-pre-line"
+      aria-busy={text === undefined && !textFailed}
+    >
+      {textFailed && <p className="text-fg-muted text-sm">{t.textUnavailable}</p>}
       {main.split(/\n{2,}/).map((paragraph, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs of an immutable body never reorder.
         <p key={i}>{paragraph}</p>

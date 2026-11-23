@@ -1,4 +1,5 @@
-import { hueOf } from '../format';
+import { hueOf, stripAccents } from '../format';
+import { searchTerms, type Term } from '../search';
 import type { AccountDetails, Attachment, Contact, Email, Label, StorageFolder } from '../types';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import { AuthError, type Change, type Mailbox, type MailSource, type MessageHtml, type PushOptions } from './source';
@@ -9,6 +10,8 @@ import { AuthError, type Change, type Mailbox, type MailSource, type MessageHtml
  *
  * The first load fetches every message (paged); later loads only fetch what
  * changed since (Email/changes), so new mail stays cheap on a big mailbox.
+ * Lists carry the server's preview of each message, not its text: the text
+ * is read when a conversation opens (texts), and searches run on the server.
  */
 
 const CORE = 'urn:ietf:params:jmap:core';
@@ -67,6 +70,7 @@ interface JmapEmail {
   to: JmapAddress[] | null;
   cc: JmapAddress[] | null;
   subject: string | null;
+  preview: string;
   receivedAt: string;
   messageId: string[] | null;
   references: string[] | null;
@@ -79,7 +83,6 @@ interface JmapEmail {
   'header:Precedence:asText': string | null;
 }
 
-/** What is kept of a message between loads: its fields, with the body already turned into text. */
 /** RFC 9425 quota, the fields the app reads. */
 export interface JmapQuota {
   resourceType: string;
@@ -95,7 +98,8 @@ export function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
   return { used: tightest.used, limit: tightest.hardLimit };
 }
 
-type Cached = Omit<JmapEmail, 'textBody' | 'htmlBody' | 'bodyValues'> & { text: string; hasHtml: boolean };
+/** What is kept of a message between loads: its list fields. */
+type Cached = Omit<JmapEmail, 'textBody' | 'htmlBody' | 'bodyValues'> & { hasHtml: boolean };
 
 const EMAIL_PROPERTIES = [
   'id',
@@ -106,13 +110,13 @@ const EMAIL_PROPERTIES = [
   'to',
   'cc',
   'subject',
+  'preview',
   'receivedAt',
   'messageId',
   'references',
   'attachments',
-  'textBody',
+  // Part list only, to know whether there is an HTML version.
   'htmlBody',
-  'bodyValues',
   'header:List-Unsubscribe:asRaw',
   'header:Precedence:asText',
 ];
@@ -140,16 +144,22 @@ function htmlToText(html: string): string {
 
 const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-function toCached({ textBody, htmlBody, bodyValues, ...email }: JmapEmail): Cached {
-  const text = textBody
+function toCached({ htmlBody, ...email }: Omit<JmapEmail, 'textBody' | 'bodyValues'>): Cached {
+  return { ...email, hasHtml: htmlBody.some((part) => part.type === 'text/html') };
+}
+
+/** The text parts of a message, the HTML ones turned into text. */
+function textOf({ textBody, bodyValues }: Pick<JmapEmail, 'textBody' | 'bodyValues'>): string {
+  return textBody
     .map((part) => {
       const value = (part.partId && bodyValues[part.partId]?.value) || '';
       return part.type === 'text/html' ? htmlToText(value) : value;
     })
     .join('\n\n')
     .trim();
-  return { ...email, text, hasHtml: htmlBody.some((part) => part.type === 'text/html') };
 }
+
+const normalize = (value: string) => stripAccents(value).toLowerCase();
 
 const toContact = (a: JmapAddress): Contact => ({ name: a.name || a.email.split('@')[0], email: a.email });
 const toAddress = (c: Contact): JmapAddress => ({ name: c.name || null, email: c.email });
@@ -210,20 +220,21 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
   }
 
   /** Several Email/get calls per request, as many as the server allows. */
-  async function getEmails(ids: string[]): Promise<Cached[]> {
+  async function getMany<T>(ids: string[], args: Args): Promise<T[]> {
     const calls: Invocation[] = chunks(ids, session.maxObjectsInGet).map((chunk, i) => [
       'Email/get',
-      { accountId, ids: chunk, properties: EMAIL_PROPERTIES, fetchTextBodyValues: true, maxBodyValueBytes: 256_000 },
+      { accountId, ids: chunk, ...args },
       `g${i}`,
     ]);
-    const results: Cached[] = [];
+    const results: T[] = [];
     for (const batch of chunks(calls, session.maxCallsInRequest)) {
-      for (const result of await request([MAIL], batch)) {
-        results.push(...(result.list as JmapEmail[]).map(toCached));
-      }
+      for (const result of await request([MAIL], batch)) results.push(...(result.list as T[]));
     }
     return results;
   }
+
+  const getEmails = async (ids: string[]) =>
+    (await getMany<JmapEmail>(ids, { properties: EMAIL_PROPERTIES })).map(toCached);
 
   // Mailboxes, refreshed on every load. Role mailboxes are folders, the others are labels.
   let mailboxes: JmapMailbox[] = [];
@@ -261,10 +272,8 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     }
   }
 
-  /** Every message id, newest first, page by page. */
-  async function loadAll() {
-    // Changes are asked from a state read before the messages: nothing slips between the two.
-    const [before] = await request([MAIL], [['Email/get', { accountId, ids: [] }, 's']]);
+  /** Ids of the messages matching a filter (all of them without one), newest first, page by page. */
+  async function query(filter?: Args): Promise<string[]> {
     const ids: string[] = [];
     for (let position = 0; ; position += PAGE_SIZE) {
       const [page] = await request(
@@ -274,6 +283,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
             'Email/query',
             {
               accountId,
+              ...(filter && { filter }),
               sort: [{ property: 'receivedAt', isAscending: false }],
               position,
               limit: PAGE_SIZE,
@@ -284,8 +294,15 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
         ],
       );
       ids.push(...(page.ids as string[]));
-      if (ids.length >= (page.total as number) || (page.ids as string[]).length === 0) break;
+      if (ids.length >= (page.total as number) || (page.ids as string[]).length === 0) return ids;
     }
+  }
+
+  /** Every message. */
+  async function loadAll() {
+    // Changes are asked from a state read before the messages: nothing slips between the two.
+    const [before] = await request([MAIL], [['Email/get', { accountId, ids: [] }, 's']]);
+    const ids = await query();
     cache.clear();
     for (const email of await getEmails(ids)) cache.set(email.id, email);
     emailState = before.state as string;
@@ -331,7 +348,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       to: (e.to ?? []).map(toContact),
       cc: e.cc?.length ? e.cc.map(toContact) : undefined,
       subject: e.subject ?? '',
-      body: e.text,
+      preview: e.preview ?? '',
       hasHtml: e.hasHtml,
       date: e.receivedAt,
       read: Boolean(e.keywords.$seen),
@@ -361,6 +378,64 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       })
       .sort((a, b) => a.name.localeCompare(b.name));
     return { emails, labels, me };
+  }
+
+  async function texts(ids: string[]): Promise<Record<string, string>> {
+    const list = await getMany<Pick<JmapEmail, 'id' | 'textBody' | 'bodyValues'>>(ids, {
+      properties: ['id', 'textBody', 'bodyValues'],
+      fetchTextBodyValues: true,
+      maxBodyValueBytes: 256_000,
+    });
+    return Object.fromEntries(list.map((email) => [email.id, textOf(email)]));
+  }
+
+  /** A search term as a JMAP filter condition (RFC 8621 §4.4.1); null when nothing can match. */
+  function condition({ op, raw, value }: Term): Args | null {
+    const asText = { text: op ? `${op}:${raw}` : raw };
+    const date = Date.parse(raw);
+    switch (op) {
+      case null:
+        return asText;
+      case 'from':
+      case 'subject':
+        return { [op]: raw };
+      case 'to':
+        // Like the local search: copied recipients count too.
+        return { operator: 'OR', conditions: [{ to: raw }, { cc: raw }] };
+      case 'has':
+        return value === 'attachment' ? { hasAttachment: true } : asText;
+      case 'is':
+      case 'in': {
+        if (value === 'unread' && op === 'is') return { notKeyword: '$seen' };
+        if (value === 'read' && op === 'is') return { hasKeyword: '$seen' };
+        if (value === 'starred') return { hasKeyword: '$flagged' };
+        const folder = op === 'in' && (Object.keys(ROLES) as StorageFolder[]).find((f) => f === value);
+        if (!folder) return asText;
+        const id = roleMailbox(folder);
+        return id ? { inMailbox: id } : null;
+      }
+      case 'label': {
+        // By id (what the app's links use) or by name, accents and case aside.
+        const label = mailboxes.find((m) => isLabel(m) && (m.id === raw || normalize(m.name) === value));
+        return label ? { inMailbox: label.id } : null;
+      }
+      case 'before':
+      case 'after':
+        return Number.isNaN(date) ? asText : { [op]: new Date(date).toISOString() };
+    }
+    return asText;
+  }
+
+  /**
+   * Full text search by the server, which has the whole text. Note: Stalwart
+   * matches accents as typed ("equipe" doesn't find "équipe"); the app adds
+   * its own accent-insensitive match on what lists show.
+   */
+  async function search(text: string): Promise<Set<string>> {
+    const conditions = searchTerms(text).map(condition);
+    if (conditions.includes(null)) return new Set();
+    const filter = conditions.length === 1 ? conditions[0] : { operator: 'AND', conditions };
+    return new Set(await query(filter ?? undefined));
   }
 
   async function upload(file: File): Promise<{ blobId: string; type: string }> {
@@ -576,5 +651,17 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     return { admin: info.admin, shared, storage, manageUrl: ACCOUNT_URL };
   }
 
-  return { kind: 'jmap', load, push, createLabel, subscribe, html, download, account, signOut: auth.signOut };
+  return {
+    kind: 'jmap',
+    load,
+    push,
+    createLabel,
+    subscribe,
+    texts,
+    search,
+    html,
+    download,
+    account,
+    signOut: auth.signOut,
+  };
 }

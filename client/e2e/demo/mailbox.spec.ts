@@ -24,6 +24,32 @@ test('search marks the searched words in the list, ignoring accents', async ({ m
   await expect(mailbox.row(BUDGET).locator('mark').first()).toHaveText('prévisionnel');
 });
 
+const REPORT = 'Compte rendu du comité de pilotage du 17 novembre';
+
+test('search finds words deep in a message, past what the list holds', async ({ mailbox }) => {
+  // "renfort" is far into the report: not in its subject nor in its preview.
+  await mailbox.list.getByRole('searchbox').fill('renfort');
+  await expect(mailbox.list.getByRole('listitem').filter({ hasText: REPORT })).toBeVisible();
+  await expect(mailbox.list.getByRole('listitem')).toHaveCount(1);
+});
+
+test('an opened message shows its whole text, past its preview', async ({ mailbox }) => {
+  await mailbox.list.getByRole('listitem').filter({ hasText: REPORT }).getByRole('button').first().click();
+  // The report comes first in its conversation, folded: opened, it shows to the end.
+  await mailbox.reader.getByRole('button', { name: /Thomas Petit/ }).click();
+  await expect(mailbox.reader).toContainText('Merci à tous pour votre implication.');
+});
+
+test('a reply quotes the whole message, past its preview', async ({ mailbox, page }) => {
+  // Further down the inbox than the list draws: found by searching.
+  await mailbox.list.getByRole('searchbox').fill('optionnelle');
+  await mailbox.openConversation('Proposition de devis');
+  await mailbox.reader.getByRole('button', { name: /^Répondre à Léa/ }).click();
+  // Léa's signature is past the 256 characters of the preview.
+  const body = page.getByRole('dialog').getByPlaceholder('Votre message…');
+  await expect(body).toHaveValue(/> Bien à vous,\n> Léa Martin/);
+});
+
 test('a search with no results offers to clear it', async ({ mailbox }) => {
   await mailbox.list.getByRole('searchbox').fill('introuvable');
   await expect(mailbox.list).toContainText('Aucun résultat pour « introuvable »');

@@ -1,6 +1,6 @@
 import { stripAccents } from './format';
 import { generateEmails } from './generate';
-import type { Contact, Email, Label } from './types';
+import type { Contact, DemoEmail, Label } from './types';
 
 export const me: Contact = { name: 'Moi', email: 'moi@amana.local' };
 
@@ -64,7 +64,7 @@ const longReport = [
   'Merci à tous pour votre implication.\nThomas',
 ].join('\n\n');
 
-const curated: Email[] = [
+const curated: DemoEmail[] = [
   {
     id: 'm22',
     threadId: 'comite',
@@ -493,4 +493,4 @@ export function demoHtml(id: string): string | null {
 </body></html>`;
 }
 
-export const initialEmails: Email[] = [...curated, ...generateEmails(generatedCount(), me)];
+export const initialEmails: DemoEmail[] = [...curated, ...generateEmails(generatedCount(), me)];

@@ -135,8 +135,8 @@ export function replyTarget(conversation: Conversation): Email {
  * Quotes only what the author wrote, not the quotes they already carried.
  * `header` is the localized attribution line ("On …, X wrote:").
  */
-export function quoteMessage(email: Email, header: string): string {
-  const quoted = splitQuote(email.body)
+export function quoteMessage(body: string, header: string): string {
+  const quoted = splitQuote(body)
     .main.split('\n')
     .map((line) => `> ${line}`)
     .join('\n');

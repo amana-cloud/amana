@@ -40,7 +40,9 @@ function indexed(email: Email): Indexed {
     const to = people([...email.to, ...(email.cc ?? [])]);
     const subject = normalize(email.subject);
     const files = normalize((email.attachments ?? []).map((a) => a.name).join('\n'));
-    entry = { from, to, subject, all: [subject, normalize(email.body), from, to, files].join('\n') };
+    // The whole text when known, else what the list shows: the server searches the rest (MailSource.search).
+    const text = normalize(email.body ?? email.preview);
+    entry = { from, to, subject, all: [subject, text, from, to, files].join('\n') };
     index.set(email, entry);
   }
   return entry;

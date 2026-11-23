@@ -67,6 +67,43 @@ ${RED_PIXEL}
   await expect(reader).not.toContainText('logo.png');
 });
 
+test('the server finds words deep in a message, and opening it shows the whole text', async ({ page }) => {
+  const subject = `${PREFIX} long ${Date.now()}`;
+  // Past the 256 characters of the preview the list holds: only the server's search sees it.
+  const filler = 'Une phrase de remplissage pour éloigner le mot cherché du début du message. '.repeat(6);
+  await deliver(
+    'moi',
+    `From: Thomas Petit <thomas@exemple.fr>
+To: moi@amana.test
+Subject: ${subject}
+Date: ${new Date().toUTCString()}
+Message-ID: <${Date.now()}@exemple.fr>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+${filler}
+
+Le mot de passe du coffre est quokkadrome.
+
+Thomas
+`,
+  );
+
+  await signIn(page, 'moi');
+  const list = page.getByRole('region', { name: 'Conversations' });
+  await list.getByRole('searchbox').fill('quokkadrome');
+  await expect(list.getByText(subject, { exact: true })).toBeVisible();
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+
+  await list.getByText(subject, { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Lecture' })).toContainText(
+    'Le mot de passe du coffre est quokkadrome.',
+  );
+});
+
 /** Opens the account panel of the signed-in user. */
 async function openAccount(page: Page, address: string) {
   await page

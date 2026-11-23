@@ -1,7 +1,13 @@
 import { demoHtml, initialEmails, labels, me } from '../data';
-import { stripAccents } from '../format';
-import type { Label } from '../types';
+import { previewOf, stripAccents } from '../format';
+import { parseSearch } from '../search';
+import type { Email, Label } from '../types';
 import type { MailSource } from './source';
+
+const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
+  ...email,
+  preview: previewOf(email.body),
+});
 
 /** URL-safe id from a label name ("Mes projets" → "mes-projets"), usable in `label:` searches. */
 function labelId(name: string, taken: Label[]): string {
@@ -18,18 +24,40 @@ function labelId(name: string, taken: Label[]): string {
 /**
  * Generated data kept in memory: nothing is saved, a reload of the page starts over.
  * Pushed changes are kept, like a server would: the app reloads the list after some of them.
+ * It serves the same way as the server: lists without the text, loaded on demand.
  */
 export function createDemoSource(): MailSource {
   const created: Label[] = [];
-  const emails = new Map(initialEmails.map((e) => [e.id, e]));
+  /** Every message with its whole text, like the server's store. */
+  const emails = new Map(initialEmails.map((e) => [e.id, withPreview(e)]));
   return {
     kind: 'demo',
-    load: async () => ({ emails: [...emails.values()], labels: [...labels, ...created], me }),
+    load: async () => ({
+      emails: [...emails.values()].map(({ body, ...email }) => email),
+      labels: [...labels, ...created],
+      me,
+    }),
     push: async (changes) => {
       for (const change of changes) {
-        if (change.type === 'destroy') emails.delete(change.id);
-        else emails.set(change.email.id, change.email);
+        if (change.type === 'destroy') {
+          emails.delete(change.id);
+          continue;
+        }
+        // Updates come from lists, without the text: the stored one stays.
+        const body = change.email.body ?? emails.get(change.email.id)?.body ?? '';
+        emails.set(change.email.id, withPreview({ ...change.email, body }));
       }
+    },
+    texts: async (ids) =>
+      Object.fromEntries(
+        ids.flatMap((id) => {
+          const body = emails.get(id)?.body;
+          return body === undefined ? [] : [[id, body]];
+        }),
+      ),
+    search: async (query) => {
+      const match = parseSearch(query);
+      return new Set([...emails.values()].filter((e) => !match || match(e)).map((e) => e.id));
     },
     createLabel: async (name, hue) => {
       const label = { id: labelId(name, [...labels, ...created]), name, hue };

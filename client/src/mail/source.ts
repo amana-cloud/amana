@@ -37,6 +37,17 @@ export interface MailSource {
   createLabel(name: string, hue: number): Promise<Label>;
   /** Calls back when the server state changes (new mail, another client). Returns an unsubscribe function. */
   subscribe(onChange: () => void): () => void;
+  /**
+   * Whole text of messages, by id: lists only carry a preview, the text is
+   * read when a conversation is opened or quoted.
+   */
+  texts(ids: string[]): Promise<Record<string, string>>;
+  /**
+   * Ids of the messages matching a search (search.ts syntax), looked up where
+   * all the text is: lists only carry previews. Spam and trash included, the
+   * app scopes the results.
+   */
+  search(query: string): Promise<Set<string>>;
   /** HTML body of a message whose `hasHtml` is set. */
   html(email: Email): Promise<MessageHtml>;
   /** Content of an attachment; absent when attachments have none (demo). */

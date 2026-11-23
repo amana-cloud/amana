@@ -57,6 +57,36 @@ badge is information only; the servers enforce what the role allows.
 | `src/i18n/` | French (reference) and English messages. A missing key fails the typecheck. |
 | `src/styles/`, `src/global.css` | Design tokens and their Tailwind mapping, see below. |
 
+## Loading and search
+
+The app keeps the list fields of every message in memory: sender, recipients,
+subject, date, flags, attachments, and the server's preview, the first 256
+characters of the text (JMAP `preview`). The first load is paged
+(`Email/query`), then only changes are fetched (`Email/changes`).
+
+The whole text is only read when it is needed:
+
+- **Opening a conversation** reads the texts of all its messages in one request.
+  The preview is shown until they arrive.
+- **Replying, forwarding or editing a draft** reads the text to quote or edit.
+  Texts read once are kept, since a message's content never changes. An edited
+  draft is a new message.
+
+A search runs twice, and a message found by either one is a result:
+
+1. **Right away, in the browser**, on what the list holds, accents and case
+   ignored.
+2. **On the server**, through the whole texts, once typing pauses (250 ms). The
+   query is turned into a JMAP filter: free words become `text`, `from:` becomes
+   `from`, `is:unread` becomes `notKeyword: $seen`, and so on.
+
+Stalwart matches accents as typed ("equipe" doesn't find "équipe"), which is why
+the browser search stays. If the server search fails, a notification says that
+the results only cover previews.
+
+The demo source works the same way: it holds the whole texts, and lists and
+searches go through it.
+
 ## HTML messages
 
 The list only knows whether a message has an HTML version (`hasHtml`); the HTML

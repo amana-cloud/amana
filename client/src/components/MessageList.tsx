@@ -384,7 +384,7 @@ export function MessageList({
                         ) : null}
                       </div>
                       <p className={cx('truncate pr-7 text-fg-muted text-sm', compact && 'hidden')}>
-                        <Highlight text={excerptAround(splitQuote(latest.body).main, terms)} terms={terms} />
+                        <Highlight text={excerptAround(splitQuote(latest.preview).main, terms)} terms={terms} />
                       </p>
                       {conversation.labels.length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">

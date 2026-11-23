@@ -33,7 +33,7 @@ import { Toast } from './components/Toast';
 import { collectContacts } from './contacts';
 import { cx } from './cx';
 import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
-import { sameAddress } from './format';
+import { previewOf, sameAddress } from './format';
 import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
 import { AuthError, type Mailbox, type MailSource } from './mail/source';
@@ -85,6 +85,9 @@ function relocate(email: Email, folder: StorageFolder, fromMe: boolean): Email {
 /** Mail list references so a reply stays in its conversation. */
 const referencesOf = (email: Email) => [...(email.references ?? []), ...(email.messageId ? [email.messageId] : [])];
 
+/** Pause in typing before the server is asked, in ms. */
+const SEARCH_DELAY = 250;
+
 interface Props {
   source: MailSource;
   /** Mailbox as first loaded; then kept in sync by useMailbox. */
@@ -117,6 +120,7 @@ export default function App({ source, initial, onSignOut }: Props) {
     setEmails,
     labels,
     createLabel: saveLabel,
+    texts,
   } = useMailbox(source, initial, (error, failed) => {
     if (error instanceof AuthError) return onSignOut(true);
     console.error(error);
@@ -131,7 +135,8 @@ export default function App({ source, initial, onSignOut }: Props) {
           to: email.to,
           cc: email.cc ?? [],
           subject: email.subject === t.noSubject ? '' : email.subject,
-          body: email.body,
+          // Created here: the text is known.
+          body: email.body ?? '',
           attachments: email.attachments ?? [],
           references: email.references,
         },
@@ -164,7 +169,34 @@ export default function App({ source, initial, onSignOut }: Props) {
 
   // Typing stays responsive: filtering 10k messages runs on the deferred value.
   const deferredQuery = useDeferredValue(query.trim());
-  const match = useMemo(() => parseSearch(deferredQuery), [deferredQuery]);
+  // Two searches: right away on what the list holds (previews, accents ignored), and by the
+  // server through the whole texts. A message found by either is a result.
+  const localMatch = useMemo(() => parseSearch(deferredQuery), [deferredQuery]);
+  const [found, setFound] = useState<{ query: string; ids: Set<string> | null } | null>(null);
+  useEffect(() => {
+    if (!deferredQuery) return;
+    let current = true;
+    // Waits for a pause in typing: one request per search, not per letter.
+    const timer = window.setTimeout(() => {
+      source
+        .search(deferredQuery)
+        .then((ids) => current && setFound({ query: deferredQuery, ids }))
+        .catch((error) => {
+          console.warn('Search on the server failed', error);
+          if (current) setFound({ query: deferredQuery, ids: null });
+        });
+    }, SEARCH_DELAY);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [source, deferredQuery]);
+  const serverIds = found?.query === deferredQuery ? found.ids : undefined;
+  const match = useMemo(
+    () => localMatch && ((email: Email) => localMatch(email) || Boolean(serverIds?.has(email.id))),
+    [localMatch, serverIds],
+  );
+  const searchFailed = found?.query === deferredQuery && found.ids === null;
   // Like Gmail, a search looks through all mail (minus spam and trash), not only the open folder.
   // From spam or trash, it stays there.
   const scope: Scope = !deferredQuery || view === 'spam' || view === 'trash' ? view : searchScope(deferredQuery);
@@ -234,6 +266,11 @@ export default function App({ source, initial, onSignOut }: Props) {
   }, [threads, settings.categories, senderRules]);
 
   const notify = (text: string, undo?: () => void) => setToast({ id: Date.now(), text, undo });
+
+  // Said once per search: the results shown are still those found in the list.
+  useEffect(() => {
+    if (searchFailed) setToast({ id: Date.now(), text: t.searchFailed });
+  }, [searchFailed, t]);
   const dismissToast = useCallback(() => setToast(null), []);
 
   // ---------- Conversation actions (all take a list: one conversation or a selection) ----------
@@ -405,11 +442,21 @@ export default function App({ source, initial, onSignOut }: Props) {
     setDraft({ key: Date.now(), value });
   };
 
-  const quote = (email: Email) =>
-    `\n\n\n${quoteMessage(email, t.quoteHeader(formatFull(email.date), displayName(email.from, me)))}`;
+  const quote = (email: Email, body: string) =>
+    `\n\n\n${quoteMessage(body, t.quoteHeader(formatFull(email.date), displayName(email.from, me)))}`;
+
+  /** Runs `then` with the whole text of the message (lists only carry previews). */
+  const withText = (email: Email, then: (body: string) => void) =>
+    texts([email])
+      .then((loaded) => then(loaded[email.id]))
+      .catch((error) => {
+        if (error instanceof AuthError) return onSignOut(true);
+        console.error(error);
+        notify(t.messageUnavailable);
+      });
 
   /** Replying to my own message goes to its recipients; "all" adds everyone else (minus me) in Cc. */
-  const replyDraft = (email: Email, all: boolean): Draft => {
+  const replyDraft = (email: Email, body: string, all: boolean): Draft => {
     const fromMe = isMe(email.from);
     const others = [...email.to, ...(email.cc ?? [])].filter((c) => !isMe(c) && !sameAddress(c, email.from));
     return {
@@ -417,34 +464,38 @@ export default function App({ source, initial, onSignOut }: Props) {
       to: fromMe ? email.to : [email.from],
       cc: all ? (fromMe ? (email.cc ?? []) : others) : [],
       subject: replySubject(email.subject),
-      body: quote(email),
+      body: quote(email, body),
       attachments: [],
       references: referencesOf(email),
     };
   };
 
-  const reply = (email: Email) => compose(replyDraft(email, false));
-  const replyAll = (email: Email) => compose(replyDraft(email, true));
+  const reply = (email: Email) => withText(email, (body) => compose(replyDraft(email, body, false)));
+  const replyAll = (email: Email) => withText(email, (body) => compose(replyDraft(email, body, true)));
 
   const forward = (email: Email) =>
-    compose({
-      ...emptyDraft,
-      subject: `Fwd: ${email.subject}`,
-      body: quote(email),
-      attachments: email.attachments ?? [],
-    });
+    withText(email, (body) =>
+      compose({
+        ...emptyDraft,
+        subject: `Fwd: ${email.subject}`,
+        body: quote(email, body),
+        attachments: email.attachments ?? [],
+      }),
+    );
 
   const editDraft = (email: Email) =>
-    compose({
-      id: email.id,
-      threadId: email.threadId,
-      to: email.to,
-      cc: email.cc ?? [],
-      subject: email.subject,
-      body: email.body,
-      attachments: email.attachments ?? [],
-      references: email.references,
-    });
+    withText(email, (body) =>
+      compose({
+        id: email.id,
+        threadId: email.threadId,
+        to: email.to,
+        cc: email.cc ?? [],
+        subject: email.subject,
+        body,
+        attachments: email.attachments ?? [],
+        references: email.references,
+      }),
+    );
 
   const storeAs = (value: Draft, folder: StorageFolder): Email => {
     const id = value.id ?? crypto.randomUUID();
@@ -457,6 +508,7 @@ export default function App({ source, initial, onSignOut }: Props) {
       cc: value.cc,
       subject: value.subject.trim() || t.noSubject,
       body: value.body,
+      preview: previewOf(value.body),
       date: new Date().toISOString(),
       read: true,
       starred: false,
@@ -794,6 +846,7 @@ export default function App({ source, initial, onSignOut }: Props) {
           onEditDraft={editDraft}
           onDownload={download}
           loadHtml={source.html}
+          loadTexts={texts}
           {...handlers}
         />
       </main>
