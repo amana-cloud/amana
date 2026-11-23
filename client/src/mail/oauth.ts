@@ -80,10 +80,16 @@ function discover(): Promise<Metadata> {
   if (!ISSUER || !CLIENT_ID) {
     return Promise.reject(new Error('VITE_OIDC_ISSUER and VITE_OIDC_CLIENT_ID must be set'));
   }
-  metadata ??= fetch(`${ISSUER.replace(/\/$/, '')}/.well-known/openid-configuration`).then((res) => {
-    if (!res.ok) throw new Error(`OIDC discovery: ${res.status}`);
-    return res.json();
-  });
+  metadata ??= fetch(`${ISSUER.replace(/\/$/, '')}/.well-known/openid-configuration`)
+    .then((res) => {
+      if (!res.ok) throw new Error(`OIDC discovery: ${res.status}`);
+      return res.json();
+    })
+    .catch((error) => {
+      // Not kept: the provider may just be starting, the next call tries again.
+      metadata = null;
+      throw error;
+    });
   return metadata;
 }
 
