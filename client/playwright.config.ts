@@ -1,0 +1,48 @@
+import { defineConfig, devices } from '@playwright/test';
+
+/**
+ * Browser tests.
+ *   e2e/demo:  the app on its demo data, no server needed; every browser.
+ *   e2e/stack: the app against the real stack (root docker-compose.yml, sync done).
+ *   e2e/visual: reference screenshots of the demo, one browser.
+ *
+ *   bun run test:e2e                       (demo, all browsers)
+ *   bun run test:e2e --project=stack       (real stack)
+ */
+const CI = !!process.env.CI;
+
+const french = { locale: 'fr-FR', timezoneId: 'Europe/Paris' };
+
+export default defineConfig({
+  testDir: 'e2e',
+  fullyParallel: true,
+  forbidOnly: CI,
+  retries: CI ? 2 : 0,
+  reporter: CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  expect: { toHaveScreenshot: { animations: 'disabled', caret: 'hide' } },
+  use: {
+    // The identity provider only redirects back to this origin.
+    baseURL: 'http://127.0.0.1:5317',
+    trace: 'retain-on-failure',
+    ...french,
+  },
+  projects: [
+    { name: 'chromium', testDir: 'e2e/demo', use: { ...devices['Desktop Chrome'], ...french } },
+    { name: 'firefox', testDir: 'e2e/demo', use: { ...devices['Desktop Firefox'], ...french } },
+    { name: 'webkit', testDir: 'e2e/demo', use: { ...devices['Desktop Safari'], ...french } },
+    { name: 'mobile', testDir: 'e2e/demo', use: { ...devices['Pixel 7'], ...french } },
+    {
+      name: 'visual',
+      testDir: 'e2e/visual',
+      use: { ...devices['Desktop Chrome'], ...french, viewport: { width: 1440, height: 900 } },
+    },
+    { name: 'visual-mobile', testDir: 'e2e/visual', use: { ...devices['Pixel 7'], ...french } },
+    // Real accounts share one mailbox server: one test at a time.
+    { name: 'stack', testDir: 'e2e/stack', fullyParallel: false, use: { ...devices['Desktop Chrome'], ...french } },
+  ],
+  webServer: {
+    command: 'bun run dev',
+    url: 'http://127.0.0.1:5317',
+    reuseExistingServer: !CI,
+  },
+});

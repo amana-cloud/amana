@@ -1,0 +1,73 @@
+import { type Browser, expect, type Page, test } from '@playwright/test';
+
+/**
+ * The real stack (root docker-compose.yml): accounts from issuerd/provision.yaml,
+ * mail seeded by scripts/seed-mail.ts. Every password is "amana-dev".
+ */
+const TOKEN_URL = 'http://127.0.0.1:8080/realms/amana/protocol/openid-connect/token';
+const JMAP_URL = 'http://127.0.0.1:8580/jmap';
+const PASSWORD = 'amana-dev';
+const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
+
+/** Subjects of the messages tests send start with this: cleaned up after each run. */
+export const PREFIX = '[e2e]';
+
+/** Signs in through the identity provider's page, back to the inbox. */
+export async function signIn(page: Page, username: string) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Se connecter' }).click();
+  await page.getByRole('textbox', { name: 'Username' }).fill(username);
+  await page.getByRole('textbox', { name: 'Password' }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
+}
+
+/** A page signed in as `username`, in its own browser context (cookies, storage). */
+export async function signedIn(browser: Browser, username: string): Promise<Page> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await signIn(page, username);
+  return page;
+}
+
+async function token(username: string): Promise<string> {
+  const response = await fetch(TOKEN_URL, {
+    method: 'POST',
+    body: new URLSearchParams({ grant_type: 'password', client_id: 'amana-web', username, password: PASSWORD }),
+  }).catch(() => {
+    throw new Error('Identity provider unreachable: start the stack (docker compose up -d in the repository root)');
+  });
+  if (!response.ok) throw new Error(`Token for ${username}: ${response.status}`);
+  return ((await response.json()) as { access_token: string }).access_token;
+}
+
+/** Deletes the messages tests sent, from every listed account. */
+export async function cleanUp(usernames: string[]) {
+  for (const username of usernames) {
+    const authorization = `Bearer ${await token(username)}`;
+    const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
+    const accountId = session.primaryAccounts['urn:ietf:params:jmap:mail'];
+    const jmap = async (methodCalls: unknown[]) => {
+      const response = await fetch(`${JMAP_URL}/`, {
+        method: 'POST',
+        headers: { authorization, 'content-type': 'application/json' },
+        body: JSON.stringify({ using: MAIL, methodCalls }),
+      });
+      return (await response.json()).methodResponses;
+    };
+    const [[, query]] = await jmap([['Email/query', { accountId, filter: { subject: PREFIX } }, 'q']]);
+    if (query.ids.length > 0) await jmap([['Email/set', { accountId, destroy: query.ids }, 'd']]);
+  }
+}
+
+test.beforeAll(async () => {
+  // Fails early, and clearly, when the stack is not running or not set up yet.
+  const response = await fetch(`${JMAP_URL}/session`, {
+    headers: { authorization: `Bearer ${await token('moi')}` },
+  }).catch(() => null);
+  if (response?.status !== 200) {
+    throw new Error('Mail server not ready: start the stack and wait for the sync (docker compose logs sync)');
+  }
+});
+
+export { expect, test };

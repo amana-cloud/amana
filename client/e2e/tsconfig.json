@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    // Tests run in Node, not in the page.
+    "types": ["node"]
+  },
+  "include": [".", "../playwright.config.ts"]
+}

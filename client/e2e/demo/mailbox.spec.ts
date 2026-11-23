@@ -1,0 +1,82 @@
+import { expect, test } from './fixtures';
+
+const TEAM_MEETING = "Point d'équipe de jeudi";
+const BUDGET = 'Budget prévisionnel';
+
+test('opens a conversation from the list', async ({ mailbox }) => {
+  await mailbox.openConversation(TEAM_MEETING);
+  await expect(mailbox.reader).toContainText('Camille Laurent');
+});
+
+test('search narrows the list', async ({ mailbox }) => {
+  await mailbox.list.getByRole('searchbox').fill('budget');
+  await expect(mailbox.row(BUDGET)).toBeVisible();
+  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+
+  await mailbox.list.getByRole('searchbox').fill('');
+  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+});
+
+test('stars a conversation, which then shows in Favorites', async ({ mailbox }) => {
+  const star = mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Ajouter aux favoris' });
+  await star.click();
+  await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
+  await mailbox.goTo('Favoris');
+  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+});
+
+test('archives the open conversation with the "e" shortcut', async ({ mailbox, page, isMobile }) => {
+  test.skip(isMobile, 'keyboard shortcuts');
+  await mailbox.openConversation(TEAM_MEETING);
+  await page.keyboard.press('e');
+  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+
+  await mailbox.goTo('Archives');
+  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+});
+
+test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Nouveau message')).click();
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  await composer.getByRole('combobox').fill('camille@amana.test');
+  await composer.getByRole('combobox').press('Enter');
+  await composer.getByLabel('Objet').fill('Test Playwright');
+  await composer.getByPlaceholder('Votre message…').fill('Envoyé par un test.');
+  await composer.getByRole('button', { name: 'Envoyer' }).click();
+
+  await expect(composer).toBeHidden();
+  await expect(mailbox.toast).toContainText('Message envoyé');
+  await mailbox.goTo('Envoyés');
+  await expect(mailbox.row('Test Playwright')).toBeVisible();
+});
+
+test('leaving the demo goes back to sign-in', async ({ mailbox }) => {
+  await (await mailbox.sidebarButton('Quitter la démo')).click();
+  await expect(mailbox.page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
+});
+
+test('swiping a row to the left archives it, on touch screens', async ({ mailbox, isMobile }) => {
+  test.skip(!isMobile, 'touch gesture');
+  const row = mailbox.row(TEAM_MEETING).getByRole('button').first();
+  const box = await row.boundingBox();
+  if (!box) throw new Error('row not visible');
+  const y = box.y + box.height / 2;
+  const at = (x: number) => ({ pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y });
+  await row.dispatchEvent('pointerdown', at(box.x + box.width - 20));
+  for (const x of [box.width - 40, box.width - 100, box.width - 180])
+    await row.dispatchEvent('pointermove', at(box.x + x));
+  await row.dispatchEvent('pointerup', at(box.x + box.width - 180));
+
+  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+  await expect(mailbox.toast).toBeVisible();
+});
+
+test('the floating button writes a new message, on small screens', async ({ mailbox, page, isMobile }) => {
+  test.skip(!isMobile, 'small screens only');
+  await mailbox.page.locator('main ~ button[aria-label="Nouveau message"]').click();
+  await expect(page.getByRole('dialog', { name: 'Nouveau message' })).toBeVisible();
+});
