@@ -1,0 +1,79 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from '../demo/fixtures';
+
+/** The pointer moved out of the way first: no hover state left from the last click. */
+async function screenshot(page: Page, name: string) {
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot(name);
+}
+
+/**
+ * Reference screenshots of the main screens, in both themes: a style change that
+ * moves pixels shows up here. Refresh them on purpose with --update-snapshots.
+ */
+for (const colorScheme of ['light', 'dark'] as const) {
+  test.describe(colorScheme, () => {
+    test.use({ colorScheme });
+    test.beforeEach(async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-11-20T10:00:00+01:00'));
+    });
+
+    test('sign-in', async ({ page }) => {
+      await page.goto('/');
+      await screenshot(page, `${colorScheme}-sign-in.png`);
+    });
+
+    test('inbox', async ({ mailbox, page }) => {
+      await expect(mailbox.list).toBeVisible();
+      await screenshot(page, `${colorScheme}-inbox.png`);
+    });
+
+    test('conversation', async ({ mailbox, page }) => {
+      await mailbox.openConversation("Point d'équipe de jeudi");
+      await screenshot(page, `${colorScheme}-conversation.png`);
+    });
+
+    test('selection', async ({ mailbox, page }) => {
+      await mailbox.list.getByRole('checkbox', { name: /Point d'équipe de jeudi/ }).check();
+      await screenshot(page, `${colorScheme}-selection.png`);
+    });
+
+    test('row actions on hover', async ({ mailbox, isMobile }) => {
+      test.skip(isMobile, 'no hover on touch screens');
+      await mailbox.row("Point d'équipe de jeudi").hover();
+      await expect(mailbox.list).toHaveScreenshot(`${colorScheme}-row-actions.png`);
+    });
+
+    test('composer', async ({ mailbox, page }) => {
+      await (await mailbox.sidebarButton('Nouveau message')).click();
+      await page.getByRole('dialog', { name: 'Nouveau message' }).getByRole('combobox').fill('cam');
+      await screenshot(page, `${colorScheme}-composer.png`);
+    });
+
+    test('settings', async ({ mailbox, page }) => {
+      await (await mailbox.sidebarButton('Paramètres')).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await screenshot(page, `${colorScheme}-settings.png`);
+    });
+
+    test('new label', async ({ mailbox, page }) => {
+      await (await mailbox.sidebarButton('Nouveau libellé')).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await screenshot(page, `${colorScheme}-new-label.png`);
+    });
+
+    test('command palette', async ({ mailbox, page }) => {
+      await expect(mailbox.list).toBeVisible();
+      await page.keyboard.press('Control+k');
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await screenshot(page, `${colorScheme}-command-palette.png`);
+    });
+
+    test('shortcuts', async ({ mailbox, page }) => {
+      await expect(mailbox.list).toBeVisible();
+      await page.keyboard.press('?');
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await screenshot(page, `${colorScheme}-shortcuts.png`);
+    });
+  });
+}
