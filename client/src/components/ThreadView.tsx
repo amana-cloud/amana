@@ -142,6 +142,9 @@ function Thread({
           <button
             type="button"
             className="btn btn-secondary btn-sm ml-2 @max-[560px]/reader:w-[34px] @max-[560px]/reader:p-0 @max-[560px]/reader:[&_span]:hidden"
+            // Its text is hidden in a narrow reader: the name stays.
+            aria-label={t.moveToPrimary}
+            title={t.moveToPrimary}
             onClick={() => onMoveToPrimary(conversation)}
           >
             <Inbox size={15} />
