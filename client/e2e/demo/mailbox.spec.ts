@@ -50,6 +50,17 @@ test('a reply quotes the whole message, past its preview', async ({ mailbox, pag
   await expect(body).toHaveValue(/> Bien à vous,\n> Léa Martin/);
 });
 
+test('the list loads older conversations by pages as the reader scrolls down', async ({ mailbox }) => {
+  const rows = mailbox.list.getByRole('list');
+  // Rows are numbered (data-index): past the first page of 50 conversations only when the next one loaded.
+  const lastRow = () =>
+    rows.evaluate((ul) => {
+      ul.parentElement?.scrollTo({ top: ul.scrollHeight });
+      return Math.max(...[...ul.querySelectorAll('[data-index]')].map((li) => Number(li.getAttribute('data-index'))));
+    });
+  await expect.poll(lastRow).toBeGreaterThan(60);
+});
+
 test('a search with no results offers to clear it', async ({ mailbox }) => {
   await mailbox.list.getByRole('searchbox').fill('introuvable');
   await expect(mailbox.list).toContainText('Aucun résultat pour « introuvable »');

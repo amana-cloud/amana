@@ -59,12 +59,24 @@ badge is information only; the servers enforce what the role allows.
 
 ## Loading and search
 
-The app keeps the list fields of every message in memory: sender, recipients,
-subject, date, flags, attachments, and the server's preview, the first 256
-characters of the text (JMAP `preview`). The first load is paged
-(`Email/query`), then only changes are fetched (`Email/changes`).
+Lists load by pages of 50 conversations (`src/mail/useList.ts`), the next page
+when the reader nears the end. Each folder, tab, label and search is its own
+list, and keeps what it loaded while another one is shown. A page is a JMAP
+`Email/query` with `collapseThreads`, one message per conversation, newest
+first. Each page brings every message of its conversations, so they open
+whole. The next page starts after the last message of the previous one
+(`anchor`), so a message arriving or leaving meanwhile shifts nothing.
 
-The whole text is only read when it is needed:
+The messages loaded this way are kept in memory and kept current: later loads
+only fetch what changed (`Email/changes`). A new message comes with the rest of
+its conversation. What a list shows is computed from all loaded messages, so
+local edits, undo included, show at once. A list shows nothing older than its
+last loaded conversation: the messages loaded for other lists can't fill it
+with gaps.
+
+Lists carry the server's preview of each message (JMAP `preview`, the first 256
+characters of the text), not the text itself. The whole text is only read when
+it is needed:
 
 - **Opening a conversation** reads the texts of all its messages in one request.
   The preview is shown until they arrive.
@@ -72,20 +84,26 @@ The whole text is only read when it is needed:
   Texts read once are kept, since a message's content never changes. An edited
   draft is a new message.
 
-A search runs twice, and a message found by either one is a result:
+The badges and the list header totals come from the server. They are counted
+again whenever its state changes:
 
-1. **Right away, in the browser**, on what the list holds, accents and case
-   ignored.
-2. **On the server**, through the whole texts, once typing pauses (250 ms). The
+- the sidebar badges use `Mailbox/get` (`unreadThreads`);
+- the tab and list totals use `Email/query` with `calculateTotal`.
+
+A search is a list like the others, and a message found by either of two
+searches is a result:
+
+1. **On the server**, through the whole texts, once typing pauses (250 ms). The
    query is turned into a JMAP filter: free words become `text`, `from:` becomes
    `from`, `is:unread` becomes `notKeyword: $seen`, and so on.
+2. **In the browser**, on the loaded messages, accents and case ignored.
 
 Stalwart matches accents as typed ("equipe" doesn't find "équipe"), which is why
 the browser search stays. If the server search fails, a notification says that
-the results only cover previews.
+the results only cover what is loaded.
 
-The demo source works the same way: it holds the whole texts, and lists and
-searches go through it.
+The demo source serves the same way: by pages and without the texts, changes
+pushed after each edit, counts over all its messages.
 
 ## Inbox tabs
 

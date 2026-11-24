@@ -1,5 +1,16 @@
 import type { Page } from '@playwright/test';
-import { cleanUp, deliver, expect, keywordsOf, PREFIX, setStorageLimit, signedIn, signIn, test } from './stack';
+import {
+  cleanUp,
+  deliver,
+  deliverAll,
+  expect,
+  keywordsOf,
+  PREFIX,
+  setStorageLimit,
+  signedIn,
+  signIn,
+  test,
+} from './stack';
 
 test.afterAll(() => cleanUp(['moi', 'camille']));
 
@@ -127,6 +138,33 @@ Au sommaire cette semaine.
   await list.getByRole('tab', { name: /^Newsletters/ }).click();
   await expect(list.getByText(subject, { exact: true })).toBeVisible();
   await expect.poll(() => keywordsOf('moi', id)).toMatchObject({ $newsletters: true, '$amana-sorted': true });
+});
+
+test('the inbox loads older conversations by pages as the reader scrolls down', async ({ page }) => {
+  // More than a page (50 conversations) on top of the seeded mail.
+  const subjects = Array.from({ length: 55 }, (_, i) => `${PREFIX} page ${Date.now()} ${i}`);
+  await deliverAll(
+    'moi',
+    subjects.map(
+      (subject, i) => `From: Camille <camille@amana.test>
+To: moi@amana.test
+Subject: ${subject}
+Date: ${new Date().toUTCString()}
+Message-ID: <page-${Date.now()}-${i}@amana.test>
+
+Message ${i}.
+`,
+    ),
+  );
+
+  await signIn(page, 'moi');
+  const list = page.getByRole('region', { name: 'Conversations' });
+  await expect(list.getByText(subjects[54], { exact: true })).toBeVisible();
+  // The oldest one is past the first page: it shows once the end of the list is reached.
+  await expect(async () => {
+    await list.getByRole('list').evaluate((ul) => ul.parentElement?.scrollTo({ top: ul.scrollHeight }));
+    await expect(list.getByText(subjects[0], { exact: true })).toBeVisible({ timeout: 1000 });
+  }).toPass();
 });
 
 /** Opens the account panel of the signed-in user. */

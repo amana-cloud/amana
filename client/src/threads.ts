@@ -1,4 +1,4 @@
-import { type Category, categoryOf, type SenderRules } from './categories';
+import { CATEGORIES, type Category, categoryOf, type SenderRules } from './categories';
 import type { Matcher } from './search';
 import type { Contact, Email, View } from './types';
 
@@ -30,7 +30,7 @@ export function labelOf(view: Scope): string | null {
   return view.startsWith('label:') ? view.slice('label:'.length) : null;
 }
 
-function inView(email: Email, view: Scope): boolean {
+export function inView(email: Email, view: Scope): boolean {
   if (view === 'all') return !isHidden(email);
   if (view === 'starred') return email.starred && !isHidden(email);
   const label = labelOf(view);
@@ -141,4 +141,43 @@ export function quoteMessage(body: string, header: string): string {
     .map((line) => `> ${line}`)
     .join('\n');
   return `${header}\n${quoted}`;
+}
+
+/** Unread conversations per folder or label, and per inbox tab: the sidebar and tab badges. */
+export interface Counts {
+  views: Partial<Record<View, number>>;
+  categories: Record<Category, number>;
+  /** The list shown: its conversations, and the unread ones (the list header). */
+  list: { total: number; unread: number } | null;
+}
+
+/**
+ * Counts from the messages themselves, like the list: what a source holding
+ * all of them (the demo) answers. Drafts count messages, the rest conversations.
+ * With tabs on, the inbox badge only counts what lands in Primary.
+ */
+export function countUnread(threads: Map<string, Email[]>, rules: SenderRules, tabs: boolean): Counts {
+  const views: Partial<Record<View, number>> = {};
+  const categories = Object.fromEntries(CATEGORIES.map((c) => [c.id, 0])) as Record<Category, number>;
+  const bump = (key: View, by = 1) => (views[key] = (views[key] ?? 0) + by);
+
+  for (const messages of threads.values()) {
+    const drafts = messages.filter((m) => m.folder === 'drafts').length;
+    if (drafts) bump('drafts', drafts);
+
+    const unread = messages.filter((m) => !m.read);
+    if (unread.length === 0) continue;
+
+    const inbox = messages.filter((m) => m.folder === 'inbox');
+    if (unread.some((m) => m.folder === 'inbox')) {
+      const tab = categoryOf(inbox[inbox.length - 1], rules);
+      categories[tab]++;
+      if (!tabs || tab === 'primary') bump('inbox');
+    }
+    if (unread.some((m) => m.folder === 'spam')) bump('spam');
+
+    const labelled = new Set(unread.filter((m) => !isHidden(m)).flatMap((m) => m.labels));
+    for (const label of labelled) bump(`label:${label}`);
+  }
+  return { views, categories, list: null };
 }

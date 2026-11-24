@@ -96,22 +96,57 @@ async function asUser(username: string) {
  * been received: uploaded, then imported with JMAP (Email/import). Returns its id.
  */
 export async function deliver(username: string, raw: string): Promise<string> {
-  const { authorization, accountId, jmap } = await asUser(username);
+  const [id] = await deliverAll(username, [raw]);
+  return id;
+}
+
+/**
+ * Several messages, received a minute apart up to now: the last one is the
+ * newest. (Delivered at once, they would share their second of reception.)
+ */
+export async function deliverAll(username: string, raws: string[]): Promise<string[]> {
+  const user = await asUser(username);
+  const ids: string[] = [];
+  for (const [i, raw] of raws.entries()) {
+    const receivedAt = new Date(Date.now() - (raws.length - 1 - i) * 60_000);
+    ids.push(await importOne(user, raw, receivedAt));
+  }
+  return ids;
+}
+
+async function importOne(
+  { authorization, accountId, jmap }: Awaited<ReturnType<typeof asUser>>,
+  raw: string,
+  receivedAt: Date,
+) {
   const upload = await fetch(`${JMAP_URL}/upload/${accountId}/`, {
     method: 'POST',
     headers: { authorization, 'content-type': 'message/rfc822' },
     // Mail lines end with CRLF.
     body: raw.replaceAll(/\r?\n/g, '\r\n'),
   });
-  if (!upload.ok) throw new Error(`Upload for ${username}: ${upload.status}`);
+  if (!upload.ok) throw new Error(`Upload for ${accountId}: ${upload.status}`);
   const { blobId } = await upload.json();
 
   const [[, inbox]] = await jmap([['Mailbox/query', { accountId, filter: { role: 'inbox' } }, 'q']]);
   const [[, result]] = await jmap([
-    ['Email/import', { accountId, emails: { m: { blobId, mailboxIds: { [inbox.ids[0]]: true } } } }, 'i'],
+    [
+      'Email/import',
+      {
+        accountId,
+        emails: {
+          m: {
+            blobId,
+            mailboxIds: { [inbox.ids[0]]: true },
+            receivedAt: receivedAt.toISOString().replace(/\.\d+Z$/, 'Z'),
+          },
+        },
+      },
+      'i',
+    ],
   ]);
-  if (!result.created?.m) throw new Error(`Import for ${username}: ${JSON.stringify(result.notCreated)}`);
-  return result.created.m.id;
+  if (!result.created?.m) throw new Error(`Import for ${accountId}: ${JSON.stringify(result.notCreated)}`);
+  return result.created.m.id as string;
 }
 
 /** Keywords of a message on the server. */

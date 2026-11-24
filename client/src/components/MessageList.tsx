@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LucideIcon } from 'lucide-react';
-import { Check, Menu, Paperclip, Search, SearchX, Star, X } from 'lucide-react';
+import { Check, LoaderCircle, Menu, Paperclip, Search, SearchX, Star, X } from 'lucide-react';
 import {
   type MouseEvent,
   type PointerEvent,
@@ -33,6 +33,12 @@ interface Props {
   density: Density;
   /** Changes whenever the list content is replaced (folder, tab…): scrolls back to top. */
   resetKey: string;
+  /** A page of the list is loading. */
+  loading: boolean;
+  /** The whole list's conversations and unread ones, as the server counts them (null until known). */
+  totals: { total: number; unread: number } | null;
+  /** The reader is near the end of what is loaded: time for the next page. */
+  onEndReached: () => void;
   query: string;
   /** Replaces the title row while conversations are checked (bulk actions). */
   toolbar?: ReactNode;
@@ -52,6 +58,9 @@ interface Props {
   /** On touch screens, swiping a row to the left runs this (archive, usually). */
   swipe?: { icon: LucideIcon; label: string; run: (conversation: Conversation) => void };
 }
+
+/** Rows left below the viewport when the next page is asked for. */
+const END_MARGIN = 10;
 
 /** How far a row must be swiped, in pixels, for the action to run when released. */
 const SWIPE_DISTANCE = 96;
@@ -78,6 +87,9 @@ export function MessageList({
   toolbar,
   tabs,
   empty,
+  loading,
+  totals,
+  onEndReached,
   me,
   searchRef,
   onQuery,
@@ -92,7 +104,6 @@ export function MessageList({
   const scrollRef = useRef<HTMLDivElement>(null);
   /** Last checked row, for shift+click ranges. */
   const anchorRef = useRef<number | null>(null);
-  const unread = useMemo(() => conversations.filter((c) => c.unread).length, [conversations]);
   const compact = density === 'compact';
   const terms = useMemo(() => highlightTerms(query), [query]);
 
@@ -151,6 +162,12 @@ export function MessageList({
     getItemKey: (index) => conversations[index].id,
     useFlushSync: false,
   });
+
+  // Near the end of what is loaded (or nothing shown yet), the next page loads.
+  const lastShown = virtualizer.getVirtualItems().at(-1)?.index ?? -1;
+  useEffect(() => {
+    if (lastShown >= conversations.length - END_MARGIN) onEndReached();
+  }, [lastShown, conversations.length, onEndReached]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: resetKey is the trigger, not an input.
   useEffect(() => {
@@ -214,7 +231,7 @@ export function MessageList({
             />
             <h2 className="text-xl font-semibold tracking-[-0.02em]">{title}</h2>
             <span className="text-fg-muted ml-auto text-xs">
-              {unread > 0 ? plural(unread, t.unread) : plural(conversations.length, t.conversations)}
+              {totals && (totals.unread > 0 ? plural(totals.unread, t.unread) : plural(totals.total, t.conversations))}
             </span>
           </div>
         )}
@@ -270,7 +287,12 @@ export function MessageList({
         {tabs}
       </header>
 
-      {conversations.length === 0 ? (
+      {conversations.length === 0 && loading ? (
+        <div className="text-fg-muted flex flex-1 items-center justify-center gap-2 p-8 text-sm" role="status">
+          <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden="true" />
+          {t.loadingList}
+        </div>
+      ) : conversations.length === 0 ? (
         <EmptyState
           icon={query.trim() ? SearchX : empty.icon}
           title={query.trim() ? t.noResults(query.trim()) : empty.title}
@@ -434,6 +456,12 @@ export function MessageList({
               );
             })}
           </ul>
+          {loading && (
+            <div className="text-fg-muted flex items-center justify-center gap-2 py-4 text-sm" role="status">
+              <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden="true" />
+              {t.loadingMore}
+            </div>
+          )}
         </div>
       )}
     </section>

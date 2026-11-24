@@ -1,9 +1,10 @@
-import { sortOnArrival } from '../categories';
+import { categoryOf, sortOnArrival } from '../categories';
 import { demoHtml, initialEmails, labels, me } from '../data';
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
+import { countUnread, groupThreads, inView, threadOf } from '../threads';
 import type { Email, Label } from '../types';
-import type { MailSource } from './source';
+import type { ListQuery, MailSource } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
   ...email,
@@ -22,23 +23,69 @@ function labelId(name: string, taken: Label[]): string {
   return id;
 }
 
+/** A message as the client gets it: without its text, read on demand. */
+const listed = ({ body, ...email }: Email): Email => email;
+
+/** Whether a message matches the list query, like a server filter (one message at a time). */
+function matcher(query: ListQuery): (email: Email) => boolean {
+  const search = parseSearch(query.search);
+  const { category } = query;
+  return (email) =>
+    inView(email, query.scope) &&
+    (!search || search(email)) &&
+    (!category || categoryOf(email, category.rules) === category.id);
+}
+
 /**
  * Generated data kept in memory: nothing is saved, a reload of the page starts over.
- * Pushed changes are kept, like a server would: the app reloads the list after some of them.
- * It serves the same way as the server: lists without the text, loaded on demand.
+ * It serves like the mail server: lists by pages and without the text, changes
+ * pushed to the subscribers, counts over all the messages.
  */
 export function createDemoSource(): MailSource {
   const created: Label[] = [];
-  /** Every message with its whole text, like the server's store. */
-  // Sorted on arrival, as the server keeps it.
+  /** Every message with its whole text, like the server's store. Sorted on arrival, as the server keeps it. */
   const emails = new Map(initialEmails.map((e) => [e.id, withPreview({ ...e, category: sortOnArrival(e) })]));
+  /** What the client has loaded: it is kept current with it (load). */
+  const known = new Set<string>();
+  const subscribers = new Set<() => void>();
+
   return {
     kind: 'demo',
     load: async () => ({
-      emails: [...emails.values()].map(({ body, ...email }) => email),
+      emails: [...known].flatMap((id) => {
+        const email = emails.get(id);
+        return email ? [listed(email)] : [];
+      }),
       labels: [...labels, ...created],
       me,
+      generation: 0,
     }),
+    page: async (query, start, size) => {
+      const match = matcher(query);
+      // Newest first, one message per conversation: the newest that matches.
+      const seen = new Set<string>();
+      const hits: Email[] = [];
+      for (const email of [...emails.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))) {
+        const thread = threadOf(email);
+        if (seen.has(thread) || !match(email)) continue;
+        seen.add(thread);
+        hits.push(email);
+      }
+      const after = start ? hits.findIndex((e) => e.id === start.after) : -1;
+      const from = start ? (after === -1 ? start.position : after + 1) : 0;
+      const page = hits.slice(from, from + size);
+      const threads = new Set(page.map(threadOf));
+      const all = [...emails.values()].filter((e) => threads.has(threadOf(e)));
+      for (const email of all) known.add(email.id);
+      return { emails: all.map(listed), hits: page.map(listed), more: from + size < hits.length };
+    },
+    counts: async (rules, tabs, list) => {
+      const all = [...emails.values()];
+      const match = matcher(list);
+      const threads = groupThreads(all.filter(match));
+      const unread = [...threads.values()].filter((messages) => messages.some((m) => !m.read)).length;
+      return { ...countUnread(groupThreads(all), rules, tabs), list: { total: threads.size, unread } };
+    },
     push: async (changes) => {
       for (const change of changes) {
         if (change.type === 'destroy') {
@@ -48,7 +95,12 @@ export function createDemoSource(): MailSource {
         // Updates come from lists, without the text: the stored one stays.
         const body = change.email.body ?? emails.get(change.email.id)?.body ?? '';
         emails.set(change.email.id, withPreview({ ...change.email, body }));
+        known.add(change.email.id);
       }
+      // As the server would, after its state changed.
+      window.setTimeout(() => {
+        for (const notify of subscribers) notify();
+      });
     },
     texts: async (ids) =>
       Object.fromEntries(
@@ -57,16 +109,15 @@ export function createDemoSource(): MailSource {
           return body === undefined ? [] : [[id, body]];
         }),
       ),
-    search: async (query) => {
-      const match = parseSearch(query);
-      return new Set([...emails.values()].filter((e) => !match || match(e)).map((e) => e.id));
-    },
     createLabel: async (name, hue) => {
       const label = { id: labelId(name, [...labels, ...created]), name, hue };
       created.push(label);
       return label;
     },
-    subscribe: () => () => {},
+    subscribe: (onChange) => {
+      subscribers.add(onChange);
+      return () => subscribers.delete(onChange);
+    },
     html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {} }),
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({

@@ -19,6 +19,10 @@ export type MailboxError = (error: unknown, failed: Change[]) => void;
 export function useMailbox(source: MailSource, initial: Mailbox, onError: MailboxError) {
   const [emails, setEmails] = useState(initial.emails);
   const [labels, setLabels] = useState(initial.labels);
+  /** See Mailbox.generation: lists load again when it changes. */
+  const [generation, setGeneration] = useState(initial.generation);
+  /** Bumped each time the server state is read again: what depends on it (badges) follows. */
+  const [version, setVersion] = useState(0);
   /** Last state the server is known to have (optimistically including pushed changes). */
   const server = useRef(byId(initial.emails));
   /** Permanent deletions not sent yet: their timer, by message id. */
@@ -34,6 +38,8 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       server.current = byId(emails);
       setEmails(emails);
       setLabels(box.labels);
+      setGeneration(box.generation);
+      setVersion((v) => v + 1);
     } catch (error) {
       errorRef.current(error, []);
     }
@@ -108,6 +114,19 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       });
   }, [emails, source, refresh]);
 
+  /** Adds messages loaded by a list page, as the server has them. */
+  const merge = useCallback((loaded: Email[]) => {
+    const kept = loaded.filter((e) => !pendingDestroy.current.has(e.id));
+    if (kept.length === 0) return;
+    // Known to the server: not local edits to push.
+    for (const email of kept) server.current.set(email.id, email);
+    setEmails((list) => {
+      const next = new Map(list.map((e) => [e.id, e]));
+      for (const email of kept) next.set(email.id, email);
+      return [...next.values()];
+    });
+  }, []);
+
   /** Texts already read: a message's content never changes (an edited draft is a new message). */
   const textCache = useRef(new Map<string, string>());
 
@@ -140,5 +159,5 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     [source],
   );
 
-  return { emails, setEmails, labels, createLabel, texts };
+  return { emails, setEmails, labels, createLabel, texts, merge, generation, version };
 }

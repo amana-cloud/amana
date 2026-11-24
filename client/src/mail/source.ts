@@ -1,10 +1,43 @@
+import type { Category, SenderRules } from '../categories';
+import type { Counts, Scope } from '../threads';
 import type { AccountDetails, Attachment, Contact, Email, Label } from '../types';
 
-/** Everything the app shows, as loaded from a source. */
+/** What the app knows, as loaded from a source. */
 export interface Mailbox {
+  /** The messages loaded so far (pages, and what changed since), kept current. */
   emails: Email[];
   labels: Label[];
   me: Contact;
+  /**
+   * Changes when the source started over (it could no longer tell what
+   * changed): messages loaded before are gone, lists load again.
+   */
+  generation: number;
+}
+
+/** What a list shows, as asked of a source. */
+export interface ListQuery {
+  scope: Scope;
+  /** An inbox tab, the user's sender rules applied over the sort. */
+  category: { id: Category; rules: SenderRules } | null;
+  /** Search (search.ts syntax); empty for none. */
+  search: string;
+}
+
+/** One page of a list: conversations, newest first. */
+export interface Page {
+  /** Every message of the page's conversations, whatever their folder. */
+  emails: Email[];
+  /** For each conversation, the newest message matching the query: where the next page starts. */
+  hits: Email[];
+  /** False on the last page. */
+  more: boolean;
+}
+
+/** Where a page starts: after this message, normally at this position (if it is gone meanwhile). */
+export interface PageStart {
+  after: string;
+  position: number;
 }
 
 /**
@@ -32,7 +65,12 @@ export interface PushOptions {
 
 export interface MailSource {
   kind: 'demo' | 'jmap';
+  /** The mailboxes, and what changed in the messages loaded so far. */
   load(): Promise<Mailbox>;
+  /** A page of a list: the first one without `start`. Its messages count as loaded from then on. */
+  page(query: ListQuery, start: PageStart | null, size: number): Promise<Page>;
+  /** Unread badges, and the totals of the list shown, as the server counts them. */
+  counts(rules: SenderRules, tabs: boolean, list: ListQuery): Promise<Counts>;
   push(changes: Change[], options?: PushOptions): Promise<void>;
   createLabel(name: string, hue: number): Promise<Label>;
   /** Calls back when the server state changes (new mail, another client). Returns an unsubscribe function. */
@@ -42,12 +80,6 @@ export interface MailSource {
    * read when a conversation is opened or quoted.
    */
   texts(ids: string[]): Promise<Record<string, string>>;
-  /**
-   * Ids of the messages matching a search (search.ts syntax), looked up where
-   * all the text is: lists only carry previews. Spam and trash included, the
-   * app scopes the results.
-   */
-  search(query: string): Promise<Set<string>>;
   /** HTML body of a message whose `hasHtml` is set. */
   html(email: Email): Promise<MessageHtml>;
   /** Content of an attachment; absent when attachments have none (demo). */

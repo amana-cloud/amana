@@ -1,16 +1,35 @@
-import { CATEGORY_KEYWORDS, type Category, SORTED_KEYWORD, sortOnArrival } from '../categories';
+import {
+  CATEGORIES,
+  CATEGORY_KEYWORDS,
+  type Category,
+  type SenderRules,
+  SORTED_KEYWORD,
+  sortOnArrival,
+} from '../categories';
 import { hueOf, stripAccents } from '../format';
 import { searchTerms, type Term } from '../search';
+import { type Counts, labelOf, type Scope } from '../threads';
 import type { AccountDetails, Attachment, Contact, Email, Label, StorageFolder } from '../types';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
-import { AuthError, type Change, type Mailbox, type MailSource, type MessageHtml, type PushOptions } from './source';
+import {
+  AuthError,
+  type Change,
+  type ListQuery,
+  type Mailbox,
+  type MailSource,
+  type MessageHtml,
+  type Page,
+  type PageStart,
+  type PushOptions,
+} from './source';
 
 /**
  * JMAP client (RFC 8620 core, RFC 8621 mail) for the Stalwart server.
  * Requests go to the page's own origin: the dev server proxies /jmap.
  *
- * The first load fetches every message (paged); later loads only fetch what
- * changed since (Email/changes), so new mail stays cheap on a big mailbox.
+ * Lists load by pages of conversations (Email/query collapsing threads), each
+ * with all its messages; later loads only fetch what changed among the
+ * messages (Email/changes), so the app never needs the whole mailbox.
  * Lists carry the server's preview of each message, not its text: the text
  * is read when a conversation opens (texts), and searches run on the server.
  */
@@ -21,8 +40,7 @@ const SUBMISSION = 'urn:ietf:params:jmap:submission';
 const METADATA = 'urn:ietf:params:jmap:metadata';
 const QUOTA = 'urn:ietf:params:jmap:quota';
 
-/** Message ids fetched per Email/query page. */
-const PAGE_SIZE = 1000;
+const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
 
 /** Mailbox metadata namespace where the app keeps label colours. */
 const APP_NAMESPACE = 'app.amana';
@@ -292,40 +310,18 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     }
   }
 
-  /** Ids of the messages matching a filter (all of them without one), newest first, page by page. */
-  async function query(filter?: Args): Promise<string[]> {
-    const ids: string[] = [];
-    for (let position = 0; ; position += PAGE_SIZE) {
-      const [page] = await request(
-        [MAIL],
-        [
-          [
-            'Email/query',
-            {
-              accountId,
-              ...(filter && { filter }),
-              sort: [{ property: 'receivedAt', isAscending: false }],
-              position,
-              limit: PAGE_SIZE,
-              calculateTotal: true,
-            },
-            'q',
-          ],
-        ],
-      );
-      ids.push(...(page.ids as string[]));
-      if (ids.length >= (page.total as number) || (page.ids as string[]).length === 0) return ids;
-    }
-  }
-
-  /** Every message. */
-  async function loadAll() {
-    // Changes are asked from a state read before the messages: nothing slips between the two.
-    const [before] = await request([MAIL], [['Email/get', { accountId, ids: [] }, 's']]);
-    const ids = await query();
-    cache.clear();
-    for (const email of await getEmails(ids)) cache.set(email.id, email);
-    emailState = before.state as string;
+  /**
+   * Loads every message of these threads; with `missingOnly`, those not loaded
+   * yet. Returns the thread's message ids, in thread order.
+   */
+  async function loadThreads(threadIds: string[], missingOnly = false): Promise<string[]> {
+    const unique = [...new Set(threadIds)];
+    if (unique.length === 0) return [];
+    const [threads] = await request([MAIL], [['Thread/get', { accountId, ids: unique }, 't']]);
+    const ids = (threads.list as { emailIds: string[] }[]).flatMap((t) => t.emailIds);
+    const wanted = missingOnly ? ids.filter((id) => !cache.has(id)) : ids;
+    for (const email of await getEmails(wanted)) cache.set(email.id, email);
+    return ids;
   }
 
   /** Applies what changed on the server since the last load. Returns false when it can't tell. */
@@ -343,11 +339,20 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       }
       for (const id of result.destroyed as string[]) cache.delete(id);
       const changed = [...(result.created as string[]), ...(result.updated as string[])];
-      for (const email of await getEmails(changed)) cache.set(email.id, email);
+      const fetched = await getEmails(changed);
+      for (const email of fetched) cache.set(email.id, email);
+      // A new message joins its conversation: the rest of it comes along, so it opens whole.
+      const created = new Set(result.created as string[]);
+      await loadThreads(
+        fetched.filter((e) => created.has(e.id)).map((e) => e.threadId),
+        true,
+      );
       emailState = result.newState as string;
       if (!result.hasMoreChanges) return true;
     }
   }
+
+  const labelIdSet = () => new Set(mailboxes.filter(isLabel).map((m) => m.id));
 
   function toEmail(e: Cached, labelIds: Set<string>): Email {
     const roles = new Set(Object.keys(e.mailboxIds).map((id) => mailboxes.find((m) => m.id === id)?.role));
@@ -435,22 +440,35 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       });
   }
 
+  /** Bumped when the cache starts over. */
+  let generation = 0;
+
+  /** The current state: changes are asked from there; messages are loaded by pages. */
+  async function startOver() {
+    const [current] = await request([MAIL], [['Email/get', { accountId, ids: [] }, 's']]);
+    cache.clear();
+    emailState = current.state as string;
+  }
+
   async function load(): Promise<Mailbox> {
     await loadMailboxes();
-    if (emailState === null || !(await loadChanges())) await loadAll();
+    if (emailState === null) await startOver();
+    else if (!(await loadChanges())) {
+      await startOver();
+      generation++;
+    }
     // Its changes come back through the push like any other: the next load shows them.
     sortInbox();
 
     const labelMailboxes = mailboxes.filter(isLabel);
-    const labelIds = new Set(labelMailboxes.map((m) => m.id));
-    const emails = [...cache.values()].map((e) => toEmail(e, labelIds));
+    const emails = [...cache.values()].map((e) => toEmail(e, labelIdSet()));
     const labels: Label[] = labelMailboxes
       .map((m) => {
         const hue = Number(m.metadata?.[APP_NAMESPACE]?.hue);
         return { id: m.id, name: m.name, hue: Number.isFinite(hue) ? hue : hueOf(m.name) };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-    return { emails, labels, me };
+    return { emails, labels, me, generation };
   }
 
   async function texts(ids: string[]): Promise<Record<string, string>> {
@@ -499,16 +517,142 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     return asText;
   }
 
+  /** Spam and trash: left out of every list but their own. */
+  const hidden = () => [roleMailbox('trash'), roleMailbox('spam')].filter((id): id is string => Boolean(id));
+
+  /** The messages of a folder, label or "all mail"; null when it doesn't exist. */
+  function scopeFilter(scope: Scope): Args | null {
+    if (scope === 'all') return { inMailboxOtherThan: hidden() };
+    if (scope === 'starred') {
+      return { operator: 'AND', conditions: [{ hasKeyword: '$flagged' }, { inMailboxOtherThan: hidden() }] };
+    }
+    const label = labelOf(scope);
+    if (label) return { operator: 'AND', conditions: [{ inMailbox: label }, { inMailboxOtherThan: hidden() }] };
+    const id = roleMailbox(scope as StorageFolder);
+    return id ? { inMailbox: id } : null;
+  }
+
   /**
-   * Full text search by the server, which has the whole text. Note: Stalwart
-   * matches accents as typed ("equipe" doesn't find "équipe"); the app adds
-   * its own accent-insensitive match on what lists show.
+   * An inbox tab: its sort (keywords), the user's sender rules over it. Mail
+   * not sorted yet has no keyword: it counts as Primary, as the app shows it
+   * until sorted.
    */
-  async function search(text: string): Promise<Set<string>> {
-    const conditions = searchTerms(text).map(condition);
-    if (conditions.includes(null)) return new Set();
-    const filter = conditions.length === 1 ? conditions[0] : { operator: 'AND', conditions };
-    return new Set(await query(filter ?? undefined));
+  function categoryFilter(category: Category, rules: SenderRules): Args {
+    const senders = (keep: (c: Category) => boolean) =>
+      Object.entries(rules)
+        .filter(([, c]) => keep(c))
+        .map(([address]) => ({ from: address }));
+    const keywords = Object.values(CATEGORY_KEYWORDS).map((keyword) => ({ hasKeyword: keyword }));
+    const sorted =
+      category === 'primary' ? { operator: 'NOT', conditions: keywords } : { hasKeyword: CATEGORY_KEYWORDS[category] };
+    const elsewhere = senders((c) => c !== category);
+    const unruled =
+      elsewhere.length > 0
+        ? { operator: 'AND', conditions: [sorted, { operator: 'NOT', conditions: elsewhere }] }
+        : sorted;
+    const ruled = senders((c) => c === category);
+    return ruled.length > 0 ? { operator: 'OR', conditions: [...ruled, unruled] } : unruled;
+  }
+
+  /**
+   * A list query as a JMAP filter; null when nothing can match. Searches go
+   * through the whole text on the server. Note: Stalwart matches accents as
+   * typed ("equipe" doesn't find "équipe"); the app adds its own
+   * accent-insensitive match on what it has loaded.
+   */
+  function filterOf({ scope, category, search }: ListQuery): Args | null {
+    const conditions = [
+      scopeFilter(scope),
+      ...(category ? [categoryFilter(category.id, category.rules)] : []),
+      ...searchTerms(search).map(condition),
+    ];
+    if (conditions.includes(null)) return null;
+    return conditions.length === 1 ? (conditions[0] as Args) : { operator: 'AND', conditions };
+  }
+
+  async function page(query: ListQuery, start: PageStart | null, size: number): Promise<Page> {
+    const filter = filterOf(query);
+    if (!filter) return { emails: [], hits: [], more: false };
+    // One more than asked: whether there is a next page.
+    const ask = (at: Args) =>
+      request(
+        [MAIL],
+        [
+          [
+            'Email/query',
+            { accountId, filter, sort: NEWEST_FIRST, collapseThreads: true, limit: size + 1, ...at },
+            'q',
+          ],
+        ],
+      );
+    let result: Args;
+    try {
+      [result] = await ask(start ? { anchor: start.after, anchorOffset: 1 } : { position: 0 });
+    } catch (error) {
+      // The last message of the previous page is gone meanwhile: its position stands in.
+      if (!start || (error as { type?: string }).type !== 'anchorNotFound') throw error;
+      [result] = await ask({ position: start.position });
+    }
+    const found = result.ids as string[];
+    const hitIds = found.slice(0, size);
+    const [threadsOf] = await request(
+      [MAIL],
+      [['Email/get', { accountId, ids: hitIds, properties: ['threadId'] }, 't']],
+    );
+    const ids = await loadThreads((threadsOf.list as { threadId: string }[]).map((e) => e.threadId));
+    const labelIds = labelIdSet();
+    const known = (list: string[]) =>
+      list.flatMap((id) => {
+        const cached = cache.get(id);
+        return cached ? [toEmail(cached, labelIds)] : [];
+      });
+    return { emails: known(ids), hits: known(hitIds), more: found.length > size };
+  }
+
+  /** Conversations in a query, the server counts them. */
+  const conversationsIn = (filter: Args): Invocation => [
+    'Email/query',
+    { accountId, filter, collapseThreads: true, calculateTotal: true, limit: 0 },
+    'n',
+  ];
+  const unreadIn = (filter: Args) =>
+    conversationsIn({ operator: 'AND', conditions: [filter, { notKeyword: '$seen' }] });
+
+  async function counts(rules: SenderRules, tabs: boolean, listQuery: ListQuery): Promise<Counts> {
+    const inbox = roleMailbox('inbox');
+    const perTab = tabs && inbox ? CATEGORIES.map(({ id }) => id) : [];
+    // A list that can't match anything (an unknown label) is counted empty, without asking.
+    const listFilter = filterOf(listQuery);
+    const [boxes, ...totals] = await request(
+      [MAIL],
+      [
+        ['Mailbox/get', { accountId, properties: ['role', 'unreadThreads', 'totalEmails'] }, 'm'],
+        ...perTab.map((id) =>
+          unreadIn({ operator: 'AND', conditions: [{ inMailbox: inbox }, categoryFilter(id, rules)] }),
+        ),
+        ...(listFilter ? [conversationsIn(listFilter), unreadIn(listFilter)] : []),
+      ],
+    );
+    const total = (i: number) => (totals[i]?.total as number | undefined) ?? 0;
+    const categories = Object.fromEntries(CATEGORIES.map(({ id }) => [id, 0])) as Record<Category, number>;
+    perTab.forEach((id, i) => {
+      categories[id] = total(i);
+    });
+
+    const mailboxList = boxes.list as { id: string; role: string | null; unreadThreads: number; totalEmails: number }[];
+    const byRole = (folder: StorageFolder) => mailboxList.find((m) => m.role === ROLES[folder]);
+    const views: Counts['views'] = {
+      inbox: perTab.length > 0 ? categories.primary : (byRole('inbox')?.unreadThreads ?? 0),
+      drafts: byRole('drafts')?.totalEmails ?? 0,
+      spam: byRole('spam')?.unreadThreads ?? 0,
+    };
+    const labelIds = labelIdSet();
+    for (const m of mailboxList) if (labelIds.has(m.id)) views[`label:${m.id}`] = m.unreadThreads;
+
+    const list = listFilter
+      ? { total: total(perTab.length), unread: total(perTab.length + 1) }
+      : { total: 0, unread: 0 };
+    return { views, categories, list };
   }
 
   async function upload(file: File): Promise<{ blobId: string; type: string }> {
@@ -730,8 +874,9 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     push,
     createLabel,
     subscribe,
+    page,
+    counts,
     texts,
-    search,
     html,
     download,
     account,

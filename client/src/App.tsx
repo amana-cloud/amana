@@ -12,7 +12,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { CATEGORIES, type Category, categoryOf } from './categories';
+import { CATEGORIES, type Category } from './categories';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
 import { type Command, CommandPalette } from './components/CommandPalette';
@@ -36,15 +36,16 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
-import { AuthError, type Mailbox, type MailSource } from './mail/source';
+import { AuthError, type ListQuery, type Mailbox, type MailSource } from './mail/source';
+import { useList } from './mail/useList';
 import { useMailbox } from './mail/useMailbox';
 import { parseSearch, searchScope } from './search';
 import { type Settings, useSenderRules, useSettings } from './settings';
 import {
   buildConversations,
   type Conversation,
+  type Counts,
   groupThreads,
-  isHidden,
   labelOf,
   quoteMessage,
   replyTarget,
@@ -121,6 +122,9 @@ export default function App({ source, initial, onSignOut }: Props) {
     labels,
     createLabel: saveLabel,
     texts,
+    merge,
+    generation,
+    version,
   } = useMailbox(source, initial, (error, failed) => {
     if (error instanceof AuthError) return onSignOut(true);
     console.error(error);
@@ -169,34 +173,6 @@ export default function App({ source, initial, onSignOut }: Props) {
 
   // Typing stays responsive: filtering 10k messages runs on the deferred value.
   const deferredQuery = useDeferredValue(query.trim());
-  // Two searches: right away on what the list holds (previews, accents ignored), and by the
-  // server through the whole texts. A message found by either is a result.
-  const localMatch = useMemo(() => parseSearch(deferredQuery), [deferredQuery]);
-  const [found, setFound] = useState<{ query: string; ids: Set<string> | null } | null>(null);
-  useEffect(() => {
-    if (!deferredQuery) return;
-    let current = true;
-    // Waits for a pause in typing: one request per search, not per letter.
-    const timer = window.setTimeout(() => {
-      source
-        .search(deferredQuery)
-        .then((ids) => current && setFound({ query: deferredQuery, ids }))
-        .catch((error) => {
-          console.warn('Search on the server failed', error);
-          if (current) setFound({ query: deferredQuery, ids: null });
-        });
-    }, SEARCH_DELAY);
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [source, deferredQuery]);
-  const serverIds = found?.query === deferredQuery ? found.ids : undefined;
-  const match = useMemo(
-    () => localMatch && ((email: Email) => localMatch(email) || Boolean(serverIds?.has(email.id))),
-    [localMatch, serverIds],
-  );
-  const searchFailed = found?.query === deferredQuery && found.ids === null;
   // Like Gmail, a search looks through all mail (minus spam and trash), not only the open folder.
   // From spam or trash, it stays there.
   const scope: Scope = !deferredQuery || view === 'spam' || view === 'trash' ? view : searchScope(deferredQuery);
@@ -210,17 +186,45 @@ export default function App({ source, initial, onSignOut }: Props) {
   // Tabs only split the inbox, and a search always looks across every tab.
   const tabsActive = settings.categories && view === 'inbox' && !deferredQuery;
 
+  // The list loads from the source page by page; what it shows is computed from every loaded message.
+  const listQuery: ListQuery = useMemo(
+    () => ({
+      scope,
+      category: tabsActive ? { id: category, rules: senderRules } : null,
+      search: deferredQuery,
+    }),
+    [scope, tabsActive, category, senderRules, deferredQuery],
+  );
+  // A search waits for a pause in typing: one request per search, not per letter.
+  const list = useList(source, listQuery, { merge, generation, delay: deferredQuery ? SEARCH_DELAY : 0 });
+
+  // A search matches twice: right away on the loaded messages (accents ignored),
+  // and on the server through the whole texts. A message found by either is a result.
+  const localMatch = useMemo(() => parseSearch(deferredQuery), [deferredQuery]);
+  const hits = list.window?.hits;
+  const match = useMemo(
+    () => localMatch && ((email: Email) => localMatch(email) || Boolean(hits?.has(email.id))),
+    [localMatch, hits],
+  );
+  const searchFailed = Boolean(deferredQuery && list.window?.failed);
+
   const threads = useMemo(() => groupThreads(emails), [emails]);
 
-  const conversations = useMemo(
-    () =>
-      buildConversations(threads, scope, {
-        match,
-        category: tabsActive ? category : null,
-        rules: senderRules,
-      }),
-    [threads, scope, match, tabsActive, category, senderRules],
-  );
+  const conversations = useMemo(() => {
+    const all = buildConversations(threads, scope, {
+      match,
+      category: tabsActive ? category : null,
+      rules: senderRules,
+    });
+    const horizon = list.window?.horizon;
+    // Before its first page, a list knows nothing of its order: only a search shows what it already matches.
+    if (!list.window || (list.window.loading && list.window.hits.size === 0 && !list.window.failed)) {
+      return deferredQuery ? all : [];
+    }
+    // Down to the last loaded conversation: older ones may have gaps until their page loads.
+    return horizon ? all.filter((c) => c.latest.date >= horizon) : all;
+  }, [threads, scope, match, tabsActive, category, senderRules, list.window, deferredQuery]);
+  const listLoading = Boolean(list.window?.loading || !list.window);
 
   const selected = useMemo(() => conversations.find((c) => c.id === selectedId) ?? null, [conversations, selectedId]);
 
@@ -237,33 +241,27 @@ export default function App({ source, initial, onSignOut }: Props) {
   const composing = draft !== null;
   const contacts = useMemo(() => (composing ? collectContacts(emails, me) : []), [composing, emails, me]);
 
-  // Badges count unread conversations, like the list does.
-  const { counts, categoryUnread } = useMemo(() => {
-    const counts: Partial<Record<View, number>> = {};
-    const categoryUnread = noUnread();
-    const bump = (key: View, by = 1) => (counts[key] = (counts[key] ?? 0) + by);
-
-    for (const messages of threads.values()) {
-      const drafts = messages.filter((m) => m.folder === 'drafts').length;
-      if (drafts) bump('drafts', drafts);
-
-      const unread = messages.filter((m) => !m.read);
-      if (unread.length === 0) continue;
-
-      const inbox = messages.filter((m) => m.folder === 'inbox');
-      if (unread.some((m) => m.folder === 'inbox')) {
-        const tab = categoryOf(inbox[inbox.length - 1], senderRules);
-        categoryUnread[tab]++;
-        // With tabs on, the inbox badge only counts what lands in "Principale".
-        if (!settings.categories || tab === 'primary') bump('inbox');
-      }
-      if (unread.some((m) => m.folder === 'spam')) bump('spam');
-
-      const labelled = new Set(unread.filter((m) => !isHidden(m)).flatMap((m) => m.labels));
-      for (const label of labelled) bump(`label:${label}`);
-    }
-    return { counts, categoryUnread };
-  }, [threads, settings.categories, senderRules]);
+  // Unread badges, counted by the server: again whenever its state is read again.
+  const [unread, setUnread] = useState<Counts | null>(null);
+  useEffect(() => {
+    let current = true;
+    void version; // The trigger: a new server state.
+    // Like the search itself, after a pause in typing.
+    const timer = window.setTimeout(
+      () =>
+        source
+          .counts(senderRules, settings.categories, listQuery)
+          .then((loaded) => current && setUnread(loaded))
+          .catch((error) => console.warn('Unread counts unavailable', error)),
+      listQuery.search ? SEARCH_DELAY : 0,
+    );
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [source, version, senderRules, settings.categories, listQuery]);
+  const counts = unread?.views ?? {};
+  const categoryUnread = unread?.categories ?? noUnread();
 
   const notify = (text: string, undo?: () => void) => setToast({ id: Date.now(), text, undo });
 
@@ -799,6 +797,9 @@ export default function App({ source, initial, onSignOut }: Props) {
           showRecipient={scope === 'sent' || scope === 'drafts'}
           density={settings.density}
           resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}`}
+          loading={listLoading}
+          totals={unread?.list ?? null}
+          onEndReached={list.loadMore}
           query={query}
           toolbar={
             checkedConversations.length > 0 ? (
