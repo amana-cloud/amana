@@ -1,3 +1,4 @@
+import { sortOnArrival } from '../categories';
 import { demoHtml, initialEmails, labels, me } from '../data';
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
@@ -29,7 +30,8 @@ function labelId(name: string, taken: Label[]): string {
 export function createDemoSource(): MailSource {
   const created: Label[] = [];
   /** Every message with its whole text, like the server's store. */
-  const emails = new Map(initialEmails.map((e) => [e.id, withPreview(e)]));
+  // Sorted on arrival, as the server keeps it.
+  const emails = new Map(initialEmails.map((e) => [e.id, withPreview({ ...e, category: sortOnArrival(e) })]));
   return {
     kind: 'demo',
     load: async () => ({

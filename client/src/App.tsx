@@ -12,7 +12,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { CATEGORIES, type Category, classify } from './categories';
+import { CATEGORIES, type Category, categoryOf } from './categories';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
 import { type Command, CommandPalette } from './components/CommandPalette';
@@ -252,7 +252,7 @@ export default function App({ source, initial, onSignOut }: Props) {
 
       const inbox = messages.filter((m) => m.folder === 'inbox');
       if (unread.some((m) => m.folder === 'inbox')) {
-        const tab = classify(inbox[inbox.length - 1], senderRules);
+        const tab = categoryOf(inbox[inbox.length - 1], senderRules);
         categoryUnread[tab]++;
         // With tabs on, the inbox badge only counts what lands in "Principale".
         if (!settings.categories || tab === 'primary') bump('inbox');

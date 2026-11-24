@@ -87,6 +87,24 @@ the results only cover previews.
 The demo source works the same way: it holds the whole texts, and lists and
 searches go through it.
 
+## Inbox tabs
+
+The inbox can be split into Primary, Social, Promotions and Newsletters. A
+message is sorted once, with explainable rules (`src/categories.ts`): the
+sender's domain, the bulk mail headers (`List-Unsubscribe`, `Precedence`), then
+the subject. The sort is kept on the server as keywords: `$social`,
+`$promotions`, `$newsletters`, plus `$amana-sorted` on every sorted message,
+Primary included. Other mail clients see these keywords as IMAP flags.
+
+The app sorts the inbox messages that lack `$amana-sorted`, in the background
+and in batches. This covers the existing mail on first sign-in, imported mail,
+and mail received since. Until a message is sorted, the app applies the same
+rules locally.
+
+The user's own choices ("move this sender to Primary") are not written on the
+messages. They are kept per account in the browser and applied on top of the
+sort.
+
 ## HTML messages
 
 The list only knows whether a message has an HTML version (`hasHtml`); the HTML

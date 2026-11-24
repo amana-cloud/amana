@@ -1,3 +1,4 @@
+import type { Category } from './categories';
 export type FolderId = 'inbox' | 'drafts' | 'sent' | 'starred' | 'archive' | 'spam' | 'trash';
 
 /** Folders a message can physically live in ("starred" is a virtual view). */
@@ -67,6 +68,8 @@ export interface Email {
   /** Message-ID header, and the ones it replies to: replies use them to stay in the thread. */
   messageId?: string;
   references?: string[];
+  /** Inbox tab, once sorted on the server (categories.ts); absent until then. */
+  category?: Category;
   /** Subset of the mail headers used for inbox categorisation. */
   headers?: {
     listUnsubscribe?: boolean;

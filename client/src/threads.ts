@@ -1,4 +1,4 @@
-import { type Category, classify, type SenderRules } from './categories';
+import { type Category, categoryOf, type SenderRules } from './categories';
 import type { Matcher } from './search';
 import type { Contact, Email, View } from './types';
 
@@ -97,7 +97,7 @@ export function buildConversations(
     if (match && !shown.some(match)) continue;
 
     const latest = matching[matching.length - 1];
-    if (category && classify(latest, rules) !== category) continue;
+    if (category && categoryOf(latest, rules) !== category) continue;
 
     result.push(summarize(id, shown, latest));
   }

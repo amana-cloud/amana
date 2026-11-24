@@ -75,12 +75,11 @@ async function token(username: string): Promise<string> {
   return ((await response.json()) as { access_token: string }).access_token;
 }
 
-/**
- * Puts a raw message (RFC 5322) straight into a user's inbox, as if it had
- * been received: uploaded, then imported with JMAP (Email/import).
- */
-export async function deliver(username: string, raw: string) {
+/** JMAP calls as a user, on their mail account. */
+async function asUser(username: string) {
   const authorization = `Bearer ${await token(username)}`;
+  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
+  const accountId: string = session.primaryAccounts['urn:ietf:params:jmap:mail'];
   const jmap = async (methodCalls: unknown[]) => {
     const response = await fetch(`${JMAP_URL}/`, {
       method: 'POST',
@@ -89,9 +88,15 @@ export async function deliver(username: string, raw: string) {
     });
     return (await response.json()).methodResponses;
   };
-  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
-  const accountId = session.primaryAccounts['urn:ietf:params:jmap:mail'];
+  return { authorization, accountId, jmap };
+}
 
+/**
+ * Puts a raw message (RFC 5322) straight into a user's inbox, as if it had
+ * been received: uploaded, then imported with JMAP (Email/import). Returns its id.
+ */
+export async function deliver(username: string, raw: string): Promise<string> {
+  const { authorization, accountId, jmap } = await asUser(username);
   const upload = await fetch(`${JMAP_URL}/upload/${accountId}/`, {
     method: 'POST',
     headers: { authorization, 'content-type': 'message/rfc822' },
@@ -106,22 +111,20 @@ export async function deliver(username: string, raw: string) {
     ['Email/import', { accountId, emails: { m: { blobId, mailboxIds: { [inbox.ids[0]]: true } } } }, 'i'],
   ]);
   if (!result.created?.m) throw new Error(`Import for ${username}: ${JSON.stringify(result.notCreated)}`);
+  return result.created.m.id;
+}
+
+/** Keywords of a message on the server. */
+export async function keywordsOf(username: string, id: string): Promise<Record<string, boolean>> {
+  const { accountId, jmap } = await asUser(username);
+  const [[, result]] = await jmap([['Email/get', { accountId, ids: [id], properties: ['keywords'] }, 'g']]);
+  return result.list[0]?.keywords ?? {};
 }
 
 /** Deletes the messages tests sent, from every listed account. */
 export async function cleanUp(usernames: string[]) {
   for (const username of usernames) {
-    const authorization = `Bearer ${await token(username)}`;
-    const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
-    const accountId = session.primaryAccounts['urn:ietf:params:jmap:mail'];
-    const jmap = async (methodCalls: unknown[]) => {
-      const response = await fetch(`${JMAP_URL}/`, {
-        method: 'POST',
-        headers: { authorization, 'content-type': 'application/json' },
-        body: JSON.stringify({ using: MAIL, methodCalls }),
-      });
-      return (await response.json()).methodResponses;
-    };
+    const { accountId, jmap } = await asUser(username);
     const [[, query]] = await jmap([['Email/query', { accountId, filter: { subject: PREFIX } }, 'q']]);
     if (query.ids.length > 0) await jmap([['Email/set', { accountId, destroy: query.ids }, 'd']]);
   }

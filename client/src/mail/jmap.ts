@@ -1,3 +1,4 @@
+import { CATEGORY_KEYWORDS, type Category, SORTED_KEYWORD, sortOnArrival } from '../categories';
 import { hueOf, stripAccents } from '../format';
 import { searchTerms, type Term } from '../search';
 import type { AccountDetails, Attachment, Contact, Email, Label, StorageFolder } from '../types';
@@ -160,6 +161,25 @@ function textOf({ textBody, bodyValues }: Pick<JmapEmail, 'textBody' | 'bodyValu
 }
 
 const normalize = (value: string) => stripAccents(value).toLowerCase();
+
+/** The inbox tab kept in a message's keywords; undefined when not sorted yet. */
+function categoryIn(keywords: Record<string, boolean>): Category | undefined {
+  if (!keywords[SORTED_KEYWORD]) return undefined;
+  const found = Object.entries(CATEGORY_KEYWORDS).find(([, keyword]) => keywords[keyword]);
+  return found ? (found[0] as Category) : 'primary';
+}
+
+/** Messages sorted per request by the inbox sort. */
+const SORT_BATCH = 500;
+
+/** The headers sorting reads. */
+function headersOf(e: Pick<JmapEmail, 'header:List-Unsubscribe:asRaw' | 'header:Precedence:asText'>): Email['headers'] {
+  const precedence = e['header:Precedence:asText']?.trim().toLowerCase();
+  return {
+    listUnsubscribe: Boolean(e['header:List-Unsubscribe:asRaw']),
+    precedence: precedence === 'bulk' || precedence === 'list' ? precedence : undefined,
+  };
+}
 
 const toContact = (a: JmapAddress): Contact => ({ name: a.name || a.email.split('@')[0], email: a.email });
 const toAddress = (c: Contact): JmapAddress => ({ name: c.name || null, email: c.email });
@@ -332,7 +352,6 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
   function toEmail(e: Cached, labelIds: Set<string>): Email {
     const roles = new Set(Object.keys(e.mailboxIds).map((id) => mailboxes.find((m) => m.id === id)?.role));
     const folder = e.keywords.$draft ? 'drafts' : (FOLDER_PRIORITY.find((f) => roles.has(ROLES[f])) ?? 'archive');
-    const precedence = e['header:Precedence:asText']?.trim().toLowerCase();
     const attachments: Attachment[] = e.attachments.map((a) => ({
       name: a.name ?? 'attachment',
       size: a.size,
@@ -351,22 +370,76 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       preview: e.preview ?? '',
       hasHtml: e.hasHtml,
       date: e.receivedAt,
+      category: categoryIn(e.keywords),
       read: Boolean(e.keywords.$seen),
       starred: Boolean(e.keywords.$flagged),
       labels: Object.keys(e.mailboxIds).filter((id) => labelIds.has(id)),
       attachments: attachments.length > 0 ? attachments : undefined,
       messageId: e.messageId?.[0],
       references: e.references ?? undefined,
-      headers: {
-        listUnsubscribe: Boolean(e['header:List-Unsubscribe:asRaw']),
-        precedence: precedence === 'bulk' || precedence === 'list' ? precedence : undefined,
-      },
+      headers: headersOf(e),
     };
+  }
+
+  /**
+   * Sorts the inbox messages not sorted yet into tabs (categories.ts), and keeps
+   * the result on the server as keywords: the existing mail once, then what
+   * arrives. Batch by batch; runs once at a time, in the background.
+   */
+  let sorting: Promise<void> | null = null;
+  function sortInbox() {
+    const inbox = roleMailbox('inbox');
+    if (!inbox || sorting) return;
+    sorting = (async () => {
+      for (;;) {
+        const [, found] = await request(
+          [MAIL],
+          [
+            [
+              'Email/query',
+              { accountId, filter: { inMailbox: inbox, notKeyword: SORTED_KEYWORD }, limit: SORT_BATCH },
+              'q',
+            ],
+            [
+              'Email/get',
+              {
+                accountId,
+                '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+                properties: ['from', 'subject', 'header:List-Unsubscribe:asRaw', 'header:Precedence:asText'],
+              },
+              'g',
+            ],
+          ],
+        );
+        const list = found.list as JmapEmail[];
+        if (list.length === 0) return;
+        const update: Args = {};
+        for (const e of list) {
+          const category = sortOnArrival({
+            from: e.from?.[0] ? toContact(e.from[0]) : { name: '', email: '' },
+            subject: e.subject ?? '',
+            headers: headersOf(e),
+          });
+          update[e.id] = {
+            [`keywords/${SORTED_KEYWORD}`]: true,
+            ...(category !== 'primary' && { [`keywords/${CATEGORY_KEYWORDS[category]}`]: true }),
+          };
+        }
+        await request([MAIL], [['Email/set', { accountId, update }, 's']]);
+        if (list.length < SORT_BATCH) return;
+      }
+    })()
+      .catch((error) => console.warn('Sorting the inbox failed', error))
+      .finally(() => {
+        sorting = null;
+      });
   }
 
   async function load(): Promise<Mailbox> {
     await loadMailboxes();
     if (emailState === null || !(await loadChanges())) await loadAll();
+    // Its changes come back through the push like any other: the next load shows them.
+    sortInbox();
 
     const labelMailboxes = mailboxes.filter(isLabel);
     const labelIds = new Set(labelMailboxes.map((m) => m.id));

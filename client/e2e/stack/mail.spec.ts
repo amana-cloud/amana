@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { cleanUp, deliver, expect, PREFIX, setStorageLimit, signedIn, signIn, test } from './stack';
+import { cleanUp, deliver, expect, keywordsOf, PREFIX, setStorageLimit, signedIn, signIn, test } from './stack';
 
 test.afterAll(() => cleanUp(['moi', 'camille']));
 
@@ -102,6 +102,31 @@ Thomas
   await expect(page.getByRole('region', { name: 'Lecture' })).toContainText(
     'Le mot de passe du coffre est quokkadrome.',
   );
+});
+
+test('a newsletter received unsorted is sorted into its tab, and the sort is kept on the server', async ({ page }) => {
+  const subject = `${PREFIX} lettre ${Date.now()}`;
+  // Imported: no sorting on delivery, the app sorts it.
+  const id = await deliver(
+    'moi',
+    `From: La Lettre du jeudi <lettre@journal.exemple>
+To: moi@amana.test
+Subject: ${subject}
+Date: ${new Date().toUTCString()}
+Message-ID: <${Date.now()}@journal.exemple>
+List-Unsubscribe: <mailto:desinscription@journal.exemple>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Au sommaire cette semaine.
+`,
+  );
+
+  await signIn(page, 'moi');
+  const list = page.getByRole('region', { name: 'Conversations' });
+  await list.getByRole('tab', { name: /^Newsletters/ }).click();
+  await expect(list.getByText(subject, { exact: true })).toBeVisible();
+  await expect.poll(() => keywordsOf('moi', id)).toMatchObject({ $newsletters: true, '$amana-sorted': true });
 });
 
 /** Opens the account panel of the signed-in user. */

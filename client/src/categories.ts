@@ -30,15 +30,25 @@ const SOCIAL_DOMAINS = [
 
 const PROMOTIONAL_SUBJECT = /(-\s?\d+\s?%|promo|soldes|black friday|réduction|offre|gratuit|gagn)/i;
 
-/**
- * Explainable, rule-based classification. Anything that doesn't clearly look
- * automated stays in "primary": a missed sort is better than a hidden email.
- */
-export function classify(email: Email, rules: SenderRules): Category {
-  const sender = email.from.email.toLowerCase();
-  const rule = rules[sender];
-  if (rule) return rule;
+/** Mail keywords holding the sort (they show as IMAP flags too). Primary has none. */
+export const CATEGORY_KEYWORDS: Record<Exclude<Category, 'primary'>, string> = {
+  social: '$social',
+  promotions: '$promotions',
+  newsletters: '$newsletters',
+};
+/** Set on every sorted message, Primary included: what is left to sort is what lacks it. */
+export const SORTED_KEYWORD = '$amana-sorted';
 
+/** What sorting reads of a message. */
+export type Sortable = Pick<Email, 'from' | 'subject' | 'headers'>;
+
+/**
+ * Explainable, rule-based sort of a newly received message, done once and kept
+ * on the server (keywords above). Anything that doesn't clearly look automated
+ * stays in "primary": a missed sort is better than a hidden email.
+ */
+export function sortOnArrival(email: Sortable): Category {
+  const sender = email.from.email.toLowerCase();
   const domain = sender.split('@')[1] ?? '';
   if (SOCIAL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return 'social';
 
@@ -47,4 +57,12 @@ export function classify(email: Email, rules: SenderRules): Category {
   if (!bulk) return 'primary';
 
   return PROMOTIONAL_SUBJECT.test(email.subject) ? 'promotions' : 'newsletters';
+}
+
+/**
+ * The tab a message shows in: the user's rule for its sender first, then its
+ * sort, or, not sorted yet, what the sort would say.
+ */
+export function categoryOf(email: Email, rules: SenderRules): Category {
+  return rules[email.from.email.toLowerCase()] ?? email.category ?? sortOnArrival(email);
 }
