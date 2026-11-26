@@ -105,17 +105,16 @@ export function Root() {
       <section className="bg-sidebar text-sidebar-fg-active relative flex flex-col justify-between gap-16 overflow-hidden p-10 max-lg:gap-8 max-lg:p-6">
         {/* The mark, large and faint, bleeding off the corner. */}
         <svg
-          viewBox="0 0 32 32"
+          viewBox="0 0 40 40"
           className="stroke-sidebar-line pointer-events-none absolute top-1/2 -right-[38%] w-[95%] max-w-[640px] -translate-y-1/2 max-lg:hidden"
+          fill="none"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
           aria-hidden="true"
         >
-          <path
-            d="M8 22.5 16 9.5l8 13M11.2 17.5h9.6"
-            fill="none"
-            strokeWidth="1.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+          {/* public/amana.svg, without its tile. */}
+          <path d="M9 26.5 20 10l11 16.5M9 26.5v2A1.5 1.5 0 0 0 10.5 30h19a1.5 1.5 0 0 0 1.5-1.5v-2M13 20.5l7 5 7-5" />
         </svg>
         <Wordmark />
         <div className="relative max-w-[26rem]">
