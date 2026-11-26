@@ -77,4 +77,8 @@ pub trait DirectoryAdmin {
     /// Replaces the password with a temporary one, to change at next sign-in.
     fn reset_password(&mut self, user_id: &str, password: &str) -> Change;
     fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change;
+    /// Adds a top-level group; returns its id.
+    fn create_group(&mut self, name: &str) -> Change<String>;
+    /// Removes the group and its memberships.
+    fn delete_group(&mut self, group_id: &str) -> Change;
 }

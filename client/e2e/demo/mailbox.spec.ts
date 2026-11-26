@@ -318,3 +318,45 @@ test('an admin adds a person and manages their groups and access, but cannot dis
     .click();
   await expect(page.getByRole('row', { name: /direction/ })).toContainText('2');
 });
+
+test('an admin adds and deletes groups, whose names are addresses', async ({ mailbox, page }) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+
+  await page.getByRole('button', { name: 'Nouveau groupe' }).click();
+  const create = page.getByRole('dialog', { name: 'Nouveau groupe' });
+  const name = create.getByRole('textbox', { name: 'Nom du groupe' });
+  await name.fill('Equipe');
+  await expect(create).toContainText('Ce nom est déjà pris par un groupe ou une personne.');
+  await name.fill('la compta');
+  await expect(create).toContainText('Lettres minuscules sans accent');
+  await name.fill('Compta');
+  await expect(create).toContainText('Sa boîte partagée sera compta@amana.local');
+  await create.getByRole('button', { name: 'Créer' }).click();
+  await expect(create).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /compta/ })).toContainText('compta@amana.local');
+
+  await page.getByRole('button', { name: 'Supprimer le groupe equipe' }).click();
+  const remove = page.getByRole('dialog', { name: 'Supprimer le groupe equipe' });
+  await expect(remove).toContainText('Ses membres n’auront plus accès à la boîte partagée equipe@amana.local.');
+  await remove.getByRole('button', { name: 'Supprimer' }).click();
+  await expect(page.getByRole('row', { name: /equipe/ })).toHaveCount(0);
+
+  // Its mailbox stays on the mail server, at its address.
+  await page.getByRole('button', { name: 'Nouveau groupe' }).click();
+  await create.getByRole('textbox', { name: 'Nom du groupe' }).fill('equipe');
+  await create.getByRole('button', { name: 'Créer' }).click();
+  await expect(create.getByRole('alert')).toContainText('Le serveur de mail garde encore une boîte');
+  await page.keyboard.press('Escape');
+
+  // Its members lost it.
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Utilisateurs/ })
+    .click();
+  await expect(page.getByRole('row', { name: /Camille Laurent/ })).toContainText('Aucun groupe');
+});

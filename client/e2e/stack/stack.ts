@@ -50,6 +50,21 @@ export async function mailAccounts(): Promise<{ id: string; name: string }[]> {
  * a mailbox whose person is gone). Nothing happens for one that is not there.
  */
 export async function removeUser(username: string) {
+  await removeFromProvider('users', `username=${encodeURIComponent(username)}&exact=true`);
+  await removeMailAccount(username);
+}
+
+/** Removes a group a test added, and the mailbox the mail server keeps after it. */
+export async function removeGroup(name: string) {
+  await removeFromProvider('groups', `search=${encodeURIComponent(name)}`, (g) => g.name === name);
+  await removeMailAccount(name);
+}
+
+async function removeFromProvider(
+  collection: 'users' | 'groups',
+  query: string,
+  wanted: (item: { name?: string }) => boolean = () => true,
+) {
   const login = await fetch(`${ISSUERD_URL}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
     body: new URLSearchParams({
@@ -60,10 +75,13 @@ export async function removeUser(username: string) {
     }),
   });
   const headers = { authorization: `Bearer ${((await login.json()) as { access_token: string }).access_token}` };
-  const users = `${ISSUERD_URL}/admin/realms/amana/users`;
-  const found = await (await fetch(`${users}?username=${encodeURIComponent(username)}&exact=true`, { headers })).json();
-  for (const { id } of found as { id: string }[]) await fetch(`${users}/${id}`, { method: 'DELETE', headers });
-  const account = (await mailAccounts()).find((a) => a.name === username);
+  const url = `${ISSUERD_URL}/admin/realms/amana/${collection}`;
+  const found = (await (await fetch(`${url}?${query}`, { headers })).json()) as { id: string; name?: string }[];
+  for (const { id } of found.filter(wanted)) await fetch(`${url}/${id}`, { method: 'DELETE', headers });
+}
+
+async function removeMailAccount(name: string) {
+  const account = (await mailAccounts()).find((a) => a.name === name);
   if (account) await stalwartAdmin([['x:Account/set', { destroy: [account.id] }, 'd']]);
 }
 

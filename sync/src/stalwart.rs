@@ -223,3 +223,10 @@ impl Stalwart {
         Ok(())
     }
 }
+
+/// The mail server's own say on an address, for Amana's backend.
+impl crate::api::Addresses for Stalwart {
+    fn in_use(&mut self, local_part: &str) -> Result<bool> {
+        Ok(self.accounts()?.iter().any(|account| account.name == local_part))
+    }
+}

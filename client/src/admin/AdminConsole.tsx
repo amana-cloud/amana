@@ -1,12 +1,14 @@
-import { ArrowLeft, Search, ShieldCheck, UserPlus, Users, UsersRound } from 'lucide-react';
+import { ArrowLeft, Plus, Search, ShieldCheck, Trash2, UserPlus, Users, UsersRound } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
+import { IconButton } from '../components/IconButton';
 import { Wordmark } from '../components/Logo';
 import { cx } from '../cx';
 import { stripAccents } from '../format';
 import { useI18n } from '../i18n';
 import { type AdminApi, ForbiddenError } from '../mail/source';
-import type { AdminDirectory, AdminUser } from '../types';
+import type { AdminDirectory, AdminGroup, AdminUser } from '../types';
+import { CreateGroupDialog, DeleteGroupDialog } from './GroupDialogs';
 import { CreateUserDialog, fullName, UserDialog } from './UserDialogs';
 
 type Section = 'users' | 'groups';
@@ -16,7 +18,12 @@ type State =
   | { phase: 'failed'; forbidden: boolean }
   | { phase: 'ready'; directory: AdminDirectory };
 
-type Dialog = { kind: 'create' } | { kind: 'user'; id: string } | null;
+type Dialog =
+  | { kind: 'create' }
+  | { kind: 'user'; id: string }
+  | { kind: 'create-group' }
+  | { kind: 'delete-group'; id: string }
+  | null;
 
 interface Props {
   /** The organization's people and groups, through Amana's backend. */
@@ -151,6 +158,16 @@ export default function AdminConsole({ admin, onClose }: Props) {
               </button>
             </div>
           )}
+          {section === 'groups' && directory && (
+            <button
+              type="button"
+              className="btn btn-primary ml-auto flex-none"
+              onClick={() => setDialog({ kind: 'create-group' })}
+            >
+              <Plus size={16} />
+              {t.adminAddGroup}
+            </button>
+          )}
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -172,12 +189,24 @@ export default function AdminConsole({ admin, onClose }: Props) {
           {directory && section === 'users' && (
             <UserTable directory={directory} query={query} onOpen={(id) => setDialog({ kind: 'user', id })} />
           )}
-          {directory && section === 'groups' && <GroupTable directory={directory} />}
+          {directory && section === 'groups' && (
+            <GroupTable directory={directory} onDelete={(id) => setDialog({ kind: 'delete-group', id })} />
+          )}
         </div>
       </main>
 
       {directory && dialog?.kind === 'create' && (
         <CreateUserDialog admin={admin} directory={directory} onChanged={reload} onClose={() => setDialog(null)} />
+      )}
+      {directory && dialog?.kind === 'create-group' && (
+        <CreateGroupDialog admin={admin} directory={directory} onChanged={reload} onClose={() => setDialog(null)} />
+      )}
+      {directory && dialog?.kind === 'delete-group' && (
+        <OpenGroup directory={directory} id={dialog.id}>
+          {(group) => (
+            <DeleteGroupDialog admin={admin} group={group} onChanged={reload} onClose={() => setDialog(null)} />
+          )}
+        </OpenGroup>
       )}
       {directory && dialog?.kind === 'user' && (
         <OpenUser directory={directory} id={dialog.id}>
@@ -194,6 +223,20 @@ export default function AdminConsole({ admin, onClose }: Props) {
       )}
     </div>
   );
+}
+
+/** The group a dialog is open on, as the directory now has it; nothing once it is gone. */
+function OpenGroup({
+  directory,
+  id,
+  children,
+}: {
+  directory: AdminDirectory;
+  id: string;
+  children: (group: AdminGroup) => ReactNode;
+}) {
+  const group = directory.groups.find((g) => g.id === id);
+  return group ? children(group) : null;
 }
 
 /** The user a dialog is open on, as the directory now has them; nothing once they are gone. */
@@ -330,7 +373,7 @@ function UserTable({
   );
 }
 
-function GroupTable({ directory }: { directory: AdminDirectory }) {
+function GroupTable({ directory, onDelete }: { directory: AdminDirectory; onDelete: (id: string) => void }) {
   const { t } = useI18n();
   return (
     <table className={TABLE}>
@@ -345,6 +388,9 @@ function GroupTable({ directory }: { directory: AdminDirectory }) {
           <th scope="col" className={cx(HEAD, 'text-right')}>
             {t.adminMembers}
           </th>
+          <th scope="col" className={cx(HEAD, 'w-px')}>
+            <span className="sr-only">{t.adminActions}</span>
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -355,6 +401,9 @@ function GroupTable({ directory }: { directory: AdminDirectory }) {
             </th>
             <td className={cx(CELL, 'text-fg-muted')}>{group.address ?? <em>{t.adminNoAddress}</em>}</td>
             <td className={cx(CELL, 'text-right tabular-nums')}>{group.members}</td>
+            <td className={cx(CELL, 'py-1.5 text-right')}>
+              <IconButton icon={Trash2} label={t.adminDeleteGroup(group.name)} onClick={() => onDelete(group.id)} />
+            </td>
           </tr>
         ))}
       </tbody>

@@ -123,10 +123,15 @@ export interface AdminApi {
   /** Sets a temporary password, changed at next sign-in. */
   resetPassword(userId: string, password: string): Promise<void>;
   setMember(groupId: string, userId: string, member: boolean): Promise<void>;
+  /** Adds a group, and so a shared mailbox at name@domain. */
+  createGroup(name: string): Promise<void>;
+  /** Removes a group: its members lose the shared mailbox, which the mail server keeps. */
+  deleteGroup(groupId: string): Promise<void>;
 }
 
 /** Why the directory turned a change down, as Amana's backend tells it. */
-export type AdminRefusal = 'taken' | 'self' | 'invalid' | 'missing' | 'failed';
+/** `kept`: the mail server still holds a mailbox at that address, from a deleted group. */
+export type AdminRefusal = 'taken' | 'kept' | 'self' | 'invalid' | 'missing' | 'failed';
 
 export class AdminError extends Error {
   constructor(

@@ -928,20 +928,20 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     });
     if (res.ok) return res;
     if (res.status === 403) throw new ForbiddenError();
-    const detail = await res
-      .json()
-      .then((reply: { error?: string }) => reply.error ?? '')
-      .catch(() => '');
+    const reply: { error?: string; reason?: string } = await res.json().catch(() => ({}));
+    const detail = reply.error ?? '';
     const refusal: AdminRefusal =
-      res.status === 409
-        ? method === 'PATCH'
-          ? 'self'
-          : 'taken'
-        : res.status === 422
-          ? 'invalid'
-          : res.status === 404
-            ? 'missing'
-            : 'failed';
+      reply.reason === 'kept' || reply.reason === 'taken'
+        ? reply.reason
+        : res.status === 409
+          ? method === 'PATCH'
+            ? 'self'
+            : 'taken'
+          : res.status === 422
+            ? 'invalid'
+            : res.status === 404
+              ? 'missing'
+              : 'failed';
     throw new AdminError(refusal, detail || `Backend ${res.status}`);
   }
 
@@ -956,6 +956,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         member ? 'PUT' : 'DELETE',
         `groups/${encodeURIComponent(group)}/members/${encodeURIComponent(user)}`,
       )),
+    createGroup: async (name) => void (await backend('POST', 'groups', { name })),
+    deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
   };
 
   return {

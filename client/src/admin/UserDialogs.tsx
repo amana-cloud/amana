@@ -11,7 +11,7 @@ import type { AdminDirectory, AdminUser } from '../types';
 export const fullName = (user: AdminUser) => [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
 
 /** The backend's own rule: the username is the address's local part. */
-const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
+export const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
 const MIN_PASSWORD = 8;
 
 /** Easy to read out or type: no 0/O, 1/l/I. */
@@ -35,12 +35,14 @@ const usernameFrom = (first: string, last: string) =>
     .filter(Boolean)
     .join('.');
 
-function failureText(t: Messages, error: unknown): string {
+export function failureText(t: Messages, error: unknown): string {
   if (error instanceof ForbiddenError) return t.adminForbidden;
   if (!(error instanceof AdminError)) return t.adminSaveFailed;
   switch (error.refusal) {
     case 'taken':
       return t.adminUsernameTaken;
+    case 'kept':
+      return t.adminGroupKept;
     case 'self':
       return t.adminSelfHint;
     case 'missing':
@@ -53,7 +55,7 @@ function failureText(t: Messages, error: unknown): string {
 }
 
 /** One change at a time: busy while it runs, its failure kept to show. */
-function useChange() {
+export function useChange(explain: (t: Messages, error: unknown) => string = failureText) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +67,7 @@ function useChange() {
       return true;
     } catch (failure) {
       console.error(failure);
-      setError(failureText(t, failure));
+      setError(explain(t, failure));
       return false;
     } finally {
       setBusy(false);
@@ -74,13 +76,13 @@ function useChange() {
   return { busy, error, run };
 }
 
-const INPUT =
+export const INPUT =
   'border-line-emphasis bg-canvas text-fg focus-visible:border-accent-emphasis aria-invalid:border-danger-emphasis h-[38px] min-w-0 rounded-md border px-3';
 
 type FieldProps = { id: string; 'aria-describedby'?: string; 'aria-invalid': boolean };
 
 /** A labelled control with its hint, or its error in the hint's place. */
-function Field({
+export function Field({
   label,
   hint,
   error,
@@ -161,7 +163,7 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function Alert({ children }: { children: ReactNode }) {
+export function Alert({ children }: { children: ReactNode }) {
   return (
     <p role="alert" className="bg-danger-muted text-fg-danger m-0 rounded-md px-3 py-2 text-sm">
       {children}

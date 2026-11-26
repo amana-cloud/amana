@@ -103,6 +103,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await screenshot(page, `${colorScheme}-administration.png`);
     });
 
+    test('administration-groups', async ({ mailbox, page }) => {
+      const panel = await mailbox.openAccount();
+      await panel.getByRole('button', { name: /^Administration/ }).click();
+      await page.getByRole('button', { name: /Groupes/ }).click();
+      await page.getByRole('button', { name: 'Supprimer le groupe equipe' }).click();
+      await expect(page.getByRole('dialog', { name: 'Supprimer le groupe equipe' })).toBeVisible();
+      await screenshot(page, `${colorScheme}-administration-groups.png`);
+    });
+
     test('administration-user', async ({ mailbox, page }) => {
       const panel = await mailbox.openAccount();
       await panel.getByRole('button', { name: /^Administration/ }).click();

@@ -186,10 +186,16 @@ const DEMO_DIRECTORY: AdminDirectory = {
   domain: 'amana.local',
 };
 
+/** A username, or a group name: the local part of an address. */
+const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
+
 /** The backend's rules, in memory: usernames that make an address, 8-character passwords, no self-disabling. */
 function createDemoAdmin(): AdminApi {
   const directory = structuredClone(DEMO_DIRECTORY);
   let next = directory.users.length + 1;
+  let nextGroup = directory.groups.length + 1;
+  /** Addresses of deleted groups: the mail server keeps their mailboxes. */
+  const kept = new Set(['archives']);
   const user = (id: string) => {
     const found = directory.users.find((u) => u.id === id);
     if (!found) throw new AdminError('missing', 'no such user');
@@ -209,7 +215,7 @@ function createDemoAdmin(): AdminApi {
     directory: async () => counted(),
     createUser: async ({ username, firstName, lastName, password }) => {
       const name = username.trim().toLowerCase();
-      if (!/^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/.test(name)) throw new AdminError('invalid', 'not a valid address');
+      if (!USERNAME.test(name)) throw new AdminError('invalid', 'not a valid address');
       if (directory.users.some((u) => u.username === name)) throw new AdminError('taken', 'username taken');
       checkPassword(password);
       directory.users.push({
@@ -237,6 +243,23 @@ function createDemoAdmin(): AdminApi {
       target.groups = member
         ? directory.groups.map((g) => g.id).filter((g) => g === groupId || others.includes(g))
         : others;
+    },
+    createGroup: async (input) => {
+      const name = input.trim().toLowerCase();
+      if (!USERNAME.test(name)) throw new AdminError('invalid', 'not a valid address');
+      if (directory.groups.some((g) => g.name === name) || directory.users.some((u) => u.username === name)) {
+        throw new AdminError('taken', 'this name is already taken');
+      }
+      if (kept.has(name)) throw new AdminError('kept', 'the mail server still has a mailbox at this address');
+      directory.groups.push({ id: `g${nextGroup++}`, name, address: `${name}@${directory.domain}`, members: 0 });
+      directory.groups.sort((a, b) => a.name.localeCompare(b.name));
+    },
+    deleteGroup: async (groupId) => {
+      const group = directory.groups.find((g) => g.id === groupId);
+      if (!group) throw new AdminError('missing', 'no such group');
+      kept.add(group.name);
+      directory.groups = directory.groups.filter((g) => g.id !== groupId);
+      for (const user of directory.users) user.groups = user.groups.filter((g) => g !== groupId);
     },
   };
 }

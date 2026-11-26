@@ -8,6 +8,8 @@
 //!   POST   /api/admin/users                          adds a person { username, firstName?, lastName?, password }
 //!   PATCH  /api/admin/users/{id}                     { enabled }
 //!   POST   /api/admin/users/{id}/password            sets a temporary password { password }
+//!   POST   /api/admin/groups                         adds a group, and so a shared mailbox { name }
+//!   DELETE /api/admin/groups/{id}                    removes it; the mail server keeps its mailbox
 //!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
@@ -35,6 +37,11 @@ const MAX_BODY: u64 = 64 * 1024;
 
 type Reply = (u16, Value);
 
+/// Addresses the mail server already gives out, kept mailboxes of deleted groups included.
+pub trait Addresses: Send {
+    fn in_use(&mut self, local_part: &str) -> Result<bool>;
+}
+
 pub struct Api {
     verifier: Verifier,
     directory: Box<dyn DirectoryProvider>,
@@ -44,6 +51,8 @@ pub struct Api {
     domain: String,
     /// Wakes the sync after a change.
     wake: Option<Sender<()>>,
+    /// The mail server, asked before a new group takes an address.
+    addresses: Box<dyn Addresses>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +72,12 @@ struct UpdateUser {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CreateGroup {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Password {
     password: String,
 }
@@ -74,8 +89,9 @@ impl Api {
         directory: Box<dyn DirectoryProvider>,
         domain: String,
         wake: Option<Sender<()>>,
+        addresses: Box<dyn Addresses>,
     ) -> Self {
-        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake }
+        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake, addresses }
     }
 
     /// Serves in the background, one request at a time.
@@ -128,6 +144,8 @@ impl Api {
             ["api", "admin", "users"] => &[Method::Post],
             ["api", "admin", "users", _] => &[Method::Patch],
             ["api", "admin", "users", _, "password"] => &[Method::Post],
+            ["api", "admin", "groups"] => &[Method::Post],
+            ["api", "admin", "groups", _] => &[Method::Delete],
             ["api", "admin", "groups", _, "members", _] => &[Method::Put, Method::Delete],
             _ => return (404, json!({ "error": "no such route" })),
         };
@@ -153,6 +171,10 @@ impl Api {
                 }
                 self.directory.reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
+            (Method::Post, [.., "groups"]) => parse(body).and_then(|new| self.create_group(new)),
+            (Method::Delete, [.., "groups", id]) => {
+                self.directory.delete_group(id).map_err(refused("group")).map(|()| (204, Value::Null))
+            }
             (_, [.., "groups", group, "members", user]) => self
                 .directory
                 .set_member(group, user, *method == Method::Put)
@@ -204,6 +226,38 @@ impl Api {
             Ok(id) => Ok((201, json!({ "id": id, "address": email }))),
             Err(Refusal::Conflict) => Err((409, json!({ "error": "this username is already taken" }))),
             Err(refusal) => Err(refused("user")(refusal)),
+        }
+    }
+
+    /// A group's name is its shared mailbox's address: it must make one, and a free one.
+    fn create_group(&mut self, new: CreateGroup) -> std::result::Result<Reply, Reply> {
+        let name = mailbox_name(&new.name).ok_or_else(|| {
+            invalid("the name becomes the mail address: lowercase letters, digits, dots, dashes or underscores")
+        })?;
+        let directory = self.directory.directory().map_err(|error| {
+            eprintln!("api: directory: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        })?;
+        let named = |other: &str| mailbox_name(other).as_deref() == Some(name.as_str());
+        if directory.groups.iter().any(|g| named(&g.name)) || directory.users.iter().any(|u| named(&u.username)) {
+            return Err((409, json!({ "error": "this name is already taken", "reason": "taken" })));
+        }
+        match self.addresses.in_use(&name) {
+            Ok(false) => {}
+            Ok(true) => {
+                let error = "the mail server still has a mailbox at this address, kept from before";
+                return Err((409, json!({ "error": error, "reason": "kept" })));
+            }
+            Err(error) => {
+                eprintln!("api: mail server: {error}");
+                return Err((502, json!({ "error": "the mail server did not answer" })));
+            }
+        }
+        let address = format!("{name}@{}", self.domain);
+        match self.directory.create_group(&name) {
+            Ok(id) => Ok((201, json!({ "id": id, "address": address }))),
+            Err(Refusal::Conflict) => Err((409, json!({ "error": "this name is already taken", "reason": "taken" }))),
+            Err(refusal) => Err(refused("group")(refusal)),
         }
     }
 
@@ -352,6 +406,22 @@ mod tests {
         fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change {
             self.record(format!("member {group_id} {user_id} ={member}"))
         }
+        fn create_group(&mut self, name: &str) -> Change<String> {
+            self.changes.lock().unwrap().push(format!("group {name}"));
+            Ok("g9".into())
+        }
+        fn delete_group(&mut self, group_id: &str) -> Change {
+            self.record(format!("ungroup {group_id}"))
+        }
+    }
+
+    /// The mail server: a kept mailbox at "archives", or down.
+    struct Mail(bool);
+
+    impl Addresses for Mail {
+        fn in_use(&mut self, local_part: &str) -> Result<bool> {
+            if self.0 { Ok(local_part == "archives" || local_part == "moi") } else { Err("down".into()) }
+        }
     }
 
     fn user(id: &str, username: &str, groups: &[&str]) -> DirectoryUser {
@@ -384,6 +454,7 @@ mod tests {
 
     impl Setup {
         fn new(directory: Option<Directory>) -> Self {
+            let directory_up = directory.is_some();
             let signer = Signer::new();
             let changes = Arc::new(Mutex::new(Vec::new()));
             let (wake, woken) = mpsc::channel();
@@ -395,6 +466,7 @@ mod tests {
                 Box::new(fake),
                 "amana.test".into(),
                 Some(wake),
+                Box::new(Mail(directory_up)),
             );
             Self { api, signer, changes, woken }
         }
@@ -447,6 +519,8 @@ mod tests {
             (Method::Post, "/api/admin/users"),
             (Method::Patch, "/api/admin/users/u1"),
             (Method::Post, "/api/admin/users/u1/password"),
+            (Method::Post, "/api/admin/groups"),
+            (Method::Delete, "/api/admin/groups/g1"),
             (Method::Put, "/api/admin/groups/g1/members/u1"),
             (Method::Delete, "/api/admin/groups/g1/members/u1"),
         ];
@@ -534,10 +608,39 @@ mod tests {
     }
 
     #[test]
+    fn an_admin_adds_a_group_whose_name_makes_a_free_address() {
+        let mut setup = Setup::new(Some(directory()));
+        let (status, created) = setup.admin(Method::Post, "/api/admin/groups", json!({ "name": " Compta " }));
+        assert_eq!(status, 201);
+        assert_eq!(created, json!({ "id": "g9", "address": "compta@amana.test" }));
+
+        let mut refusal = |name: &str| {
+            let (status, body) = setup.admin(Method::Post, "/api/admin/groups", json!({ "name": name }));
+            (status, body["reason"].as_str().unwrap_or_default().to_owned())
+        };
+        assert_eq!(refusal("Support"), (409, "taken".into()));
+        assert_eq!(refusal("camille"), (409, "taken".into()));
+        assert_eq!(refusal("archives"), (409, "kept".into()));
+        assert_eq!(refusal("ma compta").0, 422);
+        assert_eq!(setup.changes(), ["group compta"]);
+        assert_eq!(setup.wakes(), 1);
+    }
+
+    #[test]
+    fn an_admin_deletes_a_group() {
+        let mut setup = Setup::new(Some(directory()));
+        assert_eq!(setup.admin(Method::Delete, "/api/admin/groups/g2", Value::Null).0, 204);
+        assert_eq!(setup.admin(Method::Delete, "/api/admin/groups/g7", Value::Null).0, 404);
+        assert_eq!(setup.changes(), ["ungroup g2"]);
+        assert_eq!(setup.wakes(), 1);
+    }
+
+    #[test]
     fn a_provider_failure_is_a_bad_gateway() {
         let mut setup = Setup::new(None);
         assert_eq!(setup.admin(Method::Get, "/api/admin/directory", Value::Null).0, 502);
         assert_eq!(setup.admin(Method::Patch, "/api/admin/users/u1", json!({ "enabled": false })).0, 502);
+        assert_eq!(setup.admin(Method::Post, "/api/admin/groups", json!({ "name": "compta" })).0, 502);
     }
 
     #[test]

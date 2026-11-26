@@ -8,6 +8,7 @@ import {
   keywordsOf,
   mailAccounts,
   PREFIX,
+  removeGroup,
   removeUser,
   setStorageLimit,
   signedIn,
@@ -383,4 +384,42 @@ test('the administration lists the organization for an admin, and is not offered
   await expect(moi.getByRole('row', { name: /Camille Laurent/ })).toContainText('support');
   await moi.getByRole('button', { name: /Groupes/ }).click();
   await expect(moi.getByRole('row', { name: /direction/ })).toContainText('direction@amana.test');
+});
+
+test('an admin adds a group, which gets a shared mailbox, and deletes it; its address stays taken', async ({
+  browser,
+}) => {
+  const name = 'e2e-team';
+  await removeGroup(name);
+  try {
+    const moi = await signedIn(browser, 'moi');
+    const panel = await openAccount(moi, 'moi@amana.test');
+    await panel.getByRole('button', { name: /^Administration/ }).click();
+    await moi.getByRole('button', { name: /Groupes/ }).click();
+
+    const create = async () => {
+      await moi.getByRole('button', { name: 'Nouveau groupe' }).click();
+      const dialog = moi.getByRole('dialog', { name: 'Nouveau groupe' });
+      await dialog.getByRole('textbox', { name: 'Nom du groupe' }).fill(name);
+      await expect(dialog).toContainText(`Sa boîte partagée sera ${name}@amana.test`);
+      await dialog.getByRole('button', { name: 'Créer' }).click();
+      return dialog;
+    };
+    await create();
+    await expect(moi.getByRole('row', { name: new RegExp(name) })).toContainText(`${name}@amana.test`);
+    await expect.poll(async () => (await mailAccounts()).map((a) => a.name), { timeout: 20_000 }).toContain(name);
+
+    await moi.getByRole('button', { name: `Supprimer le groupe ${name}` }).click();
+    await moi
+      .getByRole('dialog', { name: `Supprimer le groupe ${name}` })
+      .getByRole('button', { name: 'Supprimer' })
+      .click();
+    await expect(moi.getByRole('row', { name: new RegExp(name) })).toHaveCount(0);
+
+    // The mail server keeps the mailbox, and its mail: the name cannot come back as a new group.
+    const again = await create();
+    await expect(again.getByRole('alert')).toContainText('Le serveur de mail garde encore une boîte à cette adresse');
+  } finally {
+    await removeGroup(name);
+  }
 });

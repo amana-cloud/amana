@@ -51,8 +51,9 @@ clients:
     public_client: false
     secret: amana-dev-sync-secret
     # Reads users and groups, makes the changes of Amana's admins, and adds the
-    # roles and groups claims to the web app's tokens.
-    service_account_realm_roles: [view-users, manage-users, view-realm, view-clients, manage-clients]
+    # roles and groups claims to the web app's tokens. issuerd puts group
+    # creation and deletion under manage-realm.
+    service_account_realm_roles: [view-users, manage-users, view-realm, manage-realm, view-clients, manage-clients]
     attributes:
       # Its tokens may call the admin API.
       admin_api_access: "true"

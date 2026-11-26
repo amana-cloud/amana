@@ -239,6 +239,20 @@ export const fr = {
   adminSetPassword: 'Définir',
   adminPasswordSet: 'Mot de passe temporaire défini : un nouveau sera demandé à la prochaine connexion.',
   adminDone: 'Terminé',
+  adminAddGroup: 'Nouveau groupe',
+  adminGroupName: 'Nom du groupe',
+  adminGroupAddressWillBe: (address: string) => `Sa boîte partagée sera ${address}`,
+  adminGroupHint:
+    'Ses membres pourront ouvrir la boîte partagée et écrire en son nom. Ajoutez-les depuis la fiche de chaque personne.',
+  adminGroupTaken: 'Ce nom est déjà pris par un groupe ou une personne.',
+  adminGroupKept:
+    'Le serveur de mail garde encore une boîte à cette adresse, celle d’un groupe supprimé. Choisissez un autre nom.',
+  adminDeleteGroup: (name: string) => `Supprimer le groupe ${name}`,
+  adminDeleteGroupMembers: (address: string) => `Ses membres n’auront plus accès à la boîte partagée ${address}.`,
+  adminDeleteGroupKept:
+    'La boîte et ses messages restent sur le serveur de mail, et son adresse ne pourra pas servir à un nouveau groupe.',
+  adminDelete: 'Supprimer',
+  adminActions: 'Actions',
   storage: 'Stockage',
   storageUsed: (used: string, limit: string) => `${used} sur ${limit}`,
   sharedMailboxes: 'Boîtes partagées',

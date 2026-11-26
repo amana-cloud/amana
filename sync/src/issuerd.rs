@@ -132,6 +132,18 @@ impl DirectoryAdmin for Issuerd {
         let path = format!("users/{}/groups/{}", segment(user_id)?, segment(group_id)?);
         self.change(if member { Verb::Put } else { Verb::Delete }, &path, None).map(drop)
     }
+
+    fn create_group(&mut self, name: &str) -> Change<String> {
+        let created = self.change(Verb::Post, "groups", Some(&json!({ "name": name })))?;
+        created["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| Refusal::Failed("issuerd groups: created, but no id returned".into()))
+    }
+
+    fn delete_group(&mut self, group_id: &str) -> Change {
+        self.change(Verb::Delete, &format!("groups/{}", segment(group_id)?), None).map(drop)
+    }
 }
 
 #[derive(Clone, Copy)]
