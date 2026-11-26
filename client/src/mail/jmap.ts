@@ -294,7 +294,10 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       ],
     );
     mailboxes = mailboxResult.list as JmapMailbox[];
-    const identity = (identityResult.list as { id: string; name: string; email: string }[])[0];
+    // A member of groups also gets their shared addresses as identities, in no set order: the
+    // user's own is the one named like the session.
+    const identities = identityResult.list as { id: string; name: string; email: string }[];
+    const identity = identities.find((i) => i.email === raw.username) ?? identities[0];
     if (identity) {
       identityId = identity.id;
       me = { name: identity.name || identity.email.split('@')[0], email: identity.email };
