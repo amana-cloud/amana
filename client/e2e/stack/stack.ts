@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { type Browser, expect, type Page, test } from '@playwright/test';
 
 /**
@@ -83,6 +84,37 @@ async function removeFromProvider(
 async function removeMailAccount(name: string) {
   const account = (await mailAccounts()).find((a) => a.name === name);
   if (account) await stalwartAdmin([['x:Account/set', { destroy: [account.id] }, 'd']]);
+}
+
+/**
+ * Whether the mail server takes mail for an address, asked over SMTP (RCPT TO) without sending
+ * anything.
+ */
+export function acceptsMail(address: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(2525, '127.0.0.1');
+    const steps = ['EHLO e2e.example.org', 'MAIL FROM:<e2e@example.org>', `RCPT TO:<${address}>`];
+    let buffer = '';
+    socket.setTimeout(10_000, () => socket.destroy(new Error('SMTP timed out')));
+    socket.on('error', reject);
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString();
+      // A reply ends with a line whose code is followed by a space.
+      const lines = buffer.split('\r\n');
+      const last = lines.findLast((line) => /^\d{3} /.test(line));
+      if (!last) return;
+      buffer = '';
+      if (steps.length === 0) {
+        socket.end('QUIT\r\n');
+        resolve(last.startsWith('250'));
+      } else if (last.startsWith('2')) {
+        socket.write(`${steps.shift()}\r\n`);
+      } else {
+        socket.end('QUIT\r\n');
+        reject(new Error(`SMTP refused before RCPT: ${last}`));
+      }
+    });
+  });
 }
 
 /** Subjects of the messages tests send start with this: cleaned up after each run. */

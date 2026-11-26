@@ -125,6 +125,8 @@ export interface AdminApi {
   setMember(groupId: string, userId: string, member: boolean): Promise<void>;
   /** Sets the storage limit of a user's or group's mailbox, in bytes; null lifts it. */
   setLimit(id: string, bytes: number | null): Promise<void>;
+  /** Replaces the other addresses of a user's or group's mailbox (local parts or whole addresses). */
+  setAliases(id: string, aliases: string[]): Promise<void>;
   /** Adds a group, and so a shared mailbox at name@domain. */
   createGroup(name: string): Promise<void>;
   /** Removes a group: its members lose the shared mailbox, which the mail server keeps. */

@@ -7,6 +7,7 @@ import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError, ForbiddenError } from '../mail/source';
 import type { AdminDirectory, AdminUser } from '../types';
+import { AliasEditor, takenElsewhere } from './Aliases';
 import { LimitSelect, StorageUsage } from './Storage';
 
 export const fullName = (user: AdminUser) => [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
@@ -313,8 +314,8 @@ export function CreateUserDialog({
   );
 }
 
-const SECTION = 'flex flex-col gap-2 border-t border-line px-6 py-4';
-const SECTION_TITLE = 'm-0 text-sm font-semibold';
+export const SECTION = 'flex flex-col gap-2 border-t border-line px-6 py-4';
+export const SECTION_TITLE = 'm-0 text-sm font-semibold';
 
 /** One person: their access, their groups, a new temporary password. Each change applies at once. */
 export function UserDialog({
@@ -372,6 +373,24 @@ export function UserDialog({
             </span>
           </div>
         </div>
+
+        <section className={SECTION} aria-labelledby={`${groupsId}-addresses`}>
+          <h3 id={`${groupsId}-addresses`} className={SECTION_TITLE}>
+            {t.adminAddresses}
+          </h3>
+          <p className="text-fg-muted m-0 text-sm">{user.storage ? t.adminAddressesHint : t.adminNoMailboxHint}</p>
+          {user.storage && (
+            <AliasEditor
+              admin={admin}
+              id={user.id}
+              address={`${user.username}@${directory.domain}`}
+              aliases={user.aliases}
+              domain={directory.domain}
+              others={takenElsewhere(directory, user.id)}
+              onChanged={onChanged}
+            />
+          )}
+        </section>
 
         <section className={SECTION} aria-labelledby={`${groupsId}-access`}>
           <h3 id={`${groupsId}-access`} className={SECTION_TITLE}>

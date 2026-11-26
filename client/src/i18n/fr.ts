@@ -252,6 +252,8 @@ export const fr = {
   adminDeleteGroupKept:
     'La boîte et ses messages restent sur le serveur de mail, et son adresse ne pourra pas servir à un nouveau groupe.',
   adminDelete: 'Supprimer',
+  adminDeleteGroupShort: 'Supprimer le groupe',
+  adminMemberCount: ['{n} membre', '{n} membres'] as Forms,
   adminActions: 'Actions',
   adminStorage: 'Stockage',
   adminStorageLimit: 'Limite de stockage',
@@ -262,6 +264,14 @@ export const fr = {
   adminNoMailboxHint:
     'La boîte n’existe pas encore sur le serveur de mail : la limite se règle une fois qu’elle est créée.',
   adminStorageHint: 'Une boîte pleine ne reçoit plus de messages.',
+  adminAddresses: 'Adresses',
+  adminAddressesHint: 'Le courrier envoyé à chacune arrive dans la même boîte.',
+  adminMainAddress: 'principale',
+  adminNewAlias: 'Autre adresse',
+  adminAddAlias: 'Ajouter',
+  adminRemoveAlias: (address: string) => `Retirer ${address}`,
+  adminAliasTaken: 'Cette adresse est déjà celle d’une autre boîte, d’une personne ou d’un groupe.',
+  adminAlsoAt: (addresses: string) => `Aussi : ${addresses}`,
   storage: 'Stockage',
   storageUsed: (used: string, limit: string) => `${used} sur ${limit}`,
   sharedMailboxes: 'Boîtes partagées',

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import {
+  acceptsMail,
   api,
   cleanUp,
   deliver,
@@ -450,5 +451,35 @@ test('an admin sets and lifts a mailbox storage limit, which the mail server app
     expect((await camille())?.limit).toBeNull();
   } finally {
     await setStorageLimit('camille', null);
+  }
+});
+
+test('an alias an admin gives a shared mailbox receives mail, and stops when removed', async ({ browser }) => {
+  const alias = 'e2e-contact@amana.test';
+  const support = async () => {
+    const { groups } = (await api('moi', '/api/admin/directory')).body as {
+      groups: { id: string; name: string; aliases: string[] }[];
+    };
+    const group = groups.find((g) => g.name === 'support');
+    if (!group) throw new Error('No support group');
+    return group;
+  };
+  const before = await support();
+  try {
+    expect(await acceptsMail(alias)).toBe(false);
+    const moi = await signedIn(browser, 'moi');
+    await moi.goto('/admin/groups');
+    await moi.getByRole('button', { name: 'Gérer support' }).click();
+    const dialog = moi.getByRole('dialog', { name: 'Gérer support' });
+    await dialog.getByRole('textbox', { name: 'Autre adresse' }).fill('e2e-contact');
+    await dialog.getByRole('button', { name: 'Ajouter' }).click();
+    await expect(dialog).toContainText(alias);
+    expect(await acceptsMail(alias)).toBe(true);
+
+    await dialog.getByRole('button', { name: `Retirer ${alias}` }).click();
+    await expect(dialog).not.toContainText(alias);
+    expect(await acceptsMail(alias)).toBe(false);
+  } finally {
+    await api('moi', `/api/admin/aliases/${before.id}`, { method: 'PUT', body: { aliases: before.aliases } });
   }
 });

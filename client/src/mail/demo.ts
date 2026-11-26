@@ -182,6 +182,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       enabled: true,
       groups: ['g2'],
       storage: { used: Math.round(4.6 * GB), limit: 5 * GB },
+      aliases: [],
     },
     {
       id: 'u2',
@@ -191,8 +192,18 @@ const DEMO_DIRECTORY: AdminDirectory = {
       enabled: true,
       groups: ['g2'],
       storage: { used: Math.round(0.8 * GB), limit: 5 * GB },
+      aliases: [],
     },
-    { id: 'u3', username: 'lea', firstName: 'Léa', lastName: 'Martin', enabled: false, groups: [], storage: null },
+    {
+      id: 'u3',
+      username: 'lea',
+      firstName: 'Léa',
+      lastName: 'Martin',
+      enabled: false,
+      groups: [],
+      storage: null,
+      aliases: [],
+    },
     {
       id: 'u4',
       username: 'moi',
@@ -201,6 +212,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       enabled: true,
       groups: ['g2'],
       storage: { used: Math.round(1.3 * GB), limit: 5 * GB },
+      aliases: [],
     },
     {
       id: 'u5',
@@ -210,6 +222,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       enabled: true,
       groups: ['g1'],
       storage: { used: Math.round(2.1 * GB), limit: null },
+      aliases: [],
     },
   ],
   groups: [
@@ -219,6 +232,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       address: 'direction@amana.local',
       members: 1,
       storage: { used: Math.round(0.2 * GB), limit: null },
+      aliases: [],
     },
     {
       id: 'g2',
@@ -226,6 +240,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       address: 'equipe@amana.local',
       members: 3,
       storage: { used: Math.round(3.4 * GB), limit: 10 * GB },
+      aliases: ['contact@amana.local'],
     },
   ],
   you: 'u4',
@@ -272,6 +287,7 @@ function createDemoAdmin(): AdminApi {
         enabled: true,
         groups: [],
         storage: { used: 0, limit: null },
+        aliases: [],
       });
       directory.users.sort((a, b) => a.username.localeCompare(b.username));
     },
@@ -297,6 +313,25 @@ function createDemoAdmin(): AdminApi {
       if (!target.storage) throw new AdminError('missing', 'no mailbox follows this user or group yet');
       target.storage.limit = limit;
     },
+    setAliases: async (id, wanted) => {
+      const target = [...directory.users, ...directory.groups].find((entry) => entry.id === id);
+      if (!target) throw new AdminError('missing', 'no such user or group');
+      if (!target.storage) throw new AdminError('missing', 'no mailbox follows this user or group yet');
+      const suffix = `@${directory.domain}`;
+      const locals = [...new Set(wanted.map((a) => a.trim().toLowerCase().replace(suffix, '')))];
+      if (locals.some((local) => !USERNAME.test(local)))
+        throw new AdminError('invalid', 'not an address on the domain');
+      const owners = [
+        ...directory.users.map((u) => u.username),
+        ...directory.groups.map((g) => g.name),
+        ...kept,
+        ...[...directory.users, ...directory.groups]
+          .filter((entry) => entry.id !== id)
+          .flatMap((entry) => entry.aliases.map((a) => a.replace(suffix, ''))),
+      ];
+      if (locals.some((local) => owners.includes(local))) throw new AdminError('taken', 'address already in use');
+      target.aliases = locals.map((local) => `${local}${suffix}`);
+    },
     createGroup: async (input) => {
       const name = input.trim().toLowerCase();
       if (!USERNAME.test(name)) throw new AdminError('invalid', 'not a valid address');
@@ -310,6 +345,7 @@ function createDemoAdmin(): AdminApi {
         address: `${name}@${directory.domain}`,
         members: 0,
         storage: { used: 0, limit: null },
+        aliases: [],
       });
       directory.groups.sort((a, b) => a.name.localeCompare(b.name));
     },
@@ -317,6 +353,7 @@ function createDemoAdmin(): AdminApi {
       const group = directory.groups.find((g) => g.id === groupId);
       if (!group) throw new AdminError('missing', 'no such group');
       kept.add(group.name);
+      for (const alias of group.aliases) kept.add(alias.replace(`@${directory.domain}`, ''));
       directory.groups = directory.groups.filter((g) => g.id !== groupId);
       for (const user of directory.users) user.groups = user.groups.filter((g) => g !== groupId);
     },

@@ -34,6 +34,8 @@ export interface AdminUser {
   groups: string[];
   /** Their mailbox's storage; null before it exists or when the mail server did not answer. */
   storage: AdminStorage | null;
+  /** The other addresses of their mailbox. */
+  aliases: string[];
 }
 
 /** A mailbox's storage, in bytes; no limit when null. */
@@ -49,6 +51,8 @@ export interface AdminGroup {
   address: string | null;
   members: number;
   storage: AdminStorage | null;
+  /** The other addresses of its shared mailbox. */
+  aliases: string[];
 }
 
 export interface AdminDirectory {

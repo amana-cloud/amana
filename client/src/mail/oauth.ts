@@ -114,7 +114,8 @@ export async function startSignIn(lang: string): Promise<void> {
   const { authorization_endpoint } = await discover();
   const verifier = randomString();
   const state = randomString();
-  write(sessionStorage, PENDING_KEY, { verifier, state });
+  // Back where the person was, such as the administration, once signed in.
+  write(sessionStorage, PENDING_KEY, { verifier, state, returnTo: location.pathname });
 
   const url = new URL(authorization_endpoint);
   url.search = new URLSearchParams({
@@ -234,10 +235,12 @@ function createSession(issuer: string, initial: TokenResponse): Session {
 export async function completeSignIn(): Promise<Session | null> {
   const params = new URLSearchParams(location.search);
   if (!params.has('code') && !params.has('error')) return null;
-  history.replaceState(null, '', location.pathname);
 
-  const pending = read<{ verifier: string; state: string }>(sessionStorage, PENDING_KEY);
+  const pending = read<{ verifier: string; state: string; returnTo?: string }>(sessionStorage, PENDING_KEY);
   write(sessionStorage, PENDING_KEY, null);
+  // Only a path of this app: never another origin.
+  const returnTo = pending?.returnTo?.startsWith('/') && !pending.returnTo.startsWith('//') ? pending.returnTo : '/';
+  history.replaceState(null, '', returnTo);
   const code = params.get('code');
   if (!code || !pending || params.get('state') !== pending.state) {
     console.warn(

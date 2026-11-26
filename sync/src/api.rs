@@ -11,6 +11,7 @@
 //!   POST   /api/admin/groups                         adds a group, and so a shared mailbox { name }
 //!   DELETE /api/admin/groups/{id}                    removes it; the mail server keeps its mailbox
 //!   PUT    /api/admin/storage/{id}                   a user's or group's mailbox storage limit { limit }
+//!   PUT    /api/admin/aliases/{id}                   the other addresses of their mailbox { aliases }
 //!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
@@ -39,21 +40,35 @@ const MAX_BODY: u64 = 64 * 1024;
 
 type Reply = (u16, Value);
 
-/// A mailbox's storage, in bytes; no limit when none is set.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Usage {
+/// A mailbox, as the mail server has it: storage in bytes (no limit when none is set), and the
+/// local parts of its other addresses.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Mailbox {
     pub used: u64,
     pub limit: Option<u64>,
+    pub aliases: Vec<String>,
+}
+
+/// How a change to a mailbox went.
+#[derive(Debug, PartialEq)]
+pub enum MailboxChange {
+    Done,
+    /// No mailbox follows that directory entry yet.
+    NoMailbox,
+    /// One of the addresses is already another mailbox's.
+    Taken,
 }
 
 /// What the backend asks of the mail server.
 pub trait MailServer: Send {
     /// Whether an address is given out, kept mailboxes of deleted groups included.
     fn in_use(&mut self, local_part: &str) -> Result<bool>;
-    /// Storage of the mailboxes that follow a directory entry, by its id.
-    fn usage(&mut self) -> Result<HashMap<String, Usage>>;
+    /// The mailboxes that follow a directory entry, by its id.
+    fn mailboxes(&mut self) -> Result<HashMap<String, Mailbox>>;
     /// Sets or lifts the limit of the mailbox following a directory entry; false when none does.
     fn set_limit(&mut self, directory_id: &str, limit: Option<u64>) -> Result<bool>;
+    /// Replaces the other addresses of the mailbox following a directory entry (local parts).
+    fn set_aliases(&mut self, directory_id: &str, aliases: &[String]) -> Result<MailboxChange>;
 }
 
 pub struct Api {
@@ -96,6 +111,16 @@ struct Limit {
     /// Bytes; null lifts the limit.
     limit: Option<u64>,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Aliases {
+    /// Local parts or whole addresses on the mail domain.
+    aliases: Vec<String>,
+}
+
+/// More than enough for a person or a team.
+const MAX_ALIASES: usize = 20;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -166,6 +191,7 @@ impl Api {
             ["api", "admin", "users", _] => &[Method::Patch],
             ["api", "admin", "users", _, "password"] => &[Method::Post],
             ["api", "admin", "storage", _] => &[Method::Put],
+            ["api", "admin", "aliases", _] => &[Method::Put],
             ["api", "admin", "groups"] => &[Method::Post],
             ["api", "admin", "groups", _] => &[Method::Delete],
             ["api", "admin", "groups", _, "members", _] => &[Method::Put, Method::Delete],
@@ -193,6 +219,9 @@ impl Api {
                 }
                 self.directory.reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
+            (Method::Put, [.., "aliases", id]) => {
+                parse(body).and_then(|Aliases { aliases }| self.set_aliases(id, aliases))
+            }
             (Method::Put, [.., "storage", id]) => parse(body).and_then(|Limit { limit }| self.set_limit(id, limit)),
             (Method::Post, [.., "groups"]) => parse(body).and_then(|new| self.create_group(new)),
             (Method::Delete, [.., "groups", id]) => {
@@ -218,11 +247,11 @@ impl Api {
         match self.directory.directory() {
             Ok(directory) => {
                 // Without the mail server, the directory still shows: storage reads as unknown.
-                let usage = self.mail.usage().unwrap_or_else(|error| {
+                let mailboxes = self.mail.mailboxes().unwrap_or_else(|error| {
                     eprintln!("api: mail server: {error}");
                     HashMap::new()
                 });
-                let mut listing = listing(&directory, &self.domain, &usage);
+                let mut listing = listing(&directory, &self.domain, &mailboxes);
                 // Lets the console tell the admin's own row: they cannot disable themselves.
                 listing["you"] = json!(claims.subject);
                 (200, listing)
@@ -264,6 +293,51 @@ impl Api {
         match self.mail.set_limit(id, limit) {
             Ok(true) => Ok((204, Value::Null)),
             Ok(false) => Err((404, json!({ "error": "no mailbox follows this user or group yet" }))),
+            Err(error) => {
+                eprintln!("api: mail server: {error}");
+                Err((502, json!({ "error": "the mail server did not answer" })))
+            }
+        }
+    }
+
+    /// Each alias must make an address on the mail domain that no one else has, a person or group
+    /// still without a mailbox included.
+    fn set_aliases(&mut self, id: &str, wanted: Vec<String>) -> std::result::Result<Reply, Reply> {
+        let suffix = format!("@{}", self.domain.to_lowercase());
+        let mut aliases: Vec<String> = Vec::new();
+        for alias in &wanted {
+            let lower = alias.trim().to_lowercase();
+            let local = lower.strip_suffix(&suffix).unwrap_or(&lower);
+            let name = mailbox_name(local).ok_or_else(|| {
+                let error = format!("\"{alias}\" cannot be an address on {}", self.domain);
+                (422, json!({ "error": error, "reason": "invalid" }))
+            })?;
+            if !aliases.contains(&name) {
+                aliases.push(name);
+            }
+        }
+        if aliases.len() > MAX_ALIASES {
+            return Err(invalid(&format!("at most {MAX_ALIASES} aliases")));
+        }
+        let directory = self.directory.directory().map_err(|error| {
+            eprintln!("api: directory: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        })?;
+        let named = |name: &str, other: &str| mailbox_name(other).as_deref() == Some(name);
+        let taken = aliases.iter().find(|alias| {
+            directory.users.iter().any(|u| named(alias, &u.username))
+                || directory.groups.iter().any(|g| named(alias, &g.name))
+        });
+        if let Some(alias) = taken {
+            let error = format!("{alias}@{} is a person's or a group's own address", self.domain);
+            return Err((409, json!({ "error": error, "reason": "taken" })));
+        }
+        match self.mail.set_aliases(id, &aliases) {
+            Ok(MailboxChange::Done) => Ok((204, Value::Null)),
+            Ok(MailboxChange::NoMailbox) => Err((404, json!({ "error": "no mailbox follows this user or group yet" }))),
+            Ok(MailboxChange::Taken) => {
+                Err((409, json!({ "error": "one of these addresses is already another mailbox's", "reason": "taken" })))
+            }
             Err(error) => {
                 eprintln!("api: mail server: {error}");
                 Err((502, json!({ "error": "the mail server did not answer" })))
@@ -350,8 +424,11 @@ fn refused(what: &'static str) -> impl Fn(Refusal) -> Reply {
 
 /// People and groups as the admin console shows them: sorted, groups with their address, a user's
 /// groups by id.
-fn listing(directory: &Directory, domain: &str, usage: &HashMap<String, Usage>) -> Value {
-    let storage = |id: &str| usage.get(id).map(|u| json!({ "used": u.used, "limit": u.limit }));
+fn listing(directory: &Directory, domain: &str, mailboxes: &HashMap<String, Mailbox>) -> Value {
+    let storage = |id: &str| mailboxes.get(id).map(|m| json!({ "used": m.used, "limit": m.limit }));
+    let aliases = |id: &str| -> Vec<String> {
+        mailboxes.get(id).map_or_else(Vec::new, |m| m.aliases.iter().map(|a| format!("{a}@{domain}")).collect())
+    };
     let mut users: Vec<_> = directory.users.iter().collect();
     users.sort_by(|a, b| a.username.cmp(&b.username));
     let mut groups: Vec<_> = directory.groups.iter().collect();
@@ -371,6 +448,7 @@ fn listing(directory: &Directory, domain: &str, usage: &HashMap<String, Usage>) 
                 "enabled": u.enabled,
                 "groups": ids,
                 "storage": storage(&u.id),
+                "aliases": aliases(&u.id),
             })
         }).collect::<Vec<_>>(),
         "groups": groups.iter().map(|g| json!({
@@ -379,6 +457,7 @@ fn listing(directory: &Directory, domain: &str, usage: &HashMap<String, Usage>) 
             "address": mailbox_name(&g.name).map(|local| format!("{local}@{domain}")),
             "members": directory.users.iter().filter(|u| u.group_ids.contains(&g.id)).count(),
             "storage": storage(&g.id),
+            "aliases": aliases(&g.id),
         })).collect::<Vec<_>>(),
     })
 }
@@ -469,12 +548,23 @@ mod tests {
             self.0.as_ref().ok_or("down")?;
             Ok(local_part == "archives" || local_part == "moi")
         }
-        fn usage(&mut self) -> Result<HashMap<String, Usage>> {
+        fn mailboxes(&mut self) -> Result<HashMap<String, Mailbox>> {
             self.0.as_ref().ok_or("down")?;
             Ok(HashMap::from([
-                ("u1".into(), Usage { used: 1_500, limit: Some(5_000) }),
-                ("g1".into(), Usage { used: 20, limit: None }),
+                ("u1".into(), Mailbox { used: 1_500, limit: Some(5_000), aliases: vec!["c.laurent".into()] }),
+                ("g1".into(), Mailbox { used: 20, limit: None, aliases: vec![] }),
             ]))
+        }
+        fn set_aliases(&mut self, id: &str, aliases: &[String]) -> Result<MailboxChange> {
+            let changes = self.0.as_ref().ok_or("down")?;
+            if !["u1", "g1"].contains(&id) {
+                return Ok(MailboxChange::NoMailbox);
+            }
+            if aliases.iter().any(|a| a == "c.laurent") && id != "u1" {
+                return Ok(MailboxChange::Taken);
+            }
+            changes.lock().unwrap().push(format!("aliases {id} ={}", aliases.join(",")));
+            Ok(MailboxChange::Done)
         }
         fn set_limit(&mut self, id: &str, limit: Option<u64>) -> Result<bool> {
             let changes = self.0.as_ref().ok_or("down")?;
@@ -563,6 +653,7 @@ mod tests {
         assert_eq!(body["you"], "u2");
         assert_eq!(body["domain"], "amana.test");
         assert_eq!(body["users"][0]["storage"], json!({ "used": 1_500, "limit": 5_000 }));
+        assert_eq!(body["users"][0]["aliases"], json!(["c.laurent@amana.test"]));
         // No mailbox yet, or none read: unknown.
         assert_eq!(body["users"][1]["storage"], Value::Null);
         assert_eq!(body["users"][0]["username"], "camille");
@@ -572,7 +663,7 @@ mod tests {
             body["groups"][0],
             json!({
                 "id": "g1", "name": "direction", "address": "direction@amana.test", "members": 2,
-                "storage": { "used": 20, "limit": null },
+                "storage": { "used": 20, "limit": null }, "aliases": [],
             })
         );
     }
@@ -588,6 +679,7 @@ mod tests {
             (Method::Patch, "/api/admin/users/u1"),
             (Method::Post, "/api/admin/users/u1/password"),
             (Method::Put, "/api/admin/storage/u1"),
+            (Method::Put, "/api/admin/aliases/u1"),
             (Method::Post, "/api/admin/groups"),
             (Method::Delete, "/api/admin/groups/g1"),
             (Method::Put, "/api/admin/groups/g1/members/u1"),
@@ -705,6 +797,26 @@ mod tests {
         assert_eq!(setup.admin(Method::Put, "/api/admin/storage/u1", limit(json!(0))).0, 422);
         assert_eq!(setup.admin(Method::Put, "/api/admin/storage/u1", limit(json!(-1))).0, 400);
         assert_eq!(setup.changes(), ["limit u1 =Some(2000000000)", "limit g1 =None"]);
+    }
+
+    #[test]
+    fn an_admin_sets_aliases_that_make_free_addresses() {
+        let mut setup = Setup::new(Some(directory()));
+        let mut put = |id: &str, aliases: Value| {
+            let (status, body) =
+                setup.admin(Method::Put, &format!("/api/admin/aliases/{id}"), json!({ "aliases": aliases }));
+            (status, body["reason"].as_str().unwrap_or_default().to_owned())
+        };
+        // Whole addresses on the domain or local parts, in any case, once each.
+        assert_eq!(put("g1", json!(["Contact", "contact@amana.test", "bureau"])).0, 204);
+        assert_eq!(put("g1", json!([])).0, 204);
+        assert_eq!(put("g1", json!(["camille"])), (409, "taken".into()));
+        assert_eq!(put("g1", json!(["support"])), (409, "taken".into()));
+        assert_eq!(put("g1", json!(["c.laurent"])), (409, "taken".into()));
+        assert_eq!(put("g1", json!(["contact@ailleurs.fr"])), (422, "invalid".into()));
+        assert_eq!(put("g1", json!(["é"])), (422, "invalid".into()));
+        assert_eq!(put("u2", json!(["moi.bis"])).0, 404);
+        assert_eq!(setup.changes(), ["aliases g1 =contact,bureau", "aliases g1 ="]);
     }
 
     #[test]

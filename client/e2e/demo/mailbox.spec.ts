@@ -385,8 +385,73 @@ test('an admin sees each mailbox storage and sets its limit', async ({ mailbox, 
     .getByRole('navigation', { name: 'Sections de l’administration' })
     .getByRole('button', { name: /Groupes/ })
     .click();
-  const limit = page.getByRole('combobox', { name: 'Limite de stockage de equipe' });
+  await page.getByRole('button', { name: 'Gérer equipe' }).click();
+  const limit = page
+    .getByRole('dialog', { name: 'Gérer equipe' })
+    .getByRole('combobox', { name: 'Limite de stockage de equipe' });
   await expect(limit).toHaveValue(String(10 * 1024 ** 3));
   await limit.selectOption({ label: 'Sans limite' });
   await expect(limit).toHaveValue('');
+});
+
+test('an admin gives a mailbox other addresses, each one free', async ({ mailbox, page }) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+  await expect(page.getByRole('row', { name: /equipe/ })).toContainText('Aussi : contact@amana.local');
+
+  await page.getByRole('button', { name: 'Gérer equipe' }).click();
+  const team = page.getByRole('dialog', { name: 'Gérer equipe' });
+  const other = team.getByRole('textbox', { name: 'Autre adresse' });
+  await other.fill('camille');
+  await expect(team.getByRole('alert')).toContainText('déjà celle d’une autre boîte');
+  await other.fill('Bureau');
+  await team.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(team).toContainText('bureau@amana.local');
+  await team.getByRole('button', { name: 'Retirer contact@amana.local' }).click();
+  await expect(team.getByRole('listitem')).toHaveCount(2); // its own address, then bureau@
+  await page.keyboard.press('Escape');
+
+  // An address of one mailbox cannot be another's.
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Utilisateurs/ })
+    .click();
+  await page.getByRole('button', { name: 'Gérer Hugo Bernard' }).click();
+  const hugo = page.getByRole('dialog', { name: 'Gérer Hugo Bernard' });
+  await hugo.getByRole('textbox', { name: 'Autre adresse' }).fill('bureau');
+  await expect(hugo.getByRole('button', { name: 'Ajouter' })).toBeDisabled();
+  await hugo.getByRole('textbox', { name: 'Autre adresse' }).fill('h.bernard@amana.local');
+  await hugo.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(hugo).toContainText('h.bernard@amana.local');
+});
+
+test('the administration lives in the address bar: a reload, or back, keeps the place', async ({ mailbox, page }) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+  await expect(page).toHaveURL(/\/admin\/users$/);
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+  await expect(page).toHaveURL(/\/admin\/groups$/);
+  await page.getByRole('button', { name: 'Gérer equipe' }).click();
+  await expect(page).toHaveURL(/\/admin\/groups\/g2$/);
+
+  await page.reload();
+  await expect(page.getByRole('dialog', { name: 'Gérer equipe' })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/admin\/groups$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/admin\/users$/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toBeVisible();
+
+  // Leaving it is a step in the history too.
+  await page.getByRole('button', { name: 'Retour à la messagerie' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toHaveCount(0);
 });

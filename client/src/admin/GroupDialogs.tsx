@@ -1,10 +1,13 @@
-import { type FormEvent, useState } from 'react';
+import { Trash2 } from 'lucide-react';
+import { type FormEvent, useId, useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
 import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError } from '../mail/source';
 import type { AdminDirectory, AdminGroup } from '../types';
-import { Alert, Field, failureText, INPUT, USERNAME, useChange } from './UserDialogs';
+import { AliasEditor, takenElsewhere } from './Aliases';
+import { LimitSelect, StorageUsage } from './Storage';
+import { Alert, Field, failureText, INPUT, SECTION, SECTION_TITLE, USERNAME, useChange } from './UserDialogs';
 
 /** A group taken by someone else says so in a group's words. */
 const groupFailure = (t: Messages, error: unknown) =>
@@ -132,6 +135,85 @@ export function DeleteGroupDialog({
           </button>
         </footer>
       </div>
+    </Modal>
+  );
+}
+
+/** One group: its addresses and its mailbox's storage; deleting it asks first. */
+export function GroupDialog({
+  admin,
+  directory,
+  group,
+  onChanged,
+  onDelete,
+  onClose,
+}: {
+  admin: AdminApi;
+  directory: AdminDirectory;
+  group: AdminGroup;
+  onChanged: () => Promise<void>;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const { t, plural } = useI18n();
+  const id = useId();
+  return (
+    <Modal label={t.adminManage(group.name)} onClose={onClose}>
+      <ModalHeader title={group.name} onClose={onClose} />
+      <div className="min-h-0 overflow-y-auto">
+        <p className="text-fg-muted m-0 px-6 pt-1 pb-4 text-sm">{plural(group.members, t.adminMemberCount)}</p>
+        <section className={SECTION} aria-labelledby={`${id}-addresses`}>
+          <h3 id={`${id}-addresses`} className={SECTION_TITLE}>
+            {t.adminAddresses}
+          </h3>
+          {group.address && group.storage ? (
+            <>
+              <p className="text-fg-muted m-0 text-sm">{t.adminAddressesHint}</p>
+              <AliasEditor
+                admin={admin}
+                id={group.id}
+                address={group.address}
+                aliases={group.aliases}
+                domain={directory.domain}
+                others={takenElsewhere(directory, group.id)}
+                onChanged={onChanged}
+              />
+            </>
+          ) : (
+            <p className="text-fg-muted m-0 text-sm">{group.address ? t.adminNoMailboxHint : t.adminNoAddress}</p>
+          )}
+        </section>
+        <section className={SECTION} aria-labelledby={`${id}-storage`}>
+          <h3 id={`${id}-storage`} className={SECTION_TITLE}>
+            {t.adminStorage}
+          </h3>
+          <StorageUsage storage={group.storage} />
+          {group.storage && (
+            <>
+              <p className="text-fg-muted m-0 text-sm">{t.adminStorageHint}</p>
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-medium">{t.adminStorageLimit}</span>
+                <LimitSelect
+                  admin={admin}
+                  id={group.id}
+                  name={group.name}
+                  storage={group.storage}
+                  onChanged={onChanged}
+                />
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+      <footer className="border-line flex items-center justify-between gap-2 border-t px-6 py-3">
+        <button type="button" className="btn btn-secondary text-fg-danger" onClick={onDelete}>
+          <Trash2 size={16} />
+          {t.adminDeleteGroupShort}
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>
+          {t.adminDone}
+        </button>
+      </footer>
     </Modal>
   );
 }

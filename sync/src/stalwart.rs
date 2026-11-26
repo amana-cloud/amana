@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ureq::Agent;
 
-use crate::api::Usage;
+use crate::api::{Mailbox, MailboxChange};
 use crate::config::StalwartConfig;
 use crate::http::{self, Result};
 
@@ -129,6 +129,18 @@ impl Stalwart {
 
     /// Runs method calls; fails on any error or rejected change.
     pub fn call(&self, calls: Value) -> Result<Vec<Value>> {
+        let rejected = |args: &Value, key: &str| args.get(key).is_some_and(|v| !v.is_null() && v != &json!({}));
+        let results = self.call_raw(calls)?;
+        if let Some(args) =
+            results.iter().find(|args| ["notCreated", "notUpdated", "notDestroyed"].iter().any(|k| rejected(args, k)))
+        {
+            return Err(format!("Stalwart: change refused: {args}").into());
+        }
+        Ok(results)
+    }
+
+    /// Runs method calls; fails on a method error only, leaving rejected changes to the caller.
+    fn call_raw(&self, calls: Value) -> Result<Vec<Value>> {
         let url = format!("{}/jmap/", self.url);
         let body = json!({ "using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], "methodCalls": calls });
         let response = self
@@ -143,10 +155,9 @@ impl Stalwart {
             method_responses: Vec<(String, Value, String)>,
         }
         let reply: Reply = http::json("Stalwart", response)?;
-        let rejected = |args: &Value, key: &str| args.get(key).is_some_and(|v| !v.is_null() && v != &json!({}));
         let mut results = Vec::new();
         for (method, args, _) in reply.method_responses {
-            if method == "error" || ["notCreated", "notUpdated", "notDestroyed"].iter().any(|k| rejected(&args, k)) {
+            if method == "error" {
                 return Err(format!("Stalwart {method}: {args}").into());
             }
             results.push(args);
@@ -231,14 +242,20 @@ impl crate::api::MailServer for Stalwart {
         Ok(self.accounts()?.iter().any(|account| account.name == local_part))
     }
 
-    fn usage(&mut self) -> Result<HashMap<String, Usage>> {
-        let list = self.get("Account", None, Some(&["externalId", "usedDiskQuota", "quotas"]))?;
+    fn mailboxes(&mut self) -> Result<HashMap<String, Mailbox>> {
+        let list = self.get("Account", None, Some(&["externalId", "usedDiskQuota", "quotas", "aliases"]))?;
         Ok(list
             .into_iter()
             .filter_map(|account| {
                 let id = account["externalId"].as_str()?.to_owned();
+                let mut aliases: Vec<String> = account["aliases"]
+                    .as_object()
+                    .map(|map| map.values().filter_map(|a| a["name"].as_str().map(str::to_owned)).collect())
+                    .unwrap_or_default();
+                aliases.sort();
                 let used = account["usedDiskQuota"].as_u64().unwrap_or(0);
-                Some((id, Usage { used, limit: account["quotas"]["maxDiskQuota"].as_u64() }))
+                let limit = account["quotas"]["maxDiskQuota"].as_u64();
+                Some((id, Mailbox { used, limit, aliases }))
             })
             .collect())
     }
@@ -251,8 +268,9 @@ impl crate::api::MailServer for Stalwart {
         let quotas = limit.map_or_else(|| json!({}), |bytes| json!({ "maxDiskQuota": bytes }));
         let account_id = self.account_id()?;
         let update = json!({ account.id.clone(): { "quotas": quotas } });
-        let responses = self.call(json!([["x:Account/set", { "accountId": account_id, "update": update }, "s"]]))?;
-        if let Some(refused) = responses.first().and_then(|r| r[1]["notUpdated"].as_object())
+        let responses =
+            self.call_raw(json!([["x:Account/set", { "accountId": account_id, "update": update }, "s"]]))?;
+        if let Some(refused) = responses.first().and_then(|r| r["notUpdated"].as_object())
             && !refused.is_empty()
         {
             return Err(
@@ -260,5 +278,31 @@ impl crate::api::MailServer for Stalwart {
             );
         }
         Ok(true)
+    }
+
+    fn set_aliases(&mut self, directory_id: &str, aliases: &[String]) -> Result<MailboxChange> {
+        let Some(account) = self.accounts()?.into_iter().find(|a| a.external_id.as_deref() == Some(directory_id))
+        else {
+            return Ok(MailboxChange::NoMailbox);
+        };
+        let map: serde_json::Map<String, Value> = aliases
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (i.to_string(), json!({ "name": name, "domainId": account.domain_id, "enable": true })))
+            .collect();
+        let account_id = self.account_id()?;
+        let update = json!({ account.id.clone(): { "aliases": map } });
+        let responses =
+            self.call_raw(json!([["x:Account/set", { "accountId": account_id, "update": update }, "s"]]))?;
+        match responses.first().and_then(|r| r["notUpdated"][&account.id].as_object()) {
+            None => Ok(MailboxChange::Done),
+            Some(refusal) if refusal.get("type").and_then(Value::as_str) == Some("primaryKeyViolation") => {
+                Ok(MailboxChange::Taken)
+            }
+            Some(refusal) => {
+                Err(format!("Stalwart account {}: aliases refused: {}", account.id, Value::from(refusal.clone()))
+                    .into())
+            }
+        }
     }
 }

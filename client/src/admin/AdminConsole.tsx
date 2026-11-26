@@ -8,27 +8,23 @@ import { stripAccents } from '../format';
 import { useI18n } from '../i18n';
 import { type AdminApi, ForbiddenError } from '../mail/source';
 import type { AdminDirectory, AdminGroup, AdminUser } from '../types';
-import { CreateGroupDialog, DeleteGroupDialog } from './GroupDialogs';
-import { LimitSelect, StorageUsage } from './Storage';
+import { CreateGroupDialog, DeleteGroupDialog, GroupDialog } from './GroupDialogs';
+import type { AdminDialog, AdminRoute, AdminSection } from './route';
+import { StorageUsage } from './Storage';
 import { CreateUserDialog, fullName, UserDialog } from './UserDialogs';
-
-type Section = 'users' | 'groups';
 
 type State =
   | { phase: 'loading' }
   | { phase: 'failed'; forbidden: boolean }
   | { phase: 'ready'; directory: AdminDirectory };
 
-type Dialog =
-  | { kind: 'create' }
-  | { kind: 'user'; id: string }
-  | { kind: 'create-group' }
-  | { kind: 'delete-group'; id: string }
-  | null;
-
 interface Props {
   /** The organization's people and groups, through Amana's backend. */
   admin: AdminApi;
+  /** Where the console is, from the address bar. */
+  route: AdminRoute;
+  /** Moves the console, as a new history entry or, with `replace`, in place of this one. */
+  onNavigate: (route: AdminRoute, replace?: boolean) => void;
   onClose: () => void;
 }
 
@@ -39,12 +35,16 @@ const normalize = (text: string) => stripAccents(text).toLowerCase();
  * the mail as it was. Loaded only when an admin opens it. People are added and managed in dialogs;
  * each change is read back from the directory.
  */
-export default function AdminConsole({ admin, onClose }: Props) {
+export default function AdminConsole({ admin, route, onNavigate, onClose }: Props) {
   const { t, plural } = useI18n();
-  const [section, setSection] = useState<Section>('users');
+  const { section, dialog } = route;
   const [state, setState] = useState<State>({ phase: 'loading' });
   const [query, setQuery] = useState('');
-  const [dialog, setDialog] = useState<Dialog>(null);
+  /** The group about to be deleted: asked for here only, never from the address bar. */
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const setSection = (next: AdminSection) => onNavigate({ section: next, dialog: null });
+  const open = (next: AdminDialog) => onNavigate({ section, dialog: next });
+  const closeDialog = () => onNavigate({ section, dialog: null }, true);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const refresh = useCallback(() => {
@@ -153,7 +153,7 @@ export default function AdminConsole({ admin, onClose }: Props) {
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </label>
-              <button type="button" className="btn btn-primary flex-none" onClick={() => setDialog({ kind: 'create' })}>
+              <button type="button" className="btn btn-primary flex-none" onClick={() => open({ kind: 'create-user' })}>
                 <UserPlus size={16} />
                 {t.adminAddUser}
               </button>
@@ -163,7 +163,7 @@ export default function AdminConsole({ admin, onClose }: Props) {
             <button
               type="button"
               className="btn btn-primary ml-auto flex-none"
-              onClick={() => setDialog({ kind: 'create-group' })}
+              onClick={() => open({ kind: 'create-group' })}
             >
               <Plus size={16} />
               {t.adminAddGroup}
@@ -188,42 +188,52 @@ export default function AdminConsole({ admin, onClose }: Props) {
             </div>
           )}
           {directory && section === 'users' && (
-            <UserTable directory={directory} query={query} onOpen={(id) => setDialog({ kind: 'user', id })} />
+            <UserTable directory={directory} query={query} onOpen={(id) => open({ kind: 'user', id })} />
           )}
           {directory && section === 'groups' && (
             <GroupTable
-              admin={admin}
               directory={directory}
-              onChanged={reload}
-              onDelete={(id) => setDialog({ kind: 'delete-group', id })}
+              onOpen={(id) => open({ kind: 'group', id })}
+              onDelete={(id) => setDeleting(id)}
             />
           )}
         </div>
       </main>
 
-      {directory && dialog?.kind === 'create' && (
-        <CreateUserDialog admin={admin} directory={directory} onChanged={reload} onClose={() => setDialog(null)} />
+      {directory && dialog?.kind === 'create-user' && (
+        <CreateUserDialog admin={admin} directory={directory} onChanged={reload} onClose={closeDialog} />
       )}
       {directory && dialog?.kind === 'create-group' && (
-        <CreateGroupDialog admin={admin} directory={directory} onChanged={reload} onClose={() => setDialog(null)} />
+        <CreateGroupDialog admin={admin} directory={directory} onChanged={reload} onClose={closeDialog} />
       )}
-      {directory && dialog?.kind === 'delete-group' && (
+      {directory && dialog?.kind === 'group' && (
         <OpenGroup directory={directory} id={dialog.id}>
           {(group) => (
-            <DeleteGroupDialog admin={admin} group={group} onChanged={reload} onClose={() => setDialog(null)} />
+            <GroupDialog
+              admin={admin}
+              directory={directory}
+              group={group}
+              onChanged={reload}
+              onDelete={() => {
+                closeDialog();
+                setDeleting(group.id);
+              }}
+              onClose={closeDialog}
+            />
+          )}
+        </OpenGroup>
+      )}
+      {directory && deleting && (
+        <OpenGroup directory={directory} id={deleting}>
+          {(group) => (
+            <DeleteGroupDialog admin={admin} group={group} onChanged={reload} onClose={() => setDeleting(null)} />
           )}
         </OpenGroup>
       )}
       {directory && dialog?.kind === 'user' && (
         <OpenUser directory={directory} id={dialog.id}>
           {(user) => (
-            <UserDialog
-              admin={admin}
-              directory={directory}
-              user={user}
-              onChanged={reload}
-              onClose={() => setDialog(null)}
-            />
+            <UserDialog admin={admin} directory={directory} user={user} onChanged={reload} onClose={closeDialog} />
           )}
         </OpenUser>
       )}
@@ -386,14 +396,12 @@ function UserTable({
 }
 
 function GroupTable({
-  admin,
   directory,
-  onChanged,
+  onOpen,
   onDelete,
 }: {
-  admin: AdminApi;
   directory: AdminDirectory;
-  onChanged: () => Promise<void>;
+  onOpen: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
   const { t } = useI18n();
@@ -410,7 +418,7 @@ function GroupTable({
           <th scope="col" className={cx(HEAD, 'text-right')}>
             {t.adminMembers}
           </th>
-          <th scope="col" className={HEAD}>
+          <th scope="col" className={cx(HEAD, 'max-sm:hidden')}>
             {t.adminStorage}
           </th>
           <th scope="col" className={cx(HEAD, 'w-px')}>
@@ -423,25 +431,28 @@ function GroupTable({
           <tr key={group.id}>
             <th scope="row" className={cx(CELL, 'font-medium')}>
               <span className="flex min-w-0 flex-col">
-                <span>{group.name}</span>
+                <button
+                  type="button"
+                  className="text-fg truncate text-left font-medium hover:underline"
+                  aria-label={t.adminManage(group.name)}
+                  onClick={() => onOpen(group.id)}
+                >
+                  {group.name}
+                </button>
                 <span className="text-fg-muted truncate text-xs font-normal md:hidden">
                   {group.address ?? t.adminNoAddress}
                 </span>
               </span>
             </th>
-            <td className={cx(CELL, 'text-fg-muted max-md:hidden')}>{group.address ?? <em>{t.adminNoAddress}</em>}</td>
-            <td className={cx(CELL, 'text-right tabular-nums')}>{group.members}</td>
-            <td className={CELL}>
-              <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <StorageUsage storage={group.storage} className="max-md:hidden" />
-                <LimitSelect
-                  admin={admin}
-                  id={group.id}
-                  name={group.name}
-                  storage={group.storage}
-                  onChanged={onChanged}
-                />
+            <td className={cx(CELL, 'text-fg-muted max-md:hidden')}>
+              <span className="flex flex-col">
+                <span>{group.address ?? <em>{t.adminNoAddress}</em>}</span>
+                {group.aliases.length > 0 && <span className="text-xs">{t.adminAlsoAt(group.aliases.join(', '))}</span>}
               </span>
+            </td>
+            <td className={cx(CELL, 'text-right tabular-nums')}>{group.members}</td>
+            <td className={cx(CELL, 'max-sm:hidden')}>
+              <StorageUsage storage={group.storage} />
             </td>
             <td className={cx(CELL, 'py-1.5 text-right')}>
               <IconButton icon={Trash2} label={t.adminDeleteGroup(group.name)} onClick={() => onDelete(group.id)} />

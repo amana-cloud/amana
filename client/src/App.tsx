@@ -57,6 +57,8 @@ import type { Attachment, Contact, Draft, Email, FolderId, StorageFolder, View }
 /** Only admins download it, when they open it. */
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
 
+import { useAdminRoute } from './admin/route';
+
 interface ToastState {
   id: number;
   text: string;
@@ -113,8 +115,9 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
   const [draft, setDraft] = useState<{ key: number; value: Draft } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [dialog, setDialog] = useState<DialogId | null>(null);
-  /** The organization's administration, open over the mail (admins only). */
-  const [adminOpen, setAdminOpen] = useState(false);
+  /** The organization's administration, open over the mail (admins only), and where in it. */
+  const [adminRoute, goAdmin] = useAdminRoute();
+  const adminOpen = adminRoute !== null;
   /** Conversations a label created from the "Labels" menu gets applied to. */
   const [labelTargets, setLabelTargets] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -787,7 +790,7 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
         loadAccount={source.account}
         onOpenAdmin={() => {
           setSidebarOpen(false);
-          setAdminOpen(true);
+          goAdmin({ section: 'users', dialog: null });
         }}
         onSignOut={() => onSignOut()}
         onCreateLabel={() => openLabelDialog()}
@@ -911,9 +914,9 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
       {dialog === 'palette' && (
         <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
       )}
-      {adminOpen && (
+      {adminRoute && (
         <Suspense fallback={null}>
-          <AdminConsole admin={source.admin} onClose={() => setAdminOpen(false)} />
+          <AdminConsole admin={source.admin} route={adminRoute} onNavigate={goAdmin} onClose={() => goAdmin(null)} />
         </Suspense>
       )}
     </div>
