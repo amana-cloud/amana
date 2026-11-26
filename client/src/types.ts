@@ -1,5 +1,5 @@
 import type { Category } from './categories';
-export type FolderId = 'inbox' | 'drafts' | 'sent' | 'starred' | 'archive' | 'spam' | 'trash';
+export type FolderId = 'inbox' | 'drafts' | 'sent' | 'starred' | 'archive' | 'personal' | 'spam' | 'trash';
 
 /** Folders a message can physically live in ("starred" is a virtual view). */
 export type StorageFolder = Exclude<FolderId, 'starred'>;
@@ -36,6 +36,29 @@ export interface AdminUser {
   storage: AdminStorage | null;
   /** The other addresses of their mailbox. */
   aliases: string[];
+  /** Colleagues who may open their mailbox. */
+  delegates: Delegate[];
+}
+
+/** A colleague given access to someone's mailbox, until a day included (YYYY-MM-DD) or with no end. */
+export interface Delegate {
+  id: string;
+  until: string | null;
+}
+
+/** A person of the organization, as the people choosing a delegate see them. */
+export interface Colleague {
+  id: string;
+  username: string;
+  firstName: string | null;
+  lastName: string | null;
+}
+
+/** What the signed-in person manages of their own mailbox, through Amana's backend. */
+export interface PersonalSettings {
+  id: string;
+  colleagues: Colleague[];
+  delegates: Delegate[];
 }
 
 /** A mailbox's storage, in bytes; no limit when null. */
@@ -103,7 +126,15 @@ export interface MailAccount {
   id: string;
   name: string;
   email: string;
+  /** Not the person's own: a group's shared mailbox, or a colleague's delegated to them. */
   shared: boolean;
+  /**
+   * A colleague's mailbox the person was given access to: read and handled here, written from
+   * the person's own mailbox (the server lets no one send as someone else).
+   */
+  delegated: boolean;
+  /** Unread messages in its inbox; for the mailboxes not open. */
+  unread?: number;
 }
 
 export interface Label {

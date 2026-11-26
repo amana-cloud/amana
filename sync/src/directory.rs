@@ -15,7 +15,44 @@ pub struct DirectoryUser {
     pub enabled: bool,
     /// Groups the user is a direct member of.
     pub group_ids: Vec<String>,
+    /// Colleagues who may open this user's mailbox, during an absence or after they leave.
+    pub delegates: Vec<Delegation>,
 }
+
+/// Access to a person's mailbox, given to a colleague (`to`, a user id) until a day included, or
+/// with no end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delegation {
+    pub to: String,
+    /// YYYY-MM-DD.
+    pub until: Option<String>,
+}
+
+impl Delegation {
+    /// As the identity provider stores it, in a user attribute: `id` or `id|YYYY-MM-DD`.
+    pub fn encode(&self) -> String {
+        match &self.until {
+            Some(until) => format!("{}|{until}", self.to),
+            None => self.to.clone(),
+        }
+    }
+
+    pub fn decode(value: &str) -> Option<Self> {
+        let (to, until) = match value.split_once('|') {
+            Some((to, until)) => (to, Some(until.to_owned())),
+            None => (value, None),
+        };
+        (!to.is_empty()).then(|| Delegation { to: to.to_owned(), until })
+    }
+
+    /// Still running on `today` (YYYY-MM-DD): dates in that form compare as text.
+    pub fn active(&self, today: &str) -> bool {
+        self.until.as_deref().is_none_or(|until| until >= today)
+    }
+}
+
+/// The user attribute delegations are kept in.
+pub const DELEGATES_ATTRIBUTE: &str = "amana_delegates";
 
 #[derive(Debug, Clone)]
 pub struct DirectoryGroup {
@@ -77,6 +114,8 @@ pub trait DirectoryAdmin {
     /// Replaces the password with a temporary one, to change at next sign-in.
     fn reset_password(&mut self, user_id: &str, password: &str) -> Change;
     fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change;
+    /// Replaces who may open a user's mailbox.
+    fn set_delegates(&mut self, user_id: &str, delegates: &[Delegation]) -> Change;
     /// Adds a top-level group; returns its id.
     fn create_group(&mut self, name: &str) -> Change<String>;
     /// Removes the group and its memberships.

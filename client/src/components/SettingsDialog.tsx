@@ -1,16 +1,21 @@
-import { type CSSProperties, type ReactNode, useId } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useId, useState } from 'react';
 import { cx } from '../cx';
 import { LANGUAGES, type Lang, useI18n } from '../i18n';
+import type { PersonalApi } from '../mail/source';
 import type { Settings, Theme } from '../settings';
+import type { Delegate, PersonalSettings } from '../types';
+import { DelegationEditor } from './DelegationEditor';
 import { Modal, ModalHeader } from './Modal';
 
 interface Props {
   settings: Settings;
   onChange: (patch: Partial<Settings>) => void;
+  /** The person's own mailbox settings, kept by Amana's backend. */
+  personal: PersonalApi;
   onClose: () => void;
 }
 
-export function SettingsDialog({ settings, onChange, onClose }: Props) {
+export function SettingsDialog({ settings, onChange, personal, onClose }: Props) {
   const { t, lang, setLang } = useI18n();
   return (
     <Modal label={t.settings} onClose={onClose}>
@@ -61,6 +66,10 @@ export function SettingsDialog({ settings, onChange, onClose }: Props) {
             onChange={setLang}
           />
         </Section>
+        <Section title={t.delegation}>
+          <p className="text-fg-muted m-0 text-sm">{t.delegationSelfHint}</p>
+          <SelfDelegation personal={personal} />
+        </Section>
       </div>
     </Modal>
   );
@@ -103,6 +112,46 @@ function Choice<T extends string>({ legend, value, options, onChange }: ChoicePr
         ))}
       </div>
     </fieldset>
+  );
+}
+
+/** The person's own delegates: read when the settings open, saved on each change. */
+function SelfDelegation({ personal }: { personal: PersonalApi }) {
+  const { t } = useI18n();
+  const [state, setState] = useState<PersonalSettings | 'loading' | 'failed'>('loading');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    personal.settings().then(setState, (failure) => {
+      console.error(failure);
+      setState('failed');
+    });
+  }, [personal]);
+  if (state === 'loading') return <p className="text-fg-muted m-0 text-sm">{t.adminLoading}</p>;
+  if (state === 'failed') return <p className="text-fg-danger m-0 text-sm">{t.delegationLoadFailed}</p>;
+  const change = async (next: Delegate[]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await personal.setDelegates(next);
+      setState(await personal.settings());
+      return true;
+    } catch (failure) {
+      console.error(failure);
+      setError(t.delegationFailed);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <DelegationEditor
+      colleagues={state.colleagues}
+      delegates={state.delegates}
+      busy={busy}
+      error={error}
+      onChange={change}
+    />
   );
 }
 

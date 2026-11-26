@@ -15,6 +15,7 @@ export const fr = {
     sent: 'Envoyés',
     starred: 'Favoris',
     archive: 'Archives',
+    personal: 'Personnel',
     spam: 'Spam',
     trash: 'Corbeille',
   } satisfies Record<FolderId, string> as Record<FolderId, string>,
@@ -29,6 +30,10 @@ export const fr = {
   folderNav: 'Dossiers',
   mailboxes: 'Boîtes',
   myMailbox: 'Ma boîte',
+  delegatedTo: (address: string) => `${address}, qui vous est déléguée`,
+  mailboxUnread: (name: string, n: number) => `${name}, ${n} non lu${n > 1 ? 's' : ''}`,
+  delegatedNotice: (name: string) =>
+    `Boîte de ${name}, qui vous est déléguée : vos réponses partent de votre adresse, depuis votre boîte.`,
   labels: 'Libellés',
   label: 'Libellé',
   newLabel: 'Nouveau libellé',
@@ -58,6 +63,10 @@ export const fr = {
     archive: {
       title: 'Aucune archive',
       hint: 'Archivez une conversation pour la sortir de la réception sans la supprimer.',
+    },
+    personal: {
+      title: 'Rien de personnel ici',
+      hint: 'Rangez ici votre courrier privé (Déplacer vers › Personnel) : il n’est jamais ouvert à vos délégués ni transmis à votre départ.',
     },
     spam: { title: 'Aucun spam', hint: 'Les messages indésirables détectés arrivent ici.' },
     trash: {
@@ -132,6 +141,21 @@ export const fr = {
   sectionGeneral: 'Général',
   sectionAppearance: 'Apparence',
   sectionReading: 'Lecture',
+  delegation: 'Délégation',
+  delegationHint: (name: string) =>
+    `Ces collègues ouvrent la boîte de ${name} depuis la leur : ils lisent et traitent le courrier, et répondent depuis leur propre adresse. Les dossiers personnels ne sont jamais partagés.`,
+  delegationSelfHint:
+    'Pendant une absence, ces collègues ouvrent votre boîte depuis la leur : ils lisent et traitent votre courrier, et répondent depuis leur propre adresse. Vos dossiers personnels restent privés.',
+  delegationNone: 'Personne n’a accès à cette boîte.',
+  delegateUntil: (date: string) => `jusqu’au ${date} inclus`,
+  delegateNoEnd: 'sans date de fin',
+  delegateColleague: 'Collègue',
+  delegateChoose: 'Choisir un collègue',
+  delegateEnd: 'Jusqu’au (facultatif)',
+  delegateAdd: 'Donner l’accès',
+  delegateRemove: (name: string) => `Retirer l’accès de ${name}`,
+  delegationFailed: 'La délégation n’a pas pu être enregistrée. Réessayez.',
+  delegationLoadFailed: 'La délégation n’a pas pu être lue.',
   enterKey: 'Entrée',
   subject: 'Objet',
   addressPlaceholder: 'Nom ou adresse',
@@ -152,6 +176,9 @@ export const fr = {
   undo: 'Annuler',
   movedToInbox: ['Conversation déplacée dans la réception', '{n} conversations déplacées dans la réception'] as Forms,
   archived: ['Conversation archivée', '{n} conversations archivées'] as Forms,
+  movedToPersonal: ['Conversation rangée dans Personnel', '{n} conversations rangées dans Personnel'] as Forms,
+  personalHint:
+    'Votre courrier privé : jamais ouvert aux collègues à qui vous déléguez votre boîte, ni transmis si vous quittez l’organisation.',
   movedToSpam: ['Conversation signalée comme spam', '{n} conversations signalées comme spam'] as Forms,
   trashed: ['Conversation déplacée dans la corbeille', '{n} conversations déplacées dans la corbeille'] as Forms,
   deletedForever: ['Conversation supprimée définitivement', '{n} conversations supprimées définitivement'] as Forms,

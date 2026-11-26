@@ -10,7 +10,7 @@ export const identities: Contact[] = [me, team];
 
 export const labels: Label[] = [
   { id: 'travail', name: 'Travail', hue: 212 },
-  { id: 'perso', name: 'Personnel', hue: 152 },
+  { id: 'perso', name: 'Perso', hue: 152 },
   { id: 'factures', name: 'Factures', hue: 32 },
   { id: 'voyages', name: 'Voyages', hue: 278 },
 ];
@@ -535,6 +535,36 @@ export const teamEmails: DemoEmail[] = [
     subject: 'Re: Salon du numérique : qui tient le stand ?',
     body: "Hugo et moi prenons le matin. Il reste l'après-midi à couvrir.",
     date: ago(DAY - 3 * HOUR),
+    read: true,
+    starred: false,
+    labels: [],
+  },
+];
+
+/** A colleague away, whose mailbox was delegated to the demo person: read and handled, not written from. */
+export const absent: Contact = { name: 'Sofia Moreau', email: 'sofia@amana.local' };
+
+export const absentEmails: DemoEmail[] = [
+  {
+    id: 'd1',
+    folder: 'inbox',
+    from: { name: 'Bruno Lefèvre', email: 'bruno.lefevre@fournisseur-exemple.fr' },
+    to: [absent],
+    subject: 'Facture de novembre à valider',
+    body: 'Bonjour Sofia,\n\nVous trouverez la facture de novembre. Pouvez-vous la valider avant vendredi ?\n\nMerci,\nBruno Lefèvre',
+    date: ago(3 * HOUR),
+    read: false,
+    starred: false,
+    labels: [],
+  },
+  {
+    id: 'd2',
+    folder: 'inbox',
+    from: camille,
+    to: [absent],
+    subject: 'Point budget reporté',
+    body: 'Sofia, on décale le point budget à ton retour.\n\nCamille',
+    date: ago(2 * DAY),
     read: true,
     starred: false,
     labels: [],

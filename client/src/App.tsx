@@ -84,7 +84,9 @@ const messageIds = (c: Conversation) => new Set(c.messages.map((m) => m.id));
 /** Where a message goes when its conversation moves: my own mail stays in "Sent" unless thrown away. */
 function relocate(email: Email, folder: StorageFolder, fromMe: boolean): Email {
   if (email.folder === 'drafts') return email;
-  const target = fromMe && folder !== 'trash' ? 'sent' : folder;
+  // Personal takes my own messages too: none may stay behind in a folder others can open.
+  const target = fromMe && folder !== 'trash' && folder !== 'personal' ? 'sent' : folder;
+  if (target === 'personal') return { ...email, folder: target, labels: [] };
   return email.folder === target ? email : { ...email, folder: target };
 }
 
@@ -98,21 +100,25 @@ interface Props {
   source: MailSource;
   /** Mailbox as first loaded; then kept in sync by useMailbox. */
   initial: Mailbox;
-  /** Switches to another of the person's mailboxes (Mailbox.accounts). */
-  onOpenAccount: (id: string) => void;
+  /** Switches to another of the person's mailboxes (Mailbox.accounts), a draft opened there. */
+  onOpenAccount: (id: string, draft?: Draft) => void;
+  /** A draft begun in another mailbox, to finish here. */
+  initialDraft?: Draft;
   /** `expired`: the server no longer accepts the session. */
   onSignOut: (expired?: boolean) => void;
 }
 
-export default function App({ source, initial, onOpenAccount, onSignOut }: Props) {
-  const { me, identities, accounts, accountId } = initial;
+export default function App({ source, initial, onOpenAccount, initialDraft, onSignOut }: Props) {
+  const { me, identities, accountId } = initial;
   /** The user's own address, or a shared mailbox's they can send as. */
   const isMine = (c: Contact) => identities.some((i) => sameAddress(i, c));
   const [view, setView] = useState<View>('inbox');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState('');
-  const [draft, setDraft] = useState<{ key: number; value: Draft } | null>(null);
+  const [draft, setDraft] = useState<{ key: number; value: Draft } | null>(() =>
+    initialDraft ? { key: Date.now(), value: initialDraft } : null,
+  );
   const [toast, setToast] = useState<ToastState | null>(null);
   const [dialog, setDialog] = useState<DialogId | null>(null);
   /** The organization's administration, open over the mail (admins only), and where in it. */
@@ -131,6 +137,7 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
     emails,
     setEmails,
     labels,
+    accounts,
     createLabel: saveLabel,
     texts,
     merge,
@@ -162,6 +169,9 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
     }
     notify(t.syncError);
   });
+  /** The mailbox open, and the person's own (where mail from a delegated one is written). */
+  const openAccount = accounts.find((a) => a.id === accountId);
+  const ownAccount = accounts.find((a) => !a.shared);
 
   const download = source.download
     ? async (attachment: Attachment) => {
@@ -358,6 +368,7 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
   const moved: Record<Exclude<StorageFolder, 'drafts' | 'sent' | 'trash'>, Forms> = {
     inbox: t.movedToInbox,
     archive: t.archived,
+    personal: t.movedToPersonal,
     spam: t.movedToSpam,
   };
 
@@ -434,6 +445,7 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
     onMarkRead: markRead,
     onToggleLabel: toggleLabel,
     onCreateLabel: openLabelDialog,
+    personal: !openAccount?.shared,
   };
 
   const check = (ids: string[], value: boolean) =>
@@ -449,6 +461,8 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
   // ---------- Composing ----------
 
   const compose = (value: Draft = emptyDraft) => {
+    // From a colleague's mailbox, mail is written in the person's own: sent from their address.
+    if (openAccount?.delegated && ownAccount) return onOpenAccount(ownAccount.id, value);
     setDraft({ key: Date.now(), value });
   };
 
@@ -821,6 +835,13 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
       >
         <MessageList
           title={title}
+          notice={
+            openAccount?.delegated
+              ? t.delegatedNotice(openAccount.name)
+              : scope === 'personal'
+                ? t.personalHint
+                : undefined
+          }
           conversations={conversations}
           selectedId={selected?.id ?? null}
           checked={visibleChecked}
@@ -908,7 +929,14 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
       )}
       {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
 
-      {dialog === 'settings' && <SettingsDialog settings={settings} onChange={changeSettings} onClose={closeDialog} />}
+      {dialog === 'settings' && (
+        <SettingsDialog
+          settings={settings}
+          onChange={changeSettings}
+          personal={source.personal}
+          onClose={closeDialog}
+        />
+      )}
       {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
       {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
       {dialog === 'palette' && (

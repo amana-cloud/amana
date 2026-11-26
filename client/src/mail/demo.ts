@@ -1,5 +1,5 @@
 import { categoryOf, sortOnArrival } from '../categories';
-import { demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
+import { absent, absentEmails, demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
 import { countUnread, groupThreads, inView, threadOf } from '../threads';
@@ -8,12 +8,13 @@ import type {
   AdminDnsCheck,
   AdminDomain,
   Contact,
+  Delegate,
   DemoEmail,
   Email,
   Label,
   MailAccount,
 } from '../types';
-import { type AdminApi, AdminError, type ListQuery, type MailSource } from './source';
+import { type AdminApi, AdminError, type ListQuery, type MailSource, type PersonalApi } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
   ...email,
@@ -45,16 +46,30 @@ function matcher(query: ListQuery): (email: Email) => boolean {
     (!category || categoryOf(email, category.rules) === category.id);
 }
 
-/** The demo person's mailboxes: their own, and their team's shared one. */
+/** The demo person's mailboxes: their own, their team's shared one, and an absent colleague's. */
 const ACCOUNTS: MailAccount[] = [
-  { id: 'own', name: me.name, email: me.email, shared: false },
-  { id: 'team', name: team.name, email: team.email, shared: true },
+  { id: 'own', name: me.name, email: me.email, shared: false, delegated: false },
+  { id: 'team', name: team.name, email: team.email, shared: true, delegated: false },
+  { id: 'absent', name: absent.name, email: absent.email, shared: true, delegated: true },
 ];
+
+/** The other mailboxes, with their inbox's unread count as when the demo opened. */
+const accountsSeenFrom = (accountId: string): MailAccount[] =>
+  ACCOUNTS.map((account) =>
+    account.id === accountId
+      ? account
+      : {
+          ...account,
+          unread: CONTENT[account.id].emails.filter((e) => e.folder === 'inbox' && !e.read).length,
+        },
+  );
 
 /** What each mailbox holds, and who writes from it. */
 const CONTENT: Record<string, { emails: DemoEmail[]; labels: Label[]; me: Contact; identities: Contact[] }> = {
   own: { emails: initialEmails, labels, me, identities },
   team: { emails: teamEmails, labels: [], me: team, identities: [team] },
+  // The person writes as themself from a colleague's mailbox.
+  absent: { emails: absentEmails, labels: [], me, identities },
 };
 
 /**
@@ -66,16 +81,16 @@ const CONTENT: Record<string, { emails: DemoEmail[]; labels: Label[]; me: Contac
 export function createDemoSource(): MailSource {
   const sources = new Map<string, MailSource>();
   // One organization for every mailbox of the session.
-  const admin = createDemoAdmin();
+  const { admin, personal } = createDemoOrganization();
   const open = async (id: string) => {
     let source = sources.get(id);
     if (!source) {
-      source = createMailbox(id, open, admin);
+      source = createMailbox(id, open, admin, personal);
       sources.set(id, source);
     }
     return source;
   };
-  const own = createMailbox('own', open, admin);
+  const own = createMailbox('own', open, admin, personal);
   sources.set('own', own);
   return own;
 }
@@ -84,6 +99,7 @@ function createMailbox(
   accountId: string,
   openAccount: (id: string) => Promise<MailSource>,
   admin: AdminApi,
+  personal: PersonalApi,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -103,7 +119,7 @@ function createMailbox(
       labels: [...labels, ...created],
       me,
       identities,
-      accounts: ACCOUNTS,
+      accounts: accountsSeenFrom(accountId),
       accountId,
       generation: 0,
     }),
@@ -175,10 +191,14 @@ function createMailbox(
     }),
     openAccount,
     admin,
+    personal,
   };
 }
 
 const GB = 1024 ** 3;
+
+/** A day from today, as YYYY-MM-DD. */
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 /** The demo organization, as its admin console shows it; "moi" is its admin. */
 const DEMO_DIRECTORY: AdminDirectory = {
@@ -192,6 +212,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       groups: ['g2'],
       storage: { used: Math.round(4.6 * GB), limit: 5 * GB },
       aliases: [],
+      delegates: [],
     },
     {
       id: 'u2',
@@ -202,6 +223,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       groups: ['g2'],
       storage: { used: Math.round(0.8 * GB), limit: 5 * GB },
       aliases: [],
+      delegates: [],
     },
     {
       id: 'u3',
@@ -212,6 +234,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       groups: [],
       storage: null,
       aliases: [],
+      delegates: [],
     },
     {
       id: 'u4',
@@ -222,6 +245,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       groups: ['g2'],
       storage: { used: Math.round(1.3 * GB), limit: 5 * GB },
       aliases: [],
+      delegates: [],
     },
     {
       id: 'u5',
@@ -232,6 +256,8 @@ const DEMO_DIRECTORY: AdminDirectory = {
       groups: ['g1'],
       storage: { used: Math.round(2.1 * GB), limit: null },
       aliases: [],
+      // Away: her mailbox is open to "moi", who sees it in the demo.
+      delegates: [{ id: 'u4', until: inDays(14) }],
     },
   ],
   groups: [
@@ -302,8 +328,29 @@ function demoCheck(domain: AdminDomain, record: AdminDomain['records'][number]):
 const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
 
 /** The backend's rules, in memory: usernames that make an address, 8-character passwords, no self-disabling. */
-function createDemoAdmin(): AdminApi {
+function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
   const directory = structuredClone(DEMO_DIRECTORY);
+  const setDelegates = (id: string, delegates: Delegate[]) => {
+    const target = directory.users.find((u) => u.id === id);
+    if (!target) throw new AdminError('missing', 'no such user');
+    if (delegates.some((d) => d.id === id || !directory.users.some((u) => u.id === d.id))) {
+      throw new AdminError('invalid', 'a delegate must be another person of the directory');
+    }
+    target.delegates = delegates.map((d) => ({ id: d.id, until: d.until }));
+  };
+  const personal: PersonalApi = {
+    settings: async () => {
+      const me = directory.users.find((u) => u.id === directory.you);
+      return {
+        id: directory.you,
+        colleagues: directory.users
+          .filter((u) => u.enabled && u.id !== directory.you)
+          .map(({ id, username, firstName, lastName }) => ({ id, username, firstName, lastName })),
+        delegates: structuredClone(me?.delegates ?? []),
+      };
+    },
+    setDelegates: async (delegates) => setDelegates(directory.you, delegates),
+  };
   let next = directory.users.length + 1;
   let nextGroup = directory.groups.length + 1;
   let domains: AdminDomain[] = [
@@ -326,7 +373,7 @@ function createDemoAdmin(): AdminApi {
       members: directory.users.filter((u) => u.groups.includes(g.id)).length,
     })),
   });
-  return {
+  const admin: AdminApi = {
     directory: async () => counted(),
     createUser: async ({ username, firstName, lastName, password }) => {
       const name = username.trim().toLowerCase();
@@ -342,6 +389,7 @@ function createDemoAdmin(): AdminApi {
         groups: [],
         storage: { used: 0, limit: null },
         aliases: [],
+        delegates: [],
       });
       directory.users.sort((a, b) => a.username.localeCompare(b.username));
     },
@@ -367,6 +415,7 @@ function createDemoAdmin(): AdminApi {
       if (!target.storage) throw new AdminError('missing', 'no mailbox follows this user or group yet');
       target.storage.limit = limit;
     },
+    setDelegates: async (id, delegates) => setDelegates(id, delegates),
     setAliases: async (id, wanted) => {
       const target = [...directory.users, ...directory.groups].find((entry) => entry.id === id);
       if (!target) throw new AdminError('missing', 'no such user or group');
@@ -449,4 +498,5 @@ function createDemoAdmin(): AdminApi {
       for (const user of directory.users) user.groups = user.groups.filter((g) => g !== groupId);
     },
   };
+  return { admin, personal };
 }

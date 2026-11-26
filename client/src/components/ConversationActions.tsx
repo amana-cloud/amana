@@ -7,7 +7,7 @@ import { IconButton } from './IconButton';
 import { Menu } from './Menu';
 
 /** Folders a conversation can be moved to from the "Move to" menu. */
-const MOVE_TARGETS: StorageFolder[] = ['inbox', 'archive', 'spam', 'trash'];
+const MOVE_TARGETS: StorageFolder[] = ['inbox', 'archive', 'personal', 'spam', 'trash'];
 
 export interface ConversationHandlers {
   onMove: (conversations: Conversation[], folder: StorageFolder) => void;
@@ -16,6 +16,8 @@ export interface ConversationHandlers {
   onToggleLabel: (conversations: Conversation[], labelId: string) => void;
   /** Opens the new label dialog; the label is then applied to these conversations. */
   onCreateLabel: (conversations: Conversation[]) => void;
+  /** The mailbox has a Personnel folder: the person's own, not a shared or delegated one. */
+  personal: boolean;
 }
 
 interface Props extends ConversationHandlers {
@@ -83,6 +85,7 @@ export function ConversationActions({
   onMarkRead,
   onToggleLabel,
   onCreateLabel,
+  personal,
 }: Props) {
   const { t } = useI18n();
   const anyUnread = conversations.some((c) => c.unread);
@@ -105,7 +108,9 @@ export function ConversationActions({
     { id: 'new', label: t.newLabel, icon: Plus, separator: true, onSelect: () => onCreateLabel(conversations) },
   ];
 
-  const moveItems = MOVE_TARGETS.filter((folder) => folder !== view && folder !== target).map((folder) => ({
+  const moveItems = MOVE_TARGETS.filter(
+    (folder) => folder !== view && folder !== target && (personal || folder !== 'personal'),
+  ).map((folder) => ({
     id: folder,
     label: t.folders[folder],
     icon: FOLDER_ICONS[folder],

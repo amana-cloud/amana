@@ -215,6 +215,7 @@ mod tests {
             last_name: Some("Martin".into()),
             enabled: true,
             group_ids: vec![],
+            delegates: vec![],
         }
     }
 

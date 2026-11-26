@@ -16,10 +16,14 @@
 //!   GET    /api/admin/domains/{id}/check             whether those records are published
 //!   POST   /api/admin/domains                        adds a domain, for aliases { name }
 //!   DELETE /api/admin/domains/{id}                   removes one nothing uses
+//!   PUT    /api/admin/users/{id}/delegates           who may open their mailbox { delegates: [{ id, until? }] }
 //!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
-//! Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
+//!   GET    /api/me                                   the person's colleagues and delegates
+//!   PUT    /api/me/delegates                         who may open their own mailbox
+//!
+//! The /api/me routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
 
 use std::collections::HashMap;
@@ -35,7 +39,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::auth::{Claims, Rejection, Verifier};
 use crate::config::ApiConfig;
-use crate::directory::{Directory, DirectoryProvider, NewUser, Refusal};
+use crate::directory::{Delegation, Directory, DirectoryProvider, NewUser, Refusal};
 use crate::dns::{Published, Resolver, compare, parse_zone};
 use crate::http::Result;
 use crate::plan::mailbox_name;
@@ -158,6 +162,24 @@ const MAX_ALIASES: usize = 20;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Delegates {
+    delegates: Vec<DelegateBody>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DelegateBody {
+    /// The colleague's user id.
+    id: String,
+    /// Last day included, YYYY-MM-DD; none for no end.
+    until: Option<String>,
+}
+
+/// More than enough for an absence; a departure hands over to one or two.
+const MAX_DELEGATES: usize = 10;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Password {
     password: String,
 }
@@ -225,6 +247,27 @@ impl Api {
             ["api", "admin", "users"] => &[Method::Post],
             ["api", "admin", "users", _] => &[Method::Patch],
             ["api", "admin", "users", _, "password"] => &[Method::Post],
+            ["api", "admin", "users", _, "delegates"] => &[Method::Put],
+            ["api", "me"] => {
+                if *method != Method::Get {
+                    return not_allowed(&[Method::Get]);
+                }
+                return match self.signed_in(authorization, now) {
+                    Ok(claims) => self.me(&claims),
+                    Err(denied) => denied,
+                };
+            }
+            ["api", "me", "delegates"] => {
+                if *method != Method::Put {
+                    return not_allowed(&[Method::Put]);
+                }
+                let claims = match self.signed_in(authorization, now) {
+                    Ok(claims) => claims,
+                    Err(denied) => return denied,
+                };
+                let reply = parse(body).and_then(|d: Delegates| self.set_delegates(&claims.subject, d.delegates));
+                return self.woken(reply.unwrap_or_else(|refusal| refusal));
+            }
             ["api", "admin", "storage", _] => &[Method::Put],
             ["api", "admin", "aliases", _] => &[Method::Put],
             ["api", "admin", "domains"] => &[Method::Get, Method::Post],
@@ -251,6 +294,9 @@ impl Api {
                 }
                 self.directory.set_enabled(id, update.enabled).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
+            (Method::Put, [.., id, "delegates"]) => {
+                parse(body).and_then(|d: Delegates| self.set_delegates(id, d.delegates))
+            }
             (Method::Post, [.., id, "password"]) => parse(body).and_then(|Password { password }| {
                 if password.is_empty() {
                     return Err(invalid("a password is required"));
@@ -276,13 +322,81 @@ impl Api {
                 .map(|()| (204, Value::Null)),
             _ => unreachable!("every allowed route is handled"),
         };
-        let reply = reply.unwrap_or_else(|refusal| refusal);
+        self.woken(reply.unwrap_or_else(|refusal| refusal))
+    }
+
+    /// After a change that went through, wakes the sync so the mail server follows.
+    fn woken(&self, reply: Reply) -> Reply {
         if (200..300).contains(&reply.0)
             && let Some(wake) = &self.wake
         {
             let _ = wake.send(());
         }
         reply
+    }
+
+    /// The person's own page: their colleagues (to delegate to) and delegates.
+    fn me(&mut self, claims: &Claims) -> Reply {
+        let directory = match self.directory.directory() {
+            Ok(directory) => directory,
+            Err(error) => {
+                eprintln!("api: directory: {error}");
+                return (502, json!({ "error": "the identity provider did not answer" }));
+            }
+        };
+        let Some(me) = directory.users.iter().find(|u| u.id == claims.subject) else {
+            return (404, json!({ "error": "you are not in the directory" }));
+        };
+        let mut colleagues: Vec<_> = directory.users.iter().filter(|u| u.enabled && u.id != me.id).collect();
+        colleagues.sort_by(|a, b| a.username.cmp(&b.username));
+        (
+            200,
+            json!({
+                "id": me.id,
+                "colleagues": colleagues.iter().map(|u| json!({
+                    "id": u.id,
+                    "username": u.username,
+                    "firstName": u.first_name,
+                    "lastName": u.last_name,
+                })).collect::<Vec<_>>(),
+                "delegates": delegates_json(&me.delegates),
+            }),
+        )
+    }
+
+    /// Delegations must name other people of the directory, and end today at the earliest.
+    fn set_delegates(&mut self, user_id: &str, wanted: Vec<DelegateBody>) -> std::result::Result<Reply, Reply> {
+        let directory = self.directory.directory().map_err(|error| {
+            eprintln!("api: directory: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        })?;
+        if !directory.users.iter().any(|u| u.id == user_id) {
+            return Err((404, json!({ "error": "no such user" })));
+        }
+        if wanted.len() > MAX_DELEGATES {
+            return Err(invalid(&format!("at most {MAX_DELEGATES} delegates")));
+        }
+        let today = crate::delegation::today();
+        let mut delegates: Vec<Delegation> = Vec::new();
+        for DelegateBody { id, until } in wanted {
+            if id == user_id || !directory.users.iter().any(|u| u.id == id) {
+                return Err((
+                    422,
+                    json!({ "error": "a delegate must be another person of the directory", "reason": "invalid" }),
+                ));
+            }
+            if let Some(until) = &until
+                && (!is_date(until) || until.as_str() < today.as_str())
+            {
+                return Err((
+                    422,
+                    json!({ "error": "the end must be a day from today, as YYYY-MM-DD", "reason": "invalid" }),
+                ));
+            }
+            delegates.retain(|d| d.to != id);
+            delegates.push(Delegation { to: id, until });
+        }
+        self.directory.set_delegates(user_id, &delegates).map_err(refused("user")).map(|()| (204, Value::Null))
     }
 
     fn listing(&mut self, claims: &Claims) -> Reply {
@@ -514,6 +628,15 @@ impl Api {
 
     /// Lets through a valid token carrying the admin role.
     fn admin(&self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
+        let claims = self.signed_in(authorization, now)?;
+        if !claims.roles.iter().any(|role| role == &self.admin_role) {
+            return Err((403, json!({ "error": format!("the {} role is required", self.admin_role) })));
+        }
+        Ok(claims)
+    }
+
+    /// Lets through a valid token.
+    fn signed_in(&self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
         let token = authorization
             .and_then(|value| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")))
             .ok_or((401, json!({ "error": "a bearer token is required" })))?;
@@ -524,11 +647,23 @@ impl Api {
                 (503, json!({ "error": "the identity provider's keys could not be read" }))
             }
         })?;
-        if !claims.roles.iter().any(|role| role == &self.admin_role) {
-            return Err((403, json!({ "error": format!("the {} role is required", self.admin_role) })));
-        }
         Ok(claims)
     }
+}
+
+fn delegates_json(delegates: &[Delegation]) -> Value {
+    json!(delegates.iter().map(|d| json!({ "id": d.to, "until": d.until })).collect::<Vec<_>>())
+}
+
+/// A day as YYYY-MM-DD.
+fn is_date(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    let number = |part: &str, len: usize, max: u32| {
+        part.len() == len
+            && part.chars().all(|c| c.is_ascii_digit())
+            && part.parse::<u32>().is_ok_and(|n| n >= 1 && n <= max)
+    };
+    matches!(parts.as_slice(), [y, m, d] if number(y, 4, 9999) && number(m, 2, 12) && number(d, 2, 31))
 }
 
 fn mail_failed(error: crate::http::Error) -> Reply {
@@ -599,6 +734,7 @@ fn listing(directory: &Directory, domain: &str, mailboxes: &HashMap<String, Mail
                 "groups": ids,
                 "storage": storage(&u.id),
                 "aliases": aliases(&u.id),
+                "delegates": delegates_json(&u.delegates),
             })
         }).collect::<Vec<_>>(),
         "groups": groups.iter().map(|g| json!({
@@ -679,6 +815,10 @@ mod tests {
         }
         fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change {
             self.record(format!("member {group_id} {user_id} ={member}"))
+        }
+        fn set_delegates(&mut self, user_id: &str, delegates: &[Delegation]) -> Change {
+            let list: Vec<String> = delegates.iter().map(Delegation::encode).collect();
+            self.record(format!("delegates {user_id} ={}", list.join(",")))
         }
         fn create_group(&mut self, name: &str) -> Change<String> {
             self.changes.lock().unwrap().push(format!("group {name}"));
@@ -774,6 +914,7 @@ mod tests {
             last_name: None,
             enabled: true,
             group_ids: groups.iter().map(|g| (*g).into()).collect(),
+            delegates: vec![],
         }
     }
 
@@ -870,6 +1011,7 @@ mod tests {
             (Method::Post, "/api/admin/users"),
             (Method::Patch, "/api/admin/users/u1"),
             (Method::Post, "/api/admin/users/u1/password"),
+            (Method::Put, "/api/admin/users/u1/delegates"),
             (Method::Put, "/api/admin/storage/u1"),
             (Method::Put, "/api/admin/aliases/u1"),
             (Method::Get, "/api/admin/domains"),
@@ -1062,6 +1204,45 @@ mod tests {
         assert_eq!(delete("d2"), (409, "in-use".into()));
         assert_eq!(delete("d7").0, 404);
         assert_eq!(setup.changes(), ["domain amana.org", "undomain d2"]);
+    }
+
+    #[test]
+    fn an_admin_hands_a_mailbox_to_colleagues_for_a_while() {
+        let mut setup = Setup::new(Some(directory()));
+        let mut put = |delegates: Value| {
+            setup.admin(Method::Put, "/api/admin/users/u1/delegates", json!({ "delegates": delegates })).0
+        };
+        assert_eq!(put(json!([{ "id": "u2", "until": "2099-12-31" }])), 204);
+        assert_eq!(put(json!([{ "id": "u2" }, { "id": "u2", "until": "2099-01-01" }])), 204);
+        assert_eq!(put(json!([])), 204);
+        assert_eq!(put(json!([{ "id": "u1" }])), 422);
+        assert_eq!(put(json!([{ "id": "u9" }])), 422);
+        assert_eq!(put(json!([{ "id": "u2", "until": "2020-01-01" }])), 422);
+        assert_eq!(put(json!([{ "id": "u2", "until": "31/12/2099" }])), 422);
+        assert_eq!(setup.changes(), ["delegates u1 =u2|2099-12-31", "delegates u1 =u2|2099-01-01", "delegates u1 ="]);
+        assert_eq!(setup.wakes(), 3);
+    }
+
+    #[test]
+    fn a_person_sees_their_colleagues_and_manages_their_own_delegates() {
+        let mut setup = Setup::new(Some(directory()));
+        // A member: no admin role needed.
+        let token = bearer(&setup.signer, &[]);
+        let mut call = |method: Method, path: &str, body: Value| {
+            let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
+            setup.api.respond(&method, path, Some(&token), &body, NOW)
+        };
+        let (status, me) = call(Method::Get, "/api/me", Value::Null);
+        assert_eq!(status, 200);
+        assert_eq!(me["id"], "u2");
+        assert_eq!(
+            me["colleagues"],
+            json!([{ "id": "u1", "username": "camille", "firstName": null, "lastName": null }])
+        );
+        assert_eq!(call(Method::Put, "/api/me/delegates", json!({ "delegates": [{ "id": "u1" }] })).0, 204);
+        assert_eq!(call(Method::Post, "/api/me", Value::Null).0, 405);
+        assert_eq!(setup.api.respond(&Method::Get, "/api/me", None, b"", NOW).0, 401);
+        assert_eq!(setup.changes(), ["delegates u2 =u1"]);
     }
 
     #[test]

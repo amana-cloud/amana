@@ -19,6 +19,8 @@ export type MailboxError = (error: unknown, failed: Change[]) => void;
 export function useMailbox(source: MailSource, initial: Mailbox, onError: MailboxError) {
   const [emails, setEmails] = useState(initial.emails);
   const [labels, setLabels] = useState(initial.labels);
+  /** The person's mailboxes, with the others' unread counts, as of the last load. */
+  const [accounts, setAccounts] = useState(initial.accounts);
   /** See Mailbox.generation: lists load again when it changes. */
   const [generation, setGeneration] = useState(initial.generation);
   /** Bumped each time the server state is read again: what depends on it (badges) follows. */
@@ -38,6 +40,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       server.current = byId(emails);
       setEmails(emails);
       setLabels(box.labels);
+      setAccounts(box.accounts);
       setGeneration(box.generation);
       setVersion((v) => v + 1);
     } catch (error) {
@@ -159,5 +162,5 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     [source],
   );
 
-  return { emails, setEmails, labels, createLabel, texts, merge, generation, version };
+  return { emails, setEmails, labels, accounts, createLabel, texts, merge, generation, version };
 }

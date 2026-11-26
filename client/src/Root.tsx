@@ -6,6 +6,7 @@ import { createDemoSource } from './mail/demo';
 import { connectJmap } from './mail/jmap';
 import { completeSignIn, resumeSession, type Session, startSignIn } from './mail/oauth';
 import { AuthError, type Mailbox, type MailSource } from './mail/source';
+import type { Draft } from './types';
 
 /** The demo is remembered for this tab; a real session through its refresh token. */
 const DEMO_KEY = 'amana-demo';
@@ -32,7 +33,7 @@ type Problem = 'signInFailed' | 'serverUnreachable' | 'sessionExpired';
 type State =
   | { phase: 'signIn'; problem?: Problem }
   | { phase: 'loading' }
-  | { phase: 'ready'; source: MailSource; mailbox: Mailbox; key: number };
+  | { phase: 'ready'; source: MailSource; mailbox: Mailbox; key: number; draft?: Draft };
 
 /** Signs in (or opens the demo), loads the mailbox, then hands over to the app. */
 export function Root() {
@@ -88,14 +89,14 @@ export function Root() {
 
   /** Opens another of the person's mailboxes; on failure, the one open stays. */
   const openAccount = useCallback(
-    async (id: string) => {
+    async (id: string, draft?: Draft) => {
       if (state.phase !== 'ready') return;
       const previous = state;
       setState({ phase: 'loading' });
       try {
         const source = await previous.source.openAccount(id);
         const mailbox = await source.load();
-        setState({ phase: 'ready', source, mailbox, key: Date.now() });
+        setState({ phase: 'ready', source, mailbox, key: Date.now(), draft });
       } catch (error) {
         console.error(error);
         if (error instanceof AuthError) return signOut(true);
@@ -112,6 +113,7 @@ export function Root() {
         source={state.source}
         initial={state.mailbox}
         onOpenAccount={openAccount}
+        initialDraft={state.draft}
         onSignOut={signOut}
       />
     );

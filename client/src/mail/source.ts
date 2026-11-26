@@ -7,10 +7,12 @@ import type {
   AdminDomain,
   Attachment,
   Contact,
+  Delegate,
   Email,
   Label,
   MailAccount,
   NewAdminUser,
+  PersonalSettings,
 } from '../types';
 
 /** What the app knows, as loaded from a source. */
@@ -107,6 +109,8 @@ export interface MailSource {
   openAccount(id: string): Promise<MailSource>;
   /** The organization's administration, through Amana's backend (admin role required). */
   admin: AdminApi;
+  /** What the person manages of their own mailbox: who may open it. */
+  personal: PersonalApi;
   /**
    * Ends the session on the server (token revoked). With `endSession`, also at
    * the identity provider, which may leave the page and come back signed out.
@@ -125,6 +129,8 @@ export interface AdminApi {
   /** Sets a temporary password, changed at next sign-in. */
   resetPassword(userId: string, password: string): Promise<void>;
   setMember(groupId: string, userId: string, member: boolean): Promise<void>;
+  /** Replaces who may open a person's mailbox. */
+  setDelegates(userId: string, delegates: Delegate[]): Promise<void>;
   /** Sets the storage limit of a user's or group's mailbox, in bytes; null lifts it. */
   setLimit(id: string, bytes: number | null): Promise<void>;
   /** Replaces the other addresses of a user's or group's mailbox (local parts or whole addresses). */
@@ -141,6 +147,11 @@ export interface AdminApi {
   createGroup(name: string): Promise<void>;
   /** Removes a group: its members lose the shared mailbox, which the mail server keeps. */
   deleteGroup(groupId: string): Promise<void>;
+}
+
+export interface PersonalApi {
+  settings(): Promise<PersonalSettings>;
+  setDelegates(delegates: Delegate[]): Promise<void>;
 }
 
 /** Why the directory turned a change down, as Amana's backend tells it. */

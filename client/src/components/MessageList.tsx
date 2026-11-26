@@ -25,6 +25,8 @@ import { LabelChips } from './LabelChips';
 
 interface Props {
   title: string;
+  /** A line under the title, about the mailbox open (a colleague's, delegated). */
+  notice?: string;
   conversations: Conversation[];
   selectedId: string | null;
   checked: Set<string>;
@@ -76,6 +78,7 @@ function excerptAround(body: string, terms: string[]): string {
 
 export function MessageList({
   title,
+  notice,
   conversations,
   selectedId,
   checked,
@@ -234,6 +237,11 @@ export function MessageList({
               {totals && (totals.unread > 0 ? plural(totals.unread, t.unread) : plural(totals.total, t.conversations))}
             </span>
           </div>
+        )}
+        {notice && (
+          <p className="bg-canvas-muted text-fg-muted m-0 rounded-md px-3 py-2 text-xs" role="note">
+            {notice}
+          </p>
         )}
         <label className="bg-canvas-inset text-fg-muted focus-within:border-accent-emphasis focus-within:bg-canvas focus-within:outline-focus flex h-10 items-center gap-2.5 rounded-lg border border-transparent px-3 transition-[border-color,background] focus-within:outline-2 focus-within:-outline-offset-2">
           <Search size={16} strokeWidth={2} />

@@ -1,4 +1,4 @@
-import { Command, Keyboard, Pencil, Plus, Settings, User, Users } from 'lucide-react';
+import { Command, Keyboard, Pencil, Plus, Settings, User, UserCheck, Users } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
 import { cx } from '../cx';
 import { FOLDER_ICONS, FOLDERS } from '../folders';
@@ -55,6 +55,8 @@ export function Sidebar({
   const { t } = useI18n();
   // The panel is about the person, whichever mailbox is open.
   const own = accounts.find((a) => !a.shared);
+  /** Personnel is the person's own: no such folder in a shared or delegated mailbox. */
+  const current = accounts.find((a) => a.id === accountId);
   const person = own ? { name: own.name, email: own.email } : me;
 
   return (
@@ -84,7 +86,8 @@ export function Sidebar({
         <nav className="mb-4 flex flex-col gap-0.5" aria-label={t.mailboxes}>
           {accounts.map((account) => {
             const active = account.id === accountId;
-            const Icon = account.shared ? Users : User;
+            const Icon = account.delegated ? UserCheck : account.shared ? Users : User;
+            const label = account.shared ? account.name : t.myMailbox;
             return (
               <button
                 key={account.id}
@@ -96,12 +99,17 @@ export function Sidebar({
                     : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-active',
                 )}
                 aria-current={active ? 'true' : undefined}
-                title={account.email}
+                title={account.delegated ? t.delegatedTo(account.email) : account.email}
+                aria-label={account.unread ? t.mailboxUnread(label, account.unread) : undefined}
                 onClick={() => !active && onOpenAccount(account.id)}
               >
                 <Icon size={16} strokeWidth={1.75} />
-                <span className="truncate">{account.shared ? account.name : t.myMailbox}</span>
-                {active && <span className="bg-sidebar-button ml-auto size-1.5 flex-none rounded-full" />}
+                <span className="truncate">{label}</span>
+                {active ? (
+                  <span className="bg-sidebar-button ml-auto size-1.5 flex-none rounded-full" />
+                ) : account.unread ? (
+                  <span className="ml-auto text-xs font-semibold tabular-nums">{account.unread}</span>
+                ) : null}
               </button>
             );
           })}
@@ -109,7 +117,7 @@ export function Sidebar({
       )}
 
       <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto" aria-label={t.folderNav}>
-        {FOLDERS.map((id) => {
+        {FOLDERS.filter((id) => id !== 'personal' || !current?.shared).map((id) => {
           const Icon = FOLDER_ICONS[id];
           return (
             <NavItem key={id} active={view === id} count={counts[id]} onClick={() => onSelect(id)}>

@@ -532,3 +532,82 @@ test('an admin sees what each domain needs in the DNS, adds a domain for aliases
     .click();
   await expect(page.getByRole('row', { name: /exemple\.fr/ })).toHaveCount(0);
 });
+
+test('a colleague’s delegated mailbox shows its unread mail, and a reply from it is written in one’s own', async ({
+  mailbox,
+  page,
+}) => {
+  const sofia = await mailbox.sidebarButton(/Sofia Moreau/);
+  await expect(sofia).toHaveAccessibleName('Sofia Moreau, 1 non lu');
+  await sofia.click();
+  await expect(mailbox.list.getByRole('note')).toContainText('Boîte de Sofia Moreau, qui vous est déléguée');
+  await mailbox.openConversation('Facture de novembre à valider');
+  await mailbox.reader.getByRole('button', { name: /^Répondre à Bruno/ }).click();
+
+  // The person's own mailbox opens, the reply in progress, from their address.
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  await expect(composer).toBeVisible();
+  await expect(composer.getByRole('textbox', { name: 'Objet' })).toHaveValue('Re: Facture de novembre à valider');
+  await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue(/moi@amana\.local/);
+  await expect(mailbox.list.getByRole('note')).toHaveCount(0);
+});
+
+test('an admin and the person themself choose who may open a mailbox, and until when', async ({ mailbox, page }) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+  await page.getByRole('button', { name: 'Gérer Sofia Moreau' }).click();
+  const sofia = page.getByRole('dialog', { name: 'Gérer Sofia Moreau' });
+  const delegation = sofia.getByRole('region', { name: 'Délégation' });
+  await expect(delegation).toContainText('Moi');
+  await expect(delegation).toContainText(/jusqu’au .* inclus/);
+  await delegation.getByRole('button', { name: 'Retirer l’accès de Moi' }).click();
+  await expect(delegation).toContainText('Personne n’a accès à cette boîte.');
+  await delegation.getByRole('combobox', { name: 'Collègue' }).selectOption({ label: 'Camille Laurent' });
+  await delegation.getByRole('button', { name: 'Donner l’accès' }).click();
+  await expect(delegation).toContainText('Camille Laurent');
+  await expect(delegation).toContainText('sans date de fin');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Retour à la messagerie' }).click();
+
+  // The person, from their settings.
+  await (await mailbox.sidebarButton('Paramètres')).click();
+  const settings = page.getByRole('dialog', { name: 'Paramètres' });
+  await expect(settings).toContainText('Personne n’a accès à cette boîte.');
+  await settings.getByRole('combobox', { name: 'Collègue' }).selectOption({ label: 'Hugo Bernard' });
+  await settings.getByLabel('Jusqu’au (facultatif)').fill('2099-01-31');
+  await settings.getByRole('button', { name: 'Donner l’accès' }).click();
+  await expect(settings).toContainText('Hugo Bernard');
+  await expect(settings).toContainText('jusqu’au 31 janvier 2099 inclus');
+});
+
+test('a conversation filed as personal leaves every shared folder, labels included, and can come back', async ({
+  mailbox,
+  page,
+}) => {
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: 'Déplacer vers' }).click();
+  await page.getByRole('menuitem', { name: 'Personnel' }).click();
+  await expect(mailbox.toast).toContainText('Conversation rangée dans Personnel');
+  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+
+  // On small screens, the next conversation opens over the list: back to it first.
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  const backToList = async () => {
+    if (await back.isVisible()) await back.click();
+  };
+  await backToList();
+  await mailbox.goTo('Personnel');
+  await expect(mailbox.list.getByRole('note')).toContainText('jamais ouvert aux collègues');
+  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+  // Back to the inbox: the main action, as from the archive.
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: 'Déplacer vers la réception' }).click();
+  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+
+  // A shared mailbox has no Personnel folder, nor the move to it.
+  await backToList();
+  await (await mailbox.sidebarButton(/^Équipe/)).click();
+  await expect(
+    page.getByRole('navigation', { name: 'Dossiers' }).getByRole('button', { name: /^Personnel/ }),
+  ).toHaveCount(0);
+});

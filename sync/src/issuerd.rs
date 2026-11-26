@@ -12,7 +12,8 @@ use ureq::http::Response;
 
 use crate::config::IssuerdConfig;
 use crate::directory::{
-    Change, Directory, DirectoryAdmin, DirectoryGroup, DirectoryProvider, DirectoryUser, NewUser, Refusal,
+    Change, DELEGATES_ATTRIBUTE, Delegation, Directory, DirectoryAdmin, DirectoryGroup, DirectoryProvider,
+    DirectoryUser, NewUser, Refusal,
 };
 use crate::http::{self, Result};
 
@@ -23,6 +24,8 @@ struct RawUser {
     first_name: Option<String>,
     last_name: Option<String>,
     enabled: bool,
+    #[serde(default)]
+    attributes: Option<HashMap<String, Vec<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -72,13 +75,18 @@ impl DirectoryProvider for Issuerd {
         let users = self
             .all::<RawUser>("users")?
             .into_iter()
-            .map(|u| DirectoryUser {
-                group_ids: membership.remove(&u.id).unwrap_or_default(),
-                id: u.id,
-                username: u.username,
-                first_name: u.first_name,
-                last_name: u.last_name,
-                enabled: u.enabled,
+            .map(|u| {
+                let delegates =
+                    attribute(&u, DELEGATES_ATTRIBUTE).iter().filter_map(|v| Delegation::decode(v)).collect();
+                DirectoryUser {
+                    group_ids: membership.remove(&u.id).unwrap_or_default(),
+                    id: u.id,
+                    username: u.username,
+                    first_name: u.first_name,
+                    last_name: u.last_name,
+                    enabled: u.enabled,
+                    delegates,
+                }
             })
             .collect();
         Ok(Directory { users, groups })
@@ -121,6 +129,11 @@ impl DirectoryAdmin for Issuerd {
         let mut user = self.change(Verb::Get, &path, None)?;
         user["enabled"] = json!(enabled);
         self.change(Verb::Put, &path, Some(&user)).map(drop)
+    }
+
+    fn set_delegates(&mut self, user_id: &str, delegates: &[Delegation]) -> Change {
+        let values: Vec<String> = delegates.iter().map(Delegation::encode).collect();
+        self.set_attribute(user_id, DELEGATES_ATTRIBUTE, &values)
     }
 
     fn reset_password(&mut self, user_id: &str, password: &str) -> Change {
@@ -169,6 +182,22 @@ fn provider_message(text: &str) -> String {
 }
 
 impl Issuerd {
+    /// Sets one attribute of a user, removed when empty. The update replaces the whole user, its
+    /// other attributes included: read, change, send back.
+    fn set_attribute(&mut self, user_id: &str, name: &str, values: &[String]) -> Change {
+        let path = format!("users/{}", segment(user_id)?);
+        let mut user = self.change(Verb::Get, &path, None)?;
+        if !user["attributes"].is_object() {
+            user["attributes"] = json!({});
+        }
+        if values.is_empty() {
+            user["attributes"].as_object_mut().map(|a| a.remove(name));
+        } else {
+            user["attributes"][name] = json!(values);
+        }
+        self.change(Verb::Put, &path, Some(&user)).map(drop)
+    }
+
     /// Every item of a paginated collection.
     fn all<T: DeserializeOwned>(&mut self, path: &str) -> Result<Vec<T>> {
         let mut items = Vec::new();
@@ -311,6 +340,10 @@ fn mapper(name: &str, kind: &str, mut config: Value) -> Value {
         config[token] = json!("true");
     }
     json!({ "name": name, "protocol": "openid-connect", "protocol_mapper": kind, "config": config })
+}
+
+fn attribute(user: &RawUser, name: &str) -> Vec<String> {
+    user.attributes.as_ref().and_then(|a| a.get(name)).cloned().unwrap_or_default()
 }
 
 /// Groups and their subgroups, as one list.

@@ -10,6 +10,7 @@ use ureq::Agent;
 
 use crate::api::{DomainRemoval, MailDomain, Mailbox, MailboxChange};
 use crate::config::StalwartConfig;
+use crate::delegation::{APP_NAMESPACE, Folder, PERSONAL_KEY, ShareChange};
 use crate::http::{self, Result};
 
 /// A mail server account (user or group), as the sync needs it.
@@ -169,8 +170,17 @@ impl Stalwart {
 
     /// Runs method calls; fails on a method error only, leaving rejected changes to the caller.
     fn call_raw(&self, calls: Value) -> Result<Vec<Value>> {
+        self.call_using(&["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], calls)
+    }
+
+    /// Mail calls on people's mailboxes, which the server's administrator may make.
+    fn mail_call(&self, calls: Value) -> Result<Vec<Value>> {
+        self.call_using(&["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], calls)
+    }
+
+    fn call_using(&self, using: &[&str], calls: Value) -> Result<Vec<Value>> {
         let url = format!("{}/jmap/", self.url);
-        let body = json!({ "using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], "methodCalls": calls });
+        let body = json!({ "using": using, "methodCalls": calls });
         let response = self
             .agent
             .post(&url)
@@ -253,6 +263,64 @@ impl Stalwart {
         }
         let account_id = self.account_id()?;
         self.call(json!([["x:Account/set", { "accountId": account_id, "create": create, "update": update }, "s"]]))?;
+        Ok(())
+    }
+
+    /// The folders of these mailboxes, by account id, with whom each is shared.
+    pub fn folders(&mut self, account_ids: &[String]) -> Result<HashMap<String, Vec<Folder>>> {
+        if account_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let calls: Vec<Value> = account_ids
+            .iter()
+            .map(|id| json!(["Mailbox/get", { "accountId": id, "properties": ["shareWith", "metadata"] }, id]))
+            .collect();
+        let results = self.call_using(
+            &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:metadata"],
+            Value::Array(calls),
+        )?;
+        Ok(account_ids
+            .iter()
+            .zip(results)
+            .map(|(account, result)| {
+                let folders = result["list"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| {
+                        let share_with = m["shareWith"]
+                            .as_object()
+                            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                            .unwrap_or_default();
+                        let personal = m["metadata"][APP_NAMESPACE][PERSONAL_KEY] == "true";
+                        Some(Folder { id: m["id"].as_str()?.to_owned(), share_with, personal })
+                    })
+                    .collect();
+                (account.clone(), folders)
+            })
+            .collect())
+    }
+
+    /// Shares folders as planned, in one request per mailbox.
+    pub fn set_shares(&mut self, changes: &[ShareChange]) -> Result<()> {
+        let mut by_account: BTreeMap<&str, serde_json::Map<String, Value>> = BTreeMap::new();
+        for change in changes {
+            by_account
+                .entry(&change.account)
+                .or_default()
+                .insert(change.folder.clone(), json!({ "shareWith": change.share_with }));
+        }
+        let calls: Vec<Value> = by_account
+            .into_iter()
+            .map(|(account, update)| json!(["Mailbox/set", { "accountId": account, "update": update }, account]))
+            .collect();
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let rejected = |args: &Value| args.get("notUpdated").is_some_and(|v| !v.is_null() && v != &json!({}));
+        if let Some(args) = self.mail_call(Value::Array(calls))?.iter().find(|args| rejected(args)) {
+            return Err(format!("Stalwart Mailbox/set: sharing refused: {args}").into());
+        }
         Ok(())
     }
 

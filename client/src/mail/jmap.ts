@@ -34,6 +34,7 @@ import {
   type MessageHtml,
   type Page,
   type PageStart,
+  type PersonalApi,
   type PushOptions,
 } from './source';
 
@@ -86,6 +87,7 @@ interface JmapMailbox {
   id: string;
   name: string;
   role: string | null;
+  parentId?: string | null;
   metadata?: Record<string, Record<string, string>>;
 }
 
@@ -165,7 +167,7 @@ const EMAIL_PROPERTIES = [
 ];
 
 /** JMAP mailbox roles (RFC 8621) behind the app's folders. */
-const ROLES: Record<StorageFolder, string> = {
+const ROLES: Record<Exclude<StorageFolder, 'personal'>, string> = {
   inbox: 'inbox',
   drafts: 'drafts',
   sent: 'sent',
@@ -175,7 +177,10 @@ const ROLES: Record<StorageFolder, string> = {
 };
 
 /** When a message sits in several role mailboxes, the first one wins. */
-const FOLDER_PRIORITY: StorageFolder[] = ['drafts', 'trash', 'spam', 'inbox', 'sent', 'archive'];
+const FOLDER_PRIORITY: Exclude<StorageFolder, 'personal'>[] = ['drafts', 'trash', 'spam', 'inbox', 'sent', 'archive'];
+
+/** Marks, in the app's metadata, the folder a person keeps personal (sync/src/delegation.rs reads it). */
+const PERSONAL_KEY = 'personal';
 
 /** The server advertises absolute URLs for its public hostname: keep only the path, on our origin. */
 const onOrigin = (url: string) => url.replace(/^[a-z]+:\/\/[^/]+/i, '');
@@ -271,10 +276,18 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   // Accounts with mail in the session: the user's own, and the shared mailboxes of their groups.
   const mailAccounts = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
     .filter(([, account]) => MAIL in account.accountCapabilities)
-    .map(([id, account]) => ({ id, email: account.name, shared: id !== ownId }))
+    .map(([id, account]) => ({
+      id,
+      email: account.name,
+      shared: id !== ownId,
+      // Only accounts the person may send from carry submission: a delegated one does not.
+      delegated: id !== ownId && !(SUBMISSION in account.accountCapabilities),
+    }))
     .sort((a, b) => Number(a.shared) - Number(b.shared) || a.email.localeCompare(b.email));
   if (!mailAccounts.some((a) => a.id === accountId)) throw new Error(`No mail account ${accountId} in the session`);
   const shared = mailAccounts.filter((a) => a.shared).map((a) => a.email);
+  /** A colleague's mailbox: its identities and sending are the person's own. */
+  const delegated = mailAccounts.find((a) => a.id === accountId)?.delegated ?? false;
   /** Mailboxes named after the people and groups they belong to, once principals are read. */
   let accounts: MailAccount[] = mailAccounts.map((a) => ({ ...a, name: a.email.split('@')[0] }));
 
@@ -320,19 +333,28 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   let me: Contact = { name: raw.username, email: raw.username };
   /** The identity a message is sent as: the one of its sender, the user's own otherwise. */
   const identityOf = (from: Contact) => identities.find((i) => sameAddress(i, from)) ?? identities[0];
-  const roleMailbox = (folder: StorageFolder) => mailboxes.find((m) => m.role === ROLES[folder])?.id;
-  const isLabel = (m: JmapMailbox) => !m.role || !Object.values(ROLES).includes(m.role);
+  /** The folder the person keeps private: not a label, and never shared by the sync. */
+  const isPersonal = (m: JmapMailbox) => m.metadata?.[APP_NAMESPACE]?.[PERSONAL_KEY] === 'true';
+  const roleMailbox = (folder: StorageFolder) =>
+    (folder === 'personal' ? mailboxes.find(isPersonal) : mailboxes.find((m) => m.role === ROLES[folder]))?.id;
+  const isLabel = (m: JmapMailbox) => !isPersonal(m) && (!m.role || !Object.values(ROLES).includes(m.role));
 
   /** Messages known locally, and the server state they reflect. */
   const cache = new Map<string, Cached>();
   let emailState: string | null = null;
 
   async function loadMailboxes() {
-    const [mailboxResult, identityResult, principalResult] = await request(
+    const others = accounts.filter((a) => a.id !== accountId);
+    const [mailboxResult, identityResult, principalResult, ...otherInboxes] = await request(
       [MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : []), ...(hasPrincipals ? [PRINCIPALS] : [])],
       [
-        ['Mailbox/get', { accountId, properties: ['name', 'role', ...(hasMetadata ? ['metadata'] : [])] }, 'm'],
-        ['Identity/get', { accountId }, 'i'],
+        [
+          'Mailbox/get',
+          { accountId, properties: ['name', 'role', 'parentId', ...(hasMetadata ? ['metadata'] : [])] },
+          'm',
+        ],
+        // A delegated mailbox has no identities of its own: the person writes as themself.
+        ['Identity/get', { accountId: delegated ? ownId : accountId }, 'i'],
         ...(hasPrincipals
           ? [
               [
@@ -341,8 +363,18 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
                 'p',
               ] as Invocation,
             ]
-          : []),
+          : [['Core/echo', {}, 'p'] as Invocation]),
+        // The other mailboxes' inboxes, for their unread counts in the sidebar.
+        ...others.map(
+          (a): Invocation => ['Mailbox/get', { accountId: a.id, properties: ['role', 'unreadEmails'] }, `u${a.id}`],
+        ),
       ],
+    );
+    const unread = new Map(
+      others.map((a, i) => {
+        const list = (otherInboxes[i]?.list ?? []) as { role: string | null; unreadEmails: number }[];
+        return [a.id, list.find((m) => m.role === 'inbox')?.unreadEmails ?? 0];
+      }),
     );
     // People and groups by address, named as in the directory (a group "direction" → "Direction").
     const names = new Map<string, string>();
@@ -354,7 +386,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       names.set(p.email.toLowerCase(), name);
       if (group) groups.set(p.email.toLowerCase(), name);
     }
-    accounts = accounts.map((a) => ({ ...a, name: names.get(a.email.toLowerCase()) ?? a.name }));
+    accounts = accounts.map((a) => ({
+      ...a,
+      name: names.get(a.email.toLowerCase()) ?? a.name,
+      unread: unread.get(a.id),
+    }));
     mailboxes = mailboxResult.list as JmapMailbox[];
     // A member of groups also gets their shared addresses as identities, in no set order: the
     // user's own is the one named like the session.
@@ -367,8 +403,18 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const own = listed.find((i) => i.email === raw.username) ?? listed[0];
     identities = own ? [own, ...listed.filter((i) => i !== own)] : [];
     if (own) me = { name: own.name, email: own.email };
-    // Stalwart creates no archive mailbox by default; the app needs one.
-    if (!roleMailbox('archive')) {
+    // The person's private folder, in their own mailbox: where the server can mark it.
+    if (accountId === ownId && hasMetadata && !roleMailbox('personal')) {
+      // A label of that name may be there already: it stays a label (its mail is often in the inbox too).
+      const taken = mailboxes.some((m) => !m.parentId && m.name.toLowerCase() === 'personnel');
+      const name = taken ? 'Personnel (privé)' : 'Personnel';
+      const personal = { name, metadata: { [APP_NAMESPACE]: { [PERSONAL_KEY]: 'true' } } };
+      const [created] = await request([MAIL, METADATA], [['Mailbox/set', { accountId, create: { personal } }, 'c']]);
+      const { id } = (created.created as Record<string, { id: string }>).personal;
+      mailboxes.push({ id, name: personal.name, role: null, metadata: personal.metadata });
+    }
+    // Stalwart creates no archive mailbox by default; the app needs one (a delegate may not add one).
+    if (!roleMailbox('archive') && !delegated) {
       const [created] = await request(
         [MAIL],
         [['Mailbox/set', { accountId, create: { archive: { name: 'Archive', role: 'archive' } } }, 'c']],
@@ -424,7 +470,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   function toEmail(e: Cached, labelIds: Set<string>): Email {
     const roles = new Set(Object.keys(e.mailboxIds).map((id) => mailboxes.find((m) => m.id === id)?.role));
-    const folder = e.keywords.$draft ? 'drafts' : (FOLDER_PRIORITY.find((f) => roles.has(ROLES[f])) ?? 'archive');
+    const personal = roleMailbox('personal');
+    const folder: StorageFolder = e.keywords.$draft
+      ? 'drafts'
+      : personal && e.mailboxIds[personal]
+        ? 'personal'
+        : (FOLDER_PRIORITY.find((f) => roles.has(ROLES[f])) ?? 'archive');
     const attachments: Attachment[] = e.attachments.map((a) => ({
       name: a.name ?? 'attachment',
       size: a.size,
@@ -709,7 +760,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     });
 
     const mailboxList = boxes.list as { id: string; role: string | null; unreadThreads: number; totalEmails: number }[];
-    const byRole = (folder: StorageFolder) => mailboxList.find((m) => m.role === ROLES[folder]);
+    const byRole = (folder: keyof typeof ROLES) => mailboxList.find((m) => m.role === ROLES[folder]);
     const views: Counts['views'] = {
       inbox: perTab.length > 0 ? categories.primary : (byRole('inbox')?.unreadThreads ?? 0),
       drafts: byRole('drafts')?.totalEmails ?? 0,
@@ -803,6 +854,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   function mailboxIdsOf(email: Email): Record<string, boolean> {
     const folder = roleMailbox(email.folder);
     if (!folder) throw new Error(`No mailbox for ${email.folder}`);
+    // Alone in it: a label is a folder too, which a delegate may open.
+    if (email.folder === 'personal') return { [folder]: true };
     return Object.fromEntries([folder, ...email.labels].map((id) => [id, true]));
   }
 
@@ -940,7 +993,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   /** Amana's backend, on the app's origin like the mail server, with the same token. */
   async function backend(method: string, path: string, body?: unknown): Promise<Response> {
-    const res = await authFetch(`/api/admin/${path}`, {
+    const res = await authFetch(path.startsWith('/') ? `/api${path}` : `/api/admin/${path}`, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -983,13 +1036,21 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         .records,
     createDomain: async (name) => void (await backend('POST', 'domains', { name })),
     deleteDomain: async (id) => void (await backend('DELETE', `domains/${encodeURIComponent(id)}`)),
+    setDelegates: async (id, delegates) =>
+      void (await backend('PUT', `users/${encodeURIComponent(id)}/delegates`, { delegates })),
     createGroup: async (name) => void (await backend('POST', 'groups', { name })),
     deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
+  };
+
+  const personal: PersonalApi = {
+    settings: async () => (await backend('GET', '/me')).json(),
+    setDelegates: async (delegates) => void (await backend('PUT', '/me/delegates', { delegates })),
   };
 
   return {
     kind: 'jmap',
     admin,
+    personal,
     load,
     push,
     createLabel,

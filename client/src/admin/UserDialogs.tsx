@@ -1,6 +1,7 @@
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { Avatar } from '../components/Avatar';
+import { DelegationEditor } from '../components/DelegationEditor';
 import { Modal, ModalHeader } from '../components/Modal';
 import { stripAccents } from '../format';
 import { useI18n } from '../i18n';
@@ -289,6 +290,7 @@ export function UserDialog({
   const access = useChange();
   const groups = useChange();
   const reset = useChange();
+  const delegation = useChange();
   const [password, setPassword] = useState(generatePassword);
   const [passwordSet, setPasswordSet] = useState(false);
   const self = user.id === directory.you;
@@ -391,6 +393,22 @@ export function UserDialog({
             })}
           </ul>
           {groups.error && <Alert>{groups.error}</Alert>}
+        </section>
+
+        <section className={SECTION} aria-labelledby={`${groupsId}-delegation`}>
+          <h3 id={`${groupsId}-delegation`} className={SECTION_TITLE}>
+            {t.delegation}
+          </h3>
+          <p className="text-fg-muted m-0 text-sm">{t.delegationHint(name)}</p>
+          <DelegationEditor
+            colleagues={directory.users
+              .filter((u) => u.id !== user.id && u.enabled)
+              .map(({ id, username, firstName, lastName }) => ({ id, username, firstName, lastName }))}
+            delegates={user.delegates}
+            busy={delegation.busy}
+            error={delegation.error}
+            onChange={(next) => delegation.run(() => admin.setDelegates(user.id, next))}
+          />
         </section>
 
         <section className={SECTION} aria-labelledby={`${groupsId}-storage`}>

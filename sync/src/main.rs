@@ -12,6 +12,7 @@
 mod api;
 mod auth;
 mod config;
+mod delegation;
 mod directory;
 mod dns;
 mod http;
@@ -21,7 +22,7 @@ mod setup;
 mod stalwart;
 mod webhook;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -69,6 +70,23 @@ impl Sync {
                 println!("~ account {id}: {}", changed.unwrap_or_default().join(", "));
             }
         }
+        // Then each person's folders shared with their delegates, now that every mailbox exists.
+        let accounts: HashMap<String, String> = self
+            .stalwart
+            .accounts()?
+            .into_iter()
+            .filter(|a| a.kind == "User" && a.domain_id == domain_id && !a.admin)
+            .filter_map(|a| Some((a.external_id?, a.id)))
+            .collect();
+        let ids: Vec<String> = accounts.values().cloned().collect();
+        let folders = self.stalwart.folders(&ids)?;
+        let shares = delegation::plan_shares(&directory.users, &accounts, &folders, &delegation::today());
+        self.stalwart.set_shares(&shares)?;
+        for change in &shares {
+            let with: Vec<&str> = change.share_with.keys().map(String::as_str).collect();
+            println!("~ folder {}/{}: shared with [{}]", change.account, change.folder, with.join(", "));
+        }
+
         let notices: BTreeSet<String> = groups.notices.into_iter().chain(users.notices).collect();
         for notice in notices.difference(&self.reported) {
             eprintln!("! {notice}");

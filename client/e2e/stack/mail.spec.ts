@@ -559,3 +559,120 @@ test('a disabled person loses their mail at once, signed-in session included, an
   }
   await expect.poll(() => mailStatus(issued), { timeout: 15_000 }).toBe(200);
 });
+
+test('a person hands their mailbox to a colleague, who opens it from theirs until the access is removed', async ({
+  browser,
+}) => {
+  const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
+  const hugo = users.find((u) => u.username === 'hugo');
+  if (!hugo) throw new Error('No hugo');
+  const clear = () => api('moi', `/api/admin/users/${hugo.id}/delegates`, { method: 'PUT', body: { delegates: [] } });
+  await clear();
+  try {
+    const hugoPage = await signedIn(browser, 'hugo');
+    await hugoPage.getByRole('complementary').getByRole('button', { name: 'Paramètres' }).click();
+    const settings = hugoPage.getByRole('dialog', { name: 'Paramètres' });
+    await settings.getByRole('combobox', { name: 'Collègue' }).selectOption({ label: 'Camille Laurent' });
+    await settings.getByRole('button', { name: 'Donner l’accès' }).click();
+    await expect(settings).toContainText('Camille Laurent');
+
+    // The sync shares hugo's folders: camille's session lists his mailbox.
+    const camille = await signedIn(browser, 'camille');
+    await expect
+      .poll(
+        async () => {
+          await camille.reload();
+          return camille
+            .getByRole('navigation', { name: 'Boîtes' })
+            .getByRole('button', { name: /Hugo Bernard/ })
+            .count();
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(1);
+    await camille
+      .getByRole('navigation', { name: 'Boîtes' })
+      .getByRole('button', { name: /Hugo Bernard/ })
+      .click();
+    await expect(camille.getByRole('note')).toContainText('Boîte de Hugo Bernard, qui vous est déléguée');
+    await expect(camille.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
+
+    // Removed by an admin: gone at camille's next load.
+    await clear();
+    await expect
+      .poll(
+        async () => {
+          await camille.reload();
+          await expect(camille.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
+          return camille
+            .getByRole('navigation', { name: 'Boîtes' })
+            .getByRole('button', { name: /Hugo Bernard/ })
+            .count();
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(0);
+  } finally {
+    await clear();
+  }
+});
+
+test('mail filed as personal stays out of reach of a delegate', async ({ browser }) => {
+  const subject = `${PREFIX} personnel ${Date.now()}`;
+  await deliver(
+    'hugo',
+    [
+      'From: Docteur <cabinet@example.com>',
+      'To: hugo@amana.test',
+      `Subject: ${subject}`,
+      `Message-ID: <personnel-${Date.now()}@example.com>`,
+      '',
+      'Votre rendez-vous est confirmé.',
+    ].join('\n'),
+  );
+  const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
+  const hugo = users.find((u) => u.username === 'hugo');
+  const camille = users.find((u) => u.username === 'camille');
+  if (!hugo || !camille) throw new Error('No hugo or camille');
+  const delegate = (delegates: { id: string }[]) =>
+    api('moi', `/api/admin/users/${hugo.id}/delegates`, { method: 'PUT', body: { delegates } });
+  try {
+    const page = await signedIn(browser, 'hugo');
+    await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
+    await page.getByRole('region', { name: 'Lecture' }).getByRole('button', { name: 'Déplacer vers' }).click();
+    await page.getByRole('menuitem', { name: 'Personnel' }).click();
+    await expect(page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true })).toHaveCount(
+      0,
+    );
+
+    // Delegated to camille: she sees hugo's mail, never what he filed as personal.
+    await delegate([{ id: camille.id }]);
+    const seen = async () => {
+      const authorization = `Bearer ${await token('camille')}`;
+      const session = await (await fetch('http://127.0.0.1:8580/jmap/session', { headers: { authorization } })).json();
+      const account = Object.entries(session.accounts as Record<string, { name: string }>).find(
+        ([, a]) => a.name === 'hugo@amana.test',
+      )?.[0];
+      if (!account) return null;
+      const response = await fetch('http://127.0.0.1:8580/jmap/', {
+        method: 'POST',
+        headers: { authorization, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
+          methodCalls: [
+            ['Mailbox/get', { accountId: account, properties: ['name'] }, 'm'],
+            ['Email/query', { accountId: account, filter: { subject } }, 'q'],
+          ],
+        }),
+      });
+      const [[, mailboxes], [, query]] = (await response.json()).methodResponses;
+      return { folders: (mailboxes.list as { name: string }[]).map((m) => m.name), found: query.ids.length };
+    };
+    await expect.poll(seen, { timeout: 30_000 }).toMatchObject({ folders: expect.arrayContaining(['Inbox']) });
+    const view = await seen();
+    expect(view?.folders).not.toContain('Personnel');
+    expect(view?.found).toBe(0);
+  } finally {
+    await delegate([]);
+  }
+});
