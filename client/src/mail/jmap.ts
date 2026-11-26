@@ -9,7 +9,7 @@ import {
 import { hueOf, sameAddress, stripAccents } from '../format';
 import { searchTerms, type Term } from '../search';
 import { type Counts, labelOf, type Scope } from '../threads';
-import type { AccountDetails, Attachment, Contact, Email, Label, StorageFolder } from '../types';
+import type { AccountDetails, Attachment, Contact, Email, Label, MailAccount, StorageFolder } from '../types';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import {
   AuthError,
@@ -57,6 +57,12 @@ interface JmapSession {
   accountId: string;
   maxObjectsInGet: number;
   maxCallsInRequest: number;
+}
+
+interface Principal {
+  type: string;
+  description: string | null;
+  email: string | null;
 }
 
 interface JmapMailbox {
@@ -206,8 +212,11 @@ const toAddress = (c: Contact): JmapAddress => ({ name: c.name || null, email: c
 const chunks = <T>(list: T[], size: number) =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
-/** Opens a JMAP session with the signed-in user's token. */
-export async function connectJmap(auth: AuthSession): Promise<MailSource> {
+/**
+ * Opens a JMAP session with the signed-in user's token, on one of their mail accounts: their own by
+ * default, or the shared mailbox of one of their groups.
+ */
+export async function connectJmap(auth: AuthSession, openAccountId?: string): Promise<MailSource> {
   /** fetch with the access token; a 401 renews it once, then gives up with AuthError. */
   async function authFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
     const headers = new Headers(init.headers);
@@ -227,7 +236,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     uploadUrl: onOrigin(raw.uploadUrl),
     downloadUrl: onOrigin(raw.downloadUrl),
     eventSourceUrl: onOrigin(raw.eventSourceUrl),
-    accountId: raw.primaryAccounts[MAIL],
+    accountId: openAccountId ?? raw.primaryAccounts[MAIL],
     maxObjectsInGet: raw.capabilities[CORE]?.maxObjectsInGet ?? 500,
     maxCallsInRequest: raw.capabilities[CORE]?.maxCallsInRequest ?? 16,
   };
@@ -235,11 +244,16 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
   const hasMetadata = METADATA in raw.capabilities;
   const hasPrincipals = PRINCIPALS in raw.capabilities;
   const hasQuota = QUOTA in raw.capabilities;
-  // Other accounts with mail in the session: the shared mailboxes of the user's groups.
-  const shared = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
-    .filter(([id, account]) => id !== accountId && MAIL in account.accountCapabilities)
-    .map(([, account]) => account.name)
-    .sort();
+  const ownId: string = raw.primaryAccounts[MAIL];
+  // Accounts with mail in the session: the user's own, and the shared mailboxes of their groups.
+  const mailAccounts = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
+    .filter(([, account]) => MAIL in account.accountCapabilities)
+    .map(([id, account]) => ({ id, email: account.name, shared: id !== ownId }))
+    .sort((a, b) => Number(a.shared) - Number(b.shared) || a.email.localeCompare(b.email));
+  if (!mailAccounts.some((a) => a.id === accountId)) throw new Error(`No mail account ${accountId} in the session`);
+  const shared = mailAccounts.filter((a) => a.shared).map((a) => a.email);
+  /** Mailboxes named after the people and groups they belong to, once principals are read. */
+  let accounts: MailAccount[] = mailAccounts.map((a) => ({ ...a, name: a.email.split('@')[0] }));
 
   async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {
     const res = await authFetch(session.apiUrl, {
@@ -307,12 +321,17 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
           : []),
       ],
     );
-    // Groups by address, named after the directory's group ("direction" → "Direction").
-    const groups = new Map(
-      ((principalResult?.list ?? []) as { type: string; description: string | null; email: string | null }[])
-        .filter((p) => p.type === 'group' && p.email && p.description)
-        .map((p) => [p.email?.toLowerCase(), `${p.description?.[0].toUpperCase()}${p.description?.slice(1)}`]),
-    );
+    // People and groups by address, named as in the directory (a group "direction" → "Direction").
+    const names = new Map<string, string>();
+    const groups = new Map<string, string>();
+    for (const p of (principalResult?.list ?? []) as Principal[]) {
+      if (!p.email || !p.description) continue;
+      const group = p.type === 'group';
+      const name = group ? p.description[0].toUpperCase() + p.description.slice(1) : p.description;
+      names.set(p.email.toLowerCase(), name);
+      if (group) groups.set(p.email.toLowerCase(), name);
+    }
+    accounts = accounts.map((a) => ({ ...a, name: names.get(a.email.toLowerCase()) ?? a.name }));
     mailboxes = mailboxResult.list as JmapMailbox[];
     // A member of groups also gets their shared addresses as identities, in no set order: the
     // user's own is the one named like the session.
@@ -495,7 +514,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
       })
       .sort((a, b) => a.name.localeCompare(b.name));
     const contacts = identities.map((i) => ({ name: i.name, email: i.email }));
-    return { emails, labels, me, identities: contacts.length > 0 ? contacts : [me], generation };
+    return { emails, labels, me, identities: contacts.length > 0 ? contacts : [me], accounts, accountId, generation };
   }
 
   async function texts(ids: string[]): Promise<Record<string, string>> {
@@ -884,7 +903,8 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
         return { admin: false };
       }),
       hasQuota
-        ? request([QUOTA], [['Quota/get', { accountId }, 'q']])
+        ? // The person's own storage, whichever mailbox is open.
+          request([QUOTA], [['Quota/get', { accountId: ownId }, 'q']])
             .then(([result]) => storageOf(result.list as JmapQuota[]))
             .catch((error) => {
               console.warn('Storage quota unavailable', error);
@@ -903,6 +923,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     subscribe,
     page,
     counts,
+    openAccount: (id) => connectJmap(auth, id),
     texts,
     html,
     download,

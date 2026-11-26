@@ -82,6 +82,8 @@ async function asUser(username: string) {
   const authorization = `Bearer ${await token(username)}`;
   const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
   const accountId: string = session.primaryAccounts['urn:ietf:params:jmap:mail'];
+  /** Every mail account the user can open: their own, and their groups' shared mailboxes. */
+  const accountIds = Object.keys(session.accounts as Record<string, unknown>);
   const jmap = async (methodCalls: unknown[]) => {
     const response = await fetch(`${JMAP_URL}/`, {
       method: 'POST',
@@ -90,7 +92,7 @@ async function asUser(username: string) {
     });
     return (await response.json()).methodResponses;
   };
-  return { authorization, accountId, jmap };
+  return { authorization, accountId, accountIds, jmap };
 }
 
 /**
@@ -158,12 +160,14 @@ export async function keywordsOf(username: string, id: string): Promise<Record<s
   return result.list[0]?.keywords ?? {};
 }
 
-/** Deletes the messages tests sent, from every listed account. */
+/** Deletes the messages tests sent, from every listed user's mailboxes, shared ones included. */
 export async function cleanUp(usernames: string[]) {
   for (const username of usernames) {
-    const { accountId, jmap } = await asUser(username);
-    const [[, query]] = await jmap([['Email/query', { accountId, filter: { subject: PREFIX } }, 'q']]);
-    if (query.ids.length > 0) await jmap([['Email/set', { accountId, destroy: query.ids }, 'd']]);
+    const { accountIds, jmap } = await asUser(username);
+    for (const accountId of accountIds) {
+      const [[, query]] = await jmap([['Email/query', { accountId, filter: { subject: PREFIX } }, 'q']]);
+      if (query.ids.length > 0) await jmap([['Email/set', { accountId, destroy: query.ids }, 'd']]);
+    }
   }
 }
 

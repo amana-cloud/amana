@@ -1,9 +1,9 @@
 import { categoryOf, sortOnArrival } from '../categories';
-import { demoHtml, identities, initialEmails, labels, me } from '../data';
+import { demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
 import { countUnread, groupThreads, inView, threadOf } from '../threads';
-import type { Email, Label } from '../types';
+import type { Contact, DemoEmail, Email, Label, MailAccount } from '../types';
 import type { ListQuery, MailSource } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
@@ -36,12 +36,41 @@ function matcher(query: ListQuery): (email: Email) => boolean {
     (!category || categoryOf(email, category.rules) === category.id);
 }
 
+/** The demo person's mailboxes: their own, and their team's shared one. */
+const ACCOUNTS: MailAccount[] = [
+  { id: 'own', name: me.name, email: me.email, shared: false },
+  { id: 'team', name: team.name, email: team.email, shared: true },
+];
+
+/** What each mailbox holds, and who writes from it. */
+const CONTENT: Record<string, { emails: DemoEmail[]; labels: Label[]; me: Contact; identities: Contact[] }> = {
+  own: { emails: initialEmails, labels, me, identities },
+  team: { emails: teamEmails, labels: [], me: team, identities: [team] },
+};
+
 /**
  * Generated data kept in memory: nothing is saved, a reload of the page starts over.
  * It serves like the mail server: lists by pages and without the text, changes
- * pushed to the subscribers, counts over all the messages.
+ * pushed to the subscribers, counts over all the messages. Each mailbox keeps its
+ * changes while the person moves between them.
  */
 export function createDemoSource(): MailSource {
+  const sources = new Map<string, MailSource>();
+  const open = async (id: string) => {
+    let source = sources.get(id);
+    if (!source) {
+      source = createMailbox(id, open);
+      sources.set(id, source);
+    }
+    return source;
+  };
+  const own = createMailbox('own', open);
+  sources.set('own', own);
+  return own;
+}
+
+function createMailbox(accountId: string, openAccount: (id: string) => Promise<MailSource>): MailSource {
+  const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
   /** Every message with its whole text, like the server's store. Sorted on arrival, as the server keeps it. */
   const emails = new Map(initialEmails.map((e) => [e.id, withPreview({ ...e, category: sortOnArrival(e) })]));
@@ -59,6 +88,8 @@ export function createDemoSource(): MailSource {
       labels: [...labels, ...created],
       me,
       identities,
+      accounts: ACCOUNTS,
+      accountId,
       generation: 0,
     }),
     page: async (query, start, size) => {
@@ -123,9 +154,10 @@ export function createDemoSource(): MailSource {
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({
       admin: true,
-      shared: identities.slice(1).map((i) => i.email),
+      shared: ACCOUNTS.filter((a) => a.shared).map((a) => a.email),
       storage: { used: Math.round(1.3 * 1024 ** 3), limit: 5 * 1024 ** 3 },
       manageUrl: null,
     }),
+    openAccount,
   };
 }

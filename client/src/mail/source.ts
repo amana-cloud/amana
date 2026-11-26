@@ -1,6 +1,6 @@
 import type { Category, SenderRules } from '../categories';
 import type { Counts, Scope } from '../threads';
-import type { AccountDetails, Attachment, Contact, Email, Label } from '../types';
+import type { AccountDetails, Attachment, Contact, Email, Label, MailAccount } from '../types';
 
 /** What the app knows, as loaded from a source. */
 export interface Mailbox {
@@ -10,6 +10,10 @@ export interface Mailbox {
   me: Contact;
   /** Addresses the user can send as: their own first, then the shared mailboxes they belong to. */
   identities: Contact[];
+  /** Every mailbox the person can open, their own first; one alone when they belong to no group. */
+  accounts: MailAccount[];
+  /** The one open (an id of `accounts`). */
+  accountId: string;
   /**
    * Changes when the source started over (it could no longer tell what
    * changed): messages loaded before are gone, lists load again.
@@ -88,6 +92,8 @@ export interface MailSource {
   download?(attachment: Attachment): Promise<Blob>;
   /** Role, shared mailboxes and storage, read when the account panel opens (always current). */
   account(): Promise<AccountDetails>;
+  /** The same session on another of `Mailbox.accounts`. */
+  openAccount(id: string): Promise<MailSource>;
   /**
    * Ends the session on the server (token revoked). With `endSession`, also at
    * the identity provider, which may leave the page and come back signed out.

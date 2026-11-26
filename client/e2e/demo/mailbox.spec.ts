@@ -231,3 +231,13 @@ test.describe('on touch screens', () => {
     await expect(sidebar).toBeVisible();
   });
 });
+
+test('opens the team mailbox and comes back to their own, each with its mail', async ({ mailbox }) => {
+  await (await mailbox.sidebarButton('Équipe')).click();
+  await expect(mailbox.row('Demande de devis pour la refonte du site')).toBeVisible();
+  await expect(mailbox.row('Budget prévisionnel')).toHaveCount(0);
+
+  await (await mailbox.sidebarButton('Ma boîte')).click();
+  await expect(mailbox.row('Budget prévisionnel')).toBeVisible();
+  await expect(mailbox.row('Demande de devis pour la refonte du site')).toHaveCount(0);
+});

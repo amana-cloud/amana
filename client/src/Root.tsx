@@ -86,8 +86,35 @@ export function Root() {
     [state],
   );
 
+  /** Opens another of the person's mailboxes; on failure, the one open stays. */
+  const openAccount = useCallback(
+    async (id: string) => {
+      if (state.phase !== 'ready') return;
+      const previous = state;
+      setState({ phase: 'loading' });
+      try {
+        const source = await previous.source.openAccount(id);
+        const mailbox = await source.load();
+        setState({ phase: 'ready', source, mailbox, key: Date.now() });
+      } catch (error) {
+        console.error(error);
+        if (error instanceof AuthError) return signOut(true);
+        setState(previous);
+      }
+    },
+    [state, signOut],
+  );
+
   if (state.phase === 'ready') {
-    return <App key={state.key} source={state.source} initial={state.mailbox} onSignOut={signOut} />;
+    return (
+      <App
+        key={state.key}
+        source={state.source}
+        initial={state.mailbox}
+        onOpenAccount={openAccount}
+        onSignOut={signOut}
+      />
+    );
   }
   if (state.phase === 'loading') {
     // The sidebar's green: no flash between this screen and the app.

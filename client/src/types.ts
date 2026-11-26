@@ -23,6 +23,14 @@ export interface Contact {
   email: string;
 }
 
+/** A mailbox the signed-in person can open: their own, or the shared one of a group they belong to. */
+export interface MailAccount {
+  id: string;
+  name: string;
+  email: string;
+  shared: boolean;
+}
+
 export interface Label {
   id: string;
   name: string;

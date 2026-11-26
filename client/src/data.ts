@@ -3,8 +3,10 @@ import { generateEmails } from './generate';
 import type { Contact, DemoEmail, Label } from './types';
 
 export const me: Contact = { name: 'Moi', email: 'moi@amana.local' };
+/** The shared mailbox of the demo user's group. */
+export const team: Contact = { name: 'Équipe', email: 'equipe@amana.local' };
 /** The demo user's identities: their own, and the shared mailbox they belong to. */
-export const identities: Contact[] = [me, { name: 'Équipe', email: 'equipe@amana.local' }];
+export const identities: Contact[] = [me, team];
 
 export const labels: Label[] = [
   { id: 'travail', name: 'Travail', hue: 212 },
@@ -496,3 +498,45 @@ export function demoHtml(id: string): string | null {
 }
 
 export const initialEmails: DemoEmail[] = [...curated, ...generateEmails(generatedCount(), me)];
+
+/** What the team's shared mailbox holds: mail for the whole team, and what its members sent as it. */
+export const teamEmails: DemoEmail[] = [
+  {
+    id: 't1',
+    folder: 'inbox',
+    from: { name: 'Nora Chevalier', email: 'nora.chevalier@client-exemple.fr' },
+    to: [team],
+    subject: 'Demande de devis pour la refonte du site',
+    body: "Bonjour à toute l'équipe,\n\nNous souhaiterions un devis pour la refonte de notre site, avec un espace client. Pouvez-vous nous proposer un rendez-vous la semaine prochaine ?\n\nBien cordialement,\nNora Chevalier",
+    date: ago(2 * HOUR),
+    read: false,
+    starred: false,
+    labels: [],
+  },
+  {
+    id: 't2',
+    threadId: 'salon',
+    folder: 'inbox',
+    from: camille,
+    to: [team],
+    subject: 'Salon du numérique : qui tient le stand ?',
+    body: "Salut l'équipe,\n\nLe salon a lieu le 12. Il faut deux personnes le matin et deux l'après-midi. Répondez ici avec vos disponibilités.\n\nCamille",
+    date: ago(DAY),
+    read: true,
+    starred: true,
+    labels: [],
+  },
+  {
+    id: 't3',
+    threadId: 'salon',
+    folder: 'sent',
+    from: team,
+    to: [camille],
+    subject: 'Re: Salon du numérique : qui tient le stand ?',
+    body: "Hugo et moi prenons le matin. Il reste l'après-midi à couvrir.",
+    date: ago(DAY - 3 * HOUR),
+    read: true,
+    starred: false,
+    labels: [],
+  },
+];

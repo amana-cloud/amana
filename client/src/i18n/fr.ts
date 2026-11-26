@@ -27,6 +27,8 @@ export const fr = {
 
   // Sidebar
   folderNav: 'Dossiers',
+  mailboxes: 'Boîtes',
+  myMailbox: 'Ma boîte',
   labels: 'Libellés',
   label: 'Libellé',
   newLabel: 'Nouveau libellé',

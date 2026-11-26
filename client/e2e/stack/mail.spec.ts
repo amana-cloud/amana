@@ -80,6 +80,39 @@ test('a reply to mail sent to a shared mailbox goes out as that mailbox', async 
   await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue('direction@amana.test');
 });
 
+test('a member opens the shared mailbox, reads what it received and answers as it', async ({ browser }) => {
+  const subject = `${PREFIX} à la direction ${Date.now()}`;
+  const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
+
+  // camille is not in "direction": she writes to it like anyone outside.
+  await camille.getByRole('button', { name: 'Nouveau message' }).click();
+  const outgoing = camille.getByRole('dialog', { name: 'Nouveau message' });
+  await outgoing.getByRole('combobox', { name: 'À' }).fill('direction@amana.test');
+  await outgoing.getByRole('combobox', { name: 'À' }).press('Enter');
+  await outgoing.getByLabel('Objet').fill(subject);
+  await outgoing.getByPlaceholder('Votre message…').fill('Une question pour la direction.');
+  await outgoing.getByRole('button', { name: 'Envoyer' }).click();
+
+  const mailboxes = moi.getByRole('navigation', { name: 'Boîtes' });
+  await mailboxes.getByRole('button', { name: 'Direction' }).click();
+  await expect(mailboxes.getByRole('button', { name: 'Direction' })).toHaveAttribute('aria-current', 'true');
+  const list = moi.getByRole('region', { name: 'Conversations' });
+  await list.getByText(subject, { exact: true }).click({ timeout: 15_000 });
+
+  // Written from the shared mailbox: it is the only sender, and the reply lands in its Sent.
+  await moi.getByRole('button', { name: /^Répondre à Camille/ }).click();
+  const reply = moi.getByRole('dialog', { name: 'Nouveau message' });
+  await expect(reply.getByRole('combobox', { name: 'De' })).toHaveCount(0);
+  await reply.getByRole('button', { name: 'Envoyer' }).click();
+  await moi.getByRole('button', { name: 'Envoyés' }).click();
+  // Listed by conversation, under its first subject, with both messages.
+  await expect(list.getByRole('button', { name: subject })).toContainText('À : Camille Laurent');
+
+  // Back in their own mailbox, which never received it.
+  await mailboxes.getByRole('button', { name: 'Ma boîte' }).click();
+  await expect(list.getByText(subject, { exact: true })).toHaveCount(0);
+});
+
 /** A 1×1 red PNG: the inline image of the HTML message below. */
 const RED_PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 

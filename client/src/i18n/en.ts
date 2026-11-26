@@ -19,6 +19,8 @@ export const en: Messages = {
   },
 
   folderNav: 'Folders',
+  mailboxes: 'Mailboxes',
+  myMailbox: 'My mailbox',
   labels: 'Labels',
   label: 'Label',
   newLabel: 'New label',

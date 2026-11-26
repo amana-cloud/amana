@@ -1,9 +1,9 @@
-import { Command, Keyboard, Pencil, Plus, Settings } from 'lucide-react';
+import { Command, Keyboard, Pencil, Plus, Settings, User, Users } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
 import { cx } from '../cx';
 import { FOLDER_ICONS, FOLDERS } from '../folders';
 import { useI18n } from '../i18n';
-import type { AccountDetails, Contact, Label, View } from '../types';
+import type { AccountDetails, Contact, Label, MailAccount, View } from '../types';
 import { AccountMenu } from './AccountMenu';
 import { Wordmark } from './Logo';
 
@@ -22,6 +22,10 @@ interface Props {
   onOpenPalette: () => void;
   onCreateLabel: () => void;
   me: Contact;
+  /** The person's mailboxes: a choice when they belong to a group. */
+  accounts: MailAccount[];
+  accountId: string;
+  onOpenAccount: (id: string) => void;
   demo: boolean;
   loadAccount: () => Promise<AccountDetails>;
   onSignOut: () => void;
@@ -39,11 +43,17 @@ export function Sidebar({
   onOpenPalette,
   onCreateLabel,
   me,
+  accounts,
+  accountId,
+  onOpenAccount,
   demo,
   loadAccount,
   onSignOut,
 }: Props) {
   const { t } = useI18n();
+  // The panel is about the person, whichever mailbox is open.
+  const own = accounts.find((a) => !a.shared);
+  const person = own ? { name: own.name, email: own.email } : me;
 
   return (
     <aside
@@ -67,6 +77,34 @@ export function Sidebar({
         <Pencil size={16} strokeWidth={2} />
         {t.compose}
       </button>
+
+      {accounts.length > 1 && (
+        <nav className="mb-4 flex flex-col gap-0.5" aria-label={t.mailboxes}>
+          {accounts.map((account) => {
+            const active = account.id === accountId;
+            const Icon = account.shared ? Users : User;
+            return (
+              <button
+                key={account.id}
+                type="button"
+                className={cx(
+                  'flex h-8 items-center gap-3 rounded-md px-3 text-left text-sm transition-[background,color]',
+                  active
+                    ? 'font-semibold text-sidebar-fg-active'
+                    : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-active',
+                )}
+                aria-current={active ? 'true' : undefined}
+                title={account.email}
+                onClick={() => !active && onOpenAccount(account.id)}
+              >
+                <Icon size={16} strokeWidth={1.75} />
+                <span className="truncate">{account.shared ? account.name : t.myMailbox}</span>
+                {active && <span className="bg-sidebar-button ml-auto size-1.5 flex-none rounded-full" />}
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto" aria-label={t.folderNav}>
         {FOLDERS.map((id) => {
@@ -122,7 +160,7 @@ export function Sidebar({
         </button>
       </div>
       <div className="border-sidebar-line mt-3 border-t pt-3">
-        <AccountMenu me={me} demo={demo} loadDetails={loadAccount} onSignOut={onSignOut} />
+        <AccountMenu me={person} demo={demo} loadDetails={loadAccount} onSignOut={onSignOut} />
       </div>
     </aside>
   );

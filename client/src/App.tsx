@@ -93,12 +93,14 @@ interface Props {
   source: MailSource;
   /** Mailbox as first loaded; then kept in sync by useMailbox. */
   initial: Mailbox;
+  /** Switches to another of the person's mailboxes (Mailbox.accounts). */
+  onOpenAccount: (id: string) => void;
   /** `expired`: the server no longer accepts the session. */
   onSignOut: (expired?: boolean) => void;
 }
 
-export default function App({ source, initial, onSignOut }: Props) {
-  const { me, identities } = initial;
+export default function App({ source, initial, onOpenAccount, onSignOut }: Props) {
+  const { me, identities, accounts, accountId } = initial;
   /** The user's own address, or a shared mailbox's they can send as. */
   const isMine = (c: Contact) => identities.some((i) => sameAddress(i, c));
   const [view, setView] = useState<View>('inbox');
@@ -768,6 +770,12 @@ export default function App({ source, initial, onSignOut }: Props) {
         onOpenShortcuts={() => setDialog('shortcuts')}
         onOpenPalette={() => setDialog('palette')}
         me={me}
+        accounts={accounts}
+        accountId={accountId}
+        onOpenAccount={(id) => {
+          setSidebarOpen(false);
+          onOpenAccount(id);
+        }}
         demo={source.kind === 'demo'}
         loadAccount={source.account}
         onSignOut={() => onSignOut()}
