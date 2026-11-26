@@ -452,7 +452,7 @@ function UserTable({
                   user.enabled ? 'bg-accent-muted text-fg-accent' : 'bg-canvas-muted text-fg-muted',
                 )}
               >
-                {user.enabled ? t.adminActive : t.adminDisabled}
+                {user.departure ? t.adminLeft : user.enabled ? t.adminActive : t.adminDisabled}
               </span>
             </td>
           </tr>

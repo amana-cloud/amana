@@ -36,6 +36,7 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
+import { saveFile } from './mail/mbox';
 import { AuthError, type ListQuery, type Mailbox, type MailSource } from './mail/source';
 import { useList } from './mail/useList';
 import { useMailbox } from './mail/useMailbox';
@@ -460,6 +461,17 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   // ---------- Composing ----------
 
+  /** The Personnel folder, saved as a file the person keeps. */
+  const exportPersonal = () =>
+    source.exportPersonal().then(
+      (blob) => saveFile(blob, `courrier-personnel-${new Date().toISOString().slice(0, 10)}.mbox`),
+      (error) => {
+        if (error instanceof AuthError) return onSignOut(true);
+        console.error(error);
+        notify(t.exportPersonalFailed);
+      },
+    );
+
   const compose = (value: Draft = emptyDraft) => {
     // From a colleague's mailbox, mail is written in the person's own: sent from their address.
     if (openAccount?.delegated && ownAccount) return onOpenAccount(ownAccount.id, value);
@@ -842,6 +854,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
                 ? t.personalHint
                 : undefined
           }
+          noticeAction={scope === 'personal' ? { label: t.exportPersonal, onClick: () => exportPersonal() } : undefined}
           conversations={conversations}
           selectedId={selected?.id ?? null}
           checked={visibleChecked}

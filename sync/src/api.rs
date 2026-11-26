@@ -17,6 +17,8 @@
 //!   POST   /api/admin/domains                        adds a domain, for aliases { name }
 //!   DELETE /api/admin/domains/{id}                   removes one nothing uses
 //!   PUT    /api/admin/users/{id}/delegates           who may open their mailbox { delegates: [{ id, until? }] }
+//!   PUT    /api/admin/users/{id}/departure           they leave { purgeOn, successor?, autoReply? }
+//!   DELETE /api/admin/users/{id}/departure           they stay after all, before the purge
 //!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
@@ -39,7 +41,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::auth::{Claims, Rejection, Verifier};
 use crate::config::ApiConfig;
-use crate::directory::{Delegation, Directory, DirectoryProvider, NewUser, Refusal};
+use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal};
 use crate::dns::{Published, Resolver, compare, parse_zone};
 use crate::http::Result;
 use crate::plan::mailbox_name;
@@ -99,6 +101,9 @@ pub trait MailServer: Send {
     /// Adds a domain; returns its id, none when it is there already.
     fn create_domain(&mut self, name: &str) -> Result<Option<String>>;
     fn delete_domain(&mut self, id: &str) -> Result<DomainRemoval>;
+    /// Turns the automatic reply of the mailbox following a directory entry on (with this text),
+    /// or off; false when no mailbox follows it.
+    fn set_auto_reply(&mut self, directory_id: &str, text: Option<&str>) -> Result<bool>;
 }
 
 pub struct Api {
@@ -179,6 +184,17 @@ struct DelegateBody {
 const MAX_DELEGATES: usize = 10;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DepartureBody {
+    /// Last day the mail is kept, YYYY-MM-DD.
+    purge_on: String,
+    /// The colleague who opens the mailbox until then.
+    successor: Option<String>,
+    /// Sent back to whoever writes to the old address.
+    auto_reply: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Password {
     password: String,
@@ -248,6 +264,7 @@ impl Api {
             ["api", "admin", "users", _] => &[Method::Patch],
             ["api", "admin", "users", _, "password"] => &[Method::Post],
             ["api", "admin", "users", _, "delegates"] => &[Method::Put],
+            ["api", "admin", "users", _, "departure"] => &[Method::Put, Method::Delete],
             ["api", "me"] => {
                 if *method != Method::Get {
                     return not_allowed(&[Method::Get]);
@@ -294,6 +311,13 @@ impl Api {
                 }
                 self.directory.set_enabled(id, update.enabled).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
+            (Method::Put, [.., id, "departure"]) => parse(body).and_then(|d: DepartureBody| {
+                if *id == claims.subject {
+                    return Err((409, json!({ "error": "you cannot plan your own departure", "reason": "self" })));
+                }
+                self.plan_departure(id, d)
+            }),
+            (Method::Delete, [.., id, "departure"]) => self.cancel_departure(id),
             (Method::Put, [.., id, "delegates"]) => {
                 parse(body).and_then(|d: Delegates| self.set_delegates(id, d.delegates))
             }
@@ -362,6 +386,56 @@ impl Api {
                 "delegates": delegates_json(&me.delegates),
             }),
         )
+    }
+
+    /// A person leaves: access cut at once, their mail handed to a successor until the purge, an
+    /// automatic reply on their address. The sync purges the mailbox and the account after the date.
+    fn plan_departure(&mut self, id: &str, body: DepartureBody) -> std::result::Result<Reply, Reply> {
+        let directory = self.directory.directory().map_err(|error| {
+            eprintln!("api: directory: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        })?;
+        if !directory.users.iter().any(|u| u.id == id) {
+            return Err((404, json!({ "error": "no such user" })));
+        }
+        let today = crate::delegation::today();
+        if !is_date(&body.purge_on) || body.purge_on.as_str() < today.as_str() {
+            return Err((
+                422,
+                json!({ "error": "the purge date must be a day from today, as YYYY-MM-DD", "reason": "invalid" }),
+            ));
+        }
+        if let Some(successor) = &body.successor
+            && (successor == id || !directory.users.iter().any(|u| &u.id == successor && u.enabled))
+        {
+            return Err((422, json!({ "error": "the successor must be another active person", "reason": "invalid" })));
+        }
+        let reply = body.auto_reply.as_deref().map(str::trim).filter(|text| !text.is_empty());
+        if reply.is_some_and(|text| text.chars().count() > 5_000) {
+            return Err(invalid("the automatic reply is at most 5000 characters"));
+        }
+        let departure = Departure { purge_on: body.purge_on.clone(), successor: body.successor.clone() };
+        // Recorded first: whatever follows fails, the departure is known and can be done again.
+        self.directory.set_departure(id, Some(&departure)).map_err(refused("user"))?;
+        self.directory.set_enabled(id, false).map_err(refused("user"))?;
+        let delegates: Vec<Delegation> =
+            body.successor.into_iter().map(|to| Delegation { to, until: Some(body.purge_on.clone()) }).collect();
+        self.directory.set_delegates(id, &delegates).map_err(refused("user"))?;
+        match self.mail.set_auto_reply(id, reply) {
+            Ok(_) => Ok((204, Value::Null)),
+            Err(error) => Err(mail_failed(error)),
+        }
+    }
+
+    /// They stay after all: access back, no successor, no automatic reply.
+    fn cancel_departure(&mut self, id: &str) -> std::result::Result<Reply, Reply> {
+        self.directory.set_departure(id, None).map_err(refused("user"))?;
+        self.directory.set_enabled(id, true).map_err(refused("user"))?;
+        self.directory.set_delegates(id, &[]).map_err(refused("user"))?;
+        match self.mail.set_auto_reply(id, None) {
+            Ok(_) => Ok((204, Value::Null)),
+            Err(error) => Err(mail_failed(error)),
+        }
     }
 
     /// Delegations must name other people of the directory, and end today at the earliest.
@@ -735,6 +809,7 @@ fn listing(directory: &Directory, domain: &str, mailboxes: &HashMap<String, Mail
                 "storage": storage(&u.id),
                 "aliases": aliases(&u.id),
                 "delegates": delegates_json(&u.delegates),
+                "departure": u.departure.as_ref().map(|d| json!({ "purgeOn": d.purge_on, "successor": d.successor })),
             })
         }).collect::<Vec<_>>(),
         "groups": groups.iter().map(|g| json!({
@@ -820,6 +895,13 @@ mod tests {
             let list: Vec<String> = delegates.iter().map(Delegation::encode).collect();
             self.record(format!("delegates {user_id} ={}", list.join(",")))
         }
+        fn set_departure(&mut self, user_id: &str, departure: Option<&Departure>) -> Change {
+            let value = departure.map(Departure::encode).unwrap_or_default();
+            self.record(format!("departure {user_id} ={value}"))
+        }
+        fn delete_user(&mut self, user_id: &str) -> Change {
+            self.record(format!("delete {user_id}"))
+        }
         fn create_group(&mut self, name: &str) -> Change<String> {
             self.changes.lock().unwrap().push(format!("group {name}"));
             Ok("g9".into())
@@ -885,6 +967,11 @@ mod tests {
             changes.lock().unwrap().push(format!("limit {id} ={limit:?}"));
             Ok(true)
         }
+        fn set_auto_reply(&mut self, id: &str, text: Option<&str>) -> Result<bool> {
+            let changes = self.0.as_ref().ok_or("down")?;
+            changes.lock().unwrap().push(format!("reply {id} ={}", text.unwrap_or("off")));
+            Ok(true)
+        }
         fn delete_domain(&mut self, id: &str) -> Result<DomainRemoval> {
             let changes = self.0.as_ref().ok_or("down")?;
             changes.lock().unwrap().push(format!("undomain {id}"));
@@ -915,6 +1002,7 @@ mod tests {
             enabled: true,
             group_ids: groups.iter().map(|g| (*g).into()).collect(),
             delegates: vec![],
+            departure: None,
         }
     }
 
@@ -1012,6 +1100,8 @@ mod tests {
             (Method::Patch, "/api/admin/users/u1"),
             (Method::Post, "/api/admin/users/u1/password"),
             (Method::Put, "/api/admin/users/u1/delegates"),
+            (Method::Put, "/api/admin/users/u1/departure"),
+            (Method::Delete, "/api/admin/users/u1/departure"),
             (Method::Put, "/api/admin/storage/u1"),
             (Method::Put, "/api/admin/aliases/u1"),
             (Method::Get, "/api/admin/domains"),
@@ -1243,6 +1333,39 @@ mod tests {
         assert_eq!(call(Method::Post, "/api/me", Value::Null).0, 405);
         assert_eq!(setup.api.respond(&Method::Get, "/api/me", None, b"", NOW).0, 401);
         assert_eq!(setup.changes(), ["delegates u2 =u1"]);
+    }
+
+    #[test]
+    fn a_departure_cuts_access_hands_the_mail_over_and_answers_for_the_person() {
+        let mut setup = Setup::new(Some(directory()));
+        let body = json!({ "purgeOn": "2099-03-01", "successor": "u2", "autoReply": " Camille est partie. " });
+        assert_eq!(setup.admin(Method::Put, "/api/admin/users/u1/departure", body).0, 204);
+        assert_eq!(
+            setup.changes(),
+            [
+                "departure u1 =2099-03-01|u2",
+                "enable u1 =false",
+                "delegates u1 =u2|2099-03-01",
+                "reply u1 =Camille est partie.",
+            ]
+        );
+        assert_eq!(setup.wakes(), 1);
+
+        assert_eq!(setup.admin(Method::Delete, "/api/admin/users/u1/departure", Value::Null).0, 204);
+        assert_eq!(setup.changes()[4..], ["departure u1 =", "enable u1 =true", "delegates u1 =", "reply u1 =off"]);
+    }
+
+    #[test]
+    fn a_departure_needs_a_date_to_come_and_another_person_to_succeed() {
+        let mut setup = Setup::new(Some(directory()));
+        let mut plan =
+            |id: &str, body: Value| setup.admin(Method::Put, &format!("/api/admin/users/{id}/departure"), body).0;
+        assert_eq!(plan("u2", json!({ "purgeOn": "2099-03-01" })), 409);
+        assert_eq!(plan("u1", json!({ "purgeOn": "2020-03-01" })), 422);
+        assert_eq!(plan("u1", json!({ "purgeOn": "2099-03-01", "successor": "u1" })), 422);
+        assert_eq!(plan("u1", json!({ "purgeOn": "2099-03-01", "successor": "u9" })), 422);
+        assert_eq!(plan("u7", json!({ "purgeOn": "2099-03-01" })), 404);
+        assert!(setup.changes().is_empty());
     }
 
     #[test]

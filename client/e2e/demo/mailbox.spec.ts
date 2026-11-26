@@ -273,6 +273,8 @@ test('an admin adds a person and manages their groups and access, but cannot dis
   mailbox,
   page,
 }) => {
+  // A long journey through the administration: many dialogs, slower engines.
+  test.slow();
   const panel = await mailbox.openAccount();
   await panel.getByRole('button', { name: /^Administration/ }).click();
 
@@ -320,6 +322,8 @@ test('an admin adds a person and manages their groups and access, but cannot dis
 });
 
 test('an admin adds and deletes groups, whose names are addresses', async ({ mailbox, page }) => {
+  // A long journey through the administration: many dialogs, slower engines.
+  test.slow();
   const panel = await mailbox.openAccount();
   await panel.getByRole('button', { name: /^Administration/ }).click();
   await page
@@ -460,6 +464,8 @@ test('an admin sees what each domain needs in the DNS, adds a domain for aliases
   mailbox,
   page,
 }) => {
+  // A long journey through the administration: many dialogs, slower engines.
+  test.slow();
   const panel = await mailbox.openAccount();
   await panel.getByRole('button', { name: /^Administration/ }).click();
   await page
@@ -553,6 +559,8 @@ test('a colleague’s delegated mailbox shows its unread mail, and a reply from 
 });
 
 test('an admin and the person themself choose who may open a mailbox, and until when', async ({ mailbox, page }) => {
+  // A long journey through the administration: many dialogs, slower engines.
+  test.slow();
   const panel = await mailbox.openAccount();
   await panel.getByRole('button', { name: /^Administration/ }).click();
   await page.getByRole('button', { name: 'Gérer Sofia Moreau' }).click();
@@ -610,4 +618,58 @@ test('a conversation filed as personal leaves every shared folder, labels includ
   await expect(
     page.getByRole('navigation', { name: 'Dossiers' }).getByRole('button', { name: /^Personnel/ }),
   ).toHaveCount(0);
+});
+
+test('a person leaves: access cut, mail handed over until a date, an automatic reply; it can be cancelled', async ({
+  mailbox,
+  page,
+}) => {
+  // A long journey through the administration: many dialogs, slower engines.
+  test.slow();
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+  await page.getByRole('button', { name: 'Gérer Hugo Bernard' }).click();
+  const hugo = page.getByRole('dialog', { name: 'Gérer Hugo Bernard' });
+  await hugo.getByRole('button', { name: 'Préparer le départ' }).click();
+
+  const departure = page.getByRole('dialog', { name: 'Départ de Hugo Bernard' });
+  await departure.getByRole('combobox', { name: 'Successeur' }).selectOption({ label: 'Camille Laurent' });
+  await expect(departure.getByRole('textbox', { name: 'Réponse automatique' })).toHaveValue(
+    /Hugo Bernard a quitté l’organisation\. Pour toute demande, écrivez à camille@amana\.local\./,
+  );
+  await departure.getByRole('combobox', { name: 'Conservation du courrier' }).selectOption({ label: '30 jours' });
+  // Nothing happens before the deletion is acknowledged.
+  await expect(departure.getByRole('button', { name: 'Confirmer le départ' })).toBeDisabled();
+  await departure.getByRole('checkbox').check();
+  await departure.getByRole('button', { name: 'Confirmer le départ' }).click();
+  await expect(departure).toHaveCount(0);
+
+  const section = hugo.getByRole('region', { name: 'Départ' });
+  await expect(section.getByRole('status')).toContainText('Parti : accès coupé.');
+  await expect(section.getByRole('status')).toContainText('Transmis à Camille Laurent.');
+  await expect(hugo.getByRole('region', { name: 'Délégation' })).toContainText('Camille Laurent');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('row', { name: /Hugo Bernard/ })).toContainText('Parti');
+
+  await page.getByRole('button', { name: 'Gérer Hugo Bernard' }).click();
+  await hugo.getByRole('button', { name: 'Annuler le départ' }).click();
+  await expect(hugo.getByRole('button', { name: 'Préparer le départ' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('row', { name: /Hugo Bernard/ })).toContainText('Actif');
+});
+
+test('the Personnel folder exports as an mbox file', async ({ mailbox, page }) => {
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: 'Déplacer vers' }).click();
+  await page.getByRole('menuitem', { name: 'Personnel' }).click();
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  await mailbox.goTo('Personnel');
+  const download = page.waitForEvent('download');
+  await mailbox.list.getByRole('button', { name: 'Exporter (.mbox)' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^courrier-personnel-\d{4}-\d{2}-\d{2}\.mbox$/);
+  const text = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString());
+  expect(text).toMatch(/^From MAILER-DAEMON /);
+  expect(text).toContain(`Subject: ${TEAM_MEETING}`);
 });

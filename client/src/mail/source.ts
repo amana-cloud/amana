@@ -8,6 +8,7 @@ import type {
   Attachment,
   Contact,
   Delegate,
+  DeparturePlan,
   Email,
   Label,
   MailAccount,
@@ -101,6 +102,8 @@ export interface MailSource {
   texts(ids: string[]): Promise<Record<string, string>>;
   /** HTML body of a message whose `hasHtml` is set. */
   html(email: Email): Promise<MessageHtml>;
+  /** The Personnel folder as one mbox file, for the person to keep (before they leave). */
+  exportPersonal(): Promise<Blob>;
   /** Content of an attachment; absent when attachments have none (demo). */
   download?(attachment: Attachment): Promise<Blob>;
   /** Role, shared mailboxes and storage, read when the account panel opens (always current). */
@@ -131,6 +134,10 @@ export interface AdminApi {
   setMember(groupId: string, userId: string, member: boolean): Promise<void>;
   /** Replaces who may open a person's mailbox. */
   setDelegates(userId: string, delegates: Delegate[]): Promise<void>;
+  /** A person leaves: access cut, mail handed to a successor until the purge, an automatic reply. */
+  planDeparture(userId: string, plan: DeparturePlan): Promise<void>;
+  /** They stay after all, before the purge. */
+  cancelDeparture(userId: string): Promise<void>;
   /** Sets the storage limit of a user's or group's mailbox, in bytes; null lifts it. */
   setLimit(id: string, bytes: number | null): Promise<void>;
   /** Replaces the other addresses of a user's or group's mailbox (local parts or whole addresses). */

@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
   acceptsMail,
   api,
+  autoReply,
   cleanUp,
   deliver,
   deliverAll,
@@ -12,6 +13,7 @@ import {
   PREFIX,
   removeGroup,
   removeUser,
+  setAttribute,
   setStorageLimit,
   signedIn,
   signIn,
@@ -645,6 +647,19 @@ test('mail filed as personal stays out of reach of a delegate', async ({ browser
       0,
     );
 
+    // Hugo keeps it, as a file: the message whole, as the server holds it.
+    await page
+      .getByRole('complementary')
+      .getByRole('button', { name: /^Personnel/ })
+      .click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('region', { name: 'Conversations' }).getByRole('button', { name: 'Exporter (.mbox)' }).click();
+    const file = await (await download).createReadStream();
+    const mbox = Buffer.concat(await file.toArray()).toString();
+    expect(mbox).toMatch(/^From MAILER-DAEMON /);
+    expect(mbox).toContain(`Subject: ${subject}`);
+    expect(mbox).toContain('Votre rendez-vous est confirmé.');
+
     // Delegated to camille: she sees hugo's mail, never what he filed as personal.
     await delegate([{ id: camille.id }]);
     const seen = async () => {
@@ -674,5 +689,57 @@ test('mail filed as personal stays out of reach of a delegate', async ({ browser
     expect(view?.found).toBe(0);
   } finally {
     await delegate([]);
+  }
+});
+
+test('a person leaves: cut off, handed to a successor with an automatic reply, then purged after the date', async ({
+  browser,
+}) => {
+  const username = 'e2e-depart';
+  await removeUser(username);
+  try {
+    const created = await api('moi', '/api/admin/users', {
+      method: 'POST',
+      body: { username, firstName: 'Paul', lastName: 'Départ', password: 'Bienvenue-2026' },
+    });
+    expect(created.status).toBe(201);
+    const { id } = created.body as { id: string };
+    await expect.poll(async () => (await mailAccounts()).map((a) => a.name), { timeout: 20_000 }).toContain(username);
+
+    const moi = await signedIn(browser, 'moi');
+    await moi.goto(`/admin/users/${id}`);
+    const page = moi.getByRole('dialog', { name: 'Gérer Paul Départ' });
+    await page.getByRole('button', { name: 'Préparer le départ' }).click();
+    const departure = moi.getByRole('dialog', { name: 'Départ de Paul Départ' });
+    await departure.getByRole('combobox', { name: 'Successeur' }).selectOption({ label: 'Camille Laurent' });
+    await departure.getByRole('checkbox').check();
+    await departure.getByRole('button', { name: 'Confirmer le départ' }).click();
+    await expect(page.getByRole('region', { name: 'Départ' }).getByRole('status')).toContainText('Parti');
+
+    // Cut off, an automatic reply pointing to the successor, the mailbox open to her.
+    const { users } = (await api('moi', '/api/admin/directory')).body as {
+      users: { id: string; enabled: boolean; delegates: { id: string }[] }[];
+    };
+    const camille = (await api('camille', '/api/me')).body as { id: string };
+    expect(users.find((u) => u.id === id)).toMatchObject({ enabled: false, delegates: [{ id: camille.id }] });
+    expect(await autoReply(username)).toMatchObject({
+      isEnabled: true,
+      textBody: expect.stringContaining('camille@amana.test'),
+    });
+
+    // The retention over (the API takes no past date: set in the directory itself), the sync
+    // deletes the mailbox, then the account, at its next run.
+    await setAttribute(username, 'amana_departure', ['2000-01-01']);
+    await api('moi', `/api/admin/users/${id}/delegates`, { method: 'PUT', body: { delegates: [] } });
+    await expect
+      .poll(async () => (await mailAccounts()).map((a) => a.name), { timeout: 30_000 })
+      .not.toContain(username);
+    await expect
+      .poll(async () =>
+        ((await api('moi', '/api/admin/directory')).body as { users: { id: string }[] }).users.map((u) => u.id),
+      )
+      .not.toContain(id);
+  } finally {
+    await removeUser(username);
   }
 });

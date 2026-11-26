@@ -324,6 +324,13 @@ impl Stalwart {
         Ok(())
     }
 
+    /// Deletes a mailbox and all its mail, for good: once a departed person's retention is over.
+    pub fn purge_account(&mut self, account_id: &str) -> Result<()> {
+        let id = self.account_id()?;
+        self.call(json!([["x:Account/set", { "accountId": id, "destroy": [account_id] }, "d"]]))?;
+        Ok(())
+    }
+
     /// Applies settings changed in the data store (directories, milters) without a restart.
     pub fn reload_settings(&mut self) -> Result<()> {
         let account_id = self.account_id()?;
@@ -435,6 +442,32 @@ impl crate::api::MailServer for Stalwart {
     fn create_domain(&mut self, name: &str) -> Result<Option<String>> {
         let (id, created) = self.ensure_domain(name)?;
         Ok(created.then_some(id))
+    }
+
+    fn set_auto_reply(&mut self, directory_id: &str, text: Option<&str>) -> Result<bool> {
+        let Some(account) = self.accounts()?.into_iter().find(|a| a.external_id.as_deref() == Some(directory_id))
+        else {
+            return Ok(false);
+        };
+        let singleton = match text {
+            Some(text) => {
+                json!({ "isEnabled": true, "subject": null, "textBody": text, "fromDate": null, "toDate": null })
+            }
+            None => json!({ "isEnabled": false }),
+        };
+        let calls =
+            json!([["VacationResponse/set", { "accountId": account.id, "update": { "singleton": singleton } }, "v"]]);
+        let results =
+            self.call_using(&["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:vacationresponse"], calls)?;
+        if let Some(refused) = results.first().and_then(|r| r["notUpdated"].as_object()).filter(|o| !o.is_empty()) {
+            return Err(format!(
+                "Stalwart account {}: automatic reply refused: {}",
+                account.id,
+                Value::from(refused.clone())
+            )
+            .into());
+        }
+        Ok(true)
     }
 
     fn delete_domain(&mut self, id: &str) -> Result<DomainRemoval> {

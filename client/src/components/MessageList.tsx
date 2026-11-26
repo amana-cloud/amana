@@ -27,6 +27,8 @@ interface Props {
   title: string;
   /** A line under the title, about the mailbox open (a colleague's, delegated). */
   notice?: string;
+  /** An action next to the notice. */
+  noticeAction?: { label: string; onClick: () => void };
   conversations: Conversation[];
   selectedId: string | null;
   checked: Set<string>;
@@ -79,6 +81,7 @@ function excerptAround(body: string, terms: string[]): string {
 export function MessageList({
   title,
   notice,
+  noticeAction,
   conversations,
   selectedId,
   checked,
@@ -239,9 +242,16 @@ export function MessageList({
           </div>
         )}
         {notice && (
-          <p className="bg-canvas-muted text-fg-muted m-0 rounded-md px-3 py-2 text-xs" role="note">
-            {notice}
-          </p>
+          <div className="bg-canvas-muted text-fg-muted flex items-center gap-3 rounded-md px-3 py-2 text-xs">
+            <p className="m-0 flex-1" role="note">
+              {notice}
+            </p>
+            {noticeAction && (
+              <button type="button" className="btn btn-secondary btn-sm flex-none" onClick={noticeAction.onClick}>
+                {noticeAction.label}
+              </button>
+            )}
+          </div>
         )}
         <label className="bg-canvas-inset text-fg-muted focus-within:border-accent-emphasis focus-within:bg-canvas focus-within:outline-focus flex h-10 items-center gap-2.5 rounded-lg border border-transparent px-3 transition-[border-color,background] focus-within:outline-2 focus-within:-outline-offset-2">
           <Search size={16} strokeWidth={2} />

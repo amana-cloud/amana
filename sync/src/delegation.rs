@@ -125,6 +125,7 @@ mod tests {
                 .iter()
                 .map(|(to, until)| Delegation { to: (*to).into(), until: until.map(str::to_owned) })
                 .collect(),
+            departure: None,
         }
     }
 

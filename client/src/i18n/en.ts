@@ -159,6 +159,8 @@ export const en: Messages = {
   movedToInbox: ['Conversation moved to inbox', '{n} conversations moved to inbox'],
   archived: ['Conversation archived', '{n} conversations archived'],
   movedToPersonal: ['Conversation moved to Personal', '{n} conversations moved to Personal'],
+  exportPersonal: 'Export (.mbox)',
+  exportPersonalFailed: 'The export failed. Try again.',
   personalHint:
     'Your private mail: never opened to the colleagues you delegate your mailbox to, nor handed over if you leave the organization.',
   movedToSpam: ['Conversation reported as spam', '{n} conversations reported as spam'],
@@ -246,6 +248,31 @@ export const en: Messages = {
   adminSetPassword: 'Set',
   adminPasswordSet: 'Temporary password set: a new one will be asked for at next sign-in.',
   adminDone: 'Done',
+  adminDeparture: 'Departure',
+  adminDepartureHint:
+    'When the person leaves the organization: their access is cut, their mail handed to a successor, an automatic reply goes out from their address, then everything is deleted on the date chosen.',
+  adminDepartureWarn: 'Tell the person first: they can file their private mail in Personal and export it.',
+  adminPrepareDeparture: 'Prepare the departure',
+  adminDepartureTitle: (name) => `${name} leaves`,
+  adminSuccessor: 'Successor',
+  adminSuccessorHint: 'Opens the mailbox from their own until it is deleted. Personal mail stays private.',
+  adminNoSuccessor: 'No one',
+  adminAutoReply: 'Automatic reply',
+  adminAutoReplyHint: 'Sent to whoever writes to the old address. Leave empty for no reply.',
+  adminAutoReplyText: (name, successor) =>
+    successor
+      ? `Hello,\n\n${name} has left the organization. For anything, please write to ${successor}.\n\nThank you.`
+      : `Hello,\n\n${name} has left the organization.\n\nThank you.`,
+  adminRetention: 'Mail kept for',
+  adminRetentionDays: (n) => `${n} days`,
+  adminPurgeOn: (date) => `Deleted for good on ${date}`,
+  adminDepartureConfirm: (date) =>
+    `I understand the mailbox and the account will be deleted for good the day after ${date}.`,
+  adminConfirmDeparture: 'Confirm the departure',
+  adminDepartureDone: (date) => `Left: access cut. Mail kept until ${date} included, then deleted with the account.`,
+  adminDepartureSuccessor: (name) => `Handed to ${name}.`,
+  adminCancelDeparture: 'Cancel the departure',
+  adminLeft: 'Left',
   adminAddGroup: 'New group',
   adminGroupName: 'Group name',
   adminGroupAddressWillBe: (address) => `Its shared mailbox will be ${address}`,

@@ -20,6 +20,7 @@ import type {
   MailAccount,
   StorageFolder,
 } from '../types';
+import { toMbox } from './mbox';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import {
   type AdminApi,
@@ -799,6 +800,32 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return res.blob();
   }
 
+  async function exportPersonal(): Promise<Blob> {
+    const personal = roleMailbox('personal');
+    if (!personal) return new Blob([], { type: 'application/mbox' });
+    const [, found] = await request(
+      [MAIL],
+      [
+        ['Email/query', { accountId, filter: { inMailbox: personal }, sort: [{ property: 'receivedAt' }] }, 'q'],
+        [
+          'Email/get',
+          {
+            accountId,
+            '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+            properties: ['blobId', 'receivedAt'],
+          },
+          'g',
+        ],
+      ],
+    );
+    const messages = [];
+    for (const { blobId, receivedAt } of found.list as { blobId: string; receivedAt: string }[]) {
+      const raw = await download({ name: 'message.eml', type: 'message/rfc822', size: 0, blobId });
+      messages.push({ raw: await raw.text(), date: new Date(receivedAt) });
+    }
+    return new Blob([toMbox(messages)], { type: 'application/mbox' });
+  }
+
   /** The HTML parts of one message, and object URLs for the inline images it references. */
   async function html(email: Email): Promise<MessageHtml> {
     const [result] = await request(
@@ -1036,6 +1063,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         .records,
     createDomain: async (name) => void (await backend('POST', 'domains', { name })),
     deleteDomain: async (id) => void (await backend('DELETE', `domains/${encodeURIComponent(id)}`)),
+    planDeparture: async (id, plan) => void (await backend('PUT', `users/${encodeURIComponent(id)}/departure`, plan)),
+    cancelDeparture: async (id) => void (await backend('DELETE', `users/${encodeURIComponent(id)}/departure`)),
     setDelegates: async (id, delegates) =>
       void (await backend('PUT', `users/${encodeURIComponent(id)}/delegates`, { delegates })),
     createGroup: async (name) => void (await backend('POST', 'groups', { name })),
@@ -1049,6 +1078,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   return {
     kind: 'jmap',
+    exportPersonal,
     admin,
     personal,
     load,

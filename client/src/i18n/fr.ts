@@ -177,6 +177,8 @@ export const fr = {
   movedToInbox: ['Conversation déplacée dans la réception', '{n} conversations déplacées dans la réception'] as Forms,
   archived: ['Conversation archivée', '{n} conversations archivées'] as Forms,
   movedToPersonal: ['Conversation rangée dans Personnel', '{n} conversations rangées dans Personnel'] as Forms,
+  exportPersonal: 'Exporter (.mbox)',
+  exportPersonalFailed: 'L’export n’a pas pu se faire. Réessayez.',
   personalHint:
     'Votre courrier privé : jamais ouvert aux collègues à qui vous déléguez votre boîte, ni transmis si vous quittez l’organisation.',
   movedToSpam: ['Conversation signalée comme spam', '{n} conversations signalées comme spam'] as Forms,
@@ -266,6 +268,32 @@ export const fr = {
   adminSetPassword: 'Définir',
   adminPasswordSet: 'Mot de passe temporaire défini : un nouveau sera demandé à la prochaine connexion.',
   adminDone: 'Terminé',
+  adminDeparture: 'Départ',
+  adminDepartureHint:
+    'Quand la personne quitte l’organisation : son accès est coupé, son courrier transmis à un successeur, une réponse automatique part de son adresse, puis tout est supprimé à la date choisie.',
+  adminDepartureWarn: 'Prévenez la personne avant : elle peut ranger son courrier privé dans Personnel et l’exporter.',
+  adminPrepareDeparture: 'Préparer le départ',
+  adminDepartureTitle: (name: string) => `Départ de ${name}`,
+  adminSuccessor: 'Successeur',
+  adminSuccessorHint: 'Ouvre la boîte depuis la sienne jusqu’à sa suppression. Le courrier personnel reste privé.',
+  adminNoSuccessor: 'Personne',
+  adminAutoReply: 'Réponse automatique',
+  adminAutoReplyHint: 'Envoyée à qui écrit à l’ancienne adresse. Laissez vide pour ne pas répondre.',
+  adminAutoReplyText: (name: string, successor: string | null) =>
+    successor
+      ? `Bonjour,\n\n${name} a quitté l’organisation. Pour toute demande, écrivez à ${successor}.\n\nMerci.`
+      : `Bonjour,\n\n${name} a quitté l’organisation.\n\nMerci.`,
+  adminRetention: 'Conservation du courrier',
+  adminRetentionDays: (n: number) => `${n} jours`,
+  adminPurgeOn: (date: string) => `Suppression définitive le ${date}`,
+  adminDepartureConfirm: (date: string) =>
+    `Je comprends que la boîte et le compte seront supprimés définitivement le lendemain du ${date}.`,
+  adminConfirmDeparture: 'Confirmer le départ',
+  adminDepartureDone: (date: string) =>
+    `Parti : accès coupé. Courrier conservé jusqu’au ${date} inclus, puis supprimé avec le compte.`,
+  adminDepartureSuccessor: (name: string) => `Transmis à ${name}.`,
+  adminCancelDeparture: 'Annuler le départ',
+  adminLeft: 'Parti',
   adminAddGroup: 'Nouveau groupe',
   adminGroupName: 'Nom du groupe',
   adminGroupAddressWillBe: (address: string) => `Sa boîte partagée sera ${address}`,

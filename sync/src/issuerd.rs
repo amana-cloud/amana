@@ -12,8 +12,8 @@ use ureq::http::Response;
 
 use crate::config::IssuerdConfig;
 use crate::directory::{
-    Change, DELEGATES_ATTRIBUTE, Delegation, Directory, DirectoryAdmin, DirectoryGroup, DirectoryProvider,
-    DirectoryUser, NewUser, Refusal,
+    Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin, DirectoryGroup,
+    DirectoryProvider, DirectoryUser, NewUser, Refusal,
 };
 use crate::http::{self, Result};
 
@@ -78,6 +78,7 @@ impl DirectoryProvider for Issuerd {
             .map(|u| {
                 let delegates =
                     attribute(&u, DELEGATES_ATTRIBUTE).iter().filter_map(|v| Delegation::decode(v)).collect();
+                let departure = attribute(&u, DEPARTURE_ATTRIBUTE).first().and_then(|v| Departure::decode(v));
                 DirectoryUser {
                     group_ids: membership.remove(&u.id).unwrap_or_default(),
                     id: u.id,
@@ -86,6 +87,7 @@ impl DirectoryProvider for Issuerd {
                     last_name: u.last_name,
                     enabled: u.enabled,
                     delegates,
+                    departure,
                 }
             })
             .collect();
@@ -134,6 +136,15 @@ impl DirectoryAdmin for Issuerd {
     fn set_delegates(&mut self, user_id: &str, delegates: &[Delegation]) -> Change {
         let values: Vec<String> = delegates.iter().map(Delegation::encode).collect();
         self.set_attribute(user_id, DELEGATES_ATTRIBUTE, &values)
+    }
+
+    fn set_departure(&mut self, user_id: &str, departure: Option<&Departure>) -> Change {
+        let values: Vec<String> = departure.map(Departure::encode).into_iter().collect();
+        self.set_attribute(user_id, DEPARTURE_ATTRIBUTE, &values)
+    }
+
+    fn delete_user(&mut self, user_id: &str) -> Change {
+        self.change(Verb::Delete, &format!("users/{}", segment(user_id)?), None).map(drop)
     }
 
     fn reset_password(&mut self, user_id: &str, password: &str) -> Change {

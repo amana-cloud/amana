@@ -14,6 +14,7 @@ import type {
   Label,
   MailAccount,
 } from '../types';
+import { toMbox } from './mbox';
 import { type AdminApi, AdminError, type ListQuery, type MailSource, type PersonalApi } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
@@ -192,6 +193,25 @@ function createMailbox(
     openAccount,
     admin,
     personal,
+    exportPersonal: async () => {
+      const address = (c: Contact) => `${c.name} <${c.email}>`;
+      const messages = [...emails.values()]
+        .filter((e) => e.folder === 'personal')
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .map((e) => ({
+          date: new Date(e.date),
+          raw: [
+            `From: ${address(e.from)}`,
+            `To: ${e.to.map(address).join(', ')}`,
+            `Subject: ${e.subject}`,
+            `Date: ${new Date(e.date).toUTCString()}`,
+            'Content-Type: text/plain; charset=utf-8',
+            '',
+            e.body ?? '',
+          ].join('\n'),
+        }));
+      return new Blob([toMbox(messages)], { type: 'application/mbox' });
+    },
   };
 }
 
@@ -213,6 +233,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       storage: { used: Math.round(4.6 * GB), limit: 5 * GB },
       aliases: [],
       delegates: [],
+      departure: null,
     },
     {
       id: 'u2',
@@ -224,6 +245,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       storage: { used: Math.round(0.8 * GB), limit: 5 * GB },
       aliases: [],
       delegates: [],
+      departure: null,
     },
     {
       id: 'u3',
@@ -235,6 +257,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       storage: null,
       aliases: [],
       delegates: [],
+      departure: null,
     },
     {
       id: 'u4',
@@ -246,6 +269,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       storage: { used: Math.round(1.3 * GB), limit: 5 * GB },
       aliases: [],
       delegates: [],
+      departure: null,
     },
     {
       id: 'u5',
@@ -258,6 +282,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
       aliases: [],
       // Away: her mailbox is open to "moi", who sees it in the demo.
       delegates: [{ id: 'u4', until: inDays(14) }],
+      departure: null,
     },
   ],
   groups: [
@@ -330,6 +355,8 @@ const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
 /** The backend's rules, in memory: usernames that make an address, 8-character passwords, no self-disabling. */
 function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
   const directory = structuredClone(DEMO_DIRECTORY);
+  /** Automatic replies set on departed people's mailboxes. */
+  const replies = new Map<string, string | null>();
   const setDelegates = (id: string, delegates: Delegate[]) => {
     const target = directory.users.find((u) => u.id === id);
     if (!target) throw new AdminError('missing', 'no such user');
@@ -390,6 +417,7 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
         storage: { used: 0, limit: null },
         aliases: [],
         delegates: [],
+        departure: null,
       });
       directory.users.sort((a, b) => a.username.localeCompare(b.username));
     },
@@ -416,6 +444,22 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
       target.storage.limit = limit;
     },
     setDelegates: async (id, delegates) => setDelegates(id, delegates),
+    planDeparture: async (id, { purgeOn, successor, autoReply }) => {
+      if (id === directory.you) throw new AdminError('self', 'you cannot plan your own departure');
+      const target = user(id);
+      if (purgeOn < new Date().toISOString().slice(0, 10)) throw new AdminError('invalid', 'the purge date is past');
+      target.departure = { purgeOn, successor };
+      target.enabled = false;
+      target.delegates = successor ? [{ id: successor, until: purgeOn }] : [];
+      replies.set(id, autoReply);
+    },
+    cancelDeparture: async (id) => {
+      const target = user(id);
+      target.departure = null;
+      target.enabled = true;
+      target.delegates = [];
+      replies.delete(id);
+    },
     setAliases: async (id, wanted) => {
       const target = [...directory.users, ...directory.groups].find((entry) => entry.id === id);
       if (!target) throw new AdminError('missing', 'no such user or group');

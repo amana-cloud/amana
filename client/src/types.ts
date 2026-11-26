@@ -38,6 +38,20 @@ export interface AdminUser {
   aliases: string[];
   /** Colleagues who may open their mailbox. */
   delegates: Delegate[];
+  /** Set once they left: access cut, mail kept until the purge. */
+  departure: AdminDeparture | null;
+}
+
+/** A person who left: their mail is deleted after `purgeOn` (YYYY-MM-DD), with their account. */
+export interface AdminDeparture {
+  purgeOn: string;
+  /** Who opens their mailbox until then. */
+  successor: string | null;
+}
+
+export interface DeparturePlan extends AdminDeparture {
+  /** Sent back to whoever writes to the old address; none for no reply. */
+  autoReply: string | null;
 }
 
 /** A colleague given access to someone's mailbox, until a day included (YYYY-MM-DD) or with no end. */

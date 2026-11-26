@@ -61,6 +61,50 @@ export async function removeGroup(name: string) {
   await removeMailAccount(name);
 }
 
+/** Sets a user attribute in the identity provider, as its administrator: for what the API refuses. */
+export async function setAttribute(username: string, name: string, values: string[]) {
+  const headers = { ...(await providerAdmin()), 'content-type': 'application/json' };
+  const users = `${ISSUERD_URL}/admin/realms/amana/users`;
+  const [found] = (await (
+    await fetch(`${users}?username=${encodeURIComponent(username)}&exact=true`, { headers })
+  ).json()) as {
+    id: string;
+  }[];
+  if (!found) throw new Error(`No user ${username}`);
+  const user = await (await fetch(`${users}/${found.id}`, { headers })).json();
+  user.attributes = { ...(user.attributes ?? {}), [name]: values };
+  const response = await fetch(`${users}/${found.id}`, { method: 'PUT', headers, body: JSON.stringify(user) });
+  if (!response.ok) throw new Error(`Attribute ${name} of ${username}: ${response.status}`);
+}
+
+async function providerAdmin(): Promise<Record<string, string>> {
+  const login = await fetch(`${ISSUERD_URL}/realms/master/protocol/openid-connect/token`, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'password',
+      client_id: 'admin-cli',
+      username: 'admin',
+      password: PASSWORD,
+    }),
+  });
+  return { authorization: `Bearer ${((await login.json()) as { access_token: string }).access_token}` };
+}
+
+/** The automatic reply of a mailbox, as the mail server holds it. */
+export async function autoReply(username: string): Promise<{ isEnabled: boolean; textBody: string | null } | null> {
+  const account = (await mailAccounts()).find((a) => a.name === username);
+  if (!account) return null;
+  const response = await fetch(`${JMAP_URL}/`, {
+    method: 'POST',
+    headers: { authorization: ADMIN, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:vacationresponse'],
+      methodCalls: [['VacationResponse/get', { accountId: account.id }, 'v']],
+    }),
+  });
+  return (await response.json()).methodResponses[0][1].list[0];
+}
+
 async function removeFromProvider(
   collection: 'users' | 'groups',
   query: string,

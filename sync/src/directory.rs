@@ -17,7 +17,58 @@ pub struct DirectoryUser {
     pub group_ids: Vec<String>,
     /// Colleagues who may open this user's mailbox, during an absence or after they leave.
     pub delegates: Vec<Delegation>,
+    /// Set when the person left: their mailbox is purged after `purge_on`.
+    pub departure: Option<Departure>,
 }
+
+/// A person who left: their access is cut, their mail kept until `purge_on` (YYYY-MM-DD), then
+/// deleted with their account. A successor may open it meanwhile, as a delegate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Departure {
+    pub purge_on: String,
+    pub successor: Option<String>,
+}
+
+impl Departure {
+    /// As the identity provider stores it, in a user attribute: `YYYY-MM-DD` or `YYYY-MM-DD|id`.
+    pub fn encode(&self) -> String {
+        match &self.successor {
+            Some(successor) => format!("{}|{successor}", self.purge_on),
+            None => self.purge_on.clone(),
+        }
+    }
+
+    pub fn decode(value: &str) -> Option<Self> {
+        let (purge_on, successor) = match value.split_once('|') {
+            Some((date, id)) => (date, Some(id.to_owned()).filter(|id| !id.is_empty())),
+            None => (value, None),
+        };
+        (purge_on.len() == 10).then(|| Departure { purge_on: purge_on.to_owned(), successor })
+    }
+
+    /// The retention is over: the day after `purge_on`.
+    pub fn due(&self, today: &str) -> bool {
+        today > self.purge_on.as_str()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_departure_is_kept_as_a_date_and_a_successor_and_due_the_day_after() {
+        let departure = Departure { purge_on: "2026-12-31".into(), successor: Some("u2".into()) };
+        assert_eq!(Departure::decode(&departure.encode()), Some(departure.clone()));
+        assert_eq!(Departure::decode("2026-12-31"), Some(Departure { successor: None, ..departure.clone() }));
+        assert_eq!(Departure::decode("soon"), None);
+        assert!(!departure.due("2026-12-31"));
+        assert!(departure.due("2027-01-01"));
+    }
+}
+
+/// The user attribute a departure is kept in.
+pub const DEPARTURE_ATTRIBUTE: &str = "amana_departure";
 
 /// Access to a person's mailbox, given to a colleague (`to`, a user id) until a day included, or
 /// with no end.
@@ -116,6 +167,10 @@ pub trait DirectoryAdmin {
     fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change;
     /// Replaces who may open a user's mailbox.
     fn set_delegates(&mut self, user_id: &str, delegates: &[Delegation]) -> Change;
+    /// Records a person's departure, or clears it.
+    fn set_departure(&mut self, user_id: &str, departure: Option<&Departure>) -> Change;
+    /// Removes a person for good: only once their retention is over.
+    fn delete_user(&mut self, user_id: &str) -> Change;
     /// Adds a top-level group; returns its id.
     fn create_group(&mut self, name: &str) -> Change<String>;
     /// Removes the group and its memberships.

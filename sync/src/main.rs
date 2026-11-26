@@ -53,7 +53,8 @@ impl Sync {
             setup::set_up(self.directory.as_mut(), &mut self.stalwart, &self.config, &domain_id)?;
             self.ready = true;
         }
-        let directory = self.directory.directory()?;
+        let mut directory = self.directory.directory()?;
+        self.purge_departed(&mut directory)?;
 
         // Groups first: user memberships point to their account ids.
         let groups = plan::plan_groups(&directory.groups, &self.stalwart.accounts()?, &domain_id);
@@ -92,6 +93,33 @@ impl Sync {
             eprintln!("! {notice}");
         }
         self.reported = notices;
+        Ok(())
+    }
+}
+
+impl Sync {
+    /// The people whose retention is over after they left: their mailbox, then their account, for
+    /// good. Only someone still disabled: a departure cancelled has no date any more.
+    fn purge_departed(&mut self, directory: &mut directory::Directory) -> Result<()> {
+        let today = delegation::today();
+        let due: Vec<(String, String)> = directory
+            .users
+            .iter()
+            .filter(|u| !u.enabled && u.departure.as_ref().is_some_and(|d| d.due(&today)))
+            .map(|u| (u.id.clone(), u.username.clone()))
+            .collect();
+        if due.is_empty() {
+            return Ok(());
+        }
+        let accounts = self.stalwart.accounts()?;
+        for (id, username) in &due {
+            if let Some(account) = accounts.iter().find(|a| a.external_id.as_deref() == Some(id.as_str()) && !a.admin) {
+                self.stalwart.purge_account(&account.id)?;
+            }
+            self.directory.delete_user(id).map_err(|refusal| format!("purging {username}: {refusal:?}"))?;
+            println!("- user {username}: retention over, mailbox and account deleted");
+        }
+        directory.users.retain(|u| !due.iter().any(|(id, _)| id == &u.id));
         Ok(())
     }
 }

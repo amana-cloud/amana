@@ -216,6 +216,7 @@ mod tests {
             enabled: true,
             group_ids: vec![],
             delegates: vec![],
+            departure: None,
         }
     }
 

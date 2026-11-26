@@ -8,10 +8,12 @@ import { useI18n } from '../i18n';
 import type { AdminApi } from '../mail/source';
 import type { AdminDirectory, AdminUser } from '../types';
 import { AliasEditor, takenElsewhere } from './Aliases';
+import { DepartureDialog, DepartureSection } from './Departure';
 import { useChange } from './queries';
 import { LimitSelect, StorageUsage } from './Storage';
 
-export const fullName = (user: AdminUser) => [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
+export const fullName = (user: Pick<AdminUser, 'firstName' | 'lastName' | 'username'>) =>
+  [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
 
 /** The backend's own rule: the username is the address's local part. */
 export const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
@@ -294,6 +296,8 @@ export function UserDialog({
   const [password, setPassword] = useState(generatePassword);
   const [passwordSet, setPasswordSet] = useState(false);
   const self = user.id === directory.you;
+  /** The departure dialog, over this page. */
+  const [preparing, setPreparing] = useState(false);
   const name = fullName(user);
   const groupsId = useId();
 
@@ -323,7 +327,7 @@ export function UserDialog({
           <div className="flex min-w-0 flex-col">
             <span className="truncate">{`${user.username}@${directory.domain}`}</span>
             <span className={user.enabled ? 'text-fg-accent text-xs font-medium' : 'text-fg-muted text-xs font-medium'}>
-              {user.enabled ? t.adminActive : t.adminDisabled}
+              {user.departure ? t.adminLeft : user.enabled ? t.adminActive : t.adminDisabled}
             </span>
           </div>
         </div>
@@ -352,7 +356,8 @@ export function UserDialog({
           <p className="text-fg-muted m-0 text-sm">
             {self ? t.adminSelfHint : user.enabled ? t.adminDisableHint : t.adminEnableHint}
           </p>
-          <div>
+          {/* Someone who left comes back by cancelling the departure, below. */}
+          <div hidden={Boolean(user.departure)}>
             <button
               type="button"
               className={user.enabled ? 'btn btn-secondary text-fg-danger' : 'btn btn-primary'}
@@ -455,12 +460,18 @@ export function UserDialog({
             {reset.error && <Alert>{reset.error}</Alert>}
           </form>
         </section>
+        {!self && (
+          <DepartureSection admin={admin} directory={directory} user={user} onPrepare={() => setPreparing(true)} />
+        )}
       </div>
       <footer className="border-line flex justify-end border-t px-6 py-3">
         <button type="button" className="btn btn-secondary" onClick={onClose}>
           {t.adminDone}
         </button>
       </footer>
+      {preparing && (
+        <DepartureDialog admin={admin} directory={directory} user={user} onClose={() => setPreparing(false)} />
+      )}
     </Modal>
   );
 }
