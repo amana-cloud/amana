@@ -98,8 +98,9 @@ interface Props {
 }
 
 export default function App({ source, initial, onSignOut }: Props) {
-  const { me } = initial;
-  const isMe = (c: Contact) => sameAddress(c, me);
+  const { me, identities } = initial;
+  /** The user's own address, or a shared mailbox's they can send as. */
+  const isMine = (c: Contact) => identities.some((i) => sameAddress(i, c));
   const [view, setView] = useState<View>('inbox');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
@@ -136,6 +137,7 @@ export default function App({ source, initial, onSignOut }: Props) {
         key: Date.now(),
         value: {
           threadId: email.threadId,
+          from: email.from,
           to: email.to,
           cc: email.cc ?? [],
           subject: email.subject === t.noSubject ? '' : email.subject,
@@ -354,7 +356,7 @@ export default function App({ source, initial, onSignOut }: Props) {
     if (folder === 'drafts' || folder === 'sent') return;
     withUndo(targets, moved[folder], (c) => {
       const shown = messageIds(c);
-      return (e) => (shown.has(e.id) ? relocate(e, folder, isMe(e.from)) : e);
+      return (e) => (shown.has(e.id) ? relocate(e, folder, isMine(e.from)) : e);
     });
   };
 
@@ -453,12 +455,18 @@ export default function App({ source, initial, onSignOut }: Props) {
         notify(t.messageUnavailable);
       });
 
-  /** Replying to my own message goes to its recipients; "all" adds everyone else (minus me) in Cc. */
+  /**
+   * Replying to my own message goes to its recipients; "all" adds everyone else (minus me) in Cc.
+   * The reply is sent as the address the message was sent as, or to: a shared mailbox answers as itself.
+   */
   const replyDraft = (email: Email, body: string, all: boolean): Draft => {
-    const fromMe = isMe(email.from);
-    const others = [...email.to, ...(email.cc ?? [])].filter((c) => !isMe(c) && !sameAddress(c, email.from));
+    const fromMe = isMine(email.from);
+    const recipients = [...email.to, ...(email.cc ?? [])];
+    const others = recipients.filter((c) => !isMine(c) && !sameAddress(c, email.from));
+    const as = fromMe ? email.from : identities.find((i) => recipients.some((c) => sameAddress(c, i)));
     return {
       threadId: threadOf(email),
+      from: as && identities.find((i) => sameAddress(i, as)),
       to: fromMe ? email.to : [email.from],
       cc: all ? (fromMe ? (email.cc ?? []) : others) : [],
       subject: replySubject(email.subject),
@@ -486,6 +494,7 @@ export default function App({ source, initial, onSignOut }: Props) {
       compose({
         id: email.id,
         threadId: email.threadId,
+        from: email.from,
         to: email.to,
         cc: email.cc ?? [],
         subject: email.subject,
@@ -501,7 +510,7 @@ export default function App({ source, initial, onSignOut }: Props) {
       id,
       threadId: value.threadId ?? id,
       folder,
-      from: me,
+      from: value.from ?? me,
       to: value.to,
       cc: value.cc,
       subject: value.subject.trim() || t.noSubject,
@@ -868,6 +877,7 @@ export default function App({ source, initial, onSignOut }: Props) {
         <Composer
           key={draft.key}
           initial={draft.value}
+          identities={identities}
           contacts={contacts}
           onSend={send}
           onClose={closeComposer}

@@ -110,6 +110,7 @@ export const fr = {
   yesterday: 'Hier',
 
   // Recipients
+  from: 'De',
   to: 'À',
   cc: 'Cc',
   /** French puts a space before the colon. */

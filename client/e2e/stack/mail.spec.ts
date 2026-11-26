@@ -26,8 +26,8 @@ test('a message sent by one user reaches another, live', async ({ browser }) => 
 
   await moi.getByRole('button', { name: 'Nouveau message' }).click();
   const composer = moi.getByRole('dialog', { name: 'Nouveau message' });
-  await composer.getByRole('combobox').fill('camille@amana.test');
-  await composer.getByRole('combobox').press('Enter');
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+  await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill(subject);
   await composer.getByPlaceholder('Votre message…').fill('Envoyé par un test de bout en bout.');
   await composer.getByRole('button', { name: 'Envoyer' }).click();
@@ -35,6 +35,47 @@ test('a message sent by one user reaches another, live', async ({ browser }) => 
   // No reload: the push from the mail server brings it in.
   const inbox = camille.getByRole('region', { name: 'Conversations' });
   await expect(inbox.getByText(subject, { exact: true })).toBeVisible({ timeout: 15_000 });
+});
+
+test('a member of a group writes as its shared mailbox', async ({ browser }) => {
+  const subject = `${PREFIX} direction ${Date.now()}`;
+  const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
+
+  await moi.getByRole('button', { name: 'Nouveau message' }).click();
+  const composer = moi.getByRole('dialog', { name: 'Nouveau message' });
+  // Their own address unless they choose another (moi is in "direction": issuerd/provision.yaml).
+  const from = composer.getByRole('combobox', { name: 'De' });
+  await expect(from).toHaveValue('moi@amana.test');
+  await from.selectOption('direction@amana.test');
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+  await composer.getByRole('combobox', { name: 'À' }).press('Enter');
+  await composer.getByLabel('Objet').fill(subject);
+  await composer.getByPlaceholder('Votre message…').fill('Envoyé au nom de la direction.');
+  await composer.getByRole('button', { name: 'Envoyer' }).click();
+
+  const inbox = camille.getByRole('region', { name: 'Conversations' });
+  await inbox.getByText(subject, { exact: true }).click({ timeout: 15_000 });
+  await expect(camille.getByRole('region', { name: 'Lecture' })).toContainText('<direction@amana.test>');
+});
+
+test('a reply to mail sent to a shared mailbox goes out as that mailbox', async ({ page }) => {
+  const subject = `${PREFIX} pour la direction ${Date.now()}`;
+  await deliver(
+    'moi',
+    [
+      'From: Client <client@example.com>',
+      'To: direction@amana.test',
+      `Subject: ${subject}`,
+      `Message-ID: <direction-${Date.now()}@example.com>`,
+      '',
+      'Une question pour la direction.',
+    ].join('\n'),
+  );
+  await signIn(page, 'moi');
+  await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
+  await page.getByRole('button', { name: /^Répondre à Client/ }).click();
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue('direction@amana.test');
 });
 
 /** A 1×1 red PNG: the inline image of the HTML message below. */

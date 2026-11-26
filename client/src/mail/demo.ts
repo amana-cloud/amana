@@ -1,5 +1,5 @@
 import { categoryOf, sortOnArrival } from '../categories';
-import { demoHtml, initialEmails, labels, me } from '../data';
+import { demoHtml, identities, initialEmails, labels, me } from '../data';
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
 import { countUnread, groupThreads, inView, threadOf } from '../threads';
@@ -58,6 +58,7 @@ export function createDemoSource(): MailSource {
       }),
       labels: [...labels, ...created],
       me,
+      identities,
       generation: 0,
     }),
     page: async (query, start, size) => {
@@ -122,7 +123,7 @@ export function createDemoSource(): MailSource {
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({
       admin: true,
-      shared: ['equipe@amana.local'],
+      shared: identities.slice(1).map((i) => i.email),
       storage: { used: Math.round(1.3 * 1024 ** 3), limit: 5 * 1024 ** 3 },
       manageUrl: null,
     }),

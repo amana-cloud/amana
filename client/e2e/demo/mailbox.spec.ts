@@ -132,8 +132,8 @@ test('stars a conversation, which then shows in Favorites', async ({ mailbox }) 
 test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
   await (await mailbox.sidebarButton('Nouveau message')).click();
   const composer = page.getByRole('dialog', { name: 'Nouveau message' });
-  await composer.getByRole('combobox').fill('camille@amana.test');
-  await composer.getByRole('combobox').press('Enter');
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+  await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill('Test Playwright');
   await composer.getByPlaceholder('Votre message…').fill('Envoyé par un test.');
   await composer.getByRole('button', { name: 'Envoyer' }).click();

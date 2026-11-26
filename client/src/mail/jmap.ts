@@ -6,7 +6,7 @@ import {
   SORTED_KEYWORD,
   sortOnArrival,
 } from '../categories';
-import { hueOf, stripAccents } from '../format';
+import { hueOf, sameAddress, stripAccents } from '../format';
 import { searchTerms, type Term } from '../search';
 import { type Counts, labelOf, type Scope } from '../threads';
 import type { AccountDetails, Attachment, Contact, Email, Label, StorageFolder } from '../types';
@@ -276,8 +276,11 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
 
   // Mailboxes, refreshed on every load. Role mailboxes are folders, the others are labels.
   let mailboxes: JmapMailbox[] = [];
-  let identityId = '';
+  /** The user's own identity first, then those of the shared mailboxes they belong to. */
+  let identities: (Contact & { id: string })[] = [];
   let me: Contact = { name: raw.username, email: raw.username };
+  /** The identity a message is sent as: the one of its sender, the user's own otherwise. */
+  const identityOf = (from: Contact) => identities.find((i) => sameAddress(i, from)) ?? identities[0];
   const roleMailbox = (folder: StorageFolder) => mailboxes.find((m) => m.role === ROLES[folder])?.id;
   const isLabel = (m: JmapMailbox) => !m.role || !Object.values(ROLES).includes(m.role);
 
@@ -296,12 +299,14 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     mailboxes = mailboxResult.list as JmapMailbox[];
     // A member of groups also gets their shared addresses as identities, in no set order: the
     // user's own is the one named like the session.
-    const identities = identityResult.list as { id: string; name: string; email: string }[];
-    const identity = identities.find((i) => i.email === raw.username) ?? identities[0];
-    if (identity) {
-      identityId = identity.id;
-      me = { name: identity.name || identity.email.split('@')[0], email: identity.email };
-    }
+    const listed = (identityResult.list as { id: string; name: string; email: string }[]).map((i) => ({
+      id: i.id,
+      name: i.name || i.email.split('@')[0],
+      email: i.email,
+    }));
+    const own = listed.find((i) => i.email === raw.username) ?? listed[0];
+    identities = own ? [own, ...listed.filter((i) => i !== own)] : [];
+    if (own) me = { name: own.name, email: own.email };
     // Stalwart creates no archive mailbox by default; the app needs one.
     if (!roleMailbox('archive')) {
       const [created] = await request(
@@ -471,7 +476,8 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
         return { id: m.id, name: m.name, hue: Number.isFinite(hue) ? hue : hueOf(m.name) };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-    return { emails, labels, me, generation };
+    const contacts = identities.map((i) => ({ name: i.name, email: i.email }));
+    return { emails, labels, me, identities: contacts.length > 0 ? contacts : [me], generation };
   }
 
   async function texts(ids: string[]): Promise<Record<string, string>> {
@@ -754,7 +760,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
     return {
       mailboxIds: { [drafts]: true },
       keywords: { $draft: true, $seen: true },
-      from: [toAddress(me)],
+      from: [toAddress(identityOf(email.from) ?? me)],
       // Empty headers are left out: Stalwart rejects null or empty address lists.
       ...(email.to.length > 0 && { to: email.to.map(toAddress) }),
       ...(email.cc?.length && { cc: email.cc.map(toAddress) }),
@@ -788,7 +794,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
         create[key] = await toJmap(change.email);
         if (change.email.folder === 'sent') {
           // Sent from the drafts mailbox, then moved to "sent" once accepted by the server.
-          submissions[`send${i}`] = { emailId: `#${key}`, identityId };
+          submissions[`send${i}`] = { emailId: `#${key}`, identityId: identityOf(change.email.from)?.id ?? '' };
           afterSend[`#send${i}`] = {
             [`mailboxIds/${roleMailbox('drafts')}`]: null,
             [`mailboxIds/${roleMailbox('sent')}`]: true,

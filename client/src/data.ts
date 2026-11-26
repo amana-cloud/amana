@@ -3,6 +3,8 @@ import { generateEmails } from './generate';
 import type { Contact, DemoEmail, Label } from './types';
 
 export const me: Contact = { name: 'Moi', email: 'moi@amana.local' };
+/** The demo user's identities: their own, and the shared mailbox they belong to. */
+export const identities: Contact[] = [me, { name: 'Équipe', email: 'equipe@amana.local' }];
 
 export const labels: Label[] = [
   { id: 'travail', name: 'Travail', hue: 212 },

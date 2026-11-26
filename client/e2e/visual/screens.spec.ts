@@ -98,7 +98,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
     test('composer', async ({ mailbox, page }) => {
       await (await mailbox.sidebarButton('Nouveau message')).click();
-      await page.getByRole('dialog', { name: 'Nouveau message' }).getByRole('combobox').fill('cam');
+      await page.getByRole('dialog', { name: 'Nouveau message' }).getByRole('combobox', { name: 'À' }).fill('cam');
       await screenshot(page, `${colorScheme}-composer.png`);
     });
 

@@ -83,6 +83,8 @@ export type DemoEmail = Omit<Email, 'preview' | 'body'> & { body: string };
 export interface Draft {
   /** Set when the draft is already stored in the drafts folder. */
   id?: string;
+  /** One of the user's identities (Mailbox.identities); their own address when absent. */
+  from?: Contact;
   /** Conversation the draft replies to, if any. */
   threadId?: string;
   to: Contact[];

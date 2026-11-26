@@ -14,6 +14,8 @@ const ON_GREEN = 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-a
 
 interface Props {
   initial: Draft;
+  /** Addresses the message can be sent as, the user's own first: a choice when there are several. */
+  identities: Contact[];
   /** Known contacts, most frequent first, for recipient suggestions. */
   contacts: Contact[];
   onSend: (draft: Draft) => void;
@@ -25,7 +27,7 @@ type RecipientKind = 'to' | 'cc';
 
 const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
 
-export function Composer({ initial, contacts, onSend, onClose, onDiscard }: Props) {
+export function Composer({ initial, identities, contacts, onSend, onClose, onDiscard }: Props) {
   const { t, formatSize } = useI18n();
   const [draft, setDraft] = useState(initial);
   const [pending, setPending] = useState<Record<RecipientKind, string>>({ to: '', cc: '' });
@@ -155,6 +157,27 @@ export function Composer({ initial, contacts, onSend, onClose, onDiscard }: Prop
 
       {!minimized && (
         <>
+          {identities.length > 1 && (
+            <label className="border-line focus-within:border-b-accent-emphasis mx-4 flex min-h-11 flex-none items-center gap-3 border-b">
+              <span className="text-fg-muted w-10 flex-none text-sm">{t.from}</span>
+              <select
+                className="h-[43px] min-w-0 flex-1 cursor-pointer border-0 bg-transparent outline-none"
+                value={(draft.from ?? identities[0]).email}
+                onChange={(e) =>
+                  set(
+                    'from',
+                    identities.find((i) => i.email === e.target.value),
+                  )
+                }
+              >
+                {identities.map((identity) => (
+                  <option key={identity.email} value={identity.email}>
+                    {identity.name} &lt;{identity.email}&gt;
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {recipientField('to')}
           {showCc && recipientField('cc')}
           <label className="border-line focus-within:border-b-accent-emphasis mx-4 flex min-h-11 flex-none items-start gap-3 border-b">

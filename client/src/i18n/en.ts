@@ -95,6 +95,7 @@ export const en: Messages = {
   hideQuote: 'Hide quoted text',
   yesterday: 'Yesterday',
 
+  from: 'From',
   to: 'To',
   cc: 'Cc',
   field: (label, value) => `${label}: ${value}`,

@@ -8,6 +8,8 @@ export interface Mailbox {
   emails: Email[];
   labels: Label[];
   me: Contact;
+  /** Addresses the user can send as: their own first, then the shared mailboxes they belong to. */
+  identities: Contact[];
   /**
    * Changes when the source started over (it could no longer tell what
    * changed): messages loaded before are gone, lists load again.
