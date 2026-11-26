@@ -1,5 +1,5 @@
 //! issuerd as the directory (directory.rs): its admin API reads the users and groups of a realm
-//! and sets up the web app's client.
+//! and sets up the web app's client, and makes the changes an admin asks for.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -11,7 +11,9 @@ use ureq::Agent;
 use ureq::http::Response;
 
 use crate::config::IssuerdConfig;
-use crate::directory::{Directory, DirectoryGroup, DirectoryProvider, DirectoryUser};
+use crate::directory::{
+    Change, Directory, DirectoryAdmin, DirectoryGroup, DirectoryProvider, DirectoryUser, NewUser, Refusal,
+};
 use crate::http::{self, Result};
 
 #[derive(Deserialize)]
@@ -87,6 +89,73 @@ impl DirectoryProvider for Issuerd {
     }
 }
 
+impl DirectoryAdmin for Issuerd {
+    fn create_user(&mut self, user: &NewUser) -> Change<String> {
+        let body = json!({
+            "username": user.username,
+            "email": user.email,
+            // The address is the mail server's own: nothing to verify.
+            "email_verified": true,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "enabled": true,
+        });
+        let created = self.change(Verb::Post, "users", Some(&body))?;
+        let id = created["id"]
+            .as_str()
+            .ok_or_else(|| Refusal::Failed("issuerd users: created, but no id returned".into()))?
+            .to_owned();
+        if let Err(refusal) = self.reset_password(&id, &user.password) {
+            // No half-made account left behind: one without a password nobody can use.
+            if let Err(error) = self.change(Verb::Delete, &format!("users/{id}"), None) {
+                eprintln!("issuerd: user {id} left without a password: {error:?}");
+            }
+            return Err(refusal);
+        }
+        Ok(id)
+    }
+
+    fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change {
+        // The update replaces the whole user: send back what was read, with only this changed.
+        let path = format!("users/{}", segment(user_id)?);
+        let mut user = self.change(Verb::Get, &path, None)?;
+        user["enabled"] = json!(enabled);
+        self.change(Verb::Put, &path, Some(&user)).map(drop)
+    }
+
+    fn reset_password(&mut self, user_id: &str, password: &str) -> Change {
+        let body = json!({ "type": "password", "value": password, "temporary": true });
+        self.change(Verb::Put, &format!("users/{}/reset-password", segment(user_id)?), Some(&body)).map(drop)
+    }
+
+    fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change {
+        let path = format!("users/{}/groups/{}", segment(user_id)?, segment(group_id)?);
+        self.change(if member { Verb::Put } else { Verb::Delete }, &path, None).map(drop)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Verb {
+    Get,
+    Post,
+    Put,
+    Delete,
+}
+
+/// An id as one path segment: anything that could leave it is refused before a request is made.
+fn segment(id: &str) -> Change<&str> {
+    let valid = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid { Ok(id) } else { Err(Refusal::NotFound) }
+}
+
+/// The provider's explanation from an error body (`errorMessage`), or the body itself.
+fn provider_message(text: &str) -> String {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v["errorMessage"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| text.trim().to_owned())
+}
+
 impl Issuerd {
     /// Every item of a paginated collection.
     fn all<T: DeserializeOwned>(&mut self, path: &str) -> Result<Vec<T>> {
@@ -134,36 +203,59 @@ impl Issuerd {
     }
 
     fn get<T: DeserializeOwned>(&mut self, path: &str) -> Result<T> {
-        let response = self.send(path, None)?;
+        let response = self.send(Verb::Get, path, None)?;
         http::json(&format!("issuerd {path}"), response)
     }
 
     fn post(&mut self, path: &str, body: &Value) -> Result<()> {
-        let mut response = self.send(path, Some(body))?;
-        if !response.status().is_success() {
-            let text = response.body_mut().read_to_string().unwrap_or_default();
-            return Err(format!("issuerd {path}: {} {text}", response.status().as_u16()).into());
-        }
-        Ok(())
+        self.change(Verb::Post, path, Some(body)).map(drop).map_err(|refusal| match refusal {
+            Refusal::Failed(error) => error,
+            other => format!("issuerd {path}: {other:?}").into(),
+        })
     }
 
-    /// A request to the realm's admin API; GET without a body, POST with one.
-    fn send(&mut self, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
+    /// A write to the admin API, its refusal told apart from a failure. Returns the response body.
+    fn change(&mut self, verb: Verb, path: &str, body: Option<&Value>) -> Change<Value> {
+        let mut response = self.send(verb, path, body)?;
+        let status = response.status().as_u16();
+        let text = response.body_mut().read_to_string().unwrap_or_default();
+        match status {
+            200..=299 => Ok(serde_json::from_str(&text).unwrap_or(Value::Null)),
+            404 => Err(Refusal::NotFound),
+            409 => Err(Refusal::Conflict),
+            400 | 422 => Err(Refusal::Invalid(provider_message(&text))),
+            _ => Err(Refusal::Failed(format!("issuerd {path}: {status} {text}").into())),
+        }
+    }
+
+    /// A request to the realm's admin API.
+    fn send(&mut self, verb: Verb, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
         let url = format!("{}/admin/realms/{}/{path}", self.config.url, self.config.realm);
-        let mut response = self.fetch(&url, body)?;
+        let mut response = self.fetch(verb, &url, body)?;
         if response.status() == 401 {
             // Token revoked or expired early: sign in again once.
             self.token = None;
-            response = self.fetch(&url, body)?;
+            response = self.fetch(verb, &url, body)?;
         }
         Ok(response)
     }
 
-    fn fetch(&mut self, url: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
+    fn fetch(&mut self, verb: Verb, url: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
         let authorization = format!("Bearer {}", self.access_token()?);
-        let response = match body {
-            None => self.agent.get(url).header("authorization", authorization).call(),
-            Some(body) => self.agent.post(url).header("authorization", authorization).send_json(body),
+        let response = match verb {
+            Verb::Get => self.agent.get(url).header("authorization", authorization).call(),
+            Verb::Delete => self.agent.delete(url).header("authorization", authorization).call(),
+            Verb::Post | Verb::Put => {
+                let request = match verb {
+                    Verb::Post => self.agent.post(url),
+                    _ => self.agent.put(url),
+                }
+                .header("authorization", authorization);
+                match body {
+                    Some(body) => request.send_json(body),
+                    None => request.send_empty(),
+                }
+            }
         };
         response.map_err(http::unreachable("issuerd", url))
     }
@@ -214,5 +306,24 @@ fn flatten(groups: Vec<RawGroup>, into: &mut Vec<DirectoryGroup>) {
     for group in groups {
         into.push(DirectoryGroup { id: group.id, name: group.name });
         flatten(group.sub_groups, into);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_stays_one_path_segment() {
+        assert_eq!(segment("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9").ok(), Some("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9"));
+        for id in ["", "..", "u1/reset-password", "u1?x=1", "u1%2F"] {
+            assert!(matches!(segment(id), Err(Refusal::NotFound)), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_providers_message_is_kept() {
+        assert_eq!(provider_message(r#"{"errorMessage":"password policy violation"}"#), "password policy violation");
+        assert_eq!(provider_message(" plain "), "plain");
     }
 }

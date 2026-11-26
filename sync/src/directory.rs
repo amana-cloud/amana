@@ -28,11 +28,53 @@ pub struct Directory {
     pub groups: Vec<DirectoryGroup>,
 }
 
-pub trait DirectoryProvider: Send {
+pub trait DirectoryProvider: DirectoryAdmin + Send {
     /// Every user and group of the organization.
     fn directory(&mut self) -> Result<Directory>;
 
     /// Makes the tokens issued to `client_id` carry the realm roles (`realm_access.roles`) and the
     /// user's groups by name (`groups`). Returns what it added, nothing when all was there.
     fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>>;
+}
+
+/// A person to add to the organization.
+pub struct NewUser {
+    pub username: String,
+    pub email: String,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    /// Set as temporary: the person picks their own at first sign-in.
+    pub password: String,
+}
+
+/// Why the provider turned a change down.
+#[derive(Debug)]
+pub enum Refusal {
+    /// No user or group with that id.
+    NotFound,
+    /// Clashes with what exists, such as a username already taken.
+    Conflict,
+    /// Breaks one of the provider's rules (a password policy, for one), in its own words.
+    Invalid(String),
+    /// The provider could not be reached or failed.
+    Failed(crate::http::Error),
+}
+
+impl From<crate::http::Error> for Refusal {
+    fn from(error: crate::http::Error) -> Self {
+        Refusal::Failed(error)
+    }
+}
+
+pub type Change<T = ()> = std::result::Result<T, Refusal>;
+
+/// Changes an admin makes to the organization, through Amana's backend.
+pub trait DirectoryAdmin {
+    /// Adds an enabled user; returns their id.
+    fn create_user(&mut self, user: &NewUser) -> Change<String>;
+    /// Signing in is refused to a disabled user; their mail and data stay.
+    fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change;
+    /// Replaces the password with a temporary one, to change at next sign-in.
+    fn reset_password(&mut self, user_id: &str, password: &str) -> Change;
+    fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change;
 }

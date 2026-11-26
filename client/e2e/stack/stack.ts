@@ -5,7 +5,8 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
  * mail seeded by scripts/seed-mail.ts. Every password is "amana-dev".
  * The identity provider listens on ISSUERD_PORT, as in the compose file.
  */
-const TOKEN_URL = `http://127.0.0.1:${process.env.ISSUERD_PORT ?? 8080}/realms/amana/protocol/openid-connect/token`;
+const ISSUERD_URL = `http://127.0.0.1:${process.env.ISSUERD_PORT ?? 8080}`;
+const TOKEN_URL = `${ISSUERD_URL}/realms/amana/protocol/openid-connect/token`;
 const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';
 const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
@@ -18,30 +19,52 @@ const ADMIN = `Basic ${btoa('admin:amana-dev')}`;
  * (JMAP, urn:stalwart:jmap); null removes it.
  */
 export async function setStorageLimit(username: string, bytes: number | null) {
-  const jmap = async (body: unknown) => {
-    const response = await fetch(`${JMAP_URL}/`, {
-      method: 'POST',
-      headers: { authorization: ADMIN, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    return response.json();
-  };
-  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization: ADMIN } })).json();
-  const accountId = session.primaryAccounts['urn:stalwart:jmap'];
-  const using = ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'];
-  const { methodResponses } = await jmap({
-    using,
-    methodCalls: [['x:Account/get', { accountId, ids: null, properties: ['name'] }, 'g']],
-  });
-  const account = methodResponses[0][1].list.find((a: { name: string }) => a.name === username);
+  const account = (await mailAccounts()).find((a) => a.name === username);
   if (!account) throw new Error(`No mail account named ${username}`);
   const quotas = bytes === null ? {} : { maxDiskQuota: bytes };
-  const result = await jmap({
-    using,
-    methodCalls: [['x:Account/set', { accountId, update: { [account.id]: { quotas } } }, 's']],
-  });
-  const [, args] = result.methodResponses[0];
+  const [[, args]] = await stalwartAdmin([['x:Account/set', { update: { [account.id]: { quotas } } }, 's']]);
   if (args.notUpdated) throw new Error(`Storage limit for ${username}: ${JSON.stringify(args.notUpdated)}`);
+}
+
+/** The mail server's management API (JMAP, urn:stalwart:jmap), as its administrator. */
+async function stalwartAdmin(calls: [string, Record<string, unknown>, string][]) {
+  const using = ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'];
+  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization: ADMIN } })).json();
+  const accountId = session.primaryAccounts['urn:stalwart:jmap'];
+  const response = await fetch(`${JMAP_URL}/`, {
+    method: 'POST',
+    headers: { authorization: ADMIN, 'content-type': 'application/json' },
+    body: JSON.stringify({ using, methodCalls: calls.map(([name, args, id]) => [name, { accountId, ...args }, id]) }),
+  });
+  return (await response.json()).methodResponses;
+}
+
+/** Every account of the mail server: users and groups. */
+export async function mailAccounts(): Promise<{ id: string; name: string }[]> {
+  const [[, result]] = await stalwartAdmin([['x:Account/get', { ids: null, properties: ['name'] }, 'g']]);
+  return result.list;
+}
+
+/**
+ * Removes a person a test added: from the identity provider, then their mailbox (the sync keeps
+ * a mailbox whose person is gone). Nothing happens for one that is not there.
+ */
+export async function removeUser(username: string) {
+  const login = await fetch(`${ISSUERD_URL}/realms/master/protocol/openid-connect/token`, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'password',
+      client_id: 'admin-cli',
+      username: 'admin',
+      password: PASSWORD,
+    }),
+  });
+  const headers = { authorization: `Bearer ${((await login.json()) as { access_token: string }).access_token}` };
+  const users = `${ISSUERD_URL}/admin/realms/amana/users`;
+  const found = await (await fetch(`${users}?username=${encodeURIComponent(username)}&exact=true`, { headers })).json();
+  for (const { id } of found as { id: string }[]) await fetch(`${users}/${id}`, { method: 'DELETE', headers });
+  const account = (await mailAccounts()).find((a) => a.name === username);
+  if (account) await stalwartAdmin([['x:Account/set', { destroy: [account.id] }, 'd']]);
 }
 
 /** Subjects of the messages tests send start with this: cleaned up after each run. */
@@ -78,10 +101,20 @@ async function token(username: string): Promise<string> {
 }
 
 /** A call to Amana's backend API as a user, through the web app's server (as the app makes it). */
-export async function api(username: string | null, path: string): Promise<{ status: number; body: unknown }> {
+export async function api(
+  username: string | null,
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+): Promise<{ status: number; body: unknown }> {
   const headers: Record<string, string> = username ? { authorization: `Bearer ${await token(username)}` } : {};
-  const response = await fetch(`http://127.0.0.1:5317${path}`, { headers });
-  return { status: response.status, body: await response.json() };
+  if (init.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`http://127.0.0.1:5317${path}`, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
 }
 
 /** JMAP calls as a user, on their mail account. */

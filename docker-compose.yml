@@ -93,7 +93,7 @@ services:
       ADMIN_PASSWORD: amana-dev
       CLIENT_ID: amana-sync
       # Reads users and groups, adds the roles and groups claims to the web app's tokens.
-      ROLES: view-users view-realm view-clients manage-clients
+      ROLES: view-users manage-users view-realm view-clients manage-clients
     volumes:
       - ./issuerd/setup.sh:/setup.sh:ro
     depends_on:

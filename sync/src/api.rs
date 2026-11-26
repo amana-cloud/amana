@@ -3,21 +3,37 @@
 //! reaches the provider's admin API. Mail is not served here: the web app reads it from the mail
 //! server itself, so this service never sees a message.
 //!
-//!   GET /api/health            no token needed
-//!   GET /api/admin/directory   the organization's people and groups (admin role)
+//!   GET    /api/health                               no token needed
+//!   GET    /api/admin/directory                      the organization's people and groups
+//!   POST   /api/admin/users                          adds a person { username, firstName?, lastName?, password }
+//!   PATCH  /api/admin/users/{id}                     { enabled }
+//!   POST   /api/admin/users/{id}/password            sets a temporary password { password }
+//!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
+//!   DELETE /api/admin/groups/{id}/members/{user}     removes one
+//!
+//! Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
+//! once: a new person has a mailbox, a new member opens the group's.
 
 use std::io::Read;
+use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::auth::{Rejection, Verifier};
+use crate::auth::{Claims, Rejection, Verifier};
 use crate::config::ApiConfig;
-use crate::directory::{Directory, DirectoryProvider};
+use crate::directory::{Directory, DirectoryProvider, NewUser, Refusal};
 use crate::http::Result;
 use crate::plan::mailbox_name;
+
+/// Request bodies are small JSON objects.
+const MAX_BODY: u64 = 64 * 1024;
+
+type Reply = (u16, Value);
 
 pub struct Api {
     verifier: Verifier,
@@ -26,11 +42,40 @@ pub struct Api {
     admin_role: String,
     /// Mail domain: a group's shared mailbox is `name@domain`.
     domain: String,
+    /// Wakes the sync after a change.
+    wake: Option<Sender<()>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateUser {
+    username: String,
+    first_name: Option<String>,
+    last_name: Option<String>,
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateUser {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Password {
+    password: String,
 }
 
 impl Api {
-    pub fn new(config: &ApiConfig, verifier: Verifier, directory: Box<dyn DirectoryProvider>, domain: String) -> Self {
-        Self { verifier, directory, admin_role: config.admin_role.clone(), domain }
+    pub fn new(
+        config: &ApiConfig,
+        verifier: Verifier,
+        directory: Box<dyn DirectoryProvider>,
+        domain: String,
+        wake: Option<Sender<()>>,
+    ) -> Self {
+        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake }
     }
 
     /// Serves in the background, one request at a time.
@@ -46,13 +91,18 @@ impl Api {
     }
 
     fn answer(&mut self, mut request: Request) {
-        // No route takes a body: whatever came is read and dropped.
-        let _ = std::io::copy(&mut request.as_reader().take(1 << 20), &mut std::io::sink());
+        let mut body = Vec::new();
+        let read = request.as_reader().take(MAX_BODY + 1).read_to_end(&mut body);
         let authorization =
             request.headers().iter().find(|h| h.field.equiv("authorization")).map(|h| h.value.as_str().to_owned());
         let path = request.url().split('?').next().unwrap_or_default().to_owned();
-        let (status, body) = self.respond(request.method(), &path, authorization.as_deref(), now());
-        let mut response = Response::from_data(body.to_string()).with_status_code(status);
+        let (status, reply) = match read {
+            Err(_) => (400, json!({ "error": "the request body could not be read" })),
+            Ok(_) if body.len() as u64 > MAX_BODY => (413, json!({ "error": "the request body is too large" })),
+            Ok(_) => self.respond(request.method(), &path, authorization.as_deref(), &body, now()),
+        };
+        let text = if reply.is_null() { String::new() } else { reply.to_string() };
+        let mut response = Response::from_data(text).with_status_code(status);
         for (name, value) in [("content-type", "application/json"), ("cache-control", "no-store")] {
             response.add_header(Header::from_bytes(name, value).expect("valid header"));
         }
@@ -64,27 +114,101 @@ impl Api {
         }
     }
 
-    fn respond(&mut self, method: &Method, path: &str, authorization: Option<&str>, now: u64) -> (u16, Value) {
-        match path {
-            "/api/health" => only_get(method).unwrap_or_else(|| (200, json!({ "status": "ok" }))),
-            "/api/admin/directory" => only_get(method).unwrap_or_else(|| {
-                if let Err(denied) = self.admin(authorization, now) {
-                    return denied;
+    fn respond(&mut self, method: &Method, path: &str, authorization: Option<&str>, body: &[u8], now: u64) -> Reply {
+        let segments: Vec<&str> = path.trim_end_matches('/').split('/').skip(1).collect();
+        let allowed: &[Method] = match segments.as_slice() {
+            ["api", "health"] => {
+                return if *method == Method::Get {
+                    (200, json!({ "status": "ok" }))
+                } else {
+                    not_allowed(&[Method::Get])
+                };
+            }
+            ["api", "admin", "directory"] => &[Method::Get],
+            ["api", "admin", "users"] => &[Method::Post],
+            ["api", "admin", "users", _] => &[Method::Patch],
+            ["api", "admin", "users", _, "password"] => &[Method::Post],
+            ["api", "admin", "groups", _, "members", _] => &[Method::Put, Method::Delete],
+            _ => return (404, json!({ "error": "no such route" })),
+        };
+        if !allowed.contains(method) {
+            return not_allowed(allowed);
+        }
+        let claims = match self.admin(authorization, now) {
+            Ok(claims) => claims,
+            Err(denied) => return denied,
+        };
+        let reply = match (method, segments.as_slice()) {
+            (Method::Get, [.., "directory"]) => return self.listing(&claims),
+            (Method::Post, [.., "users"]) => parse(body).and_then(|new| self.create_user(new)),
+            (Method::Patch, [.., "users", id]) => parse(body).and_then(|update: UpdateUser| {
+                if !update.enabled && *id == claims.subject {
+                    return Err((409, json!({ "error": "you cannot disable your own account" })));
                 }
-                match self.directory.directory() {
-                    Ok(directory) => (200, listing(&directory, &self.domain)),
-                    Err(error) => {
-                        eprintln!("api: directory: {error}");
-                        (502, json!({ "error": "the identity provider did not answer" }))
-                    }
-                }
+                self.directory.set_enabled(id, update.enabled).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
-            _ => (404, json!({ "error": "no such route" })),
+            (Method::Post, [.., id, "password"]) => parse(body).and_then(|Password { password }| {
+                if password.is_empty() {
+                    return Err(invalid("a password is required"));
+                }
+                self.directory.reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
+            }),
+            (_, [.., "groups", group, "members", user]) => self
+                .directory
+                .set_member(group, user, *method == Method::Put)
+                .map_err(refused("user or group"))
+                .map(|()| (204, Value::Null)),
+            _ => unreachable!("every allowed route is handled"),
+        };
+        let reply = reply.unwrap_or_else(|refusal| refusal);
+        if (200..300).contains(&reply.0)
+            && let Some(wake) = &self.wake
+        {
+            let _ = wake.send(());
+        }
+        reply
+    }
+
+    fn listing(&mut self, claims: &Claims) -> Reply {
+        match self.directory.directory() {
+            Ok(directory) => {
+                let mut listing = listing(&directory, &self.domain);
+                // Lets the console tell the admin's own row: they cannot disable themselves.
+                listing["you"] = json!(claims.subject);
+                (200, listing)
+            }
+            Err(error) => {
+                eprintln!("api: directory: {error}");
+                (502, json!({ "error": "the identity provider did not answer" }))
+            }
+        }
+    }
+
+    fn create_user(&mut self, new: CreateUser) -> std::result::Result<Reply, Reply> {
+        let username = mailbox_name(&new.username).ok_or_else(|| {
+            invalid("the username becomes the mail address: lowercase letters, digits, dots, dashes or underscores")
+        })?;
+        if new.password.is_empty() {
+            return Err(invalid("a password is required"));
+        }
+        let name = |part: Option<String>| part.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
+        let email = format!("{username}@{}", self.domain);
+        let user = NewUser {
+            username,
+            email: email.clone(),
+            first_name: name(new.first_name),
+            last_name: name(new.last_name),
+            password: new.password,
+        };
+        match self.directory.create_user(&user) {
+            Ok(id) => Ok((201, json!({ "id": id, "address": email }))),
+            Err(Refusal::Conflict) => Err((409, json!({ "error": "this username is already taken" }))),
+            Err(refusal) => Err(refused("user")(refusal)),
         }
     }
 
     /// Lets through a valid token carrying the admin role.
-    fn admin(&self, authorization: Option<&str>, now: u64) -> std::result::Result<(), (u16, Value)> {
+    fn admin(&self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
         let token = authorization
             .and_then(|value| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")))
             .ok_or((401, json!({ "error": "a bearer token is required" })))?;
@@ -98,32 +222,57 @@ impl Api {
         if !claims.roles.iter().any(|role| role == &self.admin_role) {
             return Err((403, json!({ "error": format!("the {} role is required", self.admin_role) })));
         }
-        Ok(())
+        Ok(claims)
     }
 }
 
-fn only_get(method: &Method) -> Option<(u16, Value)> {
-    (*method != Method::Get).then(|| (405, json!({ "error": "only GET is allowed" })))
+fn not_allowed(allowed: &[Method]) -> Reply {
+    let names: Vec<_> = allowed.iter().map(|m| m.as_str()).collect();
+    (405, json!({ "error": format!("only {} is allowed", names.join(" or ")) }))
 }
 
-/// People and groups as the admin console shows them: sorted, groups with their address.
+fn invalid(message: &str) -> Reply {
+    (422, json!({ "error": message }))
+}
+
+fn parse<T: DeserializeOwned>(body: &[u8]) -> std::result::Result<T, Reply> {
+    serde_json::from_slice(body).map_err(|error| (400, json!({ "error": format!("invalid request body: {error}") })))
+}
+
+/// The answer to a change the provider turned down.
+fn refused(what: &'static str) -> impl Fn(Refusal) -> Reply {
+    move |refusal| match refusal {
+        Refusal::NotFound => (404, json!({ "error": format!("no such {what}") })),
+        Refusal::Conflict => (409, json!({ "error": "this conflicts with the directory as it is" })),
+        Refusal::Invalid(message) => invalid(&message),
+        Refusal::Failed(error) => {
+            eprintln!("api: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        }
+    }
+}
+
+/// People and groups as the admin console shows them: sorted, groups with their address, a user's
+/// groups by id.
 fn listing(directory: &Directory, domain: &str) -> Value {
-    let group_name = |id: &str| directory.groups.iter().find(|g| g.id == id).map(|g| g.name.clone());
     let mut users: Vec<_> = directory.users.iter().collect();
     users.sort_by(|a, b| a.username.cmp(&b.username));
     let mut groups: Vec<_> = directory.groups.iter().collect();
     groups.sort_by(|a, b| a.name.cmp(&b.name));
+    let order = |id: &String| groups.iter().position(|g| &g.id == id);
     json!({
+        // New people's addresses: username@domain.
+        "domain": domain,
         "users": users.iter().map(|u| {
-            let mut names: Vec<_> = u.group_ids.iter().filter_map(|id| group_name(id)).collect();
-            names.sort();
+            let mut ids: Vec<_> = u.group_ids.iter().filter(|id| order(id).is_some()).collect();
+            ids.sort_by_key(|id| order(id));
             json!({
                 "id": u.id,
                 "username": u.username,
                 "firstName": u.first_name,
                 "lastName": u.last_name,
                 "enabled": u.enabled,
-                "groups": names,
+                "groups": ids,
             })
         }).collect::<Vec<_>>(),
         "groups": groups.iter().map(|g| json!({
@@ -141,24 +290,67 @@ fn now() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+
     use super::*;
     use crate::auth::testing::Signer;
-    use crate::directory::{DirectoryGroup, DirectoryUser};
+    use crate::directory::{Change, DirectoryAdmin, DirectoryGroup, DirectoryUser};
 
     const ISSUER: &str = "http://issuerd.localhost:8080/realms/amana";
     const NOW: u64 = 1_795_612_489;
 
-    struct Fake(Option<Directory>);
+    /// The directory, or none when the provider is down, and every change asked of it.
+    struct Fake {
+        directory: Option<Directory>,
+        changes: Arc<Mutex<Vec<String>>>,
+    }
 
     impl DirectoryProvider for Fake {
         fn directory(&mut self) -> Result<Directory> {
-            match &self.0 {
+            match &self.directory {
                 Some(d) => Ok(Directory { users: d.users.clone(), groups: d.groups.clone() }),
                 None => Err("down".into()),
             }
         }
         fn ensure_token_claims(&mut self, _: &str) -> Result<Vec<String>> {
             Ok(vec![])
+        }
+    }
+
+    impl Fake {
+        fn record(&mut self, change: String) -> Change {
+            let Some(directory) = &self.directory else { return Err(Refusal::Failed("down".into())) };
+            let known =
+                |id: &str| directory.users.iter().any(|u| u.id == id) || directory.groups.iter().any(|g| g.id == id);
+            if change.split(' ').skip(1).take_while(|w| !w.starts_with('=')).any(|id| !known(id)) {
+                return Err(Refusal::NotFound);
+            }
+            self.changes.lock().unwrap().push(change);
+            Ok(())
+        }
+    }
+
+    impl DirectoryAdmin for Fake {
+        fn create_user(&mut self, user: &NewUser) -> Change<String> {
+            if self.directory.as_ref().is_some_and(|d| d.users.iter().any(|u| u.username == user.username)) {
+                return Err(Refusal::Conflict);
+            }
+            if user.password.len() < 8 {
+                return Err(Refusal::Invalid("password must be at least 8 characters long".into()));
+            }
+            let names = format!("{:?} {:?}", user.first_name, user.last_name);
+            self.changes.lock().unwrap().push(format!("create {} {} {names}", user.username, user.email));
+            Ok("u9".into())
+        }
+        fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change {
+            self.record(format!("enable {user_id} ={enabled}"))
+        }
+        fn reset_password(&mut self, user_id: &str, password: &str) -> Change {
+            self.record(format!("password {user_id} ={password}"))
+        }
+        fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change {
+            self.record(format!("member {group_id} {user_id} ={member}"))
         }
     }
 
@@ -183,9 +375,44 @@ mod tests {
         }
     }
 
-    fn api(signer: &Signer, directory: Option<Directory>) -> Api {
-        let config = ApiConfig { listen: String::new(), admin_role: "amana-admin".into() };
-        Api::new(&config, signer.verifier(ISSUER, "amana-web"), Box::new(Fake(directory)), "amana.test".into())
+    struct Setup {
+        api: Api,
+        signer: Signer,
+        changes: Arc<Mutex<Vec<String>>>,
+        woken: mpsc::Receiver<()>,
+    }
+
+    impl Setup {
+        fn new(directory: Option<Directory>) -> Self {
+            let signer = Signer::new();
+            let changes = Arc::new(Mutex::new(Vec::new()));
+            let (wake, woken) = mpsc::channel();
+            let config = ApiConfig { listen: String::new(), admin_role: "amana-admin".into() };
+            let fake = Fake { directory, changes: changes.clone() };
+            let api = Api::new(
+                &config,
+                signer.verifier(ISSUER, "amana-web"),
+                Box::new(fake),
+                "amana.test".into(),
+                Some(wake),
+            );
+            Self { api, signer, changes, woken }
+        }
+
+        /// As the admin u2.
+        fn admin(&mut self, method: Method, path: &str, body: Value) -> Reply {
+            let token = bearer(&self.signer, &["amana-admin"]);
+            let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
+            self.api.respond(&method, path, Some(&token), &body, NOW)
+        }
+
+        fn changes(&self) -> Vec<String> {
+            self.changes.lock().unwrap().clone()
+        }
+
+        fn wakes(&self) -> usize {
+            self.woken.try_iter().count()
+        }
     }
 
     fn bearer(signer: &Signer, roles: &[&str]) -> String {
@@ -197,16 +424,13 @@ mod tests {
 
     #[test]
     fn an_admin_reads_the_directory() {
-        let signer = Signer::new();
-        let (status, body) = api(&signer, Some(directory())).respond(
-            &Method::Get,
-            "/api/admin/directory",
-            Some(&bearer(&signer, &["amana-admin"])),
-            NOW,
-        );
+        let (status, body) = Setup::new(Some(directory())).admin(Method::Get, "/api/admin/directory", Value::Null);
         assert_eq!(status, 200);
+        assert_eq!(body["you"], "u2");
+        assert_eq!(body["domain"], "amana.test");
         assert_eq!(body["users"][0]["username"], "camille");
-        assert_eq!(body["users"][0]["groups"], json!(["direction", "support"]));
+        // By id, in the order of the groups: direction, then support.
+        assert_eq!(body["users"][0]["groups"], json!(["g1", "g2"]));
         assert_eq!(
             body["groups"][0],
             json!({ "id": "g1", "name": "direction", "address": "direction@amana.test", "members": 2 })
@@ -215,29 +439,113 @@ mod tests {
 
     #[test]
     fn others_are_turned_away() {
-        let signer = Signer::new();
-        let mut api = api(&signer, Some(directory()));
-        let path = "/api/admin/directory";
+        let mut setup = Setup::new(Some(directory()));
         let forged = bearer(&Signer::new(), &["amana-admin"]);
-        assert_eq!(api.respond(&Method::Get, path, None, NOW).0, 401);
-        assert_eq!(api.respond(&Method::Get, path, Some("Basic YWRtaW46eA=="), NOW).0, 401);
-        assert_eq!(api.respond(&Method::Get, path, Some(&forged), NOW).0, 401);
-        assert_eq!(api.respond(&Method::Get, path, Some(&bearer(&signer, &[])), NOW).0, 403);
-        assert_eq!(api.respond(&Method::Post, path, Some(&bearer(&signer, &["amana-admin"])), NOW).0, 405);
+        let member = bearer(&setup.signer, &[]);
+        let routes = [
+            (Method::Get, "/api/admin/directory"),
+            (Method::Post, "/api/admin/users"),
+            (Method::Patch, "/api/admin/users/u1"),
+            (Method::Post, "/api/admin/users/u1/password"),
+            (Method::Put, "/api/admin/groups/g1/members/u1"),
+            (Method::Delete, "/api/admin/groups/g1/members/u1"),
+        ];
+        for (method, path) in routes {
+            let api = &mut setup.api;
+            assert_eq!(api.respond(&method, path, None, b"", NOW).0, 401, "{path}");
+            assert_eq!(api.respond(&method, path, Some("Basic YWRtaW46eA=="), b"", NOW).0, 401, "{path}");
+            assert_eq!(api.respond(&method, path, Some(&forged), b"", NOW).0, 401, "{path}");
+            assert_eq!(api.respond(&method, path, Some(&member), b"", NOW).0, 403, "{path}");
+        }
+        assert_eq!(setup.admin(Method::Post, "/api/admin/directory", Value::Null).0, 405);
+        assert_eq!(setup.admin(Method::Get, "/api/admin/users", Value::Null).0, 405);
+        assert_eq!(setup.admin(Method::Post, "/api/admin/groups/g1/members/u1", Value::Null).0, 405);
+        assert!(setup.changes().is_empty());
+        assert_eq!(setup.wakes(), 0);
+    }
+
+    #[test]
+    fn an_admin_adds_a_person_whose_address_is_their_username() {
+        let mut setup = Setup::new(Some(directory()));
+        let body =
+            json!({ "username": "Nina.Roy", "firstName": " Nina ", "lastName": "", "password": "Bienvenue-2026" });
+        let (status, created) = setup.admin(Method::Post, "/api/admin/users", body);
+        assert_eq!(status, 201);
+        assert_eq!(created, json!({ "id": "u9", "address": "nina.roy@amana.test" }));
+        assert_eq!(setup.changes(), ["create nina.roy nina.roy@amana.test Some(\"Nina\") None"]);
+        assert_eq!(setup.wakes(), 1);
+    }
+
+    #[test]
+    fn a_person_that_cannot_be_added_says_why() {
+        let mut setup = Setup::new(Some(directory()));
+        let mut create = |username: &str, password: &str| {
+            let reply =
+                setup.admin(Method::Post, "/api/admin/users", json!({ "username": username, "password": password }));
+            (reply.0, reply.1["error"].as_str().unwrap_or_default().to_owned())
+        };
+        assert_eq!(create("camille", "Bienvenue-2026"), (409, "this username is already taken".into()));
+        assert_eq!(create("léa", "Bienvenue-2026").0, 422);
+        assert_eq!(create("nina", ""), (422, "a password is required".into()));
+        assert_eq!(create("nina", "court"), (422, "password must be at least 8 characters long".into()));
+        assert_eq!(setup.admin(Method::Post, "/api/admin/users", json!({ "username": "nina" })).0, 400);
+        assert_eq!(
+            setup
+                .admin(
+                    Method::Post,
+                    "/api/admin/users",
+                    json!({ "username": "nina", "password": "x", "role": "admin" })
+                )
+                .0,
+            400
+        );
+        assert!(setup.changes().is_empty());
+        assert_eq!(setup.wakes(), 0);
+    }
+
+    #[test]
+    fn an_admin_disables_and_enables_others_but_not_themselves() {
+        let mut setup = Setup::new(Some(directory()));
+        assert_eq!(setup.admin(Method::Patch, "/api/admin/users/u1", json!({ "enabled": false })).0, 204);
+        assert_eq!(setup.admin(Method::Patch, "/api/admin/users/u1", json!({ "enabled": true })).0, 204);
+        assert_eq!(setup.admin(Method::Patch, "/api/admin/users/u2", json!({ "enabled": false })).0, 409);
+        assert_eq!(setup.admin(Method::Patch, "/api/admin/users/u7", json!({ "enabled": false })).0, 404);
+        assert_eq!(setup.changes(), ["enable u1 =false", "enable u1 =true"]);
+        assert_eq!(setup.wakes(), 2);
+    }
+
+    #[test]
+    fn an_admin_sets_a_temporary_password() {
+        let mut setup = Setup::new(Some(directory()));
+        let path = "/api/admin/users/u1/password";
+        assert_eq!(setup.admin(Method::Post, path, json!({ "password": "Nouveau-2026" })).0, 204);
+        assert_eq!(setup.admin(Method::Post, path, json!({ "password": "" })).0, 422);
+        assert_eq!(setup.changes(), ["password u1 =Nouveau-2026"]);
+    }
+
+    #[test]
+    fn an_admin_adds_and_removes_group_members() {
+        let mut setup = Setup::new(Some(directory()));
+        assert_eq!(setup.admin(Method::Put, "/api/admin/groups/g2/members/u2", Value::Null).0, 204);
+        assert_eq!(setup.admin(Method::Delete, "/api/admin/groups/g1/members/u1/", Value::Null).0, 204);
+        assert_eq!(setup.admin(Method::Put, "/api/admin/groups/g7/members/u2", Value::Null).0, 404);
+        assert_eq!(setup.changes(), ["member g2 u2 =true", "member g1 u1 =false"]);
+        assert_eq!(setup.wakes(), 2);
     }
 
     #[test]
     fn a_provider_failure_is_a_bad_gateway() {
-        let signer = Signer::new();
-        let token = bearer(&signer, &["amana-admin"]);
-        assert_eq!(api(&signer, None).respond(&Method::Get, "/api/admin/directory", Some(&token), NOW).0, 502);
+        let mut setup = Setup::new(None);
+        assert_eq!(setup.admin(Method::Get, "/api/admin/directory", Value::Null).0, 502);
+        assert_eq!(setup.admin(Method::Patch, "/api/admin/users/u1", json!({ "enabled": false })).0, 502);
     }
 
     #[test]
     fn health_needs_no_token_and_unknown_routes_are_not_found() {
-        let signer = Signer::new();
-        let mut api = api(&signer, None);
-        assert_eq!(api.respond(&Method::Get, "/api/health", None, NOW), (200, json!({ "status": "ok" })));
-        assert_eq!(api.respond(&Method::Get, "/api/elsewhere", None, NOW).0, 404);
+        let mut setup = Setup::new(None);
+        let api = &mut setup.api;
+        assert_eq!(api.respond(&Method::Get, "/api/health", None, b"", NOW), (200, json!({ "status": "ok" })));
+        assert_eq!(api.respond(&Method::Get, "/api/elsewhere", None, b"", NOW).0, 404);
+        assert_eq!(api.respond(&Method::Get, "/api/admin/users/u1/groups", None, b"", NOW).0, 404);
     }
 }

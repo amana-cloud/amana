@@ -1,12 +1,13 @@
-import { ArrowLeft, Search, ShieldCheck, Users, UsersRound } from 'lucide-react';
+import { ArrowLeft, Search, ShieldCheck, UserPlus, Users, UsersRound } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { Wordmark } from '../components/Logo';
 import { cx } from '../cx';
 import { stripAccents } from '../format';
 import { useI18n } from '../i18n';
-import { ForbiddenError } from '../mail/source';
+import { type AdminApi, ForbiddenError } from '../mail/source';
 import type { AdminDirectory, AdminUser } from '../types';
+import { CreateUserDialog, fullName, UserDialog } from './UserDialogs';
 
 type Section = 'users' | 'groups';
 
@@ -15,42 +16,57 @@ type State =
   | { phase: 'failed'; forbidden: boolean }
   | { phase: 'ready'; directory: AdminDirectory };
 
+type Dialog = { kind: 'create' } | { kind: 'user'; id: string } | null;
+
 interface Props {
-  /** The organization's people and groups, from Amana's backend. */
-  load: () => Promise<AdminDirectory>;
+  /** The organization's people and groups, through Amana's backend. */
+  admin: AdminApi;
   onClose: () => void;
 }
-
-const fullName = (user: AdminUser) => [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
 
 const normalize = (text: string) => stripAccents(text).toLowerCase();
 
 /**
  * The organization's administration, over the mail: its own navigation, and a way back that keeps
- * the mail as it was. Loaded only when an admin opens it. Read-only for now.
+ * the mail as it was. Loaded only when an admin opens it. People are added and managed in dialogs;
+ * each change is read back from the directory.
  */
-export default function AdminConsole({ load, onClose }: Props) {
+export default function AdminConsole({ admin, onClose }: Props) {
   const { t, plural } = useI18n();
   const [section, setSection] = useState<Section>('users');
   const [state, setState] = useState<State>({ phase: 'loading' });
   const [query, setQuery] = useState('');
+  const [dialog, setDialog] = useState<Dialog>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const refresh = useCallback(() => {
     setState({ phase: 'loading' });
-    load()
+    admin
+      .directory()
       .then((directory) => setState({ phase: 'ready', directory }))
       .catch((error) => {
         console.error(error);
         setState({ phase: 'failed', forbidden: error instanceof ForbiddenError });
       });
-  }, [load]);
+  }, [admin]);
+
+  /** After a change: the directory as it now is, the list kept on screen meanwhile. */
+  const reload = useCallback(async () => {
+    try {
+      const directory = await admin.directory();
+      setState({ phase: 'ready', directory });
+    } catch (error) {
+      // The change went through: the list catches up at the next change or visit.
+      console.warn('Directory not reloaded', error);
+    }
+  }, [admin]);
 
   useEffect(refresh, [refresh]);
   useEffect(() => headingRef.current?.focus(), []);
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return;
+    // A dialog's Escape closes the dialog only.
+    if (e.key !== 'Escape' || (e.target as Element).closest('dialog')) return;
     // Keep the mail's own Escape shortcut out of it.
     e.preventDefault();
     e.stopPropagation();
@@ -117,17 +133,23 @@ export default function AdminConsole({ load, onClose }: Props) {
             {count && <span className="text-fg-muted text-sm">{count}</span>}
           </div>
           {section === 'users' && directory && (
-            <label className="bg-canvas-muted focus-within:ring-focus ml-auto flex h-9 w-72 items-center gap-2 rounded-md px-3 focus-within:ring-2 max-lg:w-full">
-              <Search size={16} className="text-fg-muted flex-none" />
-              <input
-                type="search"
-                className="min-w-0 flex-1 border-0 bg-transparent outline-none"
-                placeholder={t.adminSearchUsers}
-                aria-label={t.adminSearchUsers}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
+            <div className="ml-auto flex items-center gap-2 max-lg:w-full">
+              <label className="bg-canvas-muted focus-within:ring-focus flex h-9 w-72 min-w-0 items-center gap-2 rounded-md px-3 focus-within:ring-2 max-lg:w-auto max-lg:flex-1">
+                <Search size={16} className="text-fg-muted flex-none" />
+                <input
+                  type="search"
+                  className="min-w-0 flex-1 border-0 bg-transparent outline-none"
+                  placeholder={t.adminSearchUsers}
+                  aria-label={t.adminSearchUsers}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              <button type="button" className="btn btn-primary flex-none" onClick={() => setDialog({ kind: 'create' })}>
+                <UserPlus size={16} />
+                {t.adminAddUser}
+              </button>
+            </div>
           )}
         </header>
 
@@ -147,12 +169,45 @@ export default function AdminConsole({ load, onClose }: Props) {
               )}
             </div>
           )}
-          {directory && section === 'users' && <UserTable users={directory.users} query={query} />}
+          {directory && section === 'users' && (
+            <UserTable directory={directory} query={query} onOpen={(id) => setDialog({ kind: 'user', id })} />
+          )}
           {directory && section === 'groups' && <GroupTable directory={directory} />}
         </div>
       </main>
+
+      {directory && dialog?.kind === 'create' && (
+        <CreateUserDialog admin={admin} directory={directory} onChanged={reload} onClose={() => setDialog(null)} />
+      )}
+      {directory && dialog?.kind === 'user' && (
+        <OpenUser directory={directory} id={dialog.id}>
+          {(user) => (
+            <UserDialog
+              admin={admin}
+              directory={directory}
+              user={user}
+              onChanged={reload}
+              onClose={() => setDialog(null)}
+            />
+          )}
+        </OpenUser>
+      )}
     </div>
   );
+}
+
+/** The user a dialog is open on, as the directory now has them; nothing once they are gone. */
+function OpenUser({
+  directory,
+  id,
+  children,
+}: {
+  directory: AdminDirectory;
+  id: string;
+  children: (user: AdminUser) => ReactNode;
+}) {
+  const user = directory.users.find((u) => u.id === id);
+  return user ? children(user) : null;
 }
 
 function SectionButton({
@@ -188,11 +243,23 @@ const TABLE = 'w-full border-collapse text-left text-sm';
 const HEAD = 'bg-canvas text-fg-muted sticky top-0 z-1 border-b border-line px-6 py-2.5 font-medium max-lg:px-4';
 const CELL = 'border-b border-line px-6 py-3 align-middle max-lg:px-4';
 
-function UserTable({ users, query }: { users: AdminUser[]; query: string }) {
+function UserTable({
+  directory,
+  query,
+  onOpen,
+}: {
+  directory: AdminDirectory;
+  query: string;
+  onOpen: (id: string) => void;
+}) {
   const { t } = useI18n();
+  const groupName = (id: string) => directory.groups.find((g) => g.id === id)?.name ?? id;
   const wanted = normalize(query.trim());
+  const users = directory.users;
   const shown = wanted
-    ? users.filter((u) => normalize(`${fullName(u)} ${u.username} ${u.groups.join(' ')}`).includes(wanted))
+    ? users.filter((u) =>
+        normalize(`${fullName(u)} ${u.username} ${u.groups.map(groupName).join(' ')}`).includes(wanted),
+      )
     : users;
   if (shown.length === 0) return <p className="text-fg-muted p-6">{t.adminNoMatch(query.trim())}</p>;
   return (
@@ -220,7 +287,14 @@ function UserTable({ users, query }: { users: AdminUser[]; query: string }) {
               <span className="flex items-center gap-3">
                 <Avatar contact={{ name: fullName(user), email: user.username }} size={32} />
                 <span className="flex min-w-0 flex-col">
-                  <span className="text-fg truncate font-medium">{fullName(user)}</span>
+                  <button
+                    type="button"
+                    className="text-fg truncate text-left font-medium hover:underline"
+                    aria-label={t.adminManage(fullName(user))}
+                    onClick={() => onOpen(user.id)}
+                  >
+                    {fullName(user)}
+                  </button>
                   <span className="text-fg-muted truncate text-xs md:hidden">{user.username}</span>
                 </span>
               </span>
@@ -231,7 +305,7 @@ function UserTable({ users, query }: { users: AdminUser[]; query: string }) {
                 <span className="flex flex-wrap gap-1">
                   {user.groups.map((group) => (
                     <span key={group} className="bg-canvas-muted rounded-full px-2 py-0.5 text-xs">
-                      {group}
+                      {groupName(group)}
                     </span>
                   ))}
                 </span>

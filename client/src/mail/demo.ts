@@ -4,7 +4,7 @@ import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
 import { countUnread, groupThreads, inView, threadOf } from '../threads';
 import type { AdminDirectory, Contact, DemoEmail, Email, Label, MailAccount } from '../types';
-import type { ListQuery, MailSource } from './source';
+import { type AdminApi, AdminError, type ListQuery, type MailSource } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
   ...email,
@@ -56,20 +56,26 @@ const CONTENT: Record<string, { emails: DemoEmail[]; labels: Label[]; me: Contac
  */
 export function createDemoSource(): MailSource {
   const sources = new Map<string, MailSource>();
+  // One organization for every mailbox of the session.
+  const admin = createDemoAdmin();
   const open = async (id: string) => {
     let source = sources.get(id);
     if (!source) {
-      source = createMailbox(id, open);
+      source = createMailbox(id, open, admin);
       sources.set(id, source);
     }
     return source;
   };
-  const own = createMailbox('own', open);
+  const own = createMailbox('own', open, admin);
   sources.set('own', own);
   return own;
 }
 
-function createMailbox(accountId: string, openAccount: (id: string) => Promise<MailSource>): MailSource {
+function createMailbox(
+  accountId: string,
+  openAccount: (id: string) => Promise<MailSource>,
+  admin: AdminApi,
+): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
   /** Every message with its whole text, like the server's store. Sorted on arrival, as the server keeps it. */
@@ -159,21 +165,78 @@ function createMailbox(accountId: string, openAccount: (id: string) => Promise<M
       manageUrl: null,
     }),
     openAccount,
-    adminDirectory: async () => DEMO_DIRECTORY,
+    admin,
   };
 }
 
-/** The demo organization, as its admin console shows it. */
+/** The demo organization, as its admin console shows it; "moi" is its admin. */
 const DEMO_DIRECTORY: AdminDirectory = {
   users: [
-    { id: 'u1', username: 'camille', firstName: 'Camille', lastName: 'Laurent', enabled: true, groups: ['equipe'] },
-    { id: 'u2', username: 'hugo', firstName: 'Hugo', lastName: 'Bernard', enabled: true, groups: ['equipe'] },
+    { id: 'u1', username: 'camille', firstName: 'Camille', lastName: 'Laurent', enabled: true, groups: ['g2'] },
+    { id: 'u2', username: 'hugo', firstName: 'Hugo', lastName: 'Bernard', enabled: true, groups: ['g2'] },
     { id: 'u3', username: 'lea', firstName: 'Léa', lastName: 'Martin', enabled: false, groups: [] },
-    { id: 'u4', username: 'moi', firstName: 'Moi', lastName: null, enabled: true, groups: ['equipe'] },
-    { id: 'u5', username: 'sofia', firstName: 'Sofia', lastName: 'Moreau', enabled: true, groups: ['direction'] },
+    { id: 'u4', username: 'moi', firstName: 'Moi', lastName: null, enabled: true, groups: ['g2'] },
+    { id: 'u5', username: 'sofia', firstName: 'Sofia', lastName: 'Moreau', enabled: true, groups: ['g1'] },
   ],
   groups: [
     { id: 'g1', name: 'direction', address: 'direction@amana.local', members: 1 },
     { id: 'g2', name: 'equipe', address: 'equipe@amana.local', members: 3 },
   ],
+  you: 'u4',
+  domain: 'amana.local',
 };
+
+/** The backend's rules, in memory: usernames that make an address, 8-character passwords, no self-disabling. */
+function createDemoAdmin(): AdminApi {
+  const directory = structuredClone(DEMO_DIRECTORY);
+  let next = directory.users.length + 1;
+  const user = (id: string) => {
+    const found = directory.users.find((u) => u.id === id);
+    if (!found) throw new AdminError('missing', 'no such user');
+    return found;
+  };
+  const checkPassword = (password: string) => {
+    if (password.length < 8) throw new AdminError('invalid', 'password must be at least 8 characters long');
+  };
+  const counted = (): AdminDirectory => ({
+    ...structuredClone(directory),
+    groups: directory.groups.map((g) => ({
+      ...g,
+      members: directory.users.filter((u) => u.groups.includes(g.id)).length,
+    })),
+  });
+  return {
+    directory: async () => counted(),
+    createUser: async ({ username, firstName, lastName, password }) => {
+      const name = username.trim().toLowerCase();
+      if (!/^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/.test(name)) throw new AdminError('invalid', 'not a valid address');
+      if (directory.users.some((u) => u.username === name)) throw new AdminError('taken', 'username taken');
+      checkPassword(password);
+      directory.users.push({
+        id: `u${next++}`,
+        username: name,
+        firstName: firstName.trim() || null,
+        lastName: lastName.trim() || null,
+        enabled: true,
+        groups: [],
+      });
+      directory.users.sort((a, b) => a.username.localeCompare(b.username));
+    },
+    setEnabled: async (id, enabled) => {
+      if (!enabled && id === directory.you) throw new AdminError('self', 'you cannot disable your own account');
+      user(id).enabled = enabled;
+    },
+    resetPassword: async (id, password) => {
+      user(id);
+      checkPassword(password);
+    },
+    setMember: async (groupId, id, member) => {
+      const target = user(id);
+      if (!directory.groups.some((g) => g.id === groupId)) throw new AdminError('missing', 'no such group');
+      const others = target.groups.filter((g) => g !== groupId);
+      target.groups = member
+        ? directory.groups.map((g) => g.id).filter((g) => g === groupId || others.includes(g))
+        : others;
+    },
+  };
+}

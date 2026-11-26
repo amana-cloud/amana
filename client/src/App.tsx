@@ -913,7 +913,7 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
       )}
       {adminOpen && (
         <Suspense fallback={null}>
-          <AdminConsole load={source.adminDirectory} onClose={() => setAdminOpen(false)} />
+          <AdminConsole admin={source.admin} onClose={() => setAdminOpen(false)} />
         </Suspense>
       )}
     </div>

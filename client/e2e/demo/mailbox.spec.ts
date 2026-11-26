@@ -268,3 +268,53 @@ test('an admin opens the administration, finds people and groups, and goes back 
   await expect(page.getByRole('table')).toHaveCount(0);
   await expect(mailbox.list.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
 });
+
+test('an admin adds a person and manages their groups and access, but cannot disable themselves', async ({
+  mailbox,
+  page,
+}) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+
+  await page.getByRole('button', { name: 'Ajouter une personne' }).click();
+  const create = page.getByRole('dialog', { name: 'Ajouter une personne' });
+  await create.getByRole('textbox', { name: 'Prénom' }).fill('Hugo');
+  await create.getByRole('textbox', { name: 'Nom', exact: true }).fill('');
+  await expect(create).toContainText('Cet identifiant est déjà pris.');
+  await create.getByRole('textbox', { name: 'Identifiant' }).fill('Zoé');
+  await expect(create).toContainText('Lettres minuscules sans accent');
+  await create.getByRole('textbox', { name: 'Identifiant' }).fill('zoe');
+  await create.getByRole('textbox', { name: 'Mot de passe temporaire' }).fill('court');
+  await expect(create).toContainText('Au moins 8 caractères.');
+  await create.getByRole('button', { name: 'Générer' }).click();
+  await expect(create.getByRole('textbox', { name: 'Mot de passe temporaire' })).toHaveValue(/^\w{4}-\w{4}-\w{4}$/);
+  await create.getByRole('button', { name: 'Ajouter', exact: true }).click();
+  await expect(create.getByRole('status')).toContainText('zoe@amana.local peut se connecter');
+  await create.getByRole('button', { name: 'Terminé' }).click();
+  await expect(page.getByRole('row', { name: /Hugo/ })).toHaveCount(2);
+
+  // Escape closes the dialog, not the administration.
+  await page.getByRole('button', { name: 'Gérer Moi' }).click();
+  const self = page.getByRole('dialog', { name: 'Gérer Moi' });
+  await expect(self.getByRole('button', { name: 'Désactiver le compte' })).toBeDisabled();
+  await expect(self).toContainText('Vous ne pouvez pas désactiver votre propre compte.');
+  await page.keyboard.press('Escape');
+  await expect(self).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Gérer Léa Martin' }).click();
+  const lea = page.getByRole('dialog', { name: 'Gérer Léa Martin' });
+  await lea.getByRole('button', { name: 'Réactiver le compte' }).click();
+  await lea.getByRole('checkbox', { name: /direction/ }).click();
+  await expect(lea.getByRole('checkbox', { name: /direction/ })).toBeChecked();
+  await lea.getByRole('button', { name: 'Définir' }).click();
+  await expect(lea.getByRole('status')).toContainText('Mot de passe temporaire défini');
+  await lea.getByRole('button', { name: 'Terminé' }).click();
+  await expect(page.getByRole('row', { name: /Léa Martin/ })).toContainText('Actif');
+  await expect(page.getByRole('row', { name: /Léa Martin/ })).toContainText('direction');
+
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+  await expect(page.getByRole('row', { name: /direction/ })).toContainText('2');
+});

@@ -30,7 +30,7 @@ export interface AdminUser {
   firstName: string | null;
   lastName: string | null;
   enabled: boolean;
-  /** Names of the groups they belong to. */
+  /** Ids of the groups they belong to (`AdminDirectory.groups`). */
   groups: string[];
 }
 
@@ -45,6 +45,18 @@ export interface AdminGroup {
 export interface AdminDirectory {
   users: AdminUser[];
   groups: AdminGroup[];
+  /** The admin's own user id: they cannot disable themselves. */
+  you: string;
+  /** Mail domain: a new person's address is username@domain. */
+  domain: string;
+}
+
+/** A person an admin adds: the password is temporary, changed at first sign-in. */
+export interface NewAdminUser {
+  username: string;
+  firstName: string;
+  lastName: string;
+  password: string;
 }
 
 /** A mailbox the signed-in person can open: their own, or the shared one of a group they belong to. */

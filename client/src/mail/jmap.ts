@@ -9,18 +9,12 @@ import {
 import { hueOf, sameAddress, stripAccents } from '../format';
 import { searchTerms, type Term } from '../search';
 import { type Counts, labelOf, type Scope } from '../threads';
-import type {
-  AccountDetails,
-  AdminDirectory,
-  Attachment,
-  Contact,
-  Email,
-  Label,
-  MailAccount,
-  StorageFolder,
-} from '../types';
+import type { AccountDetails, Attachment, Contact, Email, Label, MailAccount, StorageFolder } from '../types';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import {
+  type AdminApi,
+  AdminError,
+  type AdminRefusal,
   AuthError,
   type Change,
   ForbiddenError,
@@ -926,16 +920,47 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   }
 
   /** Amana's backend, on the app's origin like the mail server, with the same token. */
-  async function adminDirectory(): Promise<AdminDirectory> {
-    const res = await authFetch('/api/admin/directory');
+  async function backend(method: string, path: string, body?: unknown): Promise<Response> {
+    const res = await authFetch(`/api/admin/${path}`, {
+      method,
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (res.ok) return res;
     if (res.status === 403) throw new ForbiddenError();
-    if (!res.ok) throw new Error(`Backend ${res.status}: ${await res.text()}`);
-    return res.json();
+    const detail = await res
+      .json()
+      .then((reply: { error?: string }) => reply.error ?? '')
+      .catch(() => '');
+    const refusal: AdminRefusal =
+      res.status === 409
+        ? method === 'PATCH'
+          ? 'self'
+          : 'taken'
+        : res.status === 422
+          ? 'invalid'
+          : res.status === 404
+            ? 'missing'
+            : 'failed';
+    throw new AdminError(refusal, detail || `Backend ${res.status}`);
   }
+
+  const admin: AdminApi = {
+    directory: async () => (await backend('GET', 'directory')).json(),
+    createUser: async (user) => void (await backend('POST', 'users', user)),
+    setEnabled: async (id, enabled) => void (await backend('PATCH', `users/${encodeURIComponent(id)}`, { enabled })),
+    resetPassword: async (id, password) =>
+      void (await backend('POST', `users/${encodeURIComponent(id)}/password`, { password })),
+    setMember: async (group, user, member) =>
+      void (await backend(
+        member ? 'PUT' : 'DELETE',
+        `groups/${encodeURIComponent(group)}/members/${encodeURIComponent(user)}`,
+      )),
+  };
 
   return {
     kind: 'jmap',
-    adminDirectory,
+    admin,
     load,
     push,
     createLabel,

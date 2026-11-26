@@ -1,6 +1,15 @@
 import type { Category, SenderRules } from '../categories';
 import type { Counts, Scope } from '../threads';
-import type { AccountDetails, AdminDirectory, Attachment, Contact, Email, Label, MailAccount } from '../types';
+import type {
+  AccountDetails,
+  AdminDirectory,
+  Attachment,
+  Contact,
+  Email,
+  Label,
+  MailAccount,
+  NewAdminUser,
+} from '../types';
 
 /** What the app knows, as loaded from a source. */
 export interface Mailbox {
@@ -94,13 +103,40 @@ export interface MailSource {
   account(): Promise<AccountDetails>;
   /** The same session on another of `Mailbox.accounts`. */
   openAccount(id: string): Promise<MailSource>;
-  /** The organization's people and groups, from Amana's backend (admin role required). */
-  adminDirectory(): Promise<AdminDirectory>;
+  /** The organization's administration, through Amana's backend (admin role required). */
+  admin: AdminApi;
   /**
    * Ends the session on the server (token revoked). With `endSession`, also at
    * the identity provider, which may leave the page and come back signed out.
    */
   signOut?(options?: { endSession?: boolean }): Promise<void>;
+}
+
+/**
+ * The organization's people and groups. Every call needs the admin role (ForbiddenError otherwise);
+ * a change the directory turns down throws an AdminError.
+ */
+export interface AdminApi {
+  directory(): Promise<AdminDirectory>;
+  createUser(user: NewAdminUser): Promise<void>;
+  setEnabled(userId: string, enabled: boolean): Promise<void>;
+  /** Sets a temporary password, changed at next sign-in. */
+  resetPassword(userId: string, password: string): Promise<void>;
+  setMember(groupId: string, userId: string, member: boolean): Promise<void>;
+}
+
+/** Why the directory turned a change down, as Amana's backend tells it. */
+export type AdminRefusal = 'taken' | 'self' | 'invalid' | 'missing' | 'failed';
+
+export class AdminError extends Error {
+  constructor(
+    readonly refusal: AdminRefusal,
+    /** The backend's own explanation (in English). */
+    readonly detail: string,
+  ) {
+    super(`${refusal}: ${detail}`);
+    this.name = 'AdminError';
+  }
 }
 
 /** The backend refused: the person lacks the role the request needs. */

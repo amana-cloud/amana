@@ -6,7 +6,9 @@ import {
   deliverAll,
   expect,
   keywordsOf,
+  mailAccounts,
   PREFIX,
+  removeUser,
   setStorageLimit,
   signedIn,
   signIn,
@@ -302,11 +304,71 @@ test('the backend lists the organization for an admin, and for no one else', asy
 
   const { status, body } = await api('moi', '/api/admin/directory');
   expect(status).toBe(200);
-  const { users, groups } = body as { users: { username: string; groups: string[] }[]; groups: unknown[] };
-  expect(users).toContainEqual(expect.objectContaining({ username: 'moi', groups: ['direction'] }));
+  const { users, groups } = body as Directory;
+  const direction = groups.find((g) => g.name === 'direction');
+  expect(users).toContainEqual(expect.objectContaining({ username: 'moi', groups: [direction?.id] }));
   expect(groups).toContainEqual(
     expect.objectContaining({ name: 'support', address: 'support@amana.test', members: 2 }),
   );
+
+  // Changes too: only for an admin, and checked before reaching the identity provider.
+  const person = { username: 'e2e-refused', password: 'Bienvenue-2026' };
+  expect((await api(null, '/api/admin/users', { method: 'POST', body: person })).status).toBe(401);
+  expect((await api('camille', '/api/admin/users', { method: 'POST', body: person })).status).toBe(403);
+  const camille = users.find((u) => u.username === 'camille');
+  const disable = { method: 'PATCH', body: { enabled: false } };
+  expect((await api('camille', `/api/admin/users/${camille?.id}`, disable)).status).toBe(403);
+  const taken = await api('moi', '/api/admin/users', { method: 'POST', body: { ...person, username: 'camille' } });
+  expect(taken.status).toBe(409);
+  const moi = users.find((u) => u.username === 'moi');
+  expect((await api('moi', `/api/admin/users/${moi?.id}`, disable)).status).toBe(409);
+});
+
+interface Directory {
+  users: { id: string; username: string; enabled: boolean; groups: string[] }[];
+  groups: { id: string; name: string }[];
+}
+
+test('an admin adds a person, who gets a mailbox, then manages their groups and access', async ({ browser }) => {
+  const username = 'e2e-nina';
+  await removeUser(username);
+  try {
+    const moi = await signedIn(browser, 'moi');
+    const panel = await openAccount(moi, 'moi@amana.test');
+    await panel.getByRole('button', { name: /^Administration/ }).click();
+
+    await moi.getByRole('button', { name: 'Ajouter une personne' }).click();
+    const create = moi.getByRole('dialog', { name: 'Ajouter une personne' });
+    await create.getByRole('textbox', { name: 'Prénom' }).fill('Nina');
+    await create.getByRole('textbox', { name: 'Nom', exact: true }).fill('Roy');
+    await expect(create.getByRole('textbox', { name: 'Identifiant' })).toHaveValue('nina.roy');
+    await create.getByRole('textbox', { name: 'Identifiant' }).fill(username);
+    await expect(create).toContainText(`Son adresse sera ${username}@amana.test`);
+    await create.getByRole('button', { name: 'Ajouter', exact: true }).click();
+    await expect(create.getByRole('status')).toContainText(`${username}@amana.test peut se connecter`);
+    await create.getByRole('button', { name: 'Terminé' }).click();
+
+    // The sync follows at once: the person can receive mail before their first sign-in.
+    await expect.poll(async () => (await mailAccounts()).map((a) => a.name), { timeout: 20_000 }).toContain(username);
+
+    await moi.getByRole('button', { name: 'Gérer Nina Roy' }).click();
+    const manage = moi.getByRole('dialog', { name: 'Gérer Nina Roy' });
+    // Applied once the directory has it.
+    await manage.getByRole('checkbox', { name: /support/ }).click();
+    await expect(manage.getByRole('checkbox', { name: /support/ })).toBeChecked();
+    await manage.getByRole('button', { name: 'Désactiver le compte' }).click();
+    await expect(manage.getByRole('button', { name: 'Réactiver le compte' })).toBeVisible();
+    await manage.getByRole('button', { name: 'Terminé' }).click();
+    await expect(moi.getByRole('row', { name: /Nina Roy/ })).toContainText('support');
+    await expect(moi.getByRole('row', { name: /Nina Roy/ })).toContainText('Désactivé');
+
+    // As the identity provider now has them.
+    const { users, groups } = (await api('moi', '/api/admin/directory')).body as Directory;
+    const support = groups.find((g) => g.name === 'support');
+    expect(users).toContainEqual(expect.objectContaining({ username, enabled: false, groups: [support?.id] }));
+  } finally {
+    await removeUser(username);
+  }
 });
 
 test('the administration lists the organization for an admin, and is not offered to others', async ({ browser }) => {

@@ -103,6 +103,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await screenshot(page, `${colorScheme}-administration.png`);
     });
 
+    test('administration-user', async ({ mailbox, page }) => {
+      const panel = await mailbox.openAccount();
+      await panel.getByRole('button', { name: /^Administration/ }).click();
+      await page.getByRole('button', { name: 'Gérer Camille Laurent' }).click();
+      // Generated at random: a fixed one for the picture.
+      await page.getByRole('textbox', { name: 'Mot de passe temporaire' }).fill('Kx7m-Pq2r-Vn4t');
+      await screenshot(page, `${colorScheme}-administration-user.png`);
+    });
+
     test('composer', async ({ mailbox, page }) => {
       await (await mailbox.sidebarButton('Nouveau message')).click();
       await page.getByRole('dialog', { name: 'Nouveau message' }).getByRole('combobox', { name: 'À' }).fill('cam');
