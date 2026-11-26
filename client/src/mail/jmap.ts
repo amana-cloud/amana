@@ -38,6 +38,7 @@ const CORE = 'urn:ietf:params:jmap:core';
 const MAIL = 'urn:ietf:params:jmap:mail';
 const SUBMISSION = 'urn:ietf:params:jmap:submission';
 const METADATA = 'urn:ietf:params:jmap:metadata';
+const PRINCIPALS = 'urn:ietf:params:jmap:principals';
 const QUOTA = 'urn:ietf:params:jmap:quota';
 
 const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
@@ -232,6 +233,7 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
   };
   const { accountId } = session;
   const hasMetadata = METADATA in raw.capabilities;
+  const hasPrincipals = PRINCIPALS in raw.capabilities;
   const hasQuota = QUOTA in raw.capabilities;
   // Other accounts with mail in the session: the shared mailboxes of the user's groups.
   const shared = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
@@ -289,19 +291,35 @@ export async function connectJmap(auth: AuthSession): Promise<MailSource> {
   let emailState: string | null = null;
 
   async function loadMailboxes() {
-    const [mailboxResult, identityResult] = await request(
-      [MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : [])],
+    const [mailboxResult, identityResult, principalResult] = await request(
+      [MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : []), ...(hasPrincipals ? [PRINCIPALS] : [])],
       [
         ['Mailbox/get', { accountId, properties: ['name', 'role', ...(hasMetadata ? ['metadata'] : [])] }, 'm'],
         ['Identity/get', { accountId }, 'i'],
+        ...(hasPrincipals
+          ? [
+              [
+                'Principal/get',
+                { accountId, ids: null, properties: ['type', 'description', 'email'] },
+                'p',
+              ] as Invocation,
+            ]
+          : []),
       ],
+    );
+    // Groups by address, named after the directory's group ("direction" → "Direction").
+    const groups = new Map(
+      ((principalResult?.list ?? []) as { type: string; description: string | null; email: string | null }[])
+        .filter((p) => p.type === 'group' && p.email && p.description)
+        .map((p) => [p.email?.toLowerCase(), `${p.description?.[0].toUpperCase()}${p.description?.slice(1)}`]),
     );
     mailboxes = mailboxResult.list as JmapMailbox[];
     // A member of groups also gets their shared addresses as identities, in no set order: the
     // user's own is the one named like the session.
     const listed = (identityResult.list as { id: string; name: string; email: string }[]).map((i) => ({
       id: i.id,
-      name: i.name || i.email.split('@')[0],
+      // Stalwart names a shared mailbox's identity after the member: it is the group writing.
+      name: groups.get(i.email.toLowerCase()) ?? (i.name || i.email.split('@')[0]),
       email: i.email,
     }));
     const own = listed.find((i) => i.email === raw.username) ?? listed[0];

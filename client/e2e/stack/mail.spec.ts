@@ -56,6 +56,8 @@ test('a member of a group writes as its shared mailbox', async ({ browser }) => 
   const inbox = camille.getByRole('region', { name: 'Conversations' });
   await inbox.getByText(subject, { exact: true }).click({ timeout: 15_000 });
   await expect(camille.getByRole('region', { name: 'Lecture' })).toContainText('<direction@amana.test>');
+  // Named after the group, not after the member who wrote.
+  await expect(camille.getByRole('region', { name: 'Lecture' })).toContainText('Direction');
 });
 
 test('a reply to mail sent to a shared mailbox goes out as that mailbox', async ({ page }) => {
