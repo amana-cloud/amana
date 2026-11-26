@@ -9,7 +9,17 @@ import {
 import { hueOf, sameAddress, stripAccents } from '../format';
 import { searchTerms, type Term } from '../search';
 import { type Counts, labelOf, type Scope } from '../threads';
-import type { AccountDetails, Attachment, Contact, Email, Label, MailAccount, StorageFolder } from '../types';
+import type {
+  AccountDetails,
+  AdminDnsCheck,
+  AdminDomain,
+  Attachment,
+  Contact,
+  Email,
+  Label,
+  MailAccount,
+  StorageFolder,
+} from '../types';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import {
   type AdminApi,
@@ -26,6 +36,9 @@ import {
   type PageStart,
   type PushOptions,
 } from './source';
+
+/** Refusals the backend names (`reason`). */
+const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use'];
 
 /**
  * JMAP client (RFC 8620 core, RFC 8621 mail) for the Stalwart server.
@@ -931,8 +944,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const reply: { error?: string; reason?: string } = await res.json().catch(() => ({}));
     const detail = reply.error ?? '';
     const refusal: AdminRefusal =
-      reply.reason === 'kept' || reply.reason === 'taken'
-        ? reply.reason
+      reply.reason && REFUSALS.includes(reply.reason as AdminRefusal)
+        ? (reply.reason as AdminRefusal)
         : res.status === 409
           ? method === 'PATCH'
             ? 'self'
@@ -958,6 +971,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       )),
     setLimit: async (id, limit) => void (await backend('PUT', `storage/${encodeURIComponent(id)}`, { limit })),
     setAliases: async (id, aliases) => void (await backend('PUT', `aliases/${encodeURIComponent(id)}`, { aliases })),
+    domains: async () => ((await (await backend('GET', 'domains')).json()) as { domains: AdminDomain[] }).domains,
+    checkDomain: async (id) =>
+      ((await (await backend('GET', `domains/${encodeURIComponent(id)}/check`)).json()) as { records: AdminDnsCheck[] })
+        .records,
+    createDomain: async (name) => void (await backend('POST', 'domains', { name })),
+    deleteDomain: async (id) => void (await backend('DELETE', `domains/${encodeURIComponent(id)}`)),
     createGroup: async (name) => void (await backend('POST', 'groups', { name })),
     deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
   };

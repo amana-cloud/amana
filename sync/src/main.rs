@@ -13,6 +13,7 @@ mod api;
 mod auth;
 mod config;
 mod directory;
+mod dns;
 mod http;
 mod issuerd;
 mod plan;
@@ -120,7 +121,8 @@ fn main() -> ExitCode {
         let directory = Box::new(Issuerd::new(sync.config.issuerd.clone()));
         let mail = Box::new(Stalwart::new(sync.config.stalwart.clone()));
         let domain = sync.config.domain.clone();
-        let server = api::Api::new(api, verifier, directory, domain, Some(wake.clone()), mail);
+        let resolver = Box::new(dns::SystemResolver::new());
+        let server = api::Api::new(api, verifier, directory, domain, Some(wake.clone()), mail, resolver);
         if let Err(error) = server.listen(&api.listen) {
             eprintln!("sync: {error}");
             return ExitCode::FAILURE;

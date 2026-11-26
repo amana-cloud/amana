@@ -337,7 +337,7 @@ export function UserDialog({
               id={user.id}
               address={`${user.username}@${directory.domain}`}
               aliases={user.aliases}
-              domain={directory.domain}
+              domains={directory.domains}
               others={takenElsewhere(directory, user.id)}
             />
           )}

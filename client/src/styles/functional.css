@@ -15,6 +15,7 @@
   --fgColor-accent: var(--base-color-green-5);
   --fgColor-danger: var(--base-color-red-5);
   --fgColor-attention: var(--base-color-yellow-5);
+  --bgColor-attention-muted: color-mix(in srgb, var(--base-color-yellow-5) 14%, transparent);
 
   --bgColor-default: var(--base-color-neutral-0);
   --bgColor-muted: var(--base-color-neutral-1);
@@ -42,6 +43,7 @@
   --fgColor-accent: var(--base-color-green-1);
   --fgColor-danger: var(--base-color-red-3);
   --fgColor-attention: var(--base-color-yellow-3);
+  --bgColor-attention-muted: color-mix(in srgb, var(--base-color-yellow-3) 14%, transparent);
 
   --bgColor-default: var(--base-color-neutral-12);
   --bgColor-muted: var(--base-color-neutral-13);

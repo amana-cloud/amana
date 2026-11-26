@@ -12,6 +12,10 @@
 //!   DELETE /api/admin/groups/{id}                    removes it; the mail server keeps its mailbox
 //!   PUT    /api/admin/storage/{id}                   a user's or group's mailbox storage limit { limit }
 //!   PUT    /api/admin/aliases/{id}                   the other addresses of their mailbox { aliases }
+//!   GET    /api/admin/domains                        the mail domains, with the DNS records each needs
+//!   GET    /api/admin/domains/{id}/check             whether those records are published
+//!   POST   /api/admin/domains                        adds a domain, for aliases { name }
+//!   DELETE /api/admin/domains/{id}                   removes one nothing uses
 //!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
@@ -32,6 +36,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 use crate::auth::{Claims, Rejection, Verifier};
 use crate::config::ApiConfig;
 use crate::directory::{Directory, DirectoryProvider, NewUser, Refusal};
+use crate::dns::{Published, Resolver, compare, parse_zone};
 use crate::http::Result;
 use crate::plan::mailbox_name;
 
@@ -59,6 +64,23 @@ pub enum MailboxChange {
     Taken,
 }
 
+/// A mail domain and the zone file the mail server writes for it.
+#[derive(Debug, Clone)]
+pub struct MailDomain {
+    pub id: String,
+    pub name: String,
+    pub zone: String,
+}
+
+/// How removing a domain went.
+#[derive(Debug, PartialEq)]
+pub enum DomainRemoval {
+    Done,
+    NotFound,
+    /// A mailbox or an alias is on it.
+    InUse,
+}
+
 /// What the backend asks of the mail server.
 pub trait MailServer: Send {
     /// Whether an address is given out, kept mailboxes of deleted groups included.
@@ -67,8 +89,12 @@ pub trait MailServer: Send {
     fn mailboxes(&mut self) -> Result<HashMap<String, Mailbox>>;
     /// Sets or lifts the limit of the mailbox following a directory entry; false when none does.
     fn set_limit(&mut self, directory_id: &str, limit: Option<u64>) -> Result<bool>;
-    /// Replaces the other addresses of the mailbox following a directory entry (local parts).
+    /// Replaces the other addresses of the mailbox following a directory entry, as local@domain.
     fn set_aliases(&mut self, directory_id: &str, aliases: &[String]) -> Result<MailboxChange>;
+    fn domains(&mut self) -> Result<Vec<MailDomain>>;
+    /// Adds a domain; returns its id, none when it is there already.
+    fn create_domain(&mut self, name: &str) -> Result<Option<String>>;
+    fn delete_domain(&mut self, id: &str) -> Result<DomainRemoval>;
 }
 
 pub struct Api {
@@ -80,8 +106,10 @@ pub struct Api {
     domain: String,
     /// Wakes the sync after a change.
     wake: Option<Sender<()>>,
-    /// The mail server: addresses, storage.
+    /// The mail server: addresses, storage, domains.
     mail: Box<dyn MailServer>,
+    /// Looks up a domain's published records.
+    resolver: Box<dyn Resolver>,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +130,12 @@ struct UpdateUser {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateGroup {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateDomain {
     name: String,
 }
 
@@ -136,8 +170,9 @@ impl Api {
         domain: String,
         wake: Option<Sender<()>>,
         mail: Box<dyn MailServer>,
+        resolver: Box<dyn Resolver>,
     ) -> Self {
-        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake, mail }
+        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake, mail, resolver }
     }
 
     /// Serves in the background, one request at a time.
@@ -192,6 +227,9 @@ impl Api {
             ["api", "admin", "users", _, "password"] => &[Method::Post],
             ["api", "admin", "storage", _] => &[Method::Put],
             ["api", "admin", "aliases", _] => &[Method::Put],
+            ["api", "admin", "domains"] => &[Method::Get, Method::Post],
+            ["api", "admin", "domains", _] => &[Method::Delete],
+            ["api", "admin", "domains", _, "check"] => &[Method::Get],
             ["api", "admin", "groups"] => &[Method::Post],
             ["api", "admin", "groups", _] => &[Method::Delete],
             ["api", "admin", "groups", _, "members", _] => &[Method::Put, Method::Delete],
@@ -219,6 +257,10 @@ impl Api {
                 }
                 self.directory.reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
+            (Method::Get, [.., "domains"]) => return self.domains(),
+            (Method::Get, [.., id, "check"]) => return self.check_domain(id),
+            (Method::Post, [.., "domains"]) => parse(body).and_then(|CreateDomain { name }| self.create_domain(&name)),
+            (Method::Delete, [.., "domains", id]) => self.delete_domain(id),
             (Method::Put, [.., "aliases", id]) => {
                 parse(body).and_then(|Aliases { aliases }| self.set_aliases(id, aliases))
             }
@@ -252,6 +294,15 @@ impl Api {
                     HashMap::new()
                 });
                 let mut listing = listing(&directory, &self.domain, &mailboxes);
+                // Where aliases may go: the main domain first.
+                let mut domains: Vec<String> = self
+                    .mail
+                    .domains()
+                    .map(|list| list.into_iter().map(|d| d.name.to_lowercase()).collect())
+                    .unwrap_or_default();
+                domains.retain(|d| d != &self.domain.to_lowercase());
+                domains.insert(0, self.domain.to_lowercase());
+                listing["domains"] = json!(domains);
                 // Lets the console tell the admin's own row: they cannot disable themselves.
                 listing["you"] = json!(claims.subject);
                 (200, listing)
@@ -300,20 +351,26 @@ impl Api {
         }
     }
 
-    /// Each alias must make an address on the mail domain that no one else has, a person or group
-    /// still without a mailbox included.
+    /// Each alias must be an address on one of the mail domains that no one else has; on the
+    /// main domain, a person or group still without a mailbox included.
     fn set_aliases(&mut self, id: &str, wanted: Vec<String>) -> std::result::Result<Reply, Reply> {
-        let suffix = format!("@{}", self.domain.to_lowercase());
+        let domains: Vec<String> = self.mail_domains()?.into_iter().map(|d| d.name.to_lowercase()).collect();
+        let primary = self.domain.to_lowercase();
         let mut aliases: Vec<String> = Vec::new();
         for alias in &wanted {
             let lower = alias.trim().to_lowercase();
-            let local = lower.strip_suffix(&suffix).unwrap_or(&lower);
-            let name = mailbox_name(local).ok_or_else(|| {
-                let error = format!("\"{alias}\" cannot be an address on {}", self.domain);
+            let (local, domain) = lower.split_once('@').unwrap_or((&lower, &primary));
+            let refused = || {
+                let error = format!("\"{alias}\" cannot be an address on the organization's domains");
                 (422, json!({ "error": error, "reason": "invalid" }))
-            })?;
-            if !aliases.contains(&name) {
-                aliases.push(name);
+            };
+            let name = mailbox_name(local).ok_or_else(refused)?;
+            if !domains.iter().any(|d| d == domain) {
+                return Err(refused());
+            }
+            let address = format!("{name}@{domain}");
+            if !aliases.contains(&address) {
+                aliases.push(address);
             }
         }
         if aliases.len() > MAX_ALIASES {
@@ -324,12 +381,12 @@ impl Api {
             (502, json!({ "error": "the identity provider did not answer" }))
         })?;
         let named = |name: &str, other: &str| mailbox_name(other).as_deref() == Some(name);
-        let taken = aliases.iter().find(|alias| {
+        let taken = aliases.iter().filter_map(|a| a.strip_suffix(&format!("@{primary}"))).find(|alias| {
             directory.users.iter().any(|u| named(alias, &u.username))
                 || directory.groups.iter().any(|g| named(alias, &g.name))
         });
         if let Some(alias) = taken {
-            let error = format!("{alias}@{} is a person's or a group's own address", self.domain);
+            let error = format!("{alias}@{primary} is a person's or a group's own address");
             return Err((409, json!({ "error": error, "reason": "taken" })));
         }
         match self.mail.set_aliases(id, &aliases) {
@@ -338,10 +395,88 @@ impl Api {
             Ok(MailboxChange::Taken) => {
                 Err((409, json!({ "error": "one of these addresses is already another mailbox's", "reason": "taken" })))
             }
-            Err(error) => {
-                eprintln!("api: mail server: {error}");
-                Err((502, json!({ "error": "the mail server did not answer" })))
+            Err(error) => Err(mail_failed(error)),
+        }
+    }
+
+    fn mail_domains(&mut self) -> std::result::Result<Vec<MailDomain>, Reply> {
+        self.mail.domains().map_err(mail_failed)
+    }
+
+    /// The domains, the main one first, each with the records to publish.
+    fn domains(&mut self) -> Reply {
+        let mut domains = match self.mail_domains() {
+            Ok(domains) => domains,
+            Err(reply) => return reply,
+        };
+        let primary = self.domain.to_lowercase();
+        domains.sort_by_key(|d| (d.name.to_lowercase() != primary, d.name.to_lowercase()));
+        let list: Vec<Value> = domains
+            .iter()
+            .map(|d| {
+                let records: Vec<Value> = parse_zone(&d.zone)
+                    .iter()
+                    .map(|r| json!({ "name": r.name, "type": r.kind, "value": r.value, "essential": r.essential() }))
+                    .collect();
+                json!({ "id": d.id, "name": d.name, "primary": d.name.to_lowercase() == primary, "records": records })
+            })
+            .collect();
+        (200, json!({ "domains": list }))
+    }
+
+    /// Each record of a domain, as the DNS has it now, in the order of the listing.
+    fn check_domain(&mut self, id: &str) -> Reply {
+        let domains = match self.mail_domains() {
+            Ok(domains) => domains,
+            Err(reply) => return reply,
+        };
+        let Some(domain) = domains.iter().find(|d| d.id == id) else {
+            return (404, json!({ "error": "no such domain" }));
+        };
+        let records: Vec<Value> = parse_zone(&domain.zone)
+            .iter()
+            .map(|record| match self.resolver.lookup(&record.name, &record.kind) {
+                Ok(found) => match compare(record, &found) {
+                    Published::Yes => json!({ "status": "published" }),
+                    Published::Different(found) => json!({ "status": "different", "found": found }),
+                    Published::No => json!({ "status": "missing" }),
+                },
+                Err(error) => {
+                    eprintln!("api: DNS {} {}: {error}", record.kind, record.name);
+                    json!({ "status": "unknown" })
+                }
+            })
+            .collect();
+        (200, json!({ "records": records }))
+    }
+
+    fn create_domain(&mut self, name: &str) -> std::result::Result<Reply, Reply> {
+        let name = name.trim().trim_end_matches('.').to_lowercase();
+        if !is_domain_name(&name) {
+            return Err((422, json!({ "error": format!("\"{name}\" is not a domain name"), "reason": "invalid" })));
+        }
+        match self.mail.create_domain(&name) {
+            Ok(Some(id)) => Ok((201, json!({ "id": id, "name": name }))),
+            Ok(None) => Err((409, json!({ "error": "this domain is there already", "reason": "taken" }))),
+            Err(error) => Err(mail_failed(error)),
+        }
+    }
+
+    fn delete_domain(&mut self, id: &str) -> std::result::Result<Reply, Reply> {
+        let domains = self.mail_domains()?;
+        let Some(domain) = domains.iter().find(|d| d.id == id) else {
+            return Err((404, json!({ "error": "no such domain" })));
+        };
+        if domain.name.eq_ignore_ascii_case(&self.domain) {
+            return Err((409, json!({ "error": "the main domain holds every mailbox", "reason": "primary" })));
+        }
+        match self.mail.delete_domain(id) {
+            Ok(DomainRemoval::Done) => Ok((204, Value::Null)),
+            Ok(DomainRemoval::NotFound) => Err((404, json!({ "error": "no such domain" }))),
+            Ok(DomainRemoval::InUse) => {
+                Err((409, json!({ "error": "addresses still use this domain", "reason": "in-use" })))
             }
+            Err(error) => Err(mail_failed(error)),
         }
     }
 
@@ -396,6 +531,23 @@ impl Api {
     }
 }
 
+fn mail_failed(error: crate::http::Error) -> Reply {
+    eprintln!("api: mail server: {error}");
+    (502, json!({ "error": "the mail server did not answer" }))
+}
+
+/// A name the DNS could hold for mail: dot-separated labels of letters, digits and inner dashes.
+fn is_domain_name(name: &str) -> bool {
+    let label = |l: &str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    name.len() <= 253 && name.contains('.') && name.split('.').all(label)
+}
+
 fn not_allowed(allowed: &[Method]) -> Reply {
     let names: Vec<_> = allowed.iter().map(|m| m.as_str()).collect();
     (405, json!({ "error": format!("only {} is allowed", names.join(" or ")) }))
@@ -426,9 +578,7 @@ fn refused(what: &'static str) -> impl Fn(Refusal) -> Reply {
 /// groups by id.
 fn listing(directory: &Directory, domain: &str, mailboxes: &HashMap<String, Mailbox>) -> Value {
     let storage = |id: &str| mailboxes.get(id).map(|m| json!({ "used": m.used, "limit": m.limit }));
-    let aliases = |id: &str| -> Vec<String> {
-        mailboxes.get(id).map_or_else(Vec::new, |m| m.aliases.iter().map(|a| format!("{a}@{domain}")).collect())
-    };
+    let aliases = |id: &str| -> Vec<String> { mailboxes.get(id).map_or_else(Vec::new, |m| m.aliases.clone()) };
     let mut users: Vec<_> = directory.users.iter().collect();
     users.sort_by(|a, b| a.username.cmp(&b.username));
     let mut groups: Vec<_> = directory.groups.iter().collect();
@@ -551,7 +701,10 @@ mod tests {
         fn mailboxes(&mut self) -> Result<HashMap<String, Mailbox>> {
             self.0.as_ref().ok_or("down")?;
             Ok(HashMap::from([
-                ("u1".into(), Mailbox { used: 1_500, limit: Some(5_000), aliases: vec!["c.laurent".into()] }),
+                (
+                    "u1".into(),
+                    Mailbox { used: 1_500, limit: Some(5_000), aliases: vec!["c.laurent@amana.test".into()] },
+                ),
                 ("g1".into(), Mailbox { used: 20, limit: None, aliases: vec![] }),
             ]))
         }
@@ -560,11 +713,29 @@ mod tests {
             if !["u1", "g1"].contains(&id) {
                 return Ok(MailboxChange::NoMailbox);
             }
-            if aliases.iter().any(|a| a == "c.laurent") && id != "u1" {
+            if aliases.iter().any(|a| a == "c.laurent@amana.test") && id != "u1" {
                 return Ok(MailboxChange::Taken);
             }
             changes.lock().unwrap().push(format!("aliases {id} ={}", aliases.join(",")));
             Ok(MailboxChange::Done)
+        }
+        fn domains(&mut self) -> Result<Vec<MailDomain>> {
+            self.0.as_ref().ok_or("down")?;
+            let zone = |name: &str| {
+                format!("{name}. IN MX 10 mail.amana.test.\n_jmap._tcp.{name}. IN SRV 0 1 443 mail.amana.test.\n")
+            };
+            Ok(vec![
+                MailDomain { id: "d2".into(), name: "amana.fr".into(), zone: zone("amana.fr") },
+                MailDomain { id: "d1".into(), name: "amana.test".into(), zone: zone("amana.test") },
+            ])
+        }
+        fn create_domain(&mut self, name: &str) -> Result<Option<String>> {
+            let changes = self.0.as_ref().ok_or("down")?;
+            if name == "amana.fr" {
+                return Ok(None);
+            }
+            changes.lock().unwrap().push(format!("domain {name}"));
+            Ok(Some("d9".into()))
         }
         fn set_limit(&mut self, id: &str, limit: Option<u64>) -> Result<bool> {
             let changes = self.0.as_ref().ok_or("down")?;
@@ -573,6 +744,25 @@ mod tests {
             }
             changes.lock().unwrap().push(format!("limit {id} ={limit:?}"));
             Ok(true)
+        }
+        fn delete_domain(&mut self, id: &str) -> Result<DomainRemoval> {
+            let changes = self.0.as_ref().ok_or("down")?;
+            changes.lock().unwrap().push(format!("undomain {id}"));
+            Ok(if id == "d2" { DomainRemoval::InUse } else { DomainRemoval::Done })
+        }
+    }
+
+    /// The DNS: amana.test's MX is published, its SRV record points elsewhere; nothing else is.
+    struct Dns;
+
+    impl Resolver for Dns {
+        fn lookup(&mut self, name: &str, kind: &str) -> Result<Vec<String>> {
+            Ok(match (name, kind) {
+                ("amana.test", "MX") => vec!["10 mail.amana.test.".into()],
+                ("_jmap._tcp.amana.test", "SRV") => vec!["0 1 443 elsewhere.example.".into()],
+                ("amana.fr", "MX") => return Err("timed out".into()),
+                _ => vec![],
+            })
         }
     }
 
@@ -619,6 +809,7 @@ mod tests {
                 "amana.test".into(),
                 Some(wake),
                 Box::new(Mail(directory_up.then(|| changes.clone()))),
+                Box::new(Dns),
             );
             Self { api, signer, changes, woken }
         }
@@ -654,6 +845,7 @@ mod tests {
         assert_eq!(body["domain"], "amana.test");
         assert_eq!(body["users"][0]["storage"], json!({ "used": 1_500, "limit": 5_000 }));
         assert_eq!(body["users"][0]["aliases"], json!(["c.laurent@amana.test"]));
+        assert_eq!(body["domains"], json!(["amana.test", "amana.fr"]));
         // No mailbox yet, or none read: unknown.
         assert_eq!(body["users"][1]["storage"], Value::Null);
         assert_eq!(body["users"][0]["username"], "camille");
@@ -680,6 +872,10 @@ mod tests {
             (Method::Post, "/api/admin/users/u1/password"),
             (Method::Put, "/api/admin/storage/u1"),
             (Method::Put, "/api/admin/aliases/u1"),
+            (Method::Get, "/api/admin/domains"),
+            (Method::Get, "/api/admin/domains/d1/check"),
+            (Method::Post, "/api/admin/domains"),
+            (Method::Delete, "/api/admin/domains/d2"),
             (Method::Post, "/api/admin/groups"),
             (Method::Delete, "/api/admin/groups/g1"),
             (Method::Put, "/api/admin/groups/g1/members/u1"),
@@ -807,16 +1003,65 @@ mod tests {
                 setup.admin(Method::Put, &format!("/api/admin/aliases/{id}"), json!({ "aliases": aliases }));
             (status, body["reason"].as_str().unwrap_or_default().to_owned())
         };
-        // Whole addresses on the domain or local parts, in any case, once each.
-        assert_eq!(put("g1", json!(["Contact", "contact@amana.test", "bureau"])).0, 204);
+        // Local parts go on the main domain; whole addresses on any of the organization's.
+        assert_eq!(put("g1", json!(["Contact", "contact@amana.test", "bureau@AMANA.fr"])).0, 204);
         assert_eq!(put("g1", json!([])).0, 204);
         assert_eq!(put("g1", json!(["camille"])), (409, "taken".into()));
         assert_eq!(put("g1", json!(["support"])), (409, "taken".into()));
+        // A person's name is free on another domain.
+        assert_eq!(put("g1", json!(["camille@amana.fr"])).0, 204);
         assert_eq!(put("g1", json!(["c.laurent"])), (409, "taken".into()));
         assert_eq!(put("g1", json!(["contact@ailleurs.fr"])), (422, "invalid".into()));
         assert_eq!(put("g1", json!(["é"])), (422, "invalid".into()));
         assert_eq!(put("u2", json!(["moi.bis"])).0, 404);
-        assert_eq!(setup.changes(), ["aliases g1 =contact,bureau", "aliases g1 ="]);
+        assert_eq!(
+            setup.changes(),
+            ["aliases g1 =contact@amana.test,bureau@amana.fr", "aliases g1 =", "aliases g1 =camille@amana.fr"]
+        );
+    }
+
+    #[test]
+    fn domains_list_their_records_and_whether_the_dns_has_them() {
+        let mut setup = Setup::new(Some(directory()));
+        let (status, body) = setup.admin(Method::Get, "/api/admin/domains", Value::Null);
+        assert_eq!(status, 200);
+        // The main domain first.
+        assert_eq!(body["domains"][0]["name"], "amana.test");
+        assert_eq!(body["domains"][0]["primary"], true);
+        assert_eq!(
+            body["domains"][0]["records"][0],
+            json!({ "name": "amana.test", "type": "MX", "value": "10 mail.amana.test.", "essential": true })
+        );
+        assert_eq!(body["domains"][1]["primary"], false);
+
+        let (status, body) = setup.admin(Method::Get, "/api/admin/domains/d1/check", Value::Null);
+        assert_eq!(status, 200);
+        assert_eq!(
+            body["records"],
+            json!([{ "status": "published" }, { "status": "different", "found": ["0 1 443 elsewhere.example."] }])
+        );
+        let (_, body) = setup.admin(Method::Get, "/api/admin/domains/d2/check", Value::Null);
+        assert_eq!(body["records"], json!([{ "status": "unknown" }, { "status": "missing" }]));
+        assert_eq!(setup.admin(Method::Get, "/api/admin/domains/d7/check", Value::Null).0, 404);
+    }
+
+    #[test]
+    fn an_admin_adds_domains_and_removes_unused_ones_but_never_the_main_one() {
+        let mut setup = Setup::new(Some(directory()));
+        let mut post = |name: &str| setup.admin(Method::Post, "/api/admin/domains", json!({ "name": name }));
+        assert_eq!(post("Amana.org."), (201, json!({ "id": "d9", "name": "amana.org" })));
+        assert_eq!(post("amana.fr").0, 409);
+        for bad in ["amana", "-amana.fr", "ama na.fr", "amana..fr", "amaña.fr"] {
+            assert_eq!(post(bad).0, 422, "{bad}");
+        }
+        let mut delete = |id: &str| {
+            let (status, body) = setup.admin(Method::Delete, &format!("/api/admin/domains/{id}"), Value::Null);
+            (status, body["reason"].as_str().unwrap_or_default().to_owned())
+        };
+        assert_eq!(delete("d1"), (409, "primary".into()));
+        assert_eq!(delete("d2"), (409, "in-use".into()));
+        assert_eq!(delete("d7").0, 404);
+        assert_eq!(setup.changes(), ["domain amana.org", "undomain d2"]);
     }
 
     #[test]

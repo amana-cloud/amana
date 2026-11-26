@@ -483,3 +483,52 @@ test('an alias an admin gives a shared mailbox receives mail, and stops when rem
     await api('moi', `/api/admin/aliases/${before.id}`, { method: 'PUT', body: { aliases: before.aliases } });
   }
 });
+
+test('an admin adds a domain, whose records are listed and checked, and gives a mailbox an address on it', async ({
+  browser,
+}) => {
+  const name = 'e2e-amana.test';
+  const alias = `e2e-hello@${name}`;
+  const listing = async () =>
+    (await api('moi', '/api/admin/directory')).body as { groups: { id: string; name: string; aliases: string[] }[] };
+  const domainsNow = async () =>
+    ((await api('moi', '/api/admin/domains')).body as { domains: { id: string; name: string }[] }).domains;
+  const support = (await listing()).groups.find((g) => g.name === 'support');
+  if (!support) throw new Error('No support group');
+  const cleanUp = async () => {
+    await api('moi', `/api/admin/aliases/${support.id}`, { method: 'PUT', body: { aliases: support.aliases } });
+    const domain = (await domainsNow()).find((d) => d.name === name);
+    if (domain) await api('moi', `/api/admin/domains/${domain.id}`, { method: 'DELETE' });
+  };
+  await cleanUp();
+  try {
+    const moi = await signedIn(browser, 'moi');
+    await moi.goto('/admin/domains');
+    await moi.getByRole('button', { name: 'Ajouter un domaine' }).click();
+    const create = moi.getByRole('dialog', { name: 'Ajouter un domaine' });
+    await create.getByRole('textbox', { name: 'Nom de domaine' }).fill(name);
+    await create.getByRole('button', { name: 'Ajouter' }).click();
+
+    // The mail server's records for it, checked against the DNS, where a .test domain is not.
+    const page = moi.getByRole('dialog', { name: `Gérer ${name}` });
+    const mx = page.getByRole('listitem').filter({ hasText: `MX${name}` });
+    await expect(mx).toContainText('10 mail.amana.test.');
+    await expect(mx).toContainText('Absent');
+    await page.getByRole('button', { name: 'Terminé' }).click();
+
+    await moi.goto(`/admin/groups/${support.id}`);
+    const dialog = moi.getByRole('dialog', { name: 'Gérer support' });
+    await dialog.getByRole('combobox', { name: 'Domaine de l’adresse' }).selectOption(name);
+    await dialog.getByRole('textbox', { name: 'Autre adresse' }).fill('e2e-hello');
+    await dialog.getByRole('button', { name: 'Ajouter' }).click();
+    await expect(dialog).toContainText(alias);
+    expect(await acceptsMail(alias)).toBe(true);
+
+    // In use: it stays.
+    const domain = (await domainsNow()).find((d) => d.name === name);
+    expect((await api('moi', `/api/admin/domains/${domain?.id}`, { method: 'DELETE' })).status).toBe(409);
+  } finally {
+    await cleanUp();
+  }
+  expect((await domainsNow()).map((d) => d.name)).not.toContain(name);
+});

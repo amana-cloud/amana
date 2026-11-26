@@ -62,6 +62,32 @@ export interface AdminDirectory {
   you: string;
   /** Mail domain: a new person's address is username@domain. */
   domain: string;
+  /** Every domain aliases may use, the main one first. */
+  domains: string[];
+}
+
+/** A record a mail domain needs in the DNS. */
+export interface AdminDnsRecord {
+  name: string;
+  type: string;
+  value: string;
+  /** Needed to receive and send mail; the others ease clients' setup. */
+  essential: boolean;
+}
+
+export interface AdminDomain {
+  id: string;
+  name: string;
+  /** Holds every mailbox: it cannot go. */
+  primary: boolean;
+  records: AdminDnsRecord[];
+}
+
+/** A record as the DNS has it, in the order of `AdminDomain.records`. */
+export interface AdminDnsCheck {
+  status: 'published' | 'different' | 'missing' | 'unknown';
+  /** What a different record holds. */
+  found?: string[];
 }
 
 /** A person an admin adds: the password is temporary, changed at first sign-in. */

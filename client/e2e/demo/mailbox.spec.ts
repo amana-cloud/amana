@@ -455,3 +455,80 @@ test('the administration lives in the address bar: a reload, or back, keeps the 
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toHaveCount(0);
 });
+
+test('an admin sees what each domain needs in the DNS, adds a domain for aliases, and removes it once unused', async ({
+  mailbox,
+  page,
+}) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Domaines/ })
+    .click();
+  await expect(page).toHaveURL(/\/admin\/domains$/);
+  await expect(page.getByRole('row', { name: /amana\.local/ })).toContainText('3 sur 5 indispensables publiés');
+
+  await page.getByRole('button', { name: 'Gérer amana.local' }).click();
+  const main = page.getByRole('dialog', { name: 'Gérer amana.local' });
+  const dmarc = main.getByRole('listitem').filter({ hasText: '_dmarc.amana.local' });
+  await expect(dmarc).toContainText('Différent');
+  await expect(dmarc).toContainText('Publié aujourd’hui : v=DMARC1; p=none');
+  await expect(main.getByRole('listitem').filter({ hasText: 'MX' }).first()).toContainText('Publié');
+  await expect(main).toContainText('Le domaine principal porte toutes les boîtes');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Ajouter un domaine' }).click();
+  const create = page.getByRole('dialog', { name: 'Ajouter un domaine' });
+  await create.getByRole('textbox', { name: 'Nom de domaine' }).fill('exemple');
+  await expect(create).toContainText('Un nom de domaine, comme exemple.fr.');
+  await create.getByRole('textbox', { name: 'Nom de domaine' }).fill('Exemple.fr');
+  await create.getByRole('button', { name: 'Ajouter' }).click();
+  // Its page opens, to publish its records.
+  const added = page.getByRole('dialog', { name: 'Gérer exemple.fr' });
+  await expect(added).toContainText('_dmarc.exemple.fr');
+  await page.keyboard.press('Escape');
+
+  // Aliases may go on it.
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+  await page.getByRole('button', { name: 'Gérer equipe' }).click();
+  const team = page.getByRole('dialog', { name: 'Gérer equipe' });
+  await team.getByRole('combobox', { name: 'Domaine de l’adresse' }).selectOption('exemple.fr');
+  await team.getByRole('textbox', { name: 'Autre adresse' }).fill('bonjour');
+  await team.getByRole('button', { name: 'Ajouter' }).click();
+  await expect(team).toContainText('bonjour@exemple.fr');
+  await page.keyboard.press('Escape');
+
+  // Not removed while an address uses it.
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Domaines/ })
+    .click();
+  await page.getByRole('button', { name: 'Supprimer le domaine exemple.fr' }).click();
+  const remove = page.getByRole('dialog', { name: 'Supprimer le domaine exemple.fr' });
+  await remove.getByRole('button', { name: 'Supprimer' }).click();
+  await expect(remove.getByRole('alert')).toContainText('Des adresses utilisent encore ce domaine');
+  await page.keyboard.press('Escape');
+
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+  await page.getByRole('button', { name: 'Gérer equipe' }).click();
+  await page.getByRole('button', { name: 'Retirer bonjour@exemple.fr' }).click();
+  await expect(page.getByRole('dialog', { name: 'Gérer equipe' })).not.toContainText('bonjour@exemple.fr');
+  await page.keyboard.press('Escape');
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Domaines/ })
+    .click();
+  await page.getByRole('button', { name: 'Supprimer le domaine exemple.fr' }).click();
+  await page
+    .getByRole('dialog', { name: 'Supprimer le domaine exemple.fr' })
+    .getByRole('button', { name: 'Supprimer' })
+    .click();
+  await expect(page.getByRole('row', { name: /exemple\.fr/ })).toHaveCount(0);
+});

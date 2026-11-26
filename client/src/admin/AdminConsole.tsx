@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Search, ShieldCheck, Trash2, UserPlus, Users, UsersRound } from 'lucide-react';
+import { ArrowLeft, Globe, Plus, Search, ShieldCheck, Trash2, UserPlus, Users, UsersRound } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
@@ -8,9 +8,10 @@ import { cx } from '../cx';
 import { stripAccents } from '../format';
 import { useI18n } from '../i18n';
 import { type AdminApi, ForbiddenError } from '../mail/source';
-import type { AdminDirectory, AdminGroup, AdminUser } from '../types';
+import type { AdminDirectory, AdminDomain, AdminGroup, AdminUser } from '../types';
+import { CreateDomainDialog, DeleteDomainDialog, DomainDialog, DomainTable } from './Domains';
 import { CreateGroupDialog, DeleteGroupDialog, GroupDialog } from './GroupDialogs';
-import { createAdminQueryClient, useDirectory } from './queries';
+import { createAdminQueryClient, useDirectory, useDomains } from './queries';
 import type { AdminDialog, AdminRoute, AdminSection } from './route';
 import { StorageUsage } from './Storage';
 import { CreateUserDialog, fullName, UserDialog } from './UserDialogs';
@@ -46,6 +47,18 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
   const { t, plural } = useI18n();
   const { section, dialog } = route;
   const listing = useDirectory(admin);
+  const domainList = useDomains(admin);
+  const domains = domainList.data ?? null;
+  /** The domain about to be deleted, asked for here only. */
+  const [deletingDomain, setDeletingDomain] = useState<string | null>(null);
+  /** A domain just added: opened once it is listed, to publish its records. */
+  const [added, setAdded] = useState<string | null>(null);
+  useEffect(() => {
+    const domain = added && domains?.find((d) => d.name === added);
+    if (!domain) return;
+    setAdded(null);
+    onNavigate({ section: 'domains', dialog: { kind: 'domain', id: domain.id } }, true);
+  }, [added, domains, onNavigate]);
   const [query, setQuery] = useState('');
   /** The group about to be deleted: asked for here only, never from the address bar. */
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -67,12 +80,14 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
 
   const directory = listing.data ?? null;
   const forbidden = listing.error instanceof ForbiddenError;
-  const title = section === 'users' ? t.adminUsers : t.adminGroups;
+  const title = { users: t.adminUsers, groups: t.adminGroups, domains: t.adminDomains }[section];
   const count =
-    directory &&
-    (section === 'users'
-      ? plural(directory.users.length, t.adminUserCount)
-      : plural(directory.groups.length, t.adminGroupCount));
+    section === 'domains'
+      ? domains && plural(domains.length, t.adminDomainCount)
+      : directory &&
+        (section === 'users'
+          ? plural(directory.users.length, t.adminUserCount)
+          : plural(directory.groups.length, t.adminGroupCount));
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape anywhere in the console leaves it.
@@ -105,6 +120,10 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
           >
             <UsersRound size={18} strokeWidth={1.75} />
             {t.adminGroups}
+          </SectionButton>
+          <SectionButton active={section === 'domains'} count={domains?.length} onClick={() => setSection('domains')}>
+            <Globe size={18} strokeWidth={1.75} />
+            {t.adminDomains}
           </SectionButton>
         </nav>
         <button
@@ -154,15 +173,46 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
               {t.adminAddGroup}
             </button>
           )}
+          {section === 'domains' && domains && (
+            <button
+              type="button"
+              className="btn btn-primary ml-auto flex-none"
+              onClick={() => open({ kind: 'create-domain' })}
+            >
+              <Plus size={16} />
+              {t.adminAddDomain}
+            </button>
+          )}
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {listing.isPending && (
+          {section === 'domains' && domainList.isPending && (
             <p role="status" className="text-fg-muted p-6">
               {t.adminLoading}
             </p>
           )}
-          {listing.isError && !directory && (
+          {section === 'domains' && domainList.isError && !domains && (
+            <div className="flex flex-col items-start gap-3 p-6" role="alert">
+              <p>{domainList.error instanceof ForbiddenError ? t.adminForbidden : t.adminLoadFailed}</p>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => domainList.refetch()}>
+                {t.adminRetry}
+              </button>
+            </div>
+          )}
+          {section === 'domains' && domains && (
+            <DomainTable
+              admin={admin}
+              domains={domains}
+              onOpen={(id) => open({ kind: 'domain', id })}
+              onDelete={(id) => setDeletingDomain(id)}
+            />
+          )}
+          {section !== 'domains' && listing.isPending && (
+            <p role="status" className="text-fg-muted p-6">
+              {t.adminLoading}
+            </p>
+          )}
+          {section !== 'domains' && listing.isError && !directory && (
             <div className="flex flex-col items-start gap-3 p-6" role="alert">
               <p>{forbidden ? t.adminForbidden : t.adminLoadFailed}</p>
               {!forbidden && (
@@ -185,6 +235,29 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
         </div>
       </main>
 
+      {domains && dialog?.kind === 'create-domain' && (
+        <CreateDomainDialog admin={admin} domains={domains} onCreated={setAdded} onClose={closeDialog} />
+      )}
+      {domains && dialog?.kind === 'domain' && (
+        <OpenDomain domains={domains} id={dialog.id}>
+          {(domain) => (
+            <DomainDialog
+              admin={admin}
+              domain={domain}
+              onDelete={() => {
+                closeDialog();
+                setDeletingDomain(domain.id);
+              }}
+              onClose={closeDialog}
+            />
+          )}
+        </OpenDomain>
+      )}
+      {domains && deletingDomain && (
+        <OpenDomain domains={domains} id={deletingDomain}>
+          {(domain) => <DeleteDomainDialog admin={admin} domain={domain} onClose={() => setDeletingDomain(null)} />}
+        </OpenDomain>
+      )}
       {directory && dialog?.kind === 'create-user' && (
         <CreateUserDialog admin={admin} directory={directory} onClose={closeDialog} />
       )}
@@ -219,6 +292,20 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
       )}
     </div>
   );
+}
+
+/** The domain a dialog is open on, as the list now has it; nothing once it is gone. */
+function OpenDomain({
+  domains,
+  id,
+  children,
+}: {
+  domains: AdminDomain[];
+  id: string;
+  children: (domain: AdminDomain) => ReactNode;
+}) {
+  const domain = domains.find((d) => d.id === id);
+  return domain ? children(domain) : null;
 }
 
 /** The group a dialog is open on, as the directory now has it; nothing once it is gone. */

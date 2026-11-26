@@ -112,6 +112,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await screenshot(page, `${colorScheme}-administration-groups.png`);
     });
 
+    test('administration-domain', async ({ mailbox, page }) => {
+      const panel = await mailbox.openAccount();
+      await panel.getByRole('button', { name: /^Administration/ }).click();
+      await page.getByRole('button', { name: /Domaines/ }).click();
+      await page.getByRole('button', { name: 'Gérer amana.local' }).click();
+      await expect(page.getByRole('dialog', { name: 'Gérer amana.local' })).toContainText('Différent');
+      await screenshot(page, `${colorScheme}-administration-domain.png`);
+    });
+
     test('administration-user', async ({ mailbox, page }) => {
       const panel = await mailbox.openAccount();
       await panel.getByRole('button', { name: /^Administration/ }).click();

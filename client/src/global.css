@@ -18,6 +18,8 @@
   --color-fg-disabled: var(--fgColor-disabled);
   --color-fg-accent: var(--fgColor-accent);
   --color-fg-danger: var(--fgColor-danger);
+  --color-fg-attention: var(--fgColor-attention);
+  --color-attention-muted: var(--bgColor-attention-muted);
   --color-fg-on-emphasis: var(--fgColor-onEmphasis);
   --color-canvas: var(--bgColor-default);
   --color-canvas-muted: var(--bgColor-muted);

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ureq::Agent;
 
-use crate::api::{Mailbox, MailboxChange};
+use crate::api::{DomainRemoval, MailDomain, Mailbox, MailboxChange};
 use crate::config::StalwartConfig;
 use crate::http::{self, Result};
 
@@ -243,6 +243,11 @@ impl crate::api::MailServer for Stalwart {
     }
 
     fn mailboxes(&mut self) -> Result<HashMap<String, Mailbox>> {
+        let domains: HashMap<String, String> = self
+            .get("Domain", None, Some(&["name"]))?
+            .into_iter()
+            .filter_map(|d| Some((d["id"].as_str()?.to_owned(), d["name"].as_str()?.to_owned())))
+            .collect();
         let list = self.get("Account", None, Some(&["externalId", "usedDiskQuota", "quotas", "aliases"]))?;
         Ok(list
             .into_iter()
@@ -250,7 +255,14 @@ impl crate::api::MailServer for Stalwart {
                 let id = account["externalId"].as_str()?.to_owned();
                 let mut aliases: Vec<String> = account["aliases"]
                     .as_object()
-                    .map(|map| map.values().filter_map(|a| a["name"].as_str().map(str::to_owned)).collect())
+                    .map(|map| {
+                        map.values()
+                            .filter_map(|a| {
+                                let domain = domains.get(a["domainId"].as_str()?)?;
+                                Some(format!("{}@{domain}", a["name"].as_str()?))
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default();
                 aliases.sort();
                 let used = account["usedDiskQuota"].as_u64().unwrap_or(0);
@@ -285,11 +297,14 @@ impl crate::api::MailServer for Stalwart {
         else {
             return Ok(MailboxChange::NoMailbox);
         };
-        let map: serde_json::Map<String, Value> = aliases
-            .iter()
-            .enumerate()
-            .map(|(i, name)| (i.to_string(), json!({ "name": name, "domainId": account.domain_id, "enable": true })))
-            .collect();
+        let domains = self.domains()?;
+        let mut map = serde_json::Map::new();
+        for (i, address) in aliases.iter().enumerate() {
+            let (local, domain) = address.split_once('@').ok_or_else(|| format!("alias {address}: no domain"))?;
+            let domain =
+                domains.iter().find(|d| d.name == domain).ok_or_else(|| format!("alias {address}: unknown domain"))?;
+            map.insert(i.to_string(), json!({ "name": local, "domainId": domain.id, "enable": true }));
+        }
         let account_id = self.account_id()?;
         let update = json!({ account.id.clone(): { "aliases": map } });
         let responses =
@@ -304,5 +319,51 @@ impl crate::api::MailServer for Stalwart {
                     .into())
             }
         }
+    }
+
+    fn domains(&mut self) -> Result<Vec<MailDomain>> {
+        Ok(self
+            .get("Domain", None, Some(&["name", "dnsZoneFile"]))?
+            .into_iter()
+            .filter_map(|d| {
+                Some(MailDomain {
+                    id: d["id"].as_str()?.to_owned(),
+                    name: d["name"].as_str()?.to_owned(),
+                    zone: d["dnsZoneFile"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    fn create_domain(&mut self, name: &str) -> Result<Option<String>> {
+        let (id, created) = self.ensure_domain(name)?;
+        Ok(created.then_some(id))
+    }
+
+    fn delete_domain(&mut self, id: &str) -> Result<DomainRemoval> {
+        if !self.domains()?.iter().any(|d| d.id == id) {
+            return Ok(DomainRemoval::NotFound);
+        }
+        let accounts = self.get("Account", None, Some(&["domainId", "aliases"]))?;
+        let uses = |account: &Value| {
+            account["domainId"] == id
+                || account["aliases"].as_object().is_some_and(|map| map.values().any(|a| a["domainId"] == id))
+        };
+        if accounts.iter().any(uses) {
+            return Ok(DomainRemoval::InUse);
+        }
+        // The DKIM keys the server made for it go first: a domain with keys cannot be removed.
+        let keys: Vec<String> = self
+            .get("DkimSignature", None, Some(&["domainId"]))?
+            .into_iter()
+            .filter(|key| key["domainId"] == id)
+            .filter_map(|key| key["id"].as_str().map(str::to_owned))
+            .collect();
+        let account_id = self.account_id()?;
+        self.call(json!([
+            ["x:DkimSignature/set", { "accountId": account_id, "destroy": keys }, "k"],
+            ["x:Domain/set", { "accountId": account_id, "destroy": [id] }, "d"]
+        ]))?;
+        Ok(DomainRemoval::Done)
     }
 }

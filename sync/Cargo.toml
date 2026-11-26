@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
+hickory-proto = { version = "0.26.4", default-features = false, features = ["std"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }

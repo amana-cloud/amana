@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError } from '../mail/source';
 import { failureText, useChange } from './queries';
-import { INPUT, USERNAME } from './UserDialogs';
+import { USERNAME } from './UserDialogs';
 
 const aliasFailure = (t: Messages, error: unknown) =>
   error instanceof AdminError && error.refusal === 'taken'
@@ -22,7 +22,7 @@ export function AliasEditor({
   id,
   address,
   aliases,
-  domain,
+  domains,
   others,
 }: {
   admin: AdminApi;
@@ -31,24 +31,26 @@ export function AliasEditor({
   /** The mailbox's own address. */
   address: string;
   aliases: string[];
-  domain: string;
-  /** Local parts already taken elsewhere: people, groups, other mailboxes' aliases. */
+  /** The domains an alias may use, the main one first. */
+  domains: string[];
+  /** Addresses already taken elsewhere: people, groups, other mailboxes' aliases. */
   others: string[];
 }) {
   const { t } = useI18n();
   const { busy, error, run } = useChange(aliasFailure);
   const [typed, setTyped] = useState('');
+  const [domain, setDomain] = useState(domains[0] ?? '');
   const inputId = useId();
   const suffix = `@${domain}`;
 
   const local = typed.trim().toLowerCase().replace(suffix, '');
-  const own = [address, ...aliases].map((a) => a.replace(suffix, ''));
+  const wanted = `${local}${suffix}`;
   const typedError =
     local === ''
       ? null
       : !USERNAME.test(local)
         ? t.adminUsernameInvalid
-        : own.includes(local) || others.includes(local)
+        : [address, ...aliases, ...others].includes(wanted)
           ? t.adminAliasTaken
           : null;
 
@@ -60,7 +62,7 @@ export function AliasEditor({
   const add = async (e: FormEvent) => {
     e.preventDefault();
     if (!local || typedError) return;
-    if (await save([...aliases, `${local}${suffix}`])) setTyped('');
+    if (await save([...aliases, wanted])) setTyped('');
   };
 
   return (
@@ -91,10 +93,10 @@ export function AliasEditor({
           {t.adminNewAlias}
         </label>
         <span className="flex gap-2">
-          <span className="relative flex flex-1">
+          <span className="border-line-emphasis focus-within:border-accent-emphasis flex min-w-0 flex-1 items-center rounded-md border">
             <input
               id={inputId}
-              className={`${INPUT} flex-1 pr-28`}
+              className="h-[36px] min-w-0 flex-1 rounded-md bg-transparent px-3 outline-none"
               value={typed}
               maxLength={64}
               autoComplete="off"
@@ -103,9 +105,22 @@ export function AliasEditor({
               aria-invalid={Boolean(typedError)}
               onChange={(e) => setTyped(e.target.value)}
             />
-            <span className="text-fg-muted pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm">
-              {suffix}
-            </span>
+            {domains.length > 1 ? (
+              <select
+                className="text-fg-muted h-[36px] max-w-48 border-0 bg-transparent pr-2 text-sm"
+                aria-label={t.adminAliasDomain}
+                value={domain}
+                onChange={(e) => setDomain(e.target.value)}
+              >
+                {domains.map((d) => (
+                  <option key={d} value={d}>
+                    @{d}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-fg-muted pr-3 text-sm">{suffix}</span>
+            )}
           </span>
           <button type="submit" className="btn btn-secondary" disabled={busy || !local || Boolean(typedError)}>
             {t.adminAddAlias}
@@ -121,7 +136,7 @@ export function AliasEditor({
   );
 }
 
-/** Local parts no other mailbox may take: every person, group and alias but `id`'s own. */
+/** Addresses no other mailbox may take: every person's and group's own, and the aliases of all but `id`. */
 export function takenElsewhere(
   directory: {
     users: { id: string; username: string; aliases: string[] }[];
@@ -130,10 +145,9 @@ export function takenElsewhere(
   },
   id: string,
 ): string[] {
-  const suffix = `@${directory.domain}`;
   const entries = [...directory.users.map((u) => ({ ...u, name: u.username })), ...directory.groups];
   return entries.flatMap((entry) => [
-    entry.name.toLowerCase(),
-    ...(entry.id === id ? [] : entry.aliases.map((a) => a.replace(suffix, ''))),
+    `${entry.name.toLowerCase()}@${directory.domain}`,
+    ...(entry.id === id ? [] : entry.aliases),
   ]);
 }

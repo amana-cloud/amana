@@ -3,6 +3,8 @@ import type { Counts, Scope } from '../threads';
 import type {
   AccountDetails,
   AdminDirectory,
+  AdminDnsCheck,
+  AdminDomain,
   Attachment,
   Contact,
   Email,
@@ -127,6 +129,14 @@ export interface AdminApi {
   setLimit(id: string, bytes: number | null): Promise<void>;
   /** Replaces the other addresses of a user's or group's mailbox (local parts or whole addresses). */
   setAliases(id: string, aliases: string[]): Promise<void>;
+  /** The mail domains, the main one first, with the DNS records each needs. */
+  domains(): Promise<AdminDomain[]>;
+  /** Whether each record of a domain is published, in the order of its records. */
+  checkDomain(id: string): Promise<AdminDnsCheck[]>;
+  /** Adds a domain aliases may use. */
+  createDomain(name: string): Promise<void>;
+  /** Removes a domain nothing uses; never the main one. */
+  deleteDomain(id: string): Promise<void>;
   /** Adds a group, and so a shared mailbox at name@domain. */
   createGroup(name: string): Promise<void>;
   /** Removes a group: its members lose the shared mailbox, which the mail server keeps. */
@@ -135,7 +145,7 @@ export interface AdminApi {
 
 /** Why the directory turned a change down, as Amana's backend tells it. */
 /** `kept`: the mail server still holds a mailbox at that address, from a deleted group. */
-export type AdminRefusal = 'taken' | 'kept' | 'self' | 'invalid' | 'missing' | 'failed';
+export type AdminRefusal = 'taken' | 'kept' | 'self' | 'invalid' | 'missing' | 'primary' | 'in-use' | 'failed';
 
 export class AdminError extends Error {
   constructor(

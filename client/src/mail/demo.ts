@@ -3,7 +3,16 @@ import { demoHtml, identities, initialEmails, labels, me, team, teamEmails } fro
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
 import { countUnread, groupThreads, inView, threadOf } from '../threads';
-import type { AdminDirectory, Contact, DemoEmail, Email, Label, MailAccount } from '../types';
+import type {
+  AdminDirectory,
+  AdminDnsCheck,
+  AdminDomain,
+  Contact,
+  DemoEmail,
+  Email,
+  Label,
+  MailAccount,
+} from '../types';
 import { type AdminApi, AdminError, type ListQuery, type MailSource } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
@@ -245,7 +254,49 @@ const DEMO_DIRECTORY: AdminDirectory = {
   ],
   you: 'u4',
   domain: 'amana.local',
+  domains: ['amana.local'],
 };
+
+/** The records a mail server asks a domain to publish, as Stalwart writes them. */
+function demoRecords(name: string): AdminDomain['records'] {
+  const host = 'mail.amana.local';
+  return [
+    {
+      name: `v1-ed25519-20261126._domainkey.${name}`,
+      type: 'TXT',
+      value: 'v=DKIM1; k=ed25519; h=sha256; p=PsBxW4qyCZEkfKv0LXrmPV+w0PoNGOAYJwr8bVvl2zM=',
+      essential: true,
+    },
+    {
+      name: `v1-rsa-20261126._domainkey.${name}`,
+      type: 'TXT',
+      value:
+        'v=DKIM1; k=rsa; h=sha256; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA58tyvbL8AqBQATsU4tFCRSHd2LsYcsey0NoDgvCHp8dI7xSbzAAdPcYedj',
+      essential: true,
+    },
+    { name, type: 'TXT', value: 'v=spf1 mx -all', essential: true },
+    { name, type: 'MX', value: `10 ${host}.`, essential: true },
+    {
+      name: `_dmarc.${name}`,
+      type: 'TXT',
+      value: `v=DMARC1; p=reject; rua=mailto:postmaster@${name}`,
+      essential: true,
+    },
+    { name: `_jmap._tcp.${name}`, type: 'SRV', value: `0 1 443 ${host}.`, essential: false },
+    { name: `_imaps._tcp.${name}`, type: 'SRV', value: `0 1 993 ${host}.`, essential: false },
+    { name: `autoconfig.${name}`, type: 'CNAME', value: `${host}.`, essential: false },
+  ];
+}
+
+/** The main domain half set up, as one often is: the others not at all. */
+function demoCheck(domain: AdminDomain, record: AdminDomain['records'][number]): AdminDnsCheck {
+  if (!domain.primary) return { status: 'missing' };
+  if (record.type === 'MX' || record.value.startsWith('v=spf1') || record.value.includes('ed25519')) {
+    return { status: 'published' };
+  }
+  if (record.value.startsWith('v=DMARC1')) return { status: 'different', found: ['v=DMARC1; p=none'] };
+  return { status: 'missing' };
+}
 
 /** A username, or a group name: the local part of an address. */
 const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
@@ -255,6 +306,9 @@ function createDemoAdmin(): AdminApi {
   const directory = structuredClone(DEMO_DIRECTORY);
   let next = directory.users.length + 1;
   let nextGroup = directory.groups.length + 1;
+  let domains: AdminDomain[] = [
+    { id: 'd1', name: DEMO_DIRECTORY.domain, primary: true, records: demoRecords(DEMO_DIRECTORY.domain) },
+  ];
   /** Addresses of deleted groups: the mail server keeps their mailboxes. */
   const kept = new Set(['archives']);
   const user = (id: string) => {
@@ -317,20 +371,57 @@ function createDemoAdmin(): AdminApi {
       const target = [...directory.users, ...directory.groups].find((entry) => entry.id === id);
       if (!target) throw new AdminError('missing', 'no such user or group');
       if (!target.storage) throw new AdminError('missing', 'no mailbox follows this user or group yet');
-      const suffix = `@${directory.domain}`;
-      const locals = [...new Set(wanted.map((a) => a.trim().toLowerCase().replace(suffix, '')))];
-      if (locals.some((local) => !USERNAME.test(local)))
-        throw new AdminError('invalid', 'not an address on the domain');
+      const primary = directory.domain;
+      const addresses = [
+        ...new Set(
+          wanted.map((a) => {
+            const lower = a.trim().toLowerCase();
+            return lower.includes('@') ? lower : `${lower}@${primary}`;
+          }),
+        ),
+      ];
+      const valid = (address: string) => {
+        const [local, domain] = address.split('@');
+        return USERNAME.test(local) && domains.some((d) => d.name === domain);
+      };
+      if (!addresses.every(valid)) throw new AdminError('invalid', 'not an address on the domains');
       const owners = [
-        ...directory.users.map((u) => u.username),
-        ...directory.groups.map((g) => g.name),
-        ...kept,
+        ...directory.users.map((u) => `${u.username}@${primary}`),
+        ...directory.groups.map((g) => `${g.name}@${primary}`),
+        ...[...kept].map((local) => `${local}@${primary}`),
         ...[...directory.users, ...directory.groups]
           .filter((entry) => entry.id !== id)
-          .flatMap((entry) => entry.aliases.map((a) => a.replace(suffix, ''))),
+          .flatMap((entry) => entry.aliases),
       ];
-      if (locals.some((local) => owners.includes(local))) throw new AdminError('taken', 'address already in use');
-      target.aliases = locals.map((local) => `${local}${suffix}`);
+      if (addresses.some((address) => owners.includes(address)))
+        throw new AdminError('taken', 'address already in use');
+      target.aliases = addresses;
+    },
+    domains: async () => structuredClone(domains),
+    checkDomain: async (id) => {
+      const domain = domains.find((d) => d.id === id);
+      if (!domain) throw new AdminError('missing', 'no such domain');
+      return domain.records.map((record) => demoCheck(domain, record));
+    },
+    createDomain: async (input) => {
+      const name = input.trim().replace(/\.$/, '').toLowerCase();
+      if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name)) {
+        throw new AdminError('invalid', 'not a domain name');
+      }
+      if (domains.some((d) => d.name === name)) throw new AdminError('taken', 'this domain is there already');
+      domains.push({ id: `d${domains.length + 1}`, name, primary: false, records: demoRecords(name) });
+      directory.domains.push(name);
+    },
+    deleteDomain: async (id) => {
+      const domain = domains.find((d) => d.id === id);
+      if (!domain) throw new AdminError('missing', 'no such domain');
+      if (domain.primary) throw new AdminError('primary', 'the main domain holds every mailbox');
+      const used = [...directory.users, ...directory.groups].some((entry) =>
+        entry.aliases.some((a) => a.endsWith(`@${domain.name}`)),
+      );
+      if (used) throw new AdminError('in-use', 'addresses still use this domain');
+      domains = domains.filter((d) => d.id !== id);
+      directory.domains = directory.domains.filter((name) => name !== domain.name);
     },
     createGroup: async (input) => {
       const name = input.trim().toLowerCase();

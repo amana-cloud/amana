@@ -8,7 +8,9 @@ import { type AdminApi, AdminError, ForbiddenError } from '../mail/source';
  * change a mutation that reads the directory back once it is done. The mail does not use it: JMAP
  * keeps its own state, pushed by the server.
  */
-export const DIRECTORY = ['admin', 'directory'] as const;
+const ADMIN = ['admin'] as const;
+export const DIRECTORY = [...ADMIN, 'directory'] as const;
+const DOMAINS = [...ADMIN, 'domains'] as const;
 
 export function createAdminQueryClient(): QueryClient {
   return new QueryClient({
@@ -24,6 +26,16 @@ export function createAdminQueryClient(): QueryClient {
 /** The organization's people and groups, kept current while the administration is open. */
 export function useDirectory(admin: AdminApi) {
   return useQuery({ queryKey: DIRECTORY, queryFn: () => admin.directory() });
+}
+
+/** The mail domains and the records each needs. */
+export function useDomains(admin: AdminApi) {
+  return useQuery({ queryKey: DOMAINS, queryFn: () => admin.domains() });
+}
+
+/** Whether a domain's records are published; asked again on demand, the DNS changing slowly. */
+export function useDnsCheck(admin: AdminApi, id: string) {
+  return useQuery({ queryKey: [...DOMAINS, id, 'check'], queryFn: () => admin.checkDomain(id), staleTime: 60_000 });
 }
 
 /** What to tell the admin when the directory turned a change down. */
@@ -55,7 +67,8 @@ export function useChange(explain: (t: Messages, error: unknown) => string = fai
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: (change: () => Promise<void>) => change(),
-    onSuccess: () => client.invalidateQueries({ queryKey: DIRECTORY }),
+    // Everything the administration read: a change may show anywhere (a domain in the aliases).
+    onSuccess: () => client.invalidateQueries({ queryKey: ADMIN }),
     onError: (error) => console.error(error),
   });
   const run = (change: () => Promise<void>): Promise<boolean> =>

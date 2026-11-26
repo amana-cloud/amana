@@ -16,6 +16,8 @@ services:
 
   stalwart:
     image: stalwartlabs/stalwart:v1.1
+    # The name the domains' MX records point to (otherwise the container's random id).
+    hostname: mail.amana.test
     restart: unless-stopped
     environment:
       # Development-only admin, reachable from this machine only (ports bound to 127.0.0.1).

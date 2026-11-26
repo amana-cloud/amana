@@ -167,7 +167,7 @@ export function GroupDialog({
                 id={group.id}
                 address={group.address}
                 aliases={group.aliases}
-                domain={directory.domain}
+                domains={directory.domains}
                 others={takenElsewhere(directory, group.id)}
               />
             </>
