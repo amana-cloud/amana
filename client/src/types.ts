@@ -32,6 +32,14 @@ export interface AdminUser {
   enabled: boolean;
   /** Ids of the groups they belong to (`AdminDirectory.groups`). */
   groups: string[];
+  /** Their mailbox's storage; null before it exists or when the mail server did not answer. */
+  storage: AdminStorage | null;
+}
+
+/** A mailbox's storage, in bytes; no limit when null. */
+export interface AdminStorage {
+  used: number;
+  limit: number | null;
 }
 
 /** A group of the organization: also a shared mailbox, when its name makes a valid address. */
@@ -40,6 +48,7 @@ export interface AdminGroup {
   name: string;
   address: string | null;
   members: number;
+  storage: AdminStorage | null;
 }
 
 export interface AdminDirectory {

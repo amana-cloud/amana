@@ -118,9 +118,9 @@ fn main() -> ExitCode {
         let verifier = auth::Verifier::new(oidc.jwks_url.clone(), oidc.issuer.clone(), oidc.audience.clone());
         // Its own connection to the provider: the API answers while a sync runs.
         let directory = Box::new(Issuerd::new(sync.config.issuerd.clone()));
-        let addresses = Box::new(Stalwart::new(sync.config.stalwart.clone()));
+        let mail = Box::new(Stalwart::new(sync.config.stalwart.clone()));
         let domain = sync.config.domain.clone();
-        let server = api::Api::new(api, verifier, directory, domain, Some(wake.clone()), addresses);
+        let server = api::Api::new(api, verifier, directory, domain, Some(wake.clone()), mail);
         if let Err(error) = server.listen(&api.listen) {
             eprintln!("sync: {error}");
             return ExitCode::FAILURE;

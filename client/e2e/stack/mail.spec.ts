@@ -423,3 +423,32 @@ test('an admin adds a group, which gets a shared mailbox, and deletes it; its ad
     await removeGroup(name);
   }
 });
+
+test('an admin sets and lifts a mailbox storage limit, which the mail server applies', async ({ browser }) => {
+  const camille = async () => {
+    const { users } = (await api('moi', '/api/admin/directory')).body as {
+      users: { username: string; storage: { used: number; limit: number | null } | null }[];
+    };
+    return users.find((u) => u.username === 'camille')?.storage;
+  };
+  try {
+    const moi = await signedIn(browser, 'moi');
+    const panel = await openAccount(moi, 'moi@amana.test');
+    await panel.getByRole('button', { name: /^Administration/ }).click();
+    await moi.getByRole('button', { name: 'Gérer Camille Laurent' }).click();
+    const dialog = moi.getByRole('dialog', { name: 'Gérer Camille Laurent' });
+    await dialog
+      .getByRole('combobox', { name: 'Limite de stockage de Camille Laurent' })
+      .selectOption({ label: '1 Go' });
+    await expect(dialog).toContainText('sur 1 Go');
+    expect((await camille())?.limit).toBe(1024 ** 3);
+
+    await dialog
+      .getByRole('combobox', { name: 'Limite de stockage de Camille Laurent' })
+      .selectOption({ label: 'Sans limite' });
+    await expect(dialog).toContainText('utilisés');
+    expect((await camille())?.limit).toBeNull();
+  } finally {
+    await setStorageLimit('camille', null);
+  }
+});

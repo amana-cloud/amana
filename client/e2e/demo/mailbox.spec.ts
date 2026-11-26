@@ -360,3 +360,33 @@ test('an admin adds and deletes groups, whose names are addresses', async ({ mai
     .click();
   await expect(page.getByRole('row', { name: /Camille Laurent/ })).toContainText('Aucun groupe');
 });
+
+test('an admin sees each mailbox storage and sets its limit', async ({ mailbox, page }) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+
+  await page.getByRole('button', { name: 'Gérer Camille Laurent' }).click();
+  const camille = page.getByRole('dialog', { name: 'Gérer Camille Laurent' });
+  await expect(camille).toContainText('4,6 Go sur 5 Go');
+  await camille
+    .getByRole('combobox', { name: 'Limite de stockage de Camille Laurent' })
+    .selectOption({ label: '10 Go' });
+  await expect(camille).toContainText('4,6 Go sur 10 Go');
+  await page.keyboard.press('Escape');
+
+  // A person whose mailbox does not exist yet has no limit to set.
+  await page.getByRole('button', { name: 'Gérer Léa Martin' }).click();
+  const lea = page.getByRole('dialog', { name: 'Gérer Léa Martin' });
+  await expect(lea).toContainText('La boîte n’existe pas encore sur le serveur de mail');
+  await expect(lea.getByRole('combobox', { name: /Limite de stockage/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+  const limit = page.getByRole('combobox', { name: 'Limite de stockage de equipe' });
+  await expect(limit).toHaveValue(String(10 * 1024 ** 3));
+  await limit.selectOption({ label: 'Sans limite' });
+  await expect(limit).toHaveValue('');
+});

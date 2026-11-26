@@ -123,6 +123,8 @@ export interface AdminApi {
   /** Sets a temporary password, changed at next sign-in. */
   resetPassword(userId: string, password: string): Promise<void>;
   setMember(groupId: string, userId: string, member: boolean): Promise<void>;
+  /** Sets the storage limit of a user's or group's mailbox, in bytes; null lifts it. */
+  setLimit(id: string, bytes: number | null): Promise<void>;
   /** Adds a group, and so a shared mailbox at name@domain. */
   createGroup(name: string): Promise<void>;
   /** Removes a group: its members lose the shared mailbox, which the mail server keeps. */

@@ -169,18 +169,64 @@ function createMailbox(
   };
 }
 
+const GB = 1024 ** 3;
+
 /** The demo organization, as its admin console shows it; "moi" is its admin. */
 const DEMO_DIRECTORY: AdminDirectory = {
   users: [
-    { id: 'u1', username: 'camille', firstName: 'Camille', lastName: 'Laurent', enabled: true, groups: ['g2'] },
-    { id: 'u2', username: 'hugo', firstName: 'Hugo', lastName: 'Bernard', enabled: true, groups: ['g2'] },
-    { id: 'u3', username: 'lea', firstName: 'Léa', lastName: 'Martin', enabled: false, groups: [] },
-    { id: 'u4', username: 'moi', firstName: 'Moi', lastName: null, enabled: true, groups: ['g2'] },
-    { id: 'u5', username: 'sofia', firstName: 'Sofia', lastName: 'Moreau', enabled: true, groups: ['g1'] },
+    {
+      id: 'u1',
+      username: 'camille',
+      firstName: 'Camille',
+      lastName: 'Laurent',
+      enabled: true,
+      groups: ['g2'],
+      storage: { used: Math.round(4.6 * GB), limit: 5 * GB },
+    },
+    {
+      id: 'u2',
+      username: 'hugo',
+      firstName: 'Hugo',
+      lastName: 'Bernard',
+      enabled: true,
+      groups: ['g2'],
+      storage: { used: Math.round(0.8 * GB), limit: 5 * GB },
+    },
+    { id: 'u3', username: 'lea', firstName: 'Léa', lastName: 'Martin', enabled: false, groups: [], storage: null },
+    {
+      id: 'u4',
+      username: 'moi',
+      firstName: 'Moi',
+      lastName: null,
+      enabled: true,
+      groups: ['g2'],
+      storage: { used: Math.round(1.3 * GB), limit: 5 * GB },
+    },
+    {
+      id: 'u5',
+      username: 'sofia',
+      firstName: 'Sofia',
+      lastName: 'Moreau',
+      enabled: true,
+      groups: ['g1'],
+      storage: { used: Math.round(2.1 * GB), limit: null },
+    },
   ],
   groups: [
-    { id: 'g1', name: 'direction', address: 'direction@amana.local', members: 1 },
-    { id: 'g2', name: 'equipe', address: 'equipe@amana.local', members: 3 },
+    {
+      id: 'g1',
+      name: 'direction',
+      address: 'direction@amana.local',
+      members: 1,
+      storage: { used: Math.round(0.2 * GB), limit: null },
+    },
+    {
+      id: 'g2',
+      name: 'equipe',
+      address: 'equipe@amana.local',
+      members: 3,
+      storage: { used: Math.round(3.4 * GB), limit: 10 * GB },
+    },
   ],
   you: 'u4',
   domain: 'amana.local',
@@ -225,6 +271,7 @@ function createDemoAdmin(): AdminApi {
         lastName: lastName.trim() || null,
         enabled: true,
         groups: [],
+        storage: { used: 0, limit: null },
       });
       directory.users.sort((a, b) => a.username.localeCompare(b.username));
     },
@@ -244,6 +291,12 @@ function createDemoAdmin(): AdminApi {
         ? directory.groups.map((g) => g.id).filter((g) => g === groupId || others.includes(g))
         : others;
     },
+    setLimit: async (id, limit) => {
+      const target = [...directory.users, ...directory.groups].find((entry) => entry.id === id);
+      if (!target) throw new AdminError('missing', 'no such user or group');
+      if (!target.storage) throw new AdminError('missing', 'no mailbox follows this user or group yet');
+      target.storage.limit = limit;
+    },
     createGroup: async (input) => {
       const name = input.trim().toLowerCase();
       if (!USERNAME.test(name)) throw new AdminError('invalid', 'not a valid address');
@@ -251,7 +304,13 @@ function createDemoAdmin(): AdminApi {
         throw new AdminError('taken', 'this name is already taken');
       }
       if (kept.has(name)) throw new AdminError('kept', 'the mail server still has a mailbox at this address');
-      directory.groups.push({ id: `g${nextGroup++}`, name, address: `${name}@${directory.domain}`, members: 0 });
+      directory.groups.push({
+        id: `g${nextGroup++}`,
+        name,
+        address: `${name}@${directory.domain}`,
+        members: 0,
+        storage: { used: 0, limit: null },
+      });
       directory.groups.sort((a, b) => a.name.localeCompare(b.name));
     },
     deleteGroup: async (groupId) => {

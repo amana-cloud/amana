@@ -9,6 +9,7 @@ import { useI18n } from '../i18n';
 import { type AdminApi, ForbiddenError } from '../mail/source';
 import type { AdminDirectory, AdminGroup, AdminUser } from '../types';
 import { CreateGroupDialog, DeleteGroupDialog } from './GroupDialogs';
+import { LimitSelect, StorageUsage } from './Storage';
 import { CreateUserDialog, fullName, UserDialog } from './UserDialogs';
 
 type Section = 'users' | 'groups';
@@ -190,7 +191,12 @@ export default function AdminConsole({ admin, onClose }: Props) {
             <UserTable directory={directory} query={query} onOpen={(id) => setDialog({ kind: 'user', id })} />
           )}
           {directory && section === 'groups' && (
-            <GroupTable directory={directory} onDelete={(id) => setDialog({ kind: 'delete-group', id })} />
+            <GroupTable
+              admin={admin}
+              directory={directory}
+              onChanged={reload}
+              onDelete={(id) => setDialog({ kind: 'delete-group', id })}
+            />
           )}
         </div>
       </main>
@@ -318,6 +324,9 @@ function UserTable({
           <th scope="col" className={HEAD}>
             {t.adminGroups}
           </th>
+          <th scope="col" className={cx(HEAD, 'max-lg:hidden')}>
+            {t.adminStorage}
+          </th>
           <th scope="col" className={HEAD}>
             {t.adminStatus}
           </th>
@@ -356,6 +365,9 @@ function UserTable({
                 <span className="text-fg-muted">{t.adminNoGroup}</span>
               )}
             </td>
+            <td className={cx(CELL, 'max-lg:hidden')}>
+              <StorageUsage storage={user.storage} />
+            </td>
             <td className={CELL}>
               <span
                 className={cx(
@@ -373,7 +385,17 @@ function UserTable({
   );
 }
 
-function GroupTable({ directory, onDelete }: { directory: AdminDirectory; onDelete: (id: string) => void }) {
+function GroupTable({
+  admin,
+  directory,
+  onChanged,
+  onDelete,
+}: {
+  admin: AdminApi;
+  directory: AdminDirectory;
+  onChanged: () => Promise<void>;
+  onDelete: (id: string) => void;
+}) {
   const { t } = useI18n();
   return (
     <table className={TABLE}>
@@ -382,11 +404,14 @@ function GroupTable({ directory, onDelete }: { directory: AdminDirectory; onDele
           <th scope="col" className={HEAD}>
             {t.adminName}
           </th>
-          <th scope="col" className={HEAD}>
+          <th scope="col" className={cx(HEAD, 'max-md:hidden')}>
             {t.adminAddress}
           </th>
           <th scope="col" className={cx(HEAD, 'text-right')}>
             {t.adminMembers}
+          </th>
+          <th scope="col" className={HEAD}>
+            {t.adminStorage}
           </th>
           <th scope="col" className={cx(HEAD, 'w-px')}>
             <span className="sr-only">{t.adminActions}</span>
@@ -397,10 +422,27 @@ function GroupTable({ directory, onDelete }: { directory: AdminDirectory; onDele
         {directory.groups.map((group) => (
           <tr key={group.id}>
             <th scope="row" className={cx(CELL, 'font-medium')}>
-              {group.name}
+              <span className="flex min-w-0 flex-col">
+                <span>{group.name}</span>
+                <span className="text-fg-muted truncate text-xs font-normal md:hidden">
+                  {group.address ?? t.adminNoAddress}
+                </span>
+              </span>
             </th>
-            <td className={cx(CELL, 'text-fg-muted')}>{group.address ?? <em>{t.adminNoAddress}</em>}</td>
+            <td className={cx(CELL, 'text-fg-muted max-md:hidden')}>{group.address ?? <em>{t.adminNoAddress}</em>}</td>
             <td className={cx(CELL, 'text-right tabular-nums')}>{group.members}</td>
+            <td className={CELL}>
+              <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <StorageUsage storage={group.storage} className="max-md:hidden" />
+                <LimitSelect
+                  admin={admin}
+                  id={group.id}
+                  name={group.name}
+                  storage={group.storage}
+                  onChanged={onChanged}
+                />
+              </span>
+            </td>
             <td className={cx(CELL, 'py-1.5 text-right')}>
               <IconButton icon={Trash2} label={t.adminDeleteGroup(group.name)} onClick={() => onDelete(group.id)} />
             </td>

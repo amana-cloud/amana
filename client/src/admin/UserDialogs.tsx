@@ -7,6 +7,7 @@ import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError, ForbiddenError } from '../mail/source';
 import type { AdminDirectory, AdminUser } from '../types';
+import { LimitSelect, StorageUsage } from './Storage';
 
 export const fullName = (user: AdminUser) => [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
 
@@ -420,6 +421,20 @@ export function UserDialog({
             })}
           </ul>
           {groups.error && <Alert>{groups.error}</Alert>}
+        </section>
+
+        <section className={SECTION} aria-labelledby={`${groupsId}-storage`}>
+          <h3 id={`${groupsId}-storage`} className={SECTION_TITLE}>
+            {t.adminStorage}
+          </h3>
+          <StorageUsage storage={user.storage} />
+          <p className="text-fg-muted m-0 text-sm">{user.storage ? t.adminStorageHint : t.adminNoMailboxHint}</p>
+          {user.storage && (
+            <div className="flex items-center gap-3">
+              <span className="text-sm font-medium">{t.adminStorageLimit}</span>
+              <LimitSelect admin={admin} id={user.id} name={name} storage={user.storage} onChanged={onChanged} />
+            </div>
+          )}
         </section>
 
         <section className={SECTION} aria-labelledby={`${groupsId}-password`}>

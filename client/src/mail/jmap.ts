@@ -956,6 +956,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         member ? 'PUT' : 'DELETE',
         `groups/${encodeURIComponent(group)}/members/${encodeURIComponent(user)}`,
       )),
+    setLimit: async (id, limit) => void (await backend('PUT', `storage/${encodeURIComponent(id)}`, { limit })),
     createGroup: async (name) => void (await backend('POST', 'groups', { name })),
     deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
   };

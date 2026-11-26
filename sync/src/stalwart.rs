@@ -1,6 +1,6 @@
 //! The mail server's management API (JMAP, `urn:stalwart:jmap`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ureq::Agent;
 
+use crate::api::Usage;
 use crate::config::StalwartConfig;
 use crate::http::{self, Result};
 
@@ -224,9 +225,40 @@ impl Stalwart {
     }
 }
 
-/// The mail server's own say on an address, for Amana's backend.
-impl crate::api::Addresses for Stalwart {
+/// The mail server as Amana's backend sees it.
+impl crate::api::MailServer for Stalwart {
     fn in_use(&mut self, local_part: &str) -> Result<bool> {
         Ok(self.accounts()?.iter().any(|account| account.name == local_part))
+    }
+
+    fn usage(&mut self) -> Result<HashMap<String, Usage>> {
+        let list = self.get("Account", None, Some(&["externalId", "usedDiskQuota", "quotas"]))?;
+        Ok(list
+            .into_iter()
+            .filter_map(|account| {
+                let id = account["externalId"].as_str()?.to_owned();
+                let used = account["usedDiskQuota"].as_u64().unwrap_or(0);
+                Some((id, Usage { used, limit: account["quotas"]["maxDiskQuota"].as_u64() }))
+            })
+            .collect())
+    }
+
+    fn set_limit(&mut self, directory_id: &str, limit: Option<u64>) -> Result<bool> {
+        let Some(account) = self.accounts()?.into_iter().find(|a| a.external_id.as_deref() == Some(directory_id))
+        else {
+            return Ok(false);
+        };
+        let quotas = limit.map_or_else(|| json!({}), |bytes| json!({ "maxDiskQuota": bytes }));
+        let account_id = self.account_id()?;
+        let update = json!({ account.id.clone(): { "quotas": quotas } });
+        let responses = self.call(json!([["x:Account/set", { "accountId": account_id, "update": update }, "s"]]))?;
+        if let Some(refused) = responses.first().and_then(|r| r[1]["notUpdated"].as_object())
+            && !refused.is_empty()
+        {
+            return Err(
+                format!("Stalwart account {}: limit refused: {}", account.id, Value::from(refused.clone())).into()
+            );
+        }
+        Ok(true)
     }
 }

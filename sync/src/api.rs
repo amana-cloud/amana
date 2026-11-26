@@ -10,12 +10,14 @@
 //!   POST   /api/admin/users/{id}/password            sets a temporary password { password }
 //!   POST   /api/admin/groups                         adds a group, and so a shared mailbox { name }
 //!   DELETE /api/admin/groups/{id}                    removes it; the mail server keeps its mailbox
+//!   PUT    /api/admin/storage/{id}                   a user's or group's mailbox storage limit { limit }
 //!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
 //! Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -37,9 +39,21 @@ const MAX_BODY: u64 = 64 * 1024;
 
 type Reply = (u16, Value);
 
-/// Addresses the mail server already gives out, kept mailboxes of deleted groups included.
-pub trait Addresses: Send {
+/// A mailbox's storage, in bytes; no limit when none is set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Usage {
+    pub used: u64,
+    pub limit: Option<u64>,
+}
+
+/// What the backend asks of the mail server.
+pub trait MailServer: Send {
+    /// Whether an address is given out, kept mailboxes of deleted groups included.
     fn in_use(&mut self, local_part: &str) -> Result<bool>;
+    /// Storage of the mailboxes that follow a directory entry, by its id.
+    fn usage(&mut self) -> Result<HashMap<String, Usage>>;
+    /// Sets or lifts the limit of the mailbox following a directory entry; false when none does.
+    fn set_limit(&mut self, directory_id: &str, limit: Option<u64>) -> Result<bool>;
 }
 
 pub struct Api {
@@ -51,8 +65,8 @@ pub struct Api {
     domain: String,
     /// Wakes the sync after a change.
     wake: Option<Sender<()>>,
-    /// The mail server, asked before a new group takes an address.
-    addresses: Box<dyn Addresses>,
+    /// The mail server: addresses, storage.
+    mail: Box<dyn MailServer>,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +92,13 @@ struct CreateGroup {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Limit {
+    /// Bytes; null lifts the limit.
+    limit: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Password {
     password: String,
 }
@@ -89,9 +110,9 @@ impl Api {
         directory: Box<dyn DirectoryProvider>,
         domain: String,
         wake: Option<Sender<()>>,
-        addresses: Box<dyn Addresses>,
+        mail: Box<dyn MailServer>,
     ) -> Self {
-        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake, addresses }
+        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake, mail }
     }
 
     /// Serves in the background, one request at a time.
@@ -144,6 +165,7 @@ impl Api {
             ["api", "admin", "users"] => &[Method::Post],
             ["api", "admin", "users", _] => &[Method::Patch],
             ["api", "admin", "users", _, "password"] => &[Method::Post],
+            ["api", "admin", "storage", _] => &[Method::Put],
             ["api", "admin", "groups"] => &[Method::Post],
             ["api", "admin", "groups", _] => &[Method::Delete],
             ["api", "admin", "groups", _, "members", _] => &[Method::Put, Method::Delete],
@@ -171,6 +193,7 @@ impl Api {
                 }
                 self.directory.reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
+            (Method::Put, [.., "storage", id]) => parse(body).and_then(|Limit { limit }| self.set_limit(id, limit)),
             (Method::Post, [.., "groups"]) => parse(body).and_then(|new| self.create_group(new)),
             (Method::Delete, [.., "groups", id]) => {
                 self.directory.delete_group(id).map_err(refused("group")).map(|()| (204, Value::Null))
@@ -194,7 +217,12 @@ impl Api {
     fn listing(&mut self, claims: &Claims) -> Reply {
         match self.directory.directory() {
             Ok(directory) => {
-                let mut listing = listing(&directory, &self.domain);
+                // Without the mail server, the directory still shows: storage reads as unknown.
+                let usage = self.mail.usage().unwrap_or_else(|error| {
+                    eprintln!("api: mail server: {error}");
+                    HashMap::new()
+                });
+                let mut listing = listing(&directory, &self.domain, &usage);
                 // Lets the console tell the admin's own row: they cannot disable themselves.
                 listing["you"] = json!(claims.subject);
                 (200, listing)
@@ -229,6 +257,20 @@ impl Api {
         }
     }
 
+    fn set_limit(&mut self, id: &str, limit: Option<u64>) -> std::result::Result<Reply, Reply> {
+        if limit == Some(0) {
+            return Err(invalid("a limit must be above zero; null lifts it"));
+        }
+        match self.mail.set_limit(id, limit) {
+            Ok(true) => Ok((204, Value::Null)),
+            Ok(false) => Err((404, json!({ "error": "no mailbox follows this user or group yet" }))),
+            Err(error) => {
+                eprintln!("api: mail server: {error}");
+                Err((502, json!({ "error": "the mail server did not answer" })))
+            }
+        }
+    }
+
     /// A group's name is its shared mailbox's address: it must make one, and a free one.
     fn create_group(&mut self, new: CreateGroup) -> std::result::Result<Reply, Reply> {
         let name = mailbox_name(&new.name).ok_or_else(|| {
@@ -242,7 +284,7 @@ impl Api {
         if directory.groups.iter().any(|g| named(&g.name)) || directory.users.iter().any(|u| named(&u.username)) {
             return Err((409, json!({ "error": "this name is already taken", "reason": "taken" })));
         }
-        match self.addresses.in_use(&name) {
+        match self.mail.in_use(&name) {
             Ok(false) => {}
             Ok(true) => {
                 let error = "the mail server still has a mailbox at this address, kept from before";
@@ -308,7 +350,8 @@ fn refused(what: &'static str) -> impl Fn(Refusal) -> Reply {
 
 /// People and groups as the admin console shows them: sorted, groups with their address, a user's
 /// groups by id.
-fn listing(directory: &Directory, domain: &str) -> Value {
+fn listing(directory: &Directory, domain: &str, usage: &HashMap<String, Usage>) -> Value {
+    let storage = |id: &str| usage.get(id).map(|u| json!({ "used": u.used, "limit": u.limit }));
     let mut users: Vec<_> = directory.users.iter().collect();
     users.sort_by(|a, b| a.username.cmp(&b.username));
     let mut groups: Vec<_> = directory.groups.iter().collect();
@@ -327,6 +370,7 @@ fn listing(directory: &Directory, domain: &str) -> Value {
                 "lastName": u.last_name,
                 "enabled": u.enabled,
                 "groups": ids,
+                "storage": storage(&u.id),
             })
         }).collect::<Vec<_>>(),
         "groups": groups.iter().map(|g| json!({
@@ -334,6 +378,7 @@ fn listing(directory: &Directory, domain: &str) -> Value {
             "name": g.name,
             "address": mailbox_name(&g.name).map(|local| format!("{local}@{domain}")),
             "members": directory.users.iter().filter(|u| u.group_ids.contains(&g.id)).count(),
+            "storage": storage(&g.id),
         })).collect::<Vec<_>>(),
     })
 }
@@ -415,12 +460,29 @@ mod tests {
         }
     }
 
-    /// The mail server: a kept mailbox at "archives", or down.
-    struct Mail(bool);
+    /// The mail server, or none when it is down: a kept mailbox at "archives", mailboxes for u1 and
+    /// g1, and the limits set.
+    struct Mail(Option<Arc<Mutex<Vec<String>>>>);
 
-    impl Addresses for Mail {
+    impl MailServer for Mail {
         fn in_use(&mut self, local_part: &str) -> Result<bool> {
-            if self.0 { Ok(local_part == "archives" || local_part == "moi") } else { Err("down".into()) }
+            self.0.as_ref().ok_or("down")?;
+            Ok(local_part == "archives" || local_part == "moi")
+        }
+        fn usage(&mut self) -> Result<HashMap<String, Usage>> {
+            self.0.as_ref().ok_or("down")?;
+            Ok(HashMap::from([
+                ("u1".into(), Usage { used: 1_500, limit: Some(5_000) }),
+                ("g1".into(), Usage { used: 20, limit: None }),
+            ]))
+        }
+        fn set_limit(&mut self, id: &str, limit: Option<u64>) -> Result<bool> {
+            let changes = self.0.as_ref().ok_or("down")?;
+            if !["u1", "g1"].contains(&id) {
+                return Ok(false);
+            }
+            changes.lock().unwrap().push(format!("limit {id} ={limit:?}"));
+            Ok(true)
         }
     }
 
@@ -466,7 +528,7 @@ mod tests {
                 Box::new(fake),
                 "amana.test".into(),
                 Some(wake),
-                Box::new(Mail(directory_up)),
+                Box::new(Mail(directory_up.then(|| changes.clone()))),
             );
             Self { api, signer, changes, woken }
         }
@@ -500,12 +562,18 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(body["you"], "u2");
         assert_eq!(body["domain"], "amana.test");
+        assert_eq!(body["users"][0]["storage"], json!({ "used": 1_500, "limit": 5_000 }));
+        // No mailbox yet, or none read: unknown.
+        assert_eq!(body["users"][1]["storage"], Value::Null);
         assert_eq!(body["users"][0]["username"], "camille");
         // By id, in the order of the groups: direction, then support.
         assert_eq!(body["users"][0]["groups"], json!(["g1", "g2"]));
         assert_eq!(
             body["groups"][0],
-            json!({ "id": "g1", "name": "direction", "address": "direction@amana.test", "members": 2 })
+            json!({
+                "id": "g1", "name": "direction", "address": "direction@amana.test", "members": 2,
+                "storage": { "used": 20, "limit": null },
+            })
         );
     }
 
@@ -519,6 +587,7 @@ mod tests {
             (Method::Post, "/api/admin/users"),
             (Method::Patch, "/api/admin/users/u1"),
             (Method::Post, "/api/admin/users/u1/password"),
+            (Method::Put, "/api/admin/storage/u1"),
             (Method::Post, "/api/admin/groups"),
             (Method::Delete, "/api/admin/groups/g1"),
             (Method::Put, "/api/admin/groups/g1/members/u1"),
@@ -624,6 +693,18 @@ mod tests {
         assert_eq!(refusal("ma compta").0, 422);
         assert_eq!(setup.changes(), ["group compta"]);
         assert_eq!(setup.wakes(), 1);
+    }
+
+    #[test]
+    fn an_admin_sets_and_lifts_storage_limits() {
+        let mut setup = Setup::new(Some(directory()));
+        let limit = |bytes: Value| json!({ "limit": bytes });
+        assert_eq!(setup.admin(Method::Put, "/api/admin/storage/u1", limit(json!(2_000_000_000))).0, 204);
+        assert_eq!(setup.admin(Method::Put, "/api/admin/storage/g1", limit(Value::Null)).0, 204);
+        assert_eq!(setup.admin(Method::Put, "/api/admin/storage/u2", limit(json!(10))).0, 404);
+        assert_eq!(setup.admin(Method::Put, "/api/admin/storage/u1", limit(json!(0))).0, 422);
+        assert_eq!(setup.admin(Method::Put, "/api/admin/storage/u1", limit(json!(-1))).0, 400);
+        assert_eq!(setup.changes(), ["limit u1 =Some(2000000000)", "limit g1 =None"]);
     }
 
     #[test]
