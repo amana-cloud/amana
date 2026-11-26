@@ -24,3 +24,11 @@ level = "info"
 
 [web_ui]
 enabled = true
+
+[themes]
+# Login themes, one directory each: the realm uses "amana".
+dir = "/etc/issuerd/themes"
+
+[outbound_http]
+# Webhook deliveries go to the sync service, a private address on the Docker network.
+allow_private_addresses = true

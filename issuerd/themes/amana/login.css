@@ -1,0 +1,137 @@
+/*
+ * Amana's sign-in page, as an issuerd login theme ("amana", set on the realm in
+ * provision.yaml). issuerd loads this file after its own styles: the variables
+ * recolor the page, the rules below reshape what the variables cannot reach.
+ * Values are those of the web app (client/src/styles), which this page must
+ * feel continuous with: people come from its sign-in screen and go back to it.
+ */
+:root {
+    color-scheme: light;
+    --issuerd-font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --issuerd-font-display: var(--issuerd-font-body);
+
+    /* The sidebar's green behind, a white card in front. */
+    --issuerd-bg: #0c3b31;
+    --issuerd-fg: #1b1e22;
+    --issuerd-muted: #5d6570;
+
+    --issuerd-card-bg: #ffffff;
+    --issuerd-card-border: transparent;
+    --issuerd-card-radius: 16px;
+
+    --issuerd-accent: #0f7a63;
+
+    --issuerd-input-bg: #ffffff;
+    --issuerd-input-border: #d4d8de;
+    --issuerd-input-radius: 8px;
+
+    --issuerd-button-bg: #0f7a63;
+    --issuerd-button-fg: #ffffff;
+    --issuerd-button-radius: 8px;
+    --issuerd-button-glow: transparent;
+
+    --issuerd-error: #c0392b;
+    --issuerd-success: #0f7a63;
+
+    --amana-on-bg: #ffffff;
+    --amana-button-hover: #0c6853;
+    --amana-card-shadow: 0 12px 32px rgb(0 0 0 / 0.24), 0 2px 6px rgb(0 0 0 / 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        color-scheme: dark;
+        --issuerd-bg: #0a2621;
+        --issuerd-fg: #e6e8ec;
+        --issuerd-muted: #a3aab4;
+        --issuerd-card-bg: #1b1e22;
+        --issuerd-card-border: #2a2e34;
+        --issuerd-accent: #2fb391;
+        --issuerd-input-bg: #171a1d;
+        --issuerd-input-border: #383d44;
+        --issuerd-button-bg: #2fb391;
+        --issuerd-button-fg: #0a1d18;
+        --issuerd-error: #ef6b5d;
+        --issuerd-success: #63d4b5;
+        --amana-button-hover: #43c4a2;
+        --amana-card-shadow: 0 16px 40px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.3);
+    }
+}
+
+/* Amana's wordmark in place of issuerd's: the mark, then the name. */
+.logo {
+    gap: 10px;
+    margin-bottom: 28px;
+    color: var(--amana-on-bg);
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+}
+.logo svg {
+    display: none;
+}
+.logo::before {
+    content: "";
+    width: 36px;
+    height: 36px;
+    /* The app's mark (client/public/amana.svg). */
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%23e5f3ef'/%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round' stroke-width='2.5'%3E%3Cpath d='M9 26.5 20 10l11 16.5M9 26.5v2A1.5 1.5 0 0 0 10.5 30h19a1.5 1.5 0 0 0 1.5-1.5v-2' stroke='%230c3b31'/%3E%3Cpath d='m13 20.5 7 5 7-5' stroke='%230f7a63'/%3E%3C/g%3E%3C/svg%3E") center / 100% no-repeat;
+}
+.logo::after {
+    content: "amana";
+}
+
+.card {
+    box-shadow: var(--amana-card-shadow);
+}
+.card-title {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin-bottom: 24px;
+}
+/* "Realm: amana" means nothing to the people signing in. */
+.realm-display {
+    display: none;
+}
+/* The web app's logo (its client's logo_uri): the realm only serves Amana, whose mark is already above. */
+.client-logo {
+    display: none !important;
+}
+
+label {
+    font-size: 14px;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--issuerd-fg);
+}
+.remember-me,
+.remember-me span {
+    color: var(--issuerd-muted);
+}
+input {
+    font-size: 16px;
+}
+
+button {
+    font-size: 16px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: normal;
+    padding: 11px 12px;
+    transition: background-color 120ms ease;
+}
+button:hover:not(:disabled) {
+    background: var(--amana-button-hover);
+    box-shadow: none;
+}
+button:focus-visible,
+a:focus-visible {
+    outline: 2px solid var(--issuerd-accent);
+    outline-offset: 2px;
+}
+
+.login-links a,
+.client-links a {
+    color: var(--issuerd-accent);
+}
