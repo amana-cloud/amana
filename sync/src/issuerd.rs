@@ -1,40 +1,18 @@
-//! The identity provider's admin API: reads users and groups of a realm, sets up its clients.
+//! issuerd as the directory (directory.rs): its admin API reads the users and groups of a realm
+//! and sets up the web app's client.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use ureq::Agent;
 use ureq::http::Response;
 
 use crate::config::IssuerdConfig;
+use crate::directory::{Directory, DirectoryGroup, DirectoryProvider, DirectoryUser};
 use crate::http::{self, Result};
-
-/// A realm user, as the sync needs it.
-#[derive(Debug, Clone)]
-pub struct DirectoryUser {
-    /// Stable id, also the `sub` of the user's tokens.
-    pub id: String,
-    pub username: String,
-    pub first_name: Option<String>,
-    pub last_name: Option<String>,
-    pub enabled: bool,
-    /// Groups the user is a direct member of.
-    pub group_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct DirectoryGroup {
-    pub id: String,
-    pub name: String,
-}
-
-pub struct Directory {
-    pub users: Vec<DirectoryUser>,
-    pub groups: Vec<DirectoryGroup>,
-}
 
 #[derive(Deserialize)]
 struct RawUser {
@@ -77,8 +55,10 @@ impl Issuerd {
     pub fn new(config: IssuerdConfig) -> Self {
         Self { config, agent: http::agent(), token: None }
     }
+}
 
-    pub fn directory(&mut self) -> Result<Directory> {
+impl DirectoryProvider for Issuerd {
+    fn directory(&mut self) -> Result<Directory> {
         let mut groups = Vec::new();
         flatten(self.get::<Vec<RawGroup>>("groups")?, &mut groups);
         let mut membership: HashMap<String, Vec<String>> = HashMap::new();
@@ -102,6 +82,12 @@ impl Issuerd {
         Ok(Directory { users, groups })
     }
 
+    fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>> {
+        self.ensure_client_mappers(client_id, &token_claims())
+    }
+}
+
+impl Issuerd {
     /// Every item of a paginated collection.
     fn all<T: DeserializeOwned>(&mut self, path: &str) -> Result<Vec<T>> {
         let mut items = Vec::new();
@@ -118,7 +104,7 @@ impl Issuerd {
 
     /// Adds the mappers a client's tokens lack, by mapper type: a mapper of the same type set up by
     /// hand is kept as it is. Returns the names of the mappers added.
-    pub fn ensure_client_mappers(&mut self, client_id: &str, mappers: &[Value]) -> Result<Vec<String>> {
+    fn ensure_client_mappers(&mut self, client_id: &str, mappers: &[Value]) -> Result<Vec<String>> {
         #[derive(Deserialize)]
         struct Client {
             id: String,
@@ -204,6 +190,23 @@ impl Issuerd {
         self.token = Some((token.access_token.clone(), Instant::now() + lifetime));
         Ok(token.access_token)
     }
+}
+
+/// The mappers behind the claims Amana's tokens carry on top of the standard ones.
+fn token_claims() -> [Value; 2] {
+    [
+        // realm_access.roles: amana-admin administers the organization.
+        mapper("realm roles", "oidc-usermodel-realm-role-mapper", json!({ "multivalued": "true" })),
+        // groups: the user's groups by name, which are also their shared mailboxes.
+        mapper("groups", "oidc-group-membership-mapper", json!({ "claim.name": "groups", "full.path": "false" })),
+    ]
+}
+
+fn mapper(name: &str, kind: &str, mut config: Value) -> Value {
+    for token in ["access.token.claim", "id.token.claim", "userinfo.token.claim"] {
+        config[token] = json!("true");
+    }
+    json!({ "name": name, "protocol": "openid-connect", "protocol_mapper": kind, "config": config })
 }
 
 /// Groups and their subgroups, as one list.

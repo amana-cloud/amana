@@ -4,7 +4,7 @@
 #               (ISSUERD_PORT=18080 docker compose up -d when 8080 is taken: see the README)
 #   - clamav:   antivirus, called by the mail server as a milter on every message
 #   - sync:     sets up the mail server, then gives every issuerd user and group a mail account,
-#               told of each change by issuerd's webhooks
+#               told of each change by issuerd's webhooks; also Amana's backend API on http://localhost:8590
 #   - certs:    makes the certificate the sync service receives webhooks with (issuerd sends over HTTPS only)
 #   - issuerd-setup: gives the sync service's service account its admin roles
 services:
@@ -125,6 +125,10 @@ services:
       WEBHOOK_TLS_CERT: /certs/sync.crt
       WEBHOOK_TLS_KEY: /certs/sync.key
       SYNC_INTERVAL: "300"
+      # Backend API for the web app (admin routes need a token with the amana-admin role).
+      API_LISTEN: 0.0.0.0:8590
+    ports:
+      - "127.0.0.1:8590:8590"
     volumes:
       - certs:/certs:ro
     depends_on:

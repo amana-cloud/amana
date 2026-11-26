@@ -7,9 +7,12 @@
 //! and the mail server (mail domain, OIDC directory, antivirus milter).
 //! Runs a full reconciliation every SYNC_INTERVAL seconds, and as soon as issuerd reports a change
 //! to a user or group when its webhook deliveries are set up (WEBHOOK_LISTEN); `--once` runs one
-//! and exits.
+//! and exits. With API_LISTEN, also serves Amana's backend API for the web app (api.rs).
 
+mod api;
+mod auth;
 mod config;
+mod directory;
 mod http;
 mod issuerd;
 mod plan;
@@ -23,13 +26,15 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use config::Config;
+use directory::DirectoryProvider;
 use http::Result;
 use issuerd::Issuerd;
 use stalwart::Stalwart;
 
 struct Sync {
     config: Config,
-    issuerd: Issuerd,
+    /// The identity provider: issuerd today, behind the directory trait.
+    directory: Box<dyn DirectoryProvider>,
     stalwart: Stalwart,
     ready: bool,
     /// Notices already logged: each is logged once, until it goes away.
@@ -43,10 +48,10 @@ impl Sync {
             println!("+ mail server: domain {}", self.config.domain);
         }
         if !self.ready {
-            setup::set_up(&mut self.issuerd, &mut self.stalwart, &self.config, &domain_id)?;
+            setup::set_up(self.directory.as_mut(), &mut self.stalwart, &self.config, &domain_id)?;
             self.ready = true;
         }
-        let directory = self.issuerd.directory()?;
+        let directory = self.directory.directory()?;
 
         // Groups first: user memberships point to their account ids.
         let groups = plan::plan_groups(&directory.groups, &self.stalwart.accounts()?, &domain_id);
@@ -83,7 +88,7 @@ fn main() -> ExitCode {
     let once = std::env::args().any(|a| a == "--once");
     let interval = config.interval;
     let mut sync = Sync {
-        issuerd: Issuerd::new(config.issuerd.clone()),
+        directory: Box::new(Issuerd::new(config.issuerd.clone())),
         stalwart: Stalwart::new(config.stalwart.clone()),
         config,
         ready: false,
@@ -107,6 +112,17 @@ fn main() -> ExitCode {
     {
         eprintln!("sync: {error}");
         return ExitCode::FAILURE;
+    }
+    if let Some(api) = &sync.config.api {
+        let oidc = &sync.config.oidc;
+        let verifier = auth::Verifier::new(oidc.jwks_url.clone(), oidc.issuer.clone(), oidc.audience.clone());
+        // Its own connection to the provider: the API answers while a sync runs.
+        let directory = Box::new(Issuerd::new(sync.config.issuerd.clone()));
+        let server = api::Api::new(api, verifier, directory, sync.config.domain.clone());
+        if let Err(error) = server.listen(&api.listen) {
+            eprintln!("sync: {error}");
+            return ExitCode::FAILURE;
+        }
     }
     loop {
         if let Err(error) = sync.run() {

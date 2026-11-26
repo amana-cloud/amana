@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::issuerd::{DirectoryGroup, DirectoryUser};
+use crate::directory::{DirectoryGroup, DirectoryUser};
 use crate::stalwart::{AccountFields, MailAccount, NewAccount};
 
 #[derive(Debug, Default, PartialEq)]

@@ -77,6 +77,13 @@ async function token(username: string): Promise<string> {
   return ((await response.json()) as { access_token: string }).access_token;
 }
 
+/** A call to Amana's backend API as a user, through the web app's server (as the app makes it). */
+export async function api(username: string | null, path: string): Promise<{ status: number; body: unknown }> {
+  const headers: Record<string, string> = username ? { authorization: `Bearer ${await token(username)}` } : {};
+  const response = await fetch(`http://127.0.0.1:5317${path}`, { headers });
+  return { status: response.status, body: await response.json() };
+}
+
 /** JMAP calls as a user, on their mail account. */
 async function asUser(username: string) {
   const authorization = `Bearer ${await token(username)}`;

@@ -1,14 +1,19 @@
 //! Brings the identity provider and mail server settings in line with the configuration. Idempotent.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::config::{Config, Milter};
+use crate::directory::DirectoryProvider;
 use crate::http::Result;
-use crate::issuerd::Issuerd;
 use crate::stalwart::Stalwart;
 
-pub fn set_up(issuerd: &mut Issuerd, stalwart: &mut Stalwart, config: &Config, domain_id: &str) -> Result<()> {
-    for name in issuerd.ensure_client_mappers(&config.oidc.audience, &token_claims())? {
+pub fn set_up(
+    directory: &mut dyn DirectoryProvider,
+    stalwart: &mut Stalwart,
+    config: &Config,
+    domain_id: &str,
+) -> Result<()> {
+    for name in directory.ensure_token_claims(&config.oidc.audience)? {
         println!("+ identity provider: {name} in {} tokens", config.oidc.audience);
     }
     let trusted = trust_identity_provider(stalwart, config, domain_id)?;
@@ -85,21 +90,4 @@ fn scan_with_antivirus(stalwart: &mut Stalwart, milter: &Milter) -> Result<bool>
     stalwart.call(json!([["x:MtaMilter/set", { "accountId": account_id, "create": create }, "c"]]))?;
     println!("+ mail server: antivirus milter {}:{}", milter.host, milter.port);
     Ok(true)
-}
-
-/// Claims the web app's tokens carry on top of the standard ones.
-fn token_claims() -> [Value; 2] {
-    [
-        // realm_access.roles: amana-admin administers the organization.
-        mapper("realm roles", "oidc-usermodel-realm-role-mapper", json!({ "multivalued": "true" })),
-        // groups: the user's groups by name, which are also their shared mailboxes.
-        mapper("groups", "oidc-group-membership-mapper", json!({ "claim.name": "groups", "full.path": "false" })),
-    ]
-}
-
-fn mapper(name: &str, kind: &str, mut config: Value) -> Value {
-    for token in ["access.token.claim", "id.token.claim", "userinfo.token.claim"] {
-        config[token] = json!("true");
-    }
-    json!({ "name": name, "protocol": "openid-connect", "protocol_mapper": kind, "config": config })
 }

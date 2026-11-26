@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import {
+  api,
   cleanUp,
   deliver,
   deliverAll,
@@ -291,4 +292,19 @@ test('signing out goes back to sign-in, and stays signed out', async ({ page }) 
   // The provider's session ended too: signing in again asks for the password.
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await expect(page.getByRole('textbox', { name: 'Mot de passe' })).toBeVisible();
+});
+
+test('the backend lists the organization for an admin, and for no one else', async ({ page }) => {
+  // The app's server must be up: the API is reached through it.
+  await page.goto('/');
+  expect((await api(null, '/api/admin/directory')).status).toBe(401);
+  expect((await api('camille', '/api/admin/directory')).status).toBe(403);
+
+  const { status, body } = await api('moi', '/api/admin/directory');
+  expect(status).toBe(200);
+  const { users, groups } = body as { users: { username: string; groups: string[] }[]; groups: unknown[] };
+  expect(users).toContainEqual(expect.objectContaining({ username: 'moi', groups: ['direction'] }));
+  expect(groups).toContainEqual(
+    expect.objectContaining({ name: 'support', address: 'support@amana.test', members: 2 }),
+  );
 });

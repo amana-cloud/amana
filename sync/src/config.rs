@@ -17,6 +17,16 @@ pub struct Config {
     pub interval: Duration,
     /// Where the identity provider's webhook deliveries arrive, if anywhere.
     pub webhook: Option<WebhookConfig>,
+    /// The backend API for the web app, if served.
+    pub api: Option<ApiConfig>,
+}
+
+#[derive(Clone)]
+pub struct ApiConfig {
+    /// Address to listen on, as host:port. Plain HTTP: behind the web app's server or a TLS proxy.
+    pub listen: String,
+    /// Realm role that administers the organization.
+    pub admin_role: String,
 }
 
 #[derive(Clone)]
@@ -52,6 +62,8 @@ pub struct OidcConfig {
     pub issuer: String,
     /// Client the web app signs in with: the mail server only accepts tokens issued to it.
     pub audience: String,
+    /// The provider's signing keys, as reachable from this service.
+    pub jwks_url: String,
 }
 
 #[derive(Clone)]
@@ -98,6 +110,8 @@ pub fn load() -> Result<Config> {
         oidc: OidcConfig {
             issuer: optional("OIDC_ISSUER").unwrap_or_else(|| format!("{issuerd_url}/realms/{realm}")),
             audience: required("OIDC_AUDIENCE")?,
+            jwks_url: optional("OIDC_JWKS_URL")
+                .unwrap_or_else(|| format!("{issuerd_url}/realms/{realm}/protocol/openid-connect/certs")),
         },
         issuerd: IssuerdConfig {
             url: issuerd_url,
@@ -113,5 +127,9 @@ pub fn load() -> Result<Config> {
         milter: optional("MILTER").as_deref().map(parse_milter).transpose()?,
         interval: Duration::from_secs(interval),
         webhook: webhook()?,
+        api: optional("API_LISTEN").map(|listen| ApiConfig {
+            listen,
+            admin_role: optional("ADMIN_ROLE").unwrap_or_else(|| "amana-admin".into()),
+        }),
     })
 }
