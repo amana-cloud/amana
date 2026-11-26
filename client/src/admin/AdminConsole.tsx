@@ -1,5 +1,6 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { ArrowLeft, Plus, Search, ShieldCheck, Trash2, UserPlus, Users, UsersRound } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
 import { Wordmark } from '../components/Logo';
@@ -9,14 +10,10 @@ import { useI18n } from '../i18n';
 import { type AdminApi, ForbiddenError } from '../mail/source';
 import type { AdminDirectory, AdminGroup, AdminUser } from '../types';
 import { CreateGroupDialog, DeleteGroupDialog, GroupDialog } from './GroupDialogs';
+import { createAdminQueryClient, useDirectory } from './queries';
 import type { AdminDialog, AdminRoute, AdminSection } from './route';
 import { StorageUsage } from './Storage';
 import { CreateUserDialog, fullName, UserDialog } from './UserDialogs';
-
-type State =
-  | { phase: 'loading' }
-  | { phase: 'failed'; forbidden: boolean }
-  | { phase: 'ready'; directory: AdminDirectory };
 
 interface Props {
   /** The organization's people and groups, through Amana's backend. */
@@ -33,12 +30,22 @@ const normalize = (text: string) => stripAccents(text).toLowerCase();
 /**
  * The organization's administration, over the mail: its own navigation, and a way back that keeps
  * the mail as it was. Loaded only when an admin opens it. People are added and managed in dialogs;
- * each change is read back from the directory.
+ * each change is read back from the directory (queries.ts).
  */
-export default function AdminConsole({ admin, route, onNavigate, onClose }: Props) {
+export default function AdminConsole(props: Props) {
+  // Its own client: the administration's cache goes when it closes.
+  const [client] = useState(createAdminQueryClient);
+  return (
+    <QueryClientProvider client={client}>
+      <Console {...props} />
+    </QueryClientProvider>
+  );
+}
+
+function Console({ admin, route, onNavigate, onClose }: Props) {
   const { t, plural } = useI18n();
   const { section, dialog } = route;
-  const [state, setState] = useState<State>({ phase: 'loading' });
+  const listing = useDirectory(admin);
   const [query, setQuery] = useState('');
   /** The group about to be deleted: asked for here only, never from the address bar. */
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -47,29 +54,6 @@ export default function AdminConsole({ admin, route, onNavigate, onClose }: Prop
   const closeDialog = () => onNavigate({ section, dialog: null }, true);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const refresh = useCallback(() => {
-    setState({ phase: 'loading' });
-    admin
-      .directory()
-      .then((directory) => setState({ phase: 'ready', directory }))
-      .catch((error) => {
-        console.error(error);
-        setState({ phase: 'failed', forbidden: error instanceof ForbiddenError });
-      });
-  }, [admin]);
-
-  /** After a change: the directory as it now is, the list kept on screen meanwhile. */
-  const reload = useCallback(async () => {
-    try {
-      const directory = await admin.directory();
-      setState({ phase: 'ready', directory });
-    } catch (error) {
-      // The change went through: the list catches up at the next change or visit.
-      console.warn('Directory not reloaded', error);
-    }
-  }, [admin]);
-
-  useEffect(refresh, [refresh]);
   useEffect(() => headingRef.current?.focus(), []);
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -81,7 +65,8 @@ export default function AdminConsole({ admin, route, onNavigate, onClose }: Prop
     onClose();
   };
 
-  const directory = state.phase === 'ready' ? state.directory : null;
+  const directory = listing.data ?? null;
+  const forbidden = listing.error instanceof ForbiddenError;
   const title = section === 'users' ? t.adminUsers : t.adminGroups;
   const count =
     directory &&
@@ -172,16 +157,16 @@ export default function AdminConsole({ admin, route, onNavigate, onClose }: Prop
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {state.phase === 'loading' && (
+          {listing.isPending && (
             <p role="status" className="text-fg-muted p-6">
               {t.adminLoading}
             </p>
           )}
-          {state.phase === 'failed' && (
+          {listing.isError && !directory && (
             <div className="flex flex-col items-start gap-3 p-6" role="alert">
-              <p>{state.forbidden ? t.adminForbidden : t.adminLoadFailed}</p>
-              {!state.forbidden && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={refresh}>
+              <p>{forbidden ? t.adminForbidden : t.adminLoadFailed}</p>
+              {!forbidden && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => listing.refetch()}>
                   {t.adminRetry}
                 </button>
               )}
@@ -201,10 +186,10 @@ export default function AdminConsole({ admin, route, onNavigate, onClose }: Prop
       </main>
 
       {directory && dialog?.kind === 'create-user' && (
-        <CreateUserDialog admin={admin} directory={directory} onChanged={reload} onClose={closeDialog} />
+        <CreateUserDialog admin={admin} directory={directory} onClose={closeDialog} />
       )}
       {directory && dialog?.kind === 'create-group' && (
-        <CreateGroupDialog admin={admin} directory={directory} onChanged={reload} onClose={closeDialog} />
+        <CreateGroupDialog admin={admin} directory={directory} onClose={closeDialog} />
       )}
       {directory && dialog?.kind === 'group' && (
         <OpenGroup directory={directory} id={dialog.id}>
@@ -213,7 +198,6 @@ export default function AdminConsole({ admin, route, onNavigate, onClose }: Prop
               admin={admin}
               directory={directory}
               group={group}
-              onChanged={reload}
               onDelete={() => {
                 closeDialog();
                 setDeleting(group.id);
@@ -225,16 +209,12 @@ export default function AdminConsole({ admin, route, onNavigate, onClose }: Prop
       )}
       {directory && deleting && (
         <OpenGroup directory={directory} id={deleting}>
-          {(group) => (
-            <DeleteGroupDialog admin={admin} group={group} onChanged={reload} onClose={() => setDeleting(null)} />
-          )}
+          {(group) => <DeleteGroupDialog admin={admin} group={group} onClose={() => setDeleting(null)} />}
         </OpenGroup>
       )}
       {directory && dialog?.kind === 'user' && (
         <OpenUser directory={directory} id={dialog.id}>
-          {(user) => (
-            <UserDialog admin={admin} directory={directory} user={user} onChanged={reload} onClose={closeDialog} />
-          )}
+          {(user) => <UserDialog admin={admin} directory={directory} user={user} onClose={closeDialog} />}
         </OpenUser>
       )}
     </div>

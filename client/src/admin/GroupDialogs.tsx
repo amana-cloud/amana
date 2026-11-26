@@ -6,8 +6,9 @@ import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError } from '../mail/source';
 import type { AdminDirectory, AdminGroup } from '../types';
 import { AliasEditor, takenElsewhere } from './Aliases';
+import { failureText, useChange } from './queries';
 import { LimitSelect, StorageUsage } from './Storage';
-import { Alert, Field, failureText, INPUT, SECTION, SECTION_TITLE, USERNAME, useChange } from './UserDialogs';
+import { Alert, Field, INPUT, SECTION, SECTION_TITLE, USERNAME } from './UserDialogs';
 
 /** A group taken by someone else says so in a group's words. */
 const groupFailure = (t: Messages, error: unknown) =>
@@ -17,12 +18,10 @@ const groupFailure = (t: Messages, error: unknown) =>
 export function CreateGroupDialog({
   admin,
   directory,
-  onChanged,
   onClose,
 }: {
   admin: AdminApi;
   directory: AdminDirectory;
-  onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -48,7 +47,6 @@ export function CreateGroupDialog({
     setTried(true);
     if (!name || nameError) return;
     if (await run(() => admin.createGroup(name))) {
-      await onChanged();
       onClose();
     }
   };
@@ -95,12 +93,10 @@ export function CreateGroupDialog({
 export function DeleteGroupDialog({
   admin,
   group,
-  onChanged,
   onClose,
 }: {
   admin: AdminApi;
   group: AdminGroup;
-  onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -109,7 +105,6 @@ export function DeleteGroupDialog({
 
   const confirm = async () => {
     if (await run(() => admin.deleteGroup(group.id))) {
-      await onChanged();
       onClose();
     }
   };
@@ -144,14 +139,12 @@ export function GroupDialog({
   admin,
   directory,
   group,
-  onChanged,
   onDelete,
   onClose,
 }: {
   admin: AdminApi;
   directory: AdminDirectory;
   group: AdminGroup;
-  onChanged: () => Promise<void>;
   onDelete: () => void;
   onClose: () => void;
 }) {
@@ -176,7 +169,6 @@ export function GroupDialog({
                 aliases={group.aliases}
                 domain={directory.domain}
                 others={takenElsewhere(directory, group.id)}
-                onChanged={onChanged}
               />
             </>
           ) : (
@@ -193,13 +185,7 @@ export function GroupDialog({
               <p className="text-fg-muted m-0 text-sm">{t.adminStorageHint}</p>
               <div className="flex items-center gap-3">
                 <span className="text-sm font-medium">{t.adminStorageLimit}</span>
-                <LimitSelect
-                  admin={admin}
-                  id={group.id}
-                  name={group.name}
-                  storage={group.storage}
-                  onChanged={onChanged}
-                />
+                <LimitSelect admin={admin} id={group.id} name={group.name} storage={group.storage} />
               </div>
             </>
           )}

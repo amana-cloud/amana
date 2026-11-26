@@ -3,7 +3,8 @@ import { type FormEvent, useId, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError } from '../mail/source';
-import { failureText, INPUT, USERNAME, useChange } from './UserDialogs';
+import { failureText, useChange } from './queries';
+import { INPUT, USERNAME } from './UserDialogs';
 
 const aliasFailure = (t: Messages, error: unknown) =>
   error instanceof AdminError && error.refusal === 'taken'
@@ -23,7 +24,6 @@ export function AliasEditor({
   aliases,
   domain,
   others,
-  onChanged,
 }: {
   admin: AdminApi;
   /** The user's or group's directory id. */
@@ -34,7 +34,6 @@ export function AliasEditor({
   domain: string;
   /** Local parts already taken elsewhere: people, groups, other mailboxes' aliases. */
   others: string[];
-  onChanged: () => Promise<void>;
 }) {
   const { t } = useI18n();
   const { busy, error, run } = useChange(aliasFailure);
@@ -56,7 +55,6 @@ export function AliasEditor({
   const save = (next: string[]) =>
     run(async () => {
       await admin.setAliases(id, next);
-      await onChanged();
     });
 
   const add = async (e: FormEvent) => {

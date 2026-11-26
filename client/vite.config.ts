@@ -4,6 +4,9 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Only the administration's lazy chunk imports it: bundled up front, so the dev server does not
+  // discover it on first open and reload the page.
+  optimizeDeps: { include: ['@tanstack/react-query'] },
   server: {
     // The identity provider redirects back here: one fixed origin, allowed in its client settings.
     host: '127.0.0.1',

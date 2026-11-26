@@ -3,7 +3,7 @@ import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError } from '../mail/source';
 import type { AdminStorage } from '../types';
-import { failureText, useChange } from './UserDialogs';
+import { failureText, useChange } from './queries';
 
 const GB = 1024 ** 3;
 /** The limits offered; a limit set elsewhere is offered too. */
@@ -47,7 +47,6 @@ export function LimitSelect({
   id,
   name,
   storage,
-  onChanged,
   className,
 }: {
   admin: AdminApi;
@@ -55,7 +54,6 @@ export function LimitSelect({
   id: string;
   name: string;
   storage: AdminStorage | null;
-  onChanged: () => Promise<void>;
   className?: string;
 }) {
   const { t, formatSize } = useI18n();
@@ -66,7 +64,6 @@ export function LimitSelect({
   const change = (value: string) =>
     run(async () => {
       await admin.setLimit(id, value === '' ? null : Number(value));
-      await onChanged();
     });
 
   return (

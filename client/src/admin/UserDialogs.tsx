@@ -4,10 +4,10 @@ import { Avatar } from '../components/Avatar';
 import { Modal, ModalHeader } from '../components/Modal';
 import { stripAccents } from '../format';
 import { useI18n } from '../i18n';
-import type { Messages } from '../i18n/fr';
-import { type AdminApi, AdminError, ForbiddenError } from '../mail/source';
+import type { AdminApi } from '../mail/source';
 import type { AdminDirectory, AdminUser } from '../types';
 import { AliasEditor, takenElsewhere } from './Aliases';
+import { useChange } from './queries';
 import { LimitSelect, StorageUsage } from './Storage';
 
 export const fullName = (user: AdminUser) => [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
@@ -36,47 +36,6 @@ const usernameFrom = (first: string, last: string) =>
     )
     .filter(Boolean)
     .join('.');
-
-export function failureText(t: Messages, error: unknown): string {
-  if (error instanceof ForbiddenError) return t.adminForbidden;
-  if (!(error instanceof AdminError)) return t.adminSaveFailed;
-  switch (error.refusal) {
-    case 'taken':
-      return t.adminUsernameTaken;
-    case 'kept':
-      return t.adminGroupKept;
-    case 'self':
-      return t.adminSelfHint;
-    case 'missing':
-      return t.adminMissing;
-    case 'invalid':
-      return t.adminRefused(error.detail);
-    default:
-      return t.adminSaveFailed;
-  }
-}
-
-/** One change at a time: busy while it runs, its failure kept to show. */
-export function useChange(explain: (t: Messages, error: unknown) => string = failureText) {
-  const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (change: () => Promise<void>): Promise<boolean> => {
-    setBusy(true);
-    setError(null);
-    try {
-      await change();
-      return true;
-    } catch (failure) {
-      console.error(failure);
-      setError(explain(t, failure));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, run };
-}
 
 export const INPUT =
   'border-line-emphasis bg-canvas text-fg focus-visible:border-accent-emphasis aria-invalid:border-danger-emphasis h-[38px] min-w-0 rounded-md border px-3';
@@ -177,12 +136,10 @@ export function Alert({ children }: { children: ReactNode }) {
 export function CreateUserDialog({
   admin,
   directory,
-  onChanged,
   onClose,
 }: {
   admin: AdminApi;
   directory: AdminDirectory;
-  onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -216,7 +173,6 @@ export function CreateUserDialog({
     const done = await run(() => admin.createUser({ username, firstName, lastName, password }));
     if (!done) return;
     setCreated({ address: `${username}@${directory.domain}`, password });
-    await onChanged();
   };
 
   const again = () => {
@@ -322,13 +278,11 @@ export function UserDialog({
   admin,
   directory,
   user,
-  onChanged,
   onClose,
 }: {
   admin: AdminApi;
   directory: AdminDirectory;
   user: AdminUser;
-  onChanged: () => Promise<void>;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -344,13 +298,11 @@ export function UserDialog({
   const toggleAccess = () =>
     access.run(async () => {
       await admin.setEnabled(user.id, !user.enabled);
-      await onChanged();
     });
 
   const toggleGroup = (groupId: string, member: boolean) =>
     groups.run(async () => {
       await admin.setMember(groupId, user.id, member);
-      await onChanged();
     });
 
   const submitPassword = async (e: FormEvent) => {
@@ -387,7 +339,6 @@ export function UserDialog({
               aliases={user.aliases}
               domain={directory.domain}
               others={takenElsewhere(directory, user.id)}
-              onChanged={onChanged}
             />
           )}
         </section>
@@ -451,7 +402,7 @@ export function UserDialog({
           {user.storage && (
             <div className="flex items-center gap-3">
               <span className="text-sm font-medium">{t.adminStorageLimit}</span>
-              <LimitSelect admin={admin} id={user.id} name={name} storage={user.storage} onChanged={onChanged} />
+              <LimitSelect admin={admin} id={user.id} name={name} storage={user.storage} />
             </div>
           )}
         </section>
