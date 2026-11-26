@@ -2,6 +2,7 @@
 # Single node, SQLite storage, plain HTTP.
 
 bind = "0.0.0.0"
+# The compose file sets both from ISSUERD_PORT (default 8080).
 port = 8080
 
 # Same name for the browser (*.localhost resolves to this machine) and for the

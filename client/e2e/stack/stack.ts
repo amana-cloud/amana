@@ -3,8 +3,9 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
 /**
  * The real stack (root docker-compose.yml): accounts from issuerd/provision.yaml,
  * mail seeded by scripts/seed-mail.ts. Every password is "amana-dev".
+ * The identity provider listens on ISSUERD_PORT, as in the compose file.
  */
-const TOKEN_URL = 'http://127.0.0.1:8080/realms/amana/protocol/openid-connect/token';
+const TOKEN_URL = `http://127.0.0.1:${process.env.ISSUERD_PORT ?? 8080}/realms/amana/protocol/openid-connect/token`;
 const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';
 const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];

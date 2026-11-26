@@ -11,6 +11,9 @@ import { defineConfig, devices } from '@playwright/test';
  */
 const CI = !!process.env.CI;
 
+/** The stack's identity provider moved off 8080 (ISSUERD_PORT): the app must sign in there. */
+const ISSUERD_PORT = process.env.ISSUERD_PORT;
+
 const french = { locale: 'fr-FR', timezoneId: 'Europe/Paris' };
 
 export default defineConfig({
@@ -44,5 +47,9 @@ export default defineConfig({
     command: 'bun run dev',
     url: 'http://127.0.0.1:5317',
     reuseExistingServer: !CI,
+    // Takes precedence over the .env files.
+    env: ISSUERD_PORT
+      ? { VITE_OIDC_ISSUER: `http://issuerd.localhost:${ISSUERD_PORT}/realms/amana`, VITE_OIDC_CLIENT_ID: 'amana-web' }
+      : {},
   },
 });

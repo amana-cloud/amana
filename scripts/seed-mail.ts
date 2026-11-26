@@ -12,7 +12,7 @@
 const URL = process.env.STALWART_URL ?? "http://127.0.0.1:8580";
 const TOKEN_URL =
 	process.env.OIDC_TOKEN_URL ??
-	"http://127.0.0.1:8080/realms/amana/protocol/openid-connect/token";
+	`http://127.0.0.1:${process.env.ISSUERD_PORT ?? 8080}/realms/amana/protocol/openid-connect/token`;
 const CLIENT_ID = "amana-web";
 const DOMAIN = "amana.test";
 /** Development-only password shared by every account in issuerd/provision.yaml. */

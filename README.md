@@ -60,6 +60,17 @@ Ports, all bound to `127.0.0.1`:
 | 2525 / 5870 | SMTP incoming / submission |
 | 1430 | IMAP, to compare with a regular mail client |
 
+Port 8080 taken? Start the stack with another one for the identity provider,
+and give the same to the app (`VITE_OIDC_ISSUER` in `client/.env.development`),
+the seed script and the stack tests:
+
+```sh
+export ISSUERD_PORT=18080
+docker compose up -d
+bun scripts/seed-mail.ts
+cd client && bun run test:e2e:stack   # starts the app with the matching issuer
+```
+
 No stack at hand? The sign-in page offers a demo with generated mail that runs
 entirely in the browser.
 
