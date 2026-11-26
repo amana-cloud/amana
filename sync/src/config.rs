@@ -15,6 +15,19 @@ pub struct Config {
     pub milter: Option<Milter>,
     /// Time between two synchronizations.
     pub interval: Duration,
+    /// Where the identity provider's webhook deliveries arrive, if anywhere.
+    pub webhook: Option<WebhookConfig>,
+}
+
+#[derive(Clone)]
+pub struct WebhookConfig {
+    /// Address to listen on, as host:port.
+    pub listen: String,
+    /// Shared with the identity provider's webhook subscription: it signs every delivery.
+    pub secret: String,
+    /// PEM certificate chain and key to serve TLS with; plain HTTP behind a TLS proxy without them.
+    pub tls_cert: Option<String>,
+    pub tls_key: Option<String>,
 }
 
 #[derive(Clone)]
@@ -22,9 +35,9 @@ pub struct IssuerdConfig {
     /// Base URL of the identity provider, as reachable from this service.
     pub url: String,
     pub realm: String,
-    /// Master realm user with the view-users and view-realm roles.
-    pub username: String,
-    pub password: String,
+    /// Master realm client whose service account holds the admin roles the sync needs.
+    pub client_id: String,
+    pub client_secret: String,
 }
 
 #[derive(Clone)]
@@ -65,6 +78,15 @@ fn parse_milter(value: &str) -> Result<Milter> {
     Ok(Milter { host: host.to_owned(), port })
 }
 
+fn webhook() -> Result<Option<WebhookConfig>> {
+    let Some(listen) = optional("WEBHOOK_LISTEN") else { return Ok(None) };
+    let (tls_cert, tls_key) = (optional("WEBHOOK_TLS_CERT"), optional("WEBHOOK_TLS_KEY"));
+    if tls_cert.is_some() != tls_key.is_some() {
+        return Err("WEBHOOK_TLS_CERT and WEBHOOK_TLS_KEY go together".into());
+    }
+    Ok(Some(WebhookConfig { listen, secret: required("WEBHOOK_SECRET")?, tls_cert, tls_key }))
+}
+
 pub fn load() -> Result<Config> {
     let issuerd_url = required("ISSUERD_URL")?.trim_end_matches('/').to_owned();
     let realm = required("ISSUERD_REALM")?;
@@ -80,8 +102,8 @@ pub fn load() -> Result<Config> {
         issuerd: IssuerdConfig {
             url: issuerd_url,
             realm,
-            username: required("ISSUERD_SYNC_USERNAME")?,
-            password: required("ISSUERD_SYNC_PASSWORD")?,
+            client_id: required("ISSUERD_SYNC_CLIENT_ID")?,
+            client_secret: required("ISSUERD_SYNC_CLIENT_SECRET")?,
         },
         stalwart: StalwartConfig {
             url: required("STALWART_URL")?.trim_end_matches('/').to_owned(),
@@ -90,5 +112,6 @@ pub fn load() -> Result<Config> {
         domain: required("MAIL_DOMAIN")?,
         milter: optional("MILTER").as_deref().map(parse_milter).transpose()?,
         interval: Duration::from_secs(interval),
+        webhook: webhook()?,
     })
 }

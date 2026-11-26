@@ -36,7 +36,7 @@ type State =
 
 /** Signs in (or opens the demo), loads the mailbox, then hands over to the app. */
 export function Root() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [state, setState] = useState<State>({ phase: 'loading' });
 
   const open = useCallback(async (connect: () => Promise<MailSource>) => {
@@ -78,7 +78,8 @@ export function Root() {
 
   const signOut = useCallback(
     (expired = false) => {
-      if (state.phase === 'ready') state.source.signOut?.();
+      // Expired: the provider's session is gone or about to; only an explicit sign-out ends it.
+      if (state.phase === 'ready') state.source.signOut?.({ endSession: !expired });
       setDemo(false);
       setState({ phase: 'signIn', problem: expired ? 'sessionExpired' : undefined });
     },
@@ -140,7 +141,7 @@ export function Root() {
             type="button"
             className="btn btn-primary mt-2 h-11 text-lg"
             onClick={() =>
-              startSignIn().catch((error) => {
+              startSignIn(lang).catch((error) => {
                 console.error(error);
                 setState({ phase: 'signIn', problem: 'serverUnreachable' });
               })

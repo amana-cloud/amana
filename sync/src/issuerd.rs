@@ -66,7 +66,7 @@ struct TokenResponse {
 
 const PAGE: usize = 100;
 
-/// Signs in as a master realm user: admin roles only take effect in the master realm.
+/// Signs in as a master realm client's service account: admin roles only take effect in the master realm.
 pub struct Issuerd {
     config: IssuerdConfig,
     agent: Agent,
@@ -193,10 +193,9 @@ impl Issuerd {
             .agent
             .post(&url)
             .send_form([
-                ("grant_type", "password"),
-                ("client_id", "admin-cli"),
-                ("username", &self.config.username),
-                ("password", &self.config.password),
+                ("grant_type", "client_credentials"),
+                ("client_id", &self.config.client_id),
+                ("client_secret", &self.config.client_secret),
             ])
             .map_err(http::unreachable("issuerd", &url))?;
         let token: TokenResponse = http::json("issuerd sign-in", response)?;

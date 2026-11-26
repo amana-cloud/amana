@@ -4,8 +4,10 @@
 //! mailbox its members can open.
 //!
 //! Also sets up, at start, the claims of the web app's tokens (roles, groups)
-//! and the mail server (OIDC directory, antivirus milter).
-//! Runs a full reconciliation every SYNC_INTERVAL seconds; `--once` runs one and exits.
+//! and the mail server (mail domain, OIDC directory, antivirus milter).
+//! Runs a full reconciliation every SYNC_INTERVAL seconds, and as soon as issuerd reports a change
+//! to a user or group when its webhook deliveries are set up (WEBHOOK_LISTEN); `--once` runs one
+//! and exits.
 
 mod config;
 mod http;
@@ -13,10 +15,12 @@ mod issuerd;
 mod plan;
 mod setup;
 mod stalwart;
+mod webhook;
 
 use std::collections::BTreeSet;
 use std::process::ExitCode;
-use std::thread;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use config::Config;
 use http::Result;
@@ -34,7 +38,10 @@ struct Sync {
 
 impl Sync {
     fn run(&mut self) -> Result<()> {
-        let domain_id = self.stalwart.domain_id(&self.config.domain)?;
+        let (domain_id, created) = self.stalwart.ensure_domain(&self.config.domain)?;
+        if created {
+            println!("+ mail server: domain {}", self.config.domain);
+        }
         if !self.ready {
             setup::set_up(&mut self.issuerd, &mut self.stalwart, &self.config, &domain_id)?;
             self.ready = true;
@@ -93,11 +100,28 @@ fn main() -> ExitCode {
         };
     }
     println!("sync: realm {} → {}, every {}s", sync.config.issuerd.realm, sync.config.domain, interval.as_secs());
+    // Kept here as well, so waiting never ends early when no webhook listener holds a sender.
+    let (wake, woken) = mpsc::channel();
+    if let Some(webhook) = sync.config.webhook.clone()
+        && let Err(error) = webhook::listen(webhook, sync.config.issuerd.realm.clone(), wake.clone())
+    {
+        eprintln!("sync: {error}");
+        return ExitCode::FAILURE;
+    }
     loop {
         if let Err(error) = sync.run() {
             // Either side may still be starting, or briefly down: try again next round.
             eprintln!("sync failed: {error}");
         }
-        thread::sleep(interval);
+        if woken.recv_timeout(interval).is_ok() {
+            settle(&woken);
+        }
     }
+}
+
+/// Lets a burst of changes (a user created, then added to groups) end before one run covers them
+/// all, waiting at most a few seconds.
+fn settle(woken: &mpsc::Receiver<()>) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while woken.recv_timeout(Duration::from_millis(500)).is_ok() && Instant::now() < deadline {}
 }

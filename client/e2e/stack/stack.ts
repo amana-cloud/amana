@@ -50,9 +50,10 @@ export const PREFIX = '[e2e]';
 export async function signIn(page: Page, username: string) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Se connecter' }).click();
-  await page.getByRole('textbox', { name: 'Username' }).fill(username);
-  await page.getByRole('textbox', { name: 'Password' }).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign In' }).click();
+  // The provider's page, in the app's language.
+  await page.getByRole('textbox', { name: /Nom d.utilisateur/ }).fill(username);
+  await page.getByRole('textbox', { name: 'Mot de passe' }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Se connecter' }).click();
   await expect(page.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
 }
 

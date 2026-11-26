@@ -116,7 +116,7 @@ impl Stalwart {
             #[serde(rename = "primaryAccounts")]
             primary_accounts: BTreeMap<String, String>,
         }
-        let session: Session = http::json("Stalwart session (setup wizard done?)", response)?;
+        let session: Session = http::json("Stalwart session", response)?;
         let id = session
             .primary_accounts
             .get("urn:stalwart:jmap")
@@ -166,12 +166,18 @@ impl Stalwart {
         }
     }
 
-    pub fn domain_id(&mut self, name: &str) -> Result<String> {
-        self.get("Domain", None, Some(&["name"]))?
-            .iter()
-            .find(|d| d["name"] == name)
-            .and_then(|d| d["id"].as_str().map(str::to_owned))
-            .ok_or_else(|| format!("Domain {name} not found on the mail server (setup wizard done?)").into())
+    /// Id of the mail domain, created when the server has none of that name. Returns whether it was.
+    pub fn ensure_domain(&mut self, name: &str) -> Result<(String, bool)> {
+        let existing = self.get("Domain", None, Some(&["name"]))?;
+        if let Some(id) = existing.iter().find(|d| d["name"] == name).and_then(|d| d["id"].as_str()) {
+            return Ok((id.to_owned(), false));
+        }
+        let account_id = self.account_id()?;
+        let results = self
+            .call(json!([["x:Domain/set", { "accountId": account_id, "create": { "d": { "name": name } } }, "c"]]))?;
+        let id =
+            results[0]["created"]["d"]["id"].as_str().ok_or("Stalwart x:Domain/set: no id for the created domain")?;
+        Ok((id.to_owned(), true))
     }
 
     pub fn accounts(&mut self) -> Result<Vec<MailAccount>> {

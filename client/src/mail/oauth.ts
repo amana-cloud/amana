@@ -4,7 +4,9 @@ import { AuthError } from './source';
  * OpenID Connect sign-in with the identity provider (issuerd): authorization
  * code + PKCE (RFC 7636) for a public client declared in the realm. The
  * password only ever goes to the provider's sign-in page; the app keeps a
- * refresh token (revoked on sign-out) and holds the access token in memory.
+ * refresh token and holds the access token in memory. Signing out revokes the
+ * refresh token and ends the provider's session too (RP-initiated logout), so
+ * the next sign-in asks for the password again.
  * The mail server accepts the provider's access tokens as bearer tokens.
  *
  * Configuration: VITE_OIDC_ISSUER (issuer URL, discovery is read from it),
@@ -28,11 +30,13 @@ interface Metadata {
   token_endpoint: string;
   userinfo_endpoint?: string;
   revocation_endpoint?: string;
+  end_session_endpoint?: string;
 }
 
 interface TokenResponse {
   access_token: string;
   refresh_token?: string;
+  id_token?: string;
   expires_in?: number;
 }
 
@@ -105,8 +109,8 @@ async function token(params: Record<string, string>): Promise<TokenResponse> {
   return res.json();
 }
 
-/** Leaves the app for the provider's sign-in page. */
-export async function startSignIn(): Promise<void> {
+/** Leaves the app for the provider's sign-in page, shown in the app's language. */
+export async function startSignIn(lang: string): Promise<void> {
   const { authorization_endpoint } = await discover();
   const verifier = randomString();
   const state = randomString();
@@ -121,6 +125,7 @@ export async function startSignIn(): Promise<void> {
     state,
     code_challenge: await challengeOf(verifier),
     code_challenge_method: 'S256',
+    ui_locales: lang,
   }).toString();
   location.assign(url);
 }
@@ -132,7 +137,11 @@ export interface Session {
   renew(): Promise<void>;
   /** Claims about the signed-in person, read from the provider's userinfo endpoint. */
   userInfo(): Promise<UserInfo>;
-  signOut(): Promise<void>;
+  /**
+   * Revokes the refresh token. With `endSession`, then leaves for the provider's
+   * logout, which ends its own session and comes back to the app signed out.
+   */
+  signOut(options?: { endSession?: boolean }): Promise<void>;
 }
 
 /** The userinfo claims the app reads; the sync service adds roles and groups to them. */
@@ -143,6 +152,8 @@ export interface UserInfo {
 function createSession(issuer: string, initial: TokenResponse): Session {
   let access = initial.access_token;
   let refreshToken = initial.refresh_token;
+  /** Tells the provider's logout which session to end, without asking. */
+  let idToken = initial.id_token;
   let expiresAt = Date.now() + (initial.expires_in ?? 300) * 1000;
   let renewing: Promise<void> | null = null;
 
@@ -156,6 +167,7 @@ function createSession(issuer: string, initial: TokenResponse): Session {
       const next = await token({ grant_type: 'refresh_token', refresh_token: refreshToken });
       access = next.access_token;
       refreshToken = next.refresh_token ?? refreshToken;
+      idToken = next.id_token ?? idToken;
       expiresAt = Date.now() + (next.expires_in ?? 300) * 1000;
       remember();
     })().finally(() => {
@@ -186,24 +198,34 @@ function createSession(issuer: string, initial: TokenResponse): Session {
       const claims = (await res.json()) as { realm_access?: { roles?: string[] } };
       return { admin: claims.realm_access?.roles?.includes(ADMIN_ROLE) ?? false };
     },
-    async signOut() {
+    async signOut({ endSession = false } = {}) {
       write(localStorage, STORAGE_KEY, null);
-      if (!refreshToken) return;
+      let endSessionEndpoint: string | undefined;
       try {
-        const { revocation_endpoint } = await discover();
-        if (!revocation_endpoint) return;
-        await fetch(revocation_endpoint, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            token: refreshToken,
-            token_type_hint: 'refresh_token',
-            client_id: CLIENT_ID ?? '',
-          }),
-        });
+        const { revocation_endpoint, end_session_endpoint } = await discover();
+        endSessionEndpoint = end_session_endpoint;
+        if (revocation_endpoint && refreshToken) {
+          await fetch(revocation_endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              token: refreshToken,
+              token_type_hint: 'refresh_token',
+              client_id: CLIENT_ID ?? '',
+            }),
+          });
+        }
       } catch {
         // Signed out locally anyway; the token expires on its own.
       }
+      if (!endSession || !endSessionEndpoint) return;
+      const url = new URL(endSessionEndpoint);
+      url.search = new URLSearchParams({
+        client_id: CLIENT_ID ?? '',
+        post_logout_redirect_uri: redirectUri(),
+        ...(idToken && { id_token_hint: idToken }),
+      }).toString();
+      location.assign(url);
     },
   };
 }

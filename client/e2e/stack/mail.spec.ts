@@ -212,4 +212,7 @@ test('signing out goes back to sign-in, and stays signed out', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
+  // The provider's session ended too: signing in again asks for the password.
+  await page.getByRole('button', { name: 'Se connecter' }).click();
+  await expect(page.getByRole('textbox', { name: 'Mot de passe' })).toBeVisible();
 });

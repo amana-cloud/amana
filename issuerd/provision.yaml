@@ -3,12 +3,17 @@
 # issuerd applies this file once per marker. Bump the marker to apply new
 # objects to an existing database: objects that already exist are skipped,
 # including their group memberships (set those through the admin console).
-marker: amana-3
+marker: amana-5
 
 realms:
   - name: amana
     display_name: Amana
     enabled: true
+    # Sign-in page in Amana's colors (themes/amana), in the browser's language.
+    login_theme: amana
+    internationalization_enabled: true
+    supported_locales: [fr, en]
+    default_locale: fr
     ssl_required: none
     login_with_email_allowed: true
     registration_enabled: false
@@ -32,6 +37,25 @@ clients:
     default_scopes: [openid, profile, email]
     optional_scopes: [offline_access]
     consent_required: false
+    attributes:
+      # Shown on the sign-in page.
+      logo_uri: http://127.0.0.1:5317/amana.svg
+      # Where signing out of the provider returns to (end_session_endpoint).
+      post_logout_redirect_uris: '["http://127.0.0.1:5317/"]'
+
+  # Directory sync service (sync/), through its service account: reads users and
+  # groups, and adds the roles and groups claims to the web app's tokens. The
+  # account gets its roles from issuerd/setup.sh (provisioning cannot assign them);
+  # admin roles only take effect in the master realm.
+  - realm: master
+    client_id: amana-sync
+    name: Amana directory sync
+    public_client: false
+    secret: amana-dev-sync-secret
+    service_accounts_enabled: true
+    attributes:
+      # Its tokens may call the admin API.
+      admin_api_access: "true"
 
 roles:
   # Administers the organization in Amana (tokens carry it in realm_access.roles).
@@ -75,11 +99,12 @@ users:
     password: amana-dev
     groups: [support]
 
-  # Directory sync service (sync/): reads users and groups, and adds the
-  # roles and groups claims to the web app's tokens (manage-clients).
-  # Admin roles only take effect in the master realm.
-  - realm: master
-    username: amana-sync
-    enabled: true
-    password: amana-dev
-    realm_roles: [view-users, view-realm, view-clients, manage-clients]
+# The sync service is told of every change to a user (group memberships
+# included) or group, and follows it within seconds (it also runs every
+# SYNC_INTERVAL seconds, in case one is lost). The secret is the sync's
+# WEBHOOK_SECRET; issuerd delivers over HTTPS only.
+webhooks:
+  - realm: amana
+    url: https://sync:8443/issuerd
+    secret: amana-dev-webhook-secret
+    event_types: [ADMIN.USER.*, ADMIN.GROUP.*]

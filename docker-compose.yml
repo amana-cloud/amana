@@ -2,8 +2,18 @@
 #   - stalwart: mail server, JMAP API and web admin on http://localhost:8580
 #   - issuerd:  identity provider (OpenID Connect), consoles on http://issuerd.localhost:8080
 #   - clamav:   antivirus, called by the mail server as a milter on every message
-#   - sync:     sets up the mail server, then gives every issuerd user and group a mail account
+#   - sync:     sets up the mail server, then gives every issuerd user and group a mail account,
+#               told of each change by issuerd's webhooks
+#   - certs:    makes the certificate the sync service receives webhooks with (issuerd sends over HTTPS only)
+#   - issuerd-setup: gives the sync service's service account its admin roles
 services:
+  certs:
+    image: alpine:3.22
+    command: ["/generate.sh"]
+    volumes:
+      - ./certs/generate.sh:/generate.sh:ro
+      - certs:/certs
+
   stalwart:
     image: stalwartlabs/stalwart:v1.1
     restart: unless-stopped
@@ -17,6 +27,9 @@ services:
       - "127.0.0.1:1430:143" # IMAP, for testing with a regular mail client
     volumes:
       - stalwart-config:/etc/stalwart
+      # Where the data lives. Without it the server starts in bootstrap mode, and only
+      # leaves it once set up by hand and restarted; the sync creates the mail domain instead.
+      - ./stalwart/config.json:/etc/stalwart/config.json:ro
       - stalwart-data:/var/lib/stalwart
 
   clamav:
@@ -37,16 +50,20 @@ services:
       start_period: 5m
 
   issuerd:
-    image: issuerd/issuerd:0.2.5
+    image: issuerd/issuerd:0.2.8
     restart: unless-stopped
     environment:
-      # Development-only master realm admin (admin console at /admin/console).
+      # Development-only master realm admin "admin" (admin console at /admin/console).
       ISSUERD_BOOTSTRAP_ADMIN_PASSWORD: amana-dev
+      # The usual roots plus the development CA that signed the sync service's certificate.
+      SSL_CERT_FILE: /certs/ca-bundle.pem
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - ./issuerd/issuerd.toml:/etc/issuerd/issuerd.toml:ro
       - ./issuerd/provision.yaml:/etc/issuerd/provision.yaml:ro
+      - ./issuerd/themes:/etc/issuerd/themes:ro
+      - certs:/certs:ro
       # The image runs as "nonroot": its home directory is writable, a new mount point would not be.
       - issuerd-data:/home/nonroot
     networks:
@@ -59,6 +76,25 @@ services:
       timeout: 5s
       retries: 12
       start_period: 15s
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+
+  issuerd-setup:
+    image: alpine:3.22
+    command: ["/setup.sh"]
+    environment:
+      ISSUERD_URL: http://issuerd:8080
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: amana-dev
+      CLIENT_ID: amana-sync
+      # Reads users and groups, adds the roles and groups claims to the web app's tokens.
+      ROLES: view-users view-realm view-clients manage-clients
+    volumes:
+      - ./issuerd/setup.sh:/setup.sh:ro
+    depends_on:
+      issuerd:
+        condition: service_healthy
 
   sync:
     build: ./sync
@@ -68,9 +104,9 @@ services:
     environment:
       ISSUERD_URL: http://issuerd:8080
       ISSUERD_REALM: amana
-      # Master realm user from issuerd/provision.yaml (view-users, view-realm).
-      ISSUERD_SYNC_USERNAME: amana-sync
-      ISSUERD_SYNC_PASSWORD: amana-dev
+      # Service account of the master realm client from issuerd/provision.yaml.
+      ISSUERD_SYNC_CLIENT_ID: amana-sync
+      ISSUERD_SYNC_CLIENT_SECRET: amana-dev-sync-secret
       STALWART_URL: http://stalwart:8080
       STALWART_ADMIN: admin:amana-dev
       MAIL_DOMAIN: amana.test
@@ -78,14 +114,23 @@ services:
       OIDC_ISSUER: http://issuerd.localhost:8080/realms/amana
       OIDC_AUDIENCE: amana-web
       MILTER: clamav:7357
-      SYNC_INTERVAL: "30"
+      # Webhook deliveries from issuerd (see its provision.yaml): changes arrive within seconds,
+      # the periodic run only catches what a lost delivery would miss.
+      WEBHOOK_LISTEN: 0.0.0.0:8443
+      WEBHOOK_SECRET: amana-dev-webhook-secret
+      WEBHOOK_TLS_CERT: /certs/sync.crt
+      WEBHOOK_TLS_KEY: /certs/sync.key
+      SYNC_INTERVAL: "300"
+    volumes:
+      - certs:/certs:ro
     depends_on:
-      issuerd:
-        condition: service_healthy
+      issuerd-setup:
+        condition: service_completed_successfully
       stalwart:
         condition: service_started
 
 volumes:
+  certs:
   stalwart-config:
   stalwart-data:
   issuerd-data:

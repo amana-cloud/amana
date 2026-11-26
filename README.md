@@ -16,7 +16,7 @@ with the organization's identity provider; nobody outside reads their messages.
 | Part | Role |
 | --- | --- |
 | `client/` | The web app. Talks JMAP to the mail server with the user's access token. See [client/README.md](client/README.md). |
-| `sync/` | Keeps the mail server in step with the identity provider: an account for every user, a shared mailbox for every group. Also configures the mail server (OIDC directory, antivirus) and the claims of the web app's tokens. |
+| `sync/` | Keeps the mail server in step with the identity provider: an account for every user, a shared mailbox for every group. Also configures the mail server (mail domain, OIDC directory, antivirus) and the claims of the web app's tokens. |
 | `issuerd/` | Identity provider configuration: realm, web client, `amana-admin` role, development users and groups. |
 | `clamav/` | Antivirus milter configuration: every incoming message is scanned. |
 | `scripts/seed-mail.ts` | Fills the development accounts with a few conversations. |

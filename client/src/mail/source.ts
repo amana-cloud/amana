@@ -86,8 +86,11 @@ export interface MailSource {
   download?(attachment: Attachment): Promise<Blob>;
   /** Role, shared mailboxes and storage, read when the account panel opens (always current). */
   account(): Promise<AccountDetails>;
-  /** Ends the session on the server (token revoked). */
-  signOut?(): Promise<void>;
+  /**
+   * Ends the session on the server (token revoked). With `endSession`, also at
+   * the identity provider, which may leave the page and come back signed out.
+   */
+  signOut?(options?: { endSession?: boolean }): Promise<void>;
 }
 
 /** The server rejected the credentials (wrong password, or session gone). */
