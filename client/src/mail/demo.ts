@@ -3,7 +3,7 @@ import { demoHtml, identities, initialEmails, labels, me, team, teamEmails } fro
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
 import { countUnread, groupThreads, inView, threadOf } from '../threads';
-import type { Contact, DemoEmail, Email, Label, MailAccount } from '../types';
+import type { AdminDirectory, Contact, DemoEmail, Email, Label, MailAccount } from '../types';
 import type { ListQuery, MailSource } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
@@ -159,5 +159,21 @@ function createMailbox(accountId: string, openAccount: (id: string) => Promise<M
       manageUrl: null,
     }),
     openAccount,
+    adminDirectory: async () => DEMO_DIRECTORY,
   };
 }
+
+/** The demo organization, as its admin console shows it. */
+const DEMO_DIRECTORY: AdminDirectory = {
+  users: [
+    { id: 'u1', username: 'camille', firstName: 'Camille', lastName: 'Laurent', enabled: true, groups: ['equipe'] },
+    { id: 'u2', username: 'hugo', firstName: 'Hugo', lastName: 'Bernard', enabled: true, groups: ['equipe'] },
+    { id: 'u3', username: 'lea', firstName: 'Léa', lastName: 'Martin', enabled: false, groups: [] },
+    { id: 'u4', username: 'moi', firstName: 'Moi', lastName: null, enabled: true, groups: ['equipe'] },
+    { id: 'u5', username: 'sofia', firstName: 'Sofia', lastName: 'Moreau', enabled: true, groups: ['direction'] },
+  ],
+  groups: [
+    { id: 'g1', name: 'direction', address: 'direction@amana.local', members: 1 },
+    { id: 'g2', name: 'equipe', address: 'equipe@amana.local', members: 3 },
+  ],
+};

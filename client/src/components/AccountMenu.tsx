@@ -1,4 +1,4 @@
-import { ChevronsUpDown, ExternalLink, Inbox, LogOut, ShieldCheck, UserCog } from 'lucide-react';
+import { ChevronsUpDown, ExternalLink, Inbox, LogOut, Settings2, ShieldCheck, UserCog } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -11,6 +11,8 @@ interface Props {
   demo: boolean;
   /** Read each time the panel opens, so storage is current. */
   loadDetails: () => Promise<AccountDetails>;
+  /** Opens the organization's administration; offered to admins only. */
+  onOpenAdmin: () => void;
   onSignOut: () => void;
 }
 
@@ -25,7 +27,7 @@ const ACTION =
  * non-modal dialog: it holds information, not only actions) with their role,
  * shared mailboxes, storage, a link to manage the account, and sign-out.
  */
-export function AccountMenu({ me, demo, loadDetails, onSignOut }: Props) {
+export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut }: Props) {
   const { t } = useI18n();
   const panelId = useId();
   const [open, setOpen] = useState(false);
@@ -119,6 +121,22 @@ export function AccountMenu({ me, demo, loadDetails, onSignOut }: Props) {
           )}
 
           <div className="border-line flex flex-col border-t pt-1">
+            {details?.admin && (
+              <button
+                type="button"
+                className={ACTION}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenAdmin();
+                }}
+              >
+                <Settings2 size={16} />
+                <span className="flex min-w-0 flex-1 flex-col leading-[1.3]">
+                  <span>{t.administration}</span>
+                  <span className="text-fg-muted text-xs">{t.administrationHint}</span>
+                </span>
+              </button>
+            )}
             {details?.manageUrl && (
               <a className={ACTION} href={details.manageUrl} target="_blank" rel="noreferrer">
                 <UserCog size={16} />

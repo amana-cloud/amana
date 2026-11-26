@@ -28,6 +28,7 @@ interface Props {
   onOpenAccount: (id: string) => void;
   demo: boolean;
   loadAccount: () => Promise<AccountDetails>;
+  onOpenAdmin: () => void;
   onSignOut: () => void;
 }
 
@@ -48,6 +49,7 @@ export function Sidebar({
   onOpenAccount,
   demo,
   loadAccount,
+  onOpenAdmin,
   onSignOut,
 }: Props) {
   const { t } = useI18n();
@@ -160,7 +162,13 @@ export function Sidebar({
         </button>
       </div>
       <div className="border-sidebar-line mt-3 border-t pt-3">
-        <AccountMenu me={person} demo={demo} loadDetails={loadAccount} onSignOut={onSignOut} />
+        <AccountMenu
+          me={person}
+          demo={demo}
+          loadDetails={loadAccount}
+          onOpenAdmin={onOpenAdmin}
+          onSignOut={onSignOut}
+        />
       </div>
     </aside>
   );

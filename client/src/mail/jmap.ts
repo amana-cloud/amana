@@ -9,11 +9,21 @@ import {
 import { hueOf, sameAddress, stripAccents } from '../format';
 import { searchTerms, type Term } from '../search';
 import { type Counts, labelOf, type Scope } from '../threads';
-import type { AccountDetails, Attachment, Contact, Email, Label, MailAccount, StorageFolder } from '../types';
+import type {
+  AccountDetails,
+  AdminDirectory,
+  Attachment,
+  Contact,
+  Email,
+  Label,
+  MailAccount,
+  StorageFolder,
+} from '../types';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import {
   AuthError,
   type Change,
+  ForbiddenError,
   type ListQuery,
   type Mailbox,
   type MailSource,
@@ -915,8 +925,17 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return { admin: info.admin, shared, storage, manageUrl: ACCOUNT_URL };
   }
 
+  /** Amana's backend, on the app's origin like the mail server, with the same token. */
+  async function adminDirectory(): Promise<AdminDirectory> {
+    const res = await authFetch('/api/admin/directory');
+    if (res.status === 403) throw new ForbiddenError();
+    if (!res.ok) throw new Error(`Backend ${res.status}: ${await res.text()}`);
+    return res.json();
+  }
+
   return {
     kind: 'jmap',
+    adminDirectory,
     load,
     push,
     createLabel,

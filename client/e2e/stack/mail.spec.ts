@@ -308,3 +308,17 @@ test('the backend lists the organization for an admin, and for no one else', asy
     expect.objectContaining({ name: 'support', address: 'support@amana.test', members: 2 }),
   );
 });
+
+test('the administration lists the organization for an admin, and is not offered to others', async ({ browser }) => {
+  const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
+
+  const camillePanel = await openAccount(camille, 'camille@amana.test');
+  await expect(camillePanel).toContainText('support@amana.test');
+  await expect(camillePanel.getByRole('button', { name: /^Administration/ })).toHaveCount(0);
+
+  const moiPanel = await openAccount(moi, 'moi@amana.test');
+  await moiPanel.getByRole('button', { name: /^Administration/ }).click();
+  await expect(moi.getByRole('row', { name: /Camille Laurent/ })).toContainText('support');
+  await moi.getByRole('button', { name: /Groupes/ }).click();
+  await expect(moi.getByRole('row', { name: /direction/ })).toContainText('direction@amana.test');
+});

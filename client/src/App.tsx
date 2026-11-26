@@ -11,7 +11,7 @@ import {
   Sun,
   Tag,
 } from 'lucide-react';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, type Category } from './categories';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
@@ -53,6 +53,9 @@ import {
   threadOf,
 } from './threads';
 import type { Attachment, Contact, Draft, Email, FolderId, StorageFolder, View } from './types';
+
+/** Only admins download it, when they open it. */
+const AdminConsole = lazy(() => import('./admin/AdminConsole'));
 
 interface ToastState {
   id: number;
@@ -110,6 +113,8 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
   const [draft, setDraft] = useState<{ key: number; value: Draft } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [dialog, setDialog] = useState<DialogId | null>(null);
+  /** The organization's administration, open over the mail (admins only). */
+  const [adminOpen, setAdminOpen] = useState(false);
   /** Conversations a label created from the "Labels" menu gets applied to. */
   const [labelTargets, setLabelTargets] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -650,6 +655,8 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
   // Keyboard shortcuts. Re-bound on each render so handlers see fresh state.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // The administration has keys of its own; the mail's wait until it closes.
+      if (adminOpen) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setDialog((d) => (d === 'palette' ? null : 'palette'));
@@ -778,6 +785,10 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
         }}
         demo={source.kind === 'demo'}
         loadAccount={source.account}
+        onOpenAdmin={() => {
+          setSidebarOpen(false);
+          setAdminOpen(true);
+        }}
         onSignOut={() => onSignOut()}
         onCreateLabel={() => openLabelDialog()}
       />
@@ -899,6 +910,11 @@ export default function App({ source, initial, onOpenAccount, onSignOut }: Props
       {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
       {dialog === 'palette' && (
         <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
+      )}
+      {adminOpen && (
+        <Suspense fallback={null}>
+          <AdminConsole load={source.adminDirectory} onClose={() => setAdminOpen(false)} />
+        </Suspense>
       )}
     </div>
   );

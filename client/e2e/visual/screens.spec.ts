@@ -96,6 +96,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await screenshot(page, `${colorScheme}-account.png`);
     });
 
+    test('administration', async ({ mailbox, page }) => {
+      const panel = await mailbox.openAccount();
+      await panel.getByRole('button', { name: /^Administration/ }).click();
+      await expect(page.getByRole('cell', { name: 'Désactivé' })).toBeVisible();
+      await screenshot(page, `${colorScheme}-administration.png`);
+    });
+
     test('composer', async ({ mailbox, page }) => {
       await (await mailbox.sidebarButton('Nouveau message')).click();
       await page.getByRole('dialog', { name: 'Nouveau message' }).getByRole('combobox', { name: 'À' }).fill('cam');

@@ -1,6 +1,6 @@
 import type { Category, SenderRules } from '../categories';
 import type { Counts, Scope } from '../threads';
-import type { AccountDetails, Attachment, Contact, Email, Label, MailAccount } from '../types';
+import type { AccountDetails, AdminDirectory, Attachment, Contact, Email, Label, MailAccount } from '../types';
 
 /** What the app knows, as loaded from a source. */
 export interface Mailbox {
@@ -94,11 +94,21 @@ export interface MailSource {
   account(): Promise<AccountDetails>;
   /** The same session on another of `Mailbox.accounts`. */
   openAccount(id: string): Promise<MailSource>;
+  /** The organization's people and groups, from Amana's backend (admin role required). */
+  adminDirectory(): Promise<AdminDirectory>;
   /**
    * Ends the session on the server (token revoked). With `endSession`, also at
    * the identity provider, which may leave the page and come back signed out.
    */
   signOut?(options?: { endSession?: boolean }): Promise<void>;
+}
+
+/** The backend refused: the person lacks the role the request needs. */
+export class ForbiddenError extends Error {
+  constructor() {
+    super('Forbidden');
+    this.name = 'ForbiddenError';
+  }
 }
 
 /** The server rejected the credentials (wrong password, or session gone). */

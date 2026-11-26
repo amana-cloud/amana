@@ -241,3 +241,30 @@ test('opens the team mailbox and comes back to their own, each with its mail', a
   await expect(mailbox.row('Budget prévisionnel')).toBeVisible();
   await expect(mailbox.row('Demande de devis pour la refonte du site')).toHaveCount(0);
 });
+
+test('an admin opens the administration, finds people and groups, and goes back to the mail', async ({
+  mailbox,
+  page,
+}) => {
+  const panel = await mailbox.openAccount();
+  await panel.getByRole('button', { name: /^Administration/ }).click();
+  const users = page.getByRole('table');
+  await expect(users.getByRole('row', { name: /Léa Martin/ })).toContainText('Désactivé');
+  await expect(users.getByRole('row', { name: /Sofia Moreau/ })).toContainText('direction');
+
+  await page.getByRole('searchbox', { name: 'Rechercher un utilisateur' }).fill('equipe');
+  await expect(users.getByRole('row')).toHaveCount(4); // the header, then the team's three members
+  await page.getByRole('searchbox', { name: 'Rechercher un utilisateur' }).fill('personne');
+  await expect(page.getByText('Aucun utilisateur ne correspond à « personne »')).toBeVisible();
+
+  await page
+    .getByRole('navigation', { name: 'Sections de l’administration' })
+    .getByRole('button', { name: /Groupes/ })
+    .click();
+  await expect(page.getByRole('row', { name: /equipe/ })).toContainText('equipe@amana.local');
+
+  // The mail is where it was left.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('table')).toHaveCount(0);
+  await expect(mailbox.list.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
+});

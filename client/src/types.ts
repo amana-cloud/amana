@@ -23,6 +23,30 @@ export interface Contact {
   email: string;
 }
 
+/** A person of the organization, as the admin console lists them. */
+export interface AdminUser {
+  id: string;
+  username: string;
+  firstName: string | null;
+  lastName: string | null;
+  enabled: boolean;
+  /** Names of the groups they belong to. */
+  groups: string[];
+}
+
+/** A group of the organization: also a shared mailbox, when its name makes a valid address. */
+export interface AdminGroup {
+  id: string;
+  name: string;
+  address: string | null;
+  members: number;
+}
+
+export interface AdminDirectory {
+  users: AdminUser[];
+  groups: AdminGroup[];
+}
+
 /** A mailbox the signed-in person can open: their own, or the shared one of a group they belong to. */
 export interface MailAccount {
   id: string;
