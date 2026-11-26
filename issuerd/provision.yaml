@@ -43,16 +43,16 @@ clients:
       # Where signing out of the provider returns to (end_session_endpoint).
       post_logout_redirect_uris: '["http://127.0.0.1:5317/"]'
 
-  # Directory sync service (sync/), through its service account: reads users and
-  # groups, and adds the roles and groups claims to the web app's tokens. The
-  # account gets its roles from issuerd/setup.sh (provisioning cannot assign them);
-  # admin roles only take effect in the master realm.
+  # Directory sync service and Amana's backend (sync/), through its service
+  # account. Admin roles only take effect in the master realm.
   - realm: master
     client_id: amana-sync
     name: Amana directory sync
     public_client: false
     secret: amana-dev-sync-secret
-    service_accounts_enabled: true
+    # Reads users and groups, makes the changes of Amana's admins, and adds the
+    # roles and groups claims to the web app's tokens.
+    service_account_realm_roles: [view-users, manage-users, view-realm, view-clients, manage-clients]
     attributes:
       # Its tokens may call the admin API.
       admin_api_access: "true"
