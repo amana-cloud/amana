@@ -25,8 +25,8 @@ services:
     ports:
       - "127.0.0.1:8580:8080" # HTTP: JMAP + web admin
       - "127.0.0.1:2525:25" # SMTP (incoming)
-      - "127.0.0.1:5870:587" # SMTP submission
-      - "127.0.0.1:1430:143" # IMAP, for testing with a regular mail client
+      - "127.0.0.1:4650:465" # SMTP submission, TLS (the server listens on 465, not 587)
+      - "127.0.0.1:9930:993" # IMAP, TLS, for testing with a regular mail client (no plain 143)
     volumes:
       - stalwart-config:/etc/stalwart
       # Where the data lives. Without it the server starts in bootstrap mode, and only

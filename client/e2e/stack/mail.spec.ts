@@ -8,6 +8,7 @@ import {
   expect,
   keywordsOf,
   mailAccounts,
+  mailStatus,
   PREFIX,
   removeGroup,
   removeUser,
@@ -15,6 +16,7 @@ import {
   signedIn,
   signIn,
   test,
+  token,
 } from './stack';
 
 test.afterAll(() => cleanUp(['moi', 'camille']));
@@ -531,4 +533,29 @@ test('an admin adds a domain, whose records are listed and checked, and gives a 
     await cleanUp();
   }
   expect((await domainsNow()).map((d) => d.name)).not.toContain(name);
+});
+
+test('a disabled person loses their mail at once, signed-in session included, and gets it back when enabled', async ({
+  browser,
+}) => {
+  const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
+  const hugo = users.find((u) => u.username === 'hugo');
+  if (!hugo) throw new Error('No hugo');
+  const setEnabled = (enabled: boolean) =>
+    api('moi', `/api/admin/users/${hugo.id}`, { method: 'PATCH', body: { enabled } });
+  const page = await signedIn(browser, 'hugo');
+  const issued = await token('hugo');
+  try {
+    expect((await setEnabled(false)).status).toBe(204);
+    // The token issued before stops working within seconds: the mail server checks the account.
+    await expect.poll(() => mailStatus(issued), { timeout: 15_000 }).toBe(403);
+
+    // The app signs out at its next request; signing in again is refused.
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toHaveCount(0);
+  } finally {
+    await setEnabled(true);
+  }
+  await expect.poll(() => mailStatus(issued), { timeout: 15_000 }).toBe(200);
 });

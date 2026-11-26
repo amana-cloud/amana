@@ -26,6 +26,31 @@ pub struct MailAccount {
     pub member_group_ids: BTreeMap<String, bool>,
     /// Mail server administrator: never touched by the sync.
     pub admin: bool,
+    /// Its own permissions (`Inherit` when none); the sync only adds or lifts the sign-in block.
+    pub permissions: Value,
+}
+
+impl MailAccount {
+    /// Signing in is refused: a disabled person keeps their mailbox, and nothing else.
+    pub fn sign_in_blocked(&self) -> bool {
+        self.permissions["disabledPermissions"]["authenticate"] == true
+    }
+}
+
+/// The account's permissions with signing in refused, or allowed again, the rest kept.
+pub fn with_sign_in(permissions: &Value, allowed: bool) -> Value {
+    let mut disabled = permissions["disabledPermissions"].as_object().cloned().unwrap_or_default();
+    let enabled = permissions["enabledPermissions"].as_object().cloned().unwrap_or_default();
+    if allowed {
+        disabled.remove("authenticate");
+    } else {
+        disabled.insert("authenticate".into(), Value::Bool(true));
+    }
+    if disabled.is_empty() && enabled.is_empty() {
+        json!({ "@type": "Inherit" })
+    } else {
+        json!({ "@type": "Merge", "enabledPermissions": enabled, "disabledPermissions": disabled })
+    }
 }
 
 /// Writable fields of an account; unset fields are left as they are.
@@ -38,6 +63,8 @@ pub struct AccountFields {
     pub external_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member_group_ids: Option<BTreeMap<String, bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Value>,
 }
 
 impl AccountFields {
@@ -71,6 +98,7 @@ struct RawAccount {
     external_id: Option<String>,
     member_group_ids: Option<BTreeMap<String, bool>>,
     roles: Option<Roles>,
+    permissions: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +109,7 @@ struct Roles {
 
 // '@type' is only returned when asked for once properties are listed.
 const ACCOUNT_PROPERTIES: &[&str] =
-    &["@type", "name", "domainId", "description", "externalId", "memberGroupIds", "roles"];
+    &["@type", "name", "domainId", "description", "externalId", "memberGroupIds", "roles", "permissions"];
 
 pub struct Stalwart {
     url: String,
@@ -208,6 +236,7 @@ impl Stalwart {
                     external_id: a.external_id,
                     member_group_ids: a.member_group_ids.unwrap_or_default(),
                     admin: a.roles.and_then(|r| r.kind).as_deref() == Some("Admin"),
+                    permissions: a.permissions.unwrap_or_else(|| json!({ "@type": "Inherit" })),
                 })
             })
             .collect()

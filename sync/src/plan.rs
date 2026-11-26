@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::directory::{DirectoryGroup, DirectoryUser};
-use crate::stalwart::{AccountFields, MailAccount, NewAccount};
+use crate::stalwart::{AccountFields, MailAccount, NewAccount, with_sign_in};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Plan {
@@ -82,6 +82,7 @@ pub fn plan_groups(groups: &[DirectoryGroup], all: &[MailAccount], domain_id: &s
                     description: Some(group.name.clone()),
                     external_id: Some(group.id.clone()),
                     member_group_ids: None,
+                    permissions: None,
                 };
                 let account = NewAccount { kind: "Group", name, domain_id: domain_id.to_owned(), fields };
                 plan.create.insert(format!("group-{}", group.id), account);
@@ -96,6 +97,7 @@ pub fn plan_groups(groups: &[DirectoryGroup], all: &[MailAccount], domain_id: &s
             external_id: adopt.then(|| group.id.clone()),
             description: (account.description.as_deref() != Some(&group.name)).then(|| group.name.clone()),
             member_group_ids: None,
+            permissions: None,
         };
         if !fields.is_empty() {
             plan.update.insert(account.id.clone(), fields);
@@ -150,6 +152,7 @@ pub fn plan_users(users: &[DirectoryUser], groups: &[DirectoryGroup], all: &[Mai
                         description: Some(description),
                         external_id: Some(user.id.clone()),
                         member_group_ids: Some(member_group_ids),
+                        permissions: None,
                     };
                     let account = NewAccount { kind: "User", name, domain_id: domain_id.to_owned(), fields };
                     plan.create.insert(format!("user-{}", user.id), account);
@@ -173,6 +176,10 @@ pub fn plan_users(users: &[DirectoryUser], groups: &[DirectoryGroup], all: &[Mai
             external_id: adopt.then(|| user.id.clone()),
             description: (account.description.as_deref() != Some(&description)).then_some(description),
             member_group_ids: (members(&account.member_group_ids) != members(&desired)).then_some(desired),
+            // A disabled person keeps their mailbox but can no longer sign in, even with a token
+            // issued before: the mail server checks this on each request.
+            permissions: (account.sign_in_blocked() == user.enabled)
+                .then(|| with_sign_in(&account.permissions, user.enabled)),
         };
         if !fields.is_empty() {
             plan.update.insert(account.id.clone(), fields);
@@ -194,6 +201,8 @@ fn left_behind(accounts: &[&MailAccount], kind: &str, present: &HashSet<&str>) -
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     const DOMAIN: &str = "d1";
@@ -219,6 +228,7 @@ mod tests {
             external_id: Some("u1".into()),
             member_group_ids: BTreeMap::new(),
             admin: false,
+            permissions: json!({ "@type": "Inherit" }),
         }
     }
 
@@ -268,6 +278,7 @@ mod tests {
                 description: Some("Léa Martin".into()),
                 external_id: Some("u1".into()),
                 member_group_ids: Some(BTreeMap::new()),
+                permissions: None,
             },
         };
         assert_eq!(plan.create, BTreeMap::from([("user-u1".to_owned(), expected)]));
@@ -323,9 +334,33 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_mailbox_of_a_disabled_user() {
+    fn keeps_the_mailbox_of_a_disabled_user_but_blocks_signing_in() {
         let disabled = DirectoryUser { enabled: false, ..user() };
-        assert_eq!(plan_users(&[disabled], &[], &[account()], DOMAIN), Plan::default());
+        let blocked =
+            json!({ "@type": "Merge", "enabledPermissions": {}, "disabledPermissions": { "authenticate": true } });
+        let plan = plan_users(std::slice::from_ref(&disabled), &[], &[account()], DOMAIN);
+        assert!(plan.create.is_empty());
+        assert_eq!(plan.update, update(AccountFields { permissions: Some(blocked.clone()), ..Default::default() }));
+        // Once blocked, nothing more to do.
+        let account = MailAccount { permissions: blocked, ..account() };
+        assert_eq!(plan_users(&[disabled], &[], std::slice::from_ref(&account), DOMAIN), Plan::default());
+        // Enabled again: signing in is allowed again.
+        let plan = plan_users(&[user()], &[], &[account], DOMAIN);
+        assert_eq!(
+            plan.update,
+            update(AccountFields { permissions: Some(json!({ "@type": "Inherit" })), ..Default::default() })
+        );
+    }
+
+    #[test]
+    fn lifting_the_block_keeps_permissions_set_by_hand() {
+        let custom = json!({
+            "@type": "Merge", "enabledPermissions": { "sieve": true }, "disabledPermissions": { "authenticate": true }
+        });
+        let account = MailAccount { permissions: custom, ..account() };
+        let plan = plan_users(&[user()], &[], &[account], DOMAIN);
+        let expected = json!({ "@type": "Merge", "enabledPermissions": { "sieve": true }, "disabledPermissions": {} });
+        assert_eq!(plan.update, update(AccountFields { permissions: Some(expected), ..Default::default() }));
     }
 
     #[test]

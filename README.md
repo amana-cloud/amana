@@ -58,8 +58,8 @@ Ports, all bound to `127.0.0.1`:
 | 8080 | Identity provider, admin console at `/admin/console` |
 | 8580 | Mail server: JMAP and web admin |
 | 8590 | Backend API (`/api`, also served by the Vite dev server) |
-| 2525 / 5870 | SMTP incoming / submission |
-| 1430 | IMAP, to compare with a regular mail client |
+| 2525 / 4650 | SMTP incoming / submission (TLS) |
+| 9930 | IMAP (TLS), to compare with a regular mail client |
 
 Port 8080 taken? Start the stack with another one for the identity provider,
 and give the same to the app (`VITE_OIDC_ISSUER` in `client/.env.development`),

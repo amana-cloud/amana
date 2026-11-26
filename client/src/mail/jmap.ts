@@ -234,11 +234,17 @@ const chunks = <T>(list: T[], size: number) =>
  * default, or the shared mailbox of one of their groups.
  */
 export async function connectJmap(auth: AuthSession, openAccountId?: string): Promise<MailSource> {
-  /** fetch with the access token; a 401 renews it once, then gives up with AuthError. */
+  /**
+   * fetch with the access token; a 401 renews it once, then gives up with AuthError, as does the
+   * mail server's 403 (account disabled).
+   */
   async function authFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set('authorization', await auth.authorization());
     const res = await fetch(url, { ...init, headers });
+    // The mail server refuses a valid token once the account is disabled: signed out, as when
+    // the session ends. Amana's backend answers 403 to non-admins, which is not that.
+    if (res.status === 403 && !url.startsWith('/api/')) throw new AuthError();
     if (res.status !== 401) return res;
     if (!retry) throw new AuthError();
     await auth.renew();

@@ -117,6 +117,11 @@ export function acceptsMail(address: string): Promise<boolean> {
   });
 }
 
+/** The mail server's answer to a token: 200 while its account may sign in. */
+export async function mailStatus(accessToken: string): Promise<number> {
+  return (await fetch(`${JMAP_URL}/session`, { headers: { authorization: `Bearer ${accessToken}` } })).status;
+}
+
 /** Subjects of the messages tests send start with this: cleaned up after each run. */
 export const PREFIX = '[e2e]';
 
@@ -139,7 +144,8 @@ export async function signedIn(browser: Browser, username: string): Promise<Page
   return page;
 }
 
-async function token(username: string): Promise<string> {
+/** An access token for a user, as the web app gets one. */
+export async function token(username: string): Promise<string> {
   const response = await fetch(TOKEN_URL, {
     method: 'POST',
     body: new URLSearchParams({ grant_type: 'password', client_id: 'amana-web', username, password: PASSWORD }),
