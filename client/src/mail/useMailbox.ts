@@ -117,6 +117,23 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       });
   }, [emails, source, refresh]);
 
+  /** Keep the previous draft until its replacement or submission is accepted. */
+  const persistDraft = async (previousId: string | undefined, message: Email | null) => {
+    if (!message && !previousId) return true;
+    if (message) await source.push([{ type: 'create', email: message }]);
+    try {
+      if (previousId) await source.push([{ type: 'destroy', id: previousId }]);
+      return true;
+    } catch (error) {
+      if (!message) throw error;
+      // The new message already exists. Report the cleanup failure without retrying submission.
+      errorRef.current(error, []);
+      return false;
+    } finally {
+      await refresh();
+    }
+  };
+
   /** Adds messages loaded by a list page, as the server has them. */
   const merge = useCallback((loaded: Email[]) => {
     const kept = loaded.filter((e) => !pendingDestroy.current.has(e.id));
@@ -162,5 +179,5 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     [source],
   );
 
-  return { emails, setEmails, labels, accounts, createLabel, texts, merge, generation, version };
+  return { emails, setEmails, labels, accounts, createLabel, texts, merge, generation, version, persistDraft };
 }

@@ -120,6 +120,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const [draft, setDraft] = useState<{ key: number; value: Draft } | null>(() =>
     initialDraft ? { key: Date.now(), value: initialDraft } : null,
   );
+  const draftPending = useRef(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [dialog, setDialog] = useState<DialogId | null>(null);
   /** The organization's administration, open over the mail (admins only), and where in it. */
@@ -144,6 +145,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     merge,
     generation,
     version,
+    persistDraft,
   } = useMailbox(source, initial, (error, failed) => {
     if (error instanceof AuthError) return onSignOut(true);
     console.error(error);
@@ -473,6 +475,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     );
 
   const compose = (value: Draft = emptyDraft) => {
+    if (draftPending.current) return;
     // From a colleague's mailbox, mail is written in the person's own: sent from their address.
     if (openAccount?.delegated && ownAccount) return onOpenAccount(ownAccount.id, value);
     setDraft({ key: Date.now(), value });
@@ -541,7 +544,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     );
 
   const storeAs = (value: Draft, folder: StorageFolder): Email => {
-    const id = value.id ?? crypto.randomUUID();
+    const id = crypto.randomUUID();
     return {
       id,
       threadId: value.threadId ?? id,
@@ -561,34 +564,30 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     };
   };
 
-  /** Replaces the stored draft (if any) with `email`, or just removes it. */
-  const replaceDraft = (draftId: string | undefined, email: Email | null) =>
-    setEmails((list) => {
-      const rest = draftId ? list.filter((e) => e.id !== draftId) : list;
-      return email ? [...rest, email] : rest;
-    });
-
-  const send = (value: Draft) => {
+  const commitDraft = async (value: Draft, folder: 'drafts' | 'sent' | null, success?: string) => {
+    if (draftPending.current) return;
+    draftPending.current = true;
     setDraft(null);
-    replaceDraft(value.id, storeAs({ ...value, id: undefined }, 'sent'));
-    notify(t.sent);
-  };
-
-  const closeComposer = (value: Draft) => {
-    setDraft(null);
-    if (isEmptyDraft(value)) {
-      replaceDraft(value.id, null);
-      return;
+    try {
+      const message = folder ? storeAs(value, folder) : null;
+      const complete = await persistDraft(value.id, message);
+      if (complete && success) notify(success);
+    } catch (error) {
+      if (error instanceof AuthError) return onSignOut(true);
+      console.error(error);
+      setDraft({ key: Date.now(), value });
+      notify(folder === 'sent' ? t.sendFailed : t.syncError);
+    } finally {
+      draftPending.current = false;
     }
-    replaceDraft(value.id, storeAs(value, 'drafts'));
-    notify(t.draftSaved);
   };
 
-  const discardDraft = (value: Draft) => {
-    setDraft(null);
-    replaceDraft(value.id, null);
-    notify(t.draftDeleted);
-  };
+  const send = (value: Draft) => commitDraft(value, 'sent', t.sent);
+
+  const closeComposer = (value: Draft) =>
+    isEmptyDraft(value) ? commitDraft(value, null) : commitDraft(value, 'drafts', t.draftSaved);
+
+  const discardDraft = (value: Draft) => commitDraft(value, null, t.draftDeleted);
 
   // ---------- Navigation ----------
 

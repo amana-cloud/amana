@@ -144,6 +144,24 @@ test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
   await expect(mailbox.row('Test Playwright')).toBeVisible();
 });
 
+test('replaces a saved draft when its subject changes', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Nouveau message')).click();
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const subject = composer.getByLabel('Objet');
+  await subject.fill('Brouillon initial');
+  await subject.press('Escape');
+
+  await mailbox.goTo('Brouillons');
+  await mailbox.openConversation('Brouillon initial');
+  await mailbox.reader.getByRole('button', { name: 'Reprendre le brouillon' }).click();
+  await expect(subject).toHaveValue('Brouillon initial');
+  await subject.fill('Brouillon modifié');
+  await subject.press('Escape');
+
+  await expect(mailbox.row('Brouillon modifié')).toBeVisible();
+  await expect(mailbox.row('Brouillon initial')).toHaveCount(0);
+});
+
 test('the account panel shows who is signed in, their role, storage and shared mailboxes', async ({ mailbox }) => {
   const panel = await mailbox.openAccount();
   await expect(panel).toContainText('moi@amana.local');
