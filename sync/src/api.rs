@@ -41,6 +41,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::auth::{Claims, Rejection, Verifier};
 use crate::config::ApiConfig;
+use crate::departure::DepartureLock;
 use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal};
 use crate::dns::{Published, Resolver, compare, parse_zone};
 use crate::http::Result;
@@ -107,6 +108,7 @@ pub trait MailServer: Send {
 }
 
 pub struct Api {
+    departures: DepartureLock,
     verifier: Verifier,
     directory: Box<dyn DirectoryProvider>,
     /// Realm role that administers the organization.
@@ -210,11 +212,21 @@ impl Api {
         mail: Box<dyn MailServer>,
         resolver: Box<dyn Resolver>,
     ) -> Self {
-        Self { verifier, directory, admin_role: config.admin_role.clone(), domain, wake, mail, resolver }
+        Self {
+            departures: DepartureLock::default(),
+            verifier,
+            directory,
+            admin_role: config.admin_role.clone(),
+            domain,
+            wake,
+            mail,
+            resolver,
+        }
     }
 
     /// Serves in the background, one request at a time.
-    pub fn listen(mut self, listen: &str) -> Result<()> {
+    pub fn listen(mut self, listen: &str, departures: DepartureLock) -> Result<()> {
+        self.departures = departures;
         let server = Server::http(listen).map_err(|e| format!("API on {listen}: {e}"))?;
         println!("sync: API on http://{listen}");
         thread::spawn(move || {
@@ -309,6 +321,7 @@ impl Api {
                 if !update.enabled && *id == claims.subject {
                     return Err((409, json!({ "error": "you cannot disable your own account" })));
                 }
+                let _guard = self.departures.lock().map_err(mail_failed)?;
                 self.directory.set_enabled(id, update.enabled).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
             (Method::Put, [.., id, "departure"]) => parse(body).and_then(|d: DepartureBody| {
@@ -391,6 +404,7 @@ impl Api {
     /// A person leaves: access cut at once, their mail handed to a successor until the purge, an
     /// automatic reply on their address. The sync purges the mailbox and the account after the date.
     fn plan_departure(&mut self, id: &str, body: DepartureBody) -> std::result::Result<Reply, Reply> {
+        let _guard = self.departures.lock().map_err(mail_failed)?;
         let directory = self.directory.directory().map_err(|error| {
             eprintln!("api: directory: {error}");
             (502, json!({ "error": "the identity provider did not answer" }))
@@ -415,27 +429,28 @@ impl Api {
             return Err(invalid("the automatic reply is at most 5000 characters"));
         }
         let departure = Departure { purge_on: body.purge_on.clone(), successor: body.successor.clone() };
-        // Recorded first: whatever follows fails, the departure is known and can be done again.
-        self.directory.set_departure(id, Some(&departure)).map_err(refused("user"))?;
+        let has_mailbox = self.mail.set_auto_reply(id, reply).map_err(mail_failed)?;
+        if reply.is_some() && !has_mailbox {
+            return Err((409, json!({ "error": "the mailbox does not exist yet" })));
+        }
         self.directory.set_enabled(id, false).map_err(refused("user"))?;
         let delegates: Vec<Delegation> =
             body.successor.into_iter().map(|to| Delegation { to, until: Some(body.purge_on.clone()) }).collect();
         self.directory.set_delegates(id, &delegates).map_err(refused("user"))?;
-        match self.mail.set_auto_reply(id, reply) {
-            Ok(_) => Ok((204, Value::Null)),
-            Err(error) => Err(mail_failed(error)),
-        }
+        // Only schedule irreversible cleanup once the handover has been configured.
+        self.directory.set_departure(id, Some(&departure)).map_err(refused("user"))?;
+        Ok((204, Value::Null))
     }
 
     /// They stay after all: access back, no successor, no automatic reply.
     fn cancel_departure(&mut self, id: &str) -> std::result::Result<Reply, Reply> {
+        let _guard = self.departures.lock().map_err(mail_failed)?;
+        // Stop the purge first, even if restoring access later fails.
         self.directory.set_departure(id, None).map_err(refused("user"))?;
-        self.directory.set_enabled(id, true).map_err(refused("user"))?;
         self.directory.set_delegates(id, &[]).map_err(refused("user"))?;
-        match self.mail.set_auto_reply(id, None) {
-            Ok(_) => Ok((204, Value::Null)),
-            Err(error) => Err(mail_failed(error)),
-        }
+        self.mail.set_auto_reply(id, None).map_err(mail_failed)?;
+        self.directory.set_enabled(id, true).map_err(refused("user"))?;
+        Ok((204, Value::Null))
     }
 
     /// Delegations must name other people of the directory, and end today at the earliest.
@@ -1343,16 +1358,27 @@ mod tests {
         assert_eq!(
             setup.changes(),
             [
-                "departure u1 =2099-03-01|u2",
+                "reply u1 =Camille est partie.",
                 "enable u1 =false",
                 "delegates u1 =u2|2099-03-01",
-                "reply u1 =Camille est partie.",
+                "departure u1 =2099-03-01|u2",
             ]
         );
         assert_eq!(setup.wakes(), 1);
 
         assert_eq!(setup.admin(Method::Delete, "/api/admin/users/u1/departure", Value::Null).0, 204);
-        assert_eq!(setup.changes()[4..], ["departure u1 =", "enable u1 =true", "delegates u1 =", "reply u1 =off"]);
+        assert_eq!(setup.changes()[4..], ["departure u1 =", "delegates u1 =", "reply u1 =off", "enable u1 =true"]);
+    }
+
+    #[test]
+    fn a_failed_automatic_reply_does_not_disable_the_user_or_schedule_a_purge() {
+        let mut setup = Setup::new(Some(directory()));
+        setup.api.mail = Box::new(Mail(None));
+        let body = json!({ "purgeOn": "2099-03-01", "autoReply": "Camille est partie." });
+
+        assert_eq!(setup.admin(Method::Put, "/api/admin/users/u1/departure", body).0, 502);
+        assert!(setup.changes().is_empty());
+        assert_eq!(setup.wakes(), 0);
     }
 
     #[test]
