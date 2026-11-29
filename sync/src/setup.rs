@@ -21,7 +21,8 @@ pub fn set_up(
         Some(milter) => scan_with_antivirus(stalwart, milter)?,
         None => false,
     };
-    if trusted || scanned {
+    let relayed = config.api.is_some() && know_people_behind_the_relay(stalwart)?;
+    if trusted || scanned || relayed {
         stalwart.reload_settings()?;
         println!("+ mail server: settings reloaded");
     }
@@ -79,6 +80,27 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
     Ok(changed)
 }
 
+/// The web app reaches the mail server through this service's relay (relay.rs), which names the
+/// person in X-Forwarded-For: the mail server bans and rate-limits that address, not the relay's,
+/// so one person tripping a ban does not cut everyone's mail. Its HTTP must then be reachable from
+/// the relay only, as nobody else's header is to be believed.
+fn know_people_behind_the_relay(stalwart: &mut Stalwart) -> Result<bool> {
+    let http = stalwart.get("Http", Some(&["singleton"]), Some(&["clientIpSource", "forwardedHops"]))?;
+    let Some(patch) = relay_patch(http.first()) else { return Ok(false) };
+    let account_id = stalwart.account_id()?;
+    stalwart.call(json!([["x:Http/set", { "accountId": account_id, "update": { "singleton": patch } }, "h"]]))?;
+    println!("+ mail server: reads people's addresses from the relay");
+    Ok(true)
+}
+
+/// What to change for the mail server to read the address the relay adds, nothing when it does.
+fn relay_patch(http: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    let wanted = json!({ "clientIpSource": "xForwardedFor", "forwardedHops": 1 });
+    let current = http?;
+    let set = wanted.as_object()?.iter().all(|(key, value)| &current[key] == value);
+    (!set).then_some(wanted)
+}
+
 /// Makes the mail server pass every message to the antivirus before accepting it.
 fn scan_with_antivirus(stalwart: &mut Stalwart, milter: &Milter) -> Result<bool> {
     let milters = stalwart.get("MtaMilter", None, None)?;
@@ -90,4 +112,21 @@ fn scan_with_antivirus(stalwart: &mut Stalwart, milter: &Milter) -> Result<bool>
     stalwart.call(json!([["x:MtaMilter/set", { "accountId": account_id, "create": create }, "c"]]))?;
     println!("+ mail server: antivirus milter {}:{}", milter.host, milter.port);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mail_server_is_told_once_to_read_the_relay_s_header() {
+        let peer = json!({ "clientIpSource": "peer", "forwardedHops": 1, "id": "singleton" });
+        assert_eq!(relay_patch(Some(&peer)), Some(json!({ "clientIpSource": "xForwardedFor", "forwardedHops": 1 })));
+        let hops = json!({ "clientIpSource": "xForwardedFor", "forwardedHops": 2 });
+        assert!(relay_patch(Some(&hops)).is_some());
+        let set = json!({ "clientIpSource": "xForwardedFor", "forwardedHops": 1, "id": "singleton" });
+        assert_eq!(relay_patch(Some(&set)), None);
+        // Not read: nothing to compare with, nothing written.
+        assert_eq!(relay_patch(None), None);
+    }
 }

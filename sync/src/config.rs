@@ -1,6 +1,7 @@
 //! Settings, from the environment (see the sync service in docker-compose.yml).
 
 use std::env;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use crate::http::Result;
@@ -27,6 +28,9 @@ pub struct ApiConfig {
     pub listen: String,
     /// Realm role that administers the organization.
     pub admin_role: String,
+    /// Proxies in front of this service (the TLS proxy) whose X-Forwarded-For is believed: the
+    /// address they add is the person's. Any other caller is known by its own address.
+    pub trusted_proxies: Vec<IpAddr>,
 }
 
 #[derive(Clone)]
@@ -74,6 +78,16 @@ pub struct Milter {
 
 fn optional(name: &str) -> Option<String> {
     env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// A comma-separated list of IP addresses; empty when unset.
+fn addresses(name: &str) -> Result<Vec<IpAddr>> {
+    let Some(list) = optional(name) else { return Ok(Vec::new()) };
+    list.split(',')
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(|a| a.parse().map_err(|_| format!("{name}: \"{a}\" is not an IP address").into()))
+        .collect()
 }
 
 fn required(name: &str) -> Result<String> {
@@ -127,9 +141,13 @@ pub fn load() -> Result<Config> {
         milter: optional("MILTER").as_deref().map(parse_milter).transpose()?,
         interval: Duration::from_secs(interval),
         webhook: webhook()?,
-        api: optional("API_LISTEN").map(|listen| ApiConfig {
-            listen,
-            admin_role: optional("ADMIN_ROLE").unwrap_or_else(|| "amana-admin".into()),
-        }),
+        api: match optional("API_LISTEN") {
+            Some(listen) => Some(ApiConfig {
+                listen,
+                admin_role: optional("ADMIN_ROLE").unwrap_or_else(|| "amana-admin".into()),
+                trusted_proxies: addresses("API_TRUSTED_PROXIES")?,
+            }),
+            None => None,
+        },
     })
 }

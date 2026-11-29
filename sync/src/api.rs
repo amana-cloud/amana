@@ -1,7 +1,7 @@
 //! Amana's backend API, for the web app. Admin routes check the person's access token and the admin
 //! role, then act with this service's own rights on the identity provider: a person's token never
-//! reaches the provider's admin API. Mail is not served here: the web app reads it from the mail
-//! server itself, so this service never sees a message.
+//! reaches the provider's admin API. The mail server's JMAP, under /jmap, is relayed as it came,
+//! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
 //!   GET    /api/admin/directory                      the organization's people and groups
@@ -29,13 +29,14 @@
 //! once: a new person has a mailbox, a new member opens the group's.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -51,6 +52,7 @@ use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewU
 use crate::dns::{Published, Resolver, compare, parse_zone};
 use crate::http::Result;
 use crate::plan::mailbox_name;
+use crate::relay::{Relay, relayed};
 
 /// Request bodies are small JSON objects.
 const MAX_BODY: usize = 64 * 1024;
@@ -231,23 +233,23 @@ impl Api {
 
     /// Serves in the background. Connections are handled concurrently; the routes, which call the
     /// identity provider and the mail server with blocking clients, still answer one at a time.
-    pub fn listen(mut self, listen: &str, departures: DepartureLock) -> Result<()> {
+    pub fn listen(mut self, listen: &str, departures: DepartureLock, relay: Option<Relay>) -> Result<()> {
         self.departures = departures;
         // Bound here, so a taken address stops the service at start like before.
         let listener = std::net::TcpListener::bind(listen).map_err(|e| format!("API on {listen}: {e}"))?;
-        self.start(listener)?;
+        self.start(listener, relay)?;
         println!("sync: API on http://{listen}");
         Ok(())
     }
 
     /// Serves on a bound listener, in the background.
-    fn start(self, listener: std::net::TcpListener) -> Result<()> {
+    fn start(self, listener: std::net::TcpListener, relay: Option<Relay>) -> Result<()> {
         listener.set_nonblocking(true)?;
         // The routes run on blocking threads: the workers only move bytes.
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         thread::spawn(move || {
             runtime.block_on(async move {
-                if let Err(error) = serve(listener, self).await {
+                if let Err(error) = serve(listener, self, relay).await {
                     eprintln!("api: {error}");
                 }
             });
@@ -763,14 +765,29 @@ fn is_domain_name(name: &str) -> bool {
 }
 
 /// Serves the API on a bound listener until it fails.
-async fn serve(listener: std::net::TcpListener, api: Api) -> Result<()> {
+async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) -> Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
-    let app = Router::new().fallback(answer).with_state(Arc::new(Mutex::new(api)));
-    axum::serve(listener, app).await?;
+    let app = Router::new().fallback(answer).with_state(Shared { api: Arc::new(Mutex::new(api)), relay });
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
 
-async fn answer(State(api): State<Arc<Mutex<Api>>>, request: Request) -> Response {
+/// What the server answers with: the API's routes, and the mail server's JMAP when relayed.
+#[derive(Clone)]
+struct Shared {
+    api: Arc<Mutex<Api>>,
+    relay: Option<Relay>,
+}
+
+async fn answer(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
+    if let Some(relay) = shared.relay.as_ref().filter(|_| relayed(request.uri().path())) {
+        return relay.forward(request, peer).await;
+    }
+    let api = shared.api;
     let (parts, body) = request.into_parts();
     // Never queued behind a route waiting on the identity provider or the mail server.
     if let Some(reply) = health(&parts.method, parts.uri.path()) {
@@ -810,7 +827,7 @@ fn health(method: &Method, path: &str) -> Option<Reply> {
 }
 
 /// A reply as JSON, never cached.
-fn response((status, reply): Reply) -> Response {
+pub(crate) fn response((status, reply): Reply) -> Response {
     let text = if reply.is_null() { String::new() } else { reply.to_string() };
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response =
@@ -1094,7 +1111,7 @@ mod tests {
             let signer = Signer::new();
             let changes = Arc::new(Mutex::new(Vec::new()));
             let (wake, woken) = mpsc::channel();
-            let config = ApiConfig { listen: String::new(), admin_role: "amana-admin".into() };
+            let config = ApiConfig { listen: String::new(), admin_role: "amana-admin".into(), trusted_proxies: vec![] };
             let fake = Fake { directory, changes: changes.clone() };
             let api = Api::new(
                 &config,
@@ -1488,10 +1505,15 @@ mod tests {
 
     impl Served {
         fn start() -> Self {
+            Self::relaying(None)
+        }
+
+        /// Relaying /jmap to the mail server at this base URL, if any.
+        fn relaying(mail_server: Option<&str>) -> Self {
             let Setup { api, signer, changes, woken } = Setup::new(Some(directory()));
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
-            api.start(listener).unwrap();
+            api.start(listener, mail_server.map(|url| Relay::new(url, vec![]).unwrap())).unwrap();
             Self { address, agent: crate::http::agent(), signer, changes, woken }
         }
 
@@ -1605,5 +1627,189 @@ mod tests {
         let (status, _, _) = read(served.agent.get(served.url("/api/health")).call().unwrap());
         assert_eq!(status, 200);
         drop(slow);
+    }
+
+    // The relay, over HTTP, to a stand-in for the mail server.
+
+    /// Answers like the mail server would, by path, and keeps the head (lowercased) and the body
+    /// size of every request it gets.
+    struct FakeMail {
+        address: std::net::SocketAddr,
+        seen: Arc<Mutex<Vec<(String, usize)>>>,
+    }
+
+    impl FakeMail {
+        fn start() -> Self {
+            use std::io::{BufRead, BufReader, Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let record = seen.clone();
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let record = record.clone();
+                    thread::spawn(move || {
+                        let mut stream = stream.unwrap();
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        loop {
+                            let mut head = String::new();
+                            while !head.ends_with("\r\n\r\n") {
+                                if reader.read_line(&mut head).unwrap_or(0) == 0 {
+                                    return;
+                                }
+                            }
+                            let head = head.to_lowercase();
+                            let length = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length: "))
+                                .map_or(0, |n| n.trim().parse().unwrap());
+                            let mut body = vec![0; length];
+                            reader.read_exact(&mut body).unwrap();
+                            let path = head.split(' ').nth(1).unwrap().to_owned();
+                            record.lock().unwrap().push((head, length));
+                            if path.starts_with("/jmap/eventsource") {
+                                let event = "event: state\ndata: {}\n\n";
+                                let open = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n";
+                                write!(
+                                    stream,
+                                    "{open}transfer-encoding: chunked\r\n\r\n{:x}\r\n{event}\r\n",
+                                    event.len()
+                                )
+                                .unwrap();
+                                stream.flush().unwrap();
+                                // Never ends, as a push channel opened with closeafter=no.
+                                thread::sleep(std::time::Duration::from_secs(3600));
+                            }
+                            let answer = if path == "/jmap/challenge" {
+                                "HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Basic realm=\"mail\"\r\n\
+                                 www-authenticate: Bearer realm=\"mail\"\r\ncontent-length: 0\r\n\r\n"
+                                    .to_owned()
+                            } else {
+                                let text = format!(r#"{{"received":{length}}}"#);
+                                format!(
+                                    "HTTP/1.1 200 OK\r\nx-mail-server: 1\r\ncontent-type: application/json\r\n\
+                                     content-length: {}\r\n\r\n{text}",
+                                    text.len()
+                                )
+                            };
+                            stream.write_all(answer.as_bytes()).unwrap();
+                        }
+                    });
+                }
+            });
+            Self { address, seen }
+        }
+
+        fn url(&self) -> String {
+            format!("http://{}", self.address)
+        }
+
+        fn seen(&self) -> Vec<(String, usize)> {
+            self.seen.lock().unwrap().clone()
+        }
+    }
+
+    #[test]
+    fn a_jmap_request_reaches_the_mail_server_as_it_came() {
+        let mail = FakeMail::start();
+        let served = Served::relaying(Some(&mail.url()));
+        let response = served
+            .agent
+            .post(served.url("/jmap/?probe=1"))
+            .header("authorization", "Bearer the-token")
+            .header("x-forwarded-for", "203.0.113.9")
+            .header("content-type", "application/json")
+            .send(r#"{"using":[]}"#)
+            .unwrap();
+        assert_eq!(response.headers()["x-mail-server"], "1");
+        let (status, _, body) = read(response);
+        assert_eq!(status, 200);
+        assert_eq!(body, json!({ "received": 12 }));
+        let seen = mail.seen();
+        let [(head, 12)] = seen.as_slice() else { panic!("one request expected: {seen:?}") };
+        assert!(head.starts_with("post /jmap/?probe=1 http/1.1\r\n"), "{head}");
+        assert!(head.contains("\r\nauthorization: bearer the-token\r\n"), "{head}");
+        assert!(head.contains(&format!("\r\nhost: {}\r\n", mail.address)), "{head}");
+        // What the caller wrote is replaced by the address the relay saw.
+        assert!(head.contains("\r\nx-forwarded-for: 127.0.0.1\r\n"), "{head}");
+    }
+
+    #[test]
+    fn a_password_never_reaches_the_mail_server() {
+        let mail = FakeMail::start();
+        let served = Served::relaying(Some(&mail.url()));
+        let basic = served.agent.get(served.url("/jmap/session")).header("authorization", "Basic YWRtaW46eA==");
+        let (status, meta, body) = read(basic.call().unwrap());
+        assert_eq!(status, 401);
+        assert_eq!(meta, "application/json|no-store|Bearer");
+        assert_eq!(body["error"], "a bearer token is required");
+        assert_eq!(read(served.agent.get(served.url("/jmap/session")).call().unwrap()).0, 401);
+        assert!(mail.seen().is_empty());
+    }
+
+    #[test]
+    fn the_browser_is_not_asked_for_a_password_by_the_mail_server() {
+        let mail = FakeMail::start();
+        let served = Served::relaying(Some(&mail.url()));
+        let response =
+            served.agent.get(served.url("/jmap/challenge")).header("authorization", "Bearer expired").call().unwrap();
+        assert_eq!(response.status(), 401);
+        let challenges: Vec<_> = response.headers().get_all("www-authenticate").iter().collect();
+        assert_eq!(challenges, ["Bearer"]);
+    }
+
+    #[test]
+    fn an_upload_larger_than_the_api_limit_streams_through() {
+        let mail = FakeMail::start();
+        let served = Served::relaying(Some(&mail.url()));
+        let blob = vec![b'x'; 1 << 20];
+        let response = served
+            .agent
+            .post(served.url("/jmap/upload/a1/"))
+            .header("authorization", "Bearer the-token")
+            .header("content-type", "application/octet-stream")
+            .send(&blob[..])
+            .unwrap();
+        assert_eq!(read(response).2, json!({ "received": 1 << 20 }));
+    }
+
+    #[test]
+    fn push_events_arrive_while_the_channel_stays_open() {
+        use std::io::Read;
+        let mail = FakeMail::start();
+        let served = Served::relaying(Some(&mail.url()));
+        let started = std::time::Instant::now();
+        let mut response = served
+            .agent
+            .get(served.url("/jmap/eventsource/?types=*&closeafter=no&ping=30"))
+            .header("authorization", "Bearer the-token")
+            .call()
+            .unwrap();
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        let mut event = [0; 12];
+        response.body_mut().as_reader().read_exact(&mut event).unwrap();
+        assert_eq!(&event, b"event: state");
+        // As it was sent, not once the channel closes.
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_mail_server_down_is_reported_as_such() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let served = Served::relaying(Some(&url));
+        let response = served.agent.get(served.url("/jmap/session")).header("authorization", "Bearer t").call();
+        let (status, meta, body) = read(response.unwrap());
+        assert_eq!(status, 502);
+        assert_eq!(meta, "application/json|no-store|");
+        assert_eq!(body["error"], "the mail server did not answer");
+    }
+
+    #[test]
+    fn the_api_routes_stay_the_api_s_when_relaying() {
+        let served = Served::relaying(Some("http://127.0.0.1:9"));
+        assert_eq!(read(served.agent.get(served.url("/api/health")).call().unwrap()).0, 200);
+        assert_eq!(read(served.agent.get(served.url("/api/admin/directory")).call().unwrap()).0, 401);
     }
 }

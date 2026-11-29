@@ -12,9 +12,10 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5317,
     strictPort: true,
-    // Mail server and backend API from the root docker-compose.yml, served on our origin (no CORS).
+    // The sync service from the root docker-compose.yml, served on our origin (no CORS): the backend
+    // API, and the mail server's JMAP it relays.
     proxy: {
-      '/jmap': { target: 'http://127.0.0.1:8580', changeOrigin: true },
+      '/jmap': { target: 'http://127.0.0.1:8590', changeOrigin: true },
       '/api': { target: 'http://127.0.0.1:8590', changeOrigin: true },
     },
   },

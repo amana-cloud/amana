@@ -110,7 +110,9 @@ services:
       WEBHOOK_TLS_CERT: /certs/sync.crt
       WEBHOOK_TLS_KEY: /certs/sync.key
       SYNC_INTERVAL: "300"
-      # Backend API for the web app (admin routes need a token with the amana-admin role).
+      # Backend API for the web app (admin routes need a token with the amana-admin role), and the
+      # mail server's JMAP relayed. Behind a TLS proxy, API_TRUSTED_PROXIES lists its addresses
+      # (comma-separated), so the mail server knows people by their own.
       API_LISTEN: 0.0.0.0:8590
     ports:
       - "127.0.0.1:8590:8590"

@@ -24,8 +24,9 @@ works, but signing in can't reach the identity provider.
 | `VITE_OIDC_CLIENT_ID` | `amana-web` |
 | `VITE_OIDC_ACCOUNT_URL` | `http://issuerd.localhost:8080/realms/amana/account` (optional: the identity provider's page for password and sessions, linked from the account panel) |
 
-In development, Vite proxies `/jmap` to the mail server on port 8580, so the app
-and the mail API share one origin.
+In development, Vite proxies `/jmap` and `/api` to the sync service on port 8590,
+which relays `/jmap` to the mail server: the app, the mail API and the backend
+share one origin.
 
 ## Account panel
 

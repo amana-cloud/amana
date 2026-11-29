@@ -19,6 +19,7 @@ mod dns;
 mod http;
 mod issuerd;
 mod plan;
+mod relay;
 mod setup;
 mod stalwart;
 mod webhook;
@@ -149,7 +150,9 @@ fn main() -> ExitCode {
         let domain = sync.config.domain.clone();
         let resolver = Box::new(dns::SystemResolver::new());
         let server = api::Api::new(api, verifier, directory, domain, Some(wake.clone()), mail, resolver);
-        if let Err(error) = server.listen(&api.listen, sync.departures.clone()) {
+        let started = relay::Relay::new(&sync.config.stalwart.url, api.trusted_proxies.clone())
+            .and_then(|relay| server.listen(&api.listen, sync.departures.clone(), Some(relay)));
+        if let Err(error) = started {
             eprintln!("sync: {error}");
             return ExitCode::FAILURE;
         }
