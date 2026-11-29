@@ -6,13 +6,15 @@ license = "MIT"
 publish = false
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.22"
 hickory-proto = { version = "0.26.4", default-features = false, features = ["std"] }
+http-body-util = "0.1.5"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tiny_http = "0.12"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time"] }
 ureq = { version = "3.5", features = ["json"] }
 
 [profile.release]
