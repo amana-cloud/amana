@@ -79,12 +79,12 @@ export function Reminders({ api }: { api: CalendarApi }) {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Due, not shown yet, its event not over: shown now.
+  // Due, not shown yet at that time (a meeting moved is reminded again), its event not over: shown now.
   useEffect(() => {
     const shown = shownReminders();
     const zone = savedZone() ?? deviceZone();
     const due = pending.current.filter(
-      (d) => d.at <= now && d.at > now - GRACE && !(d.key in shown) && endOf(d.event, zone) > now,
+      (d) => d.at <= now && d.at > now - GRACE && shown[d.key] !== d.at && endOf(d.event, zone) > now,
     );
     if (due.length === 0) return;
     for (const d of due) {

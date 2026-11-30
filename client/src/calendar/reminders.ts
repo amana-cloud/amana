@@ -36,7 +36,7 @@ export const endOf = (event: CalendarEvent, zone: string): number =>
   event.allDay ? instantOf(`${event.end}T00:00`, zone).getTime() : Date.parse(event.end);
 
 export interface Due {
-  /** Which event, which occurrence, which reminder: what is remembered as shown. */
+  /** Which event, which occurrence, which reminder: remembered as shown, with its time. */
   key: string;
   at: number;
   event: CalendarEvent;

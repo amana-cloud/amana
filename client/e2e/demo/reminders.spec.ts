@@ -62,3 +62,29 @@ test('a reminder due shows in the page, until dismissed', async ({ page }) => {
   await reminder.getByRole('button', { name: 'Fermer le rappel de « Appel imminent »' }).click();
   await expect(reminder).toBeHidden();
 });
+
+test('a meeting moved after its reminder showed is reminded again at its new time', async ({ page }) => {
+  const start = new Date(Date.now() + 10 * 60_000);
+  const dialog = await newEvent(page);
+  await dialog.getByLabel('Titre').fill('Appel décalé');
+  await dialog.getByLabel('Date de début').fill(isoDay(start));
+  await dialog.getByLabel('Heure de début').fill(time(start));
+  await dialog.getByLabel('Rappel 1').selectOption({ label: '15 minutes avant' });
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+  const reminders = page.getByRole('region', { name: 'Rappels' });
+  const reminder = reminders.getByRole('alert', { name: 'Appel décalé' });
+  await reminder.getByRole('button', { name: 'Fermer le rappel de « Appel décalé »' }).click();
+  await expect(reminder).toBeHidden();
+
+  // Two minutes later: due again, at another time.
+  const later = new Date(start.getTime() + 2 * 60_000);
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^Appel décalé/ })
+    .click();
+  await page.getByRole('dialog', { name: 'Appel décalé' }).getByRole('button', { name: 'Modifier' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Heure de début').fill(time(later));
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(reminder).toBeVisible();
+});
