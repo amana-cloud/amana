@@ -91,7 +91,7 @@ test('the calendar shows a month, remembered, and a day of it opens its week', a
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: monthTitle() })).toBeVisible();
 
-  await main.getByRole('cell', { name: today }).getByRole('button').click();
+  await main.getByRole('cell', { name: today }).getByRole('button', { name: today }).click();
   await expect(page.getByRole('heading', { level: 1, name: weekTitle() })).toBeVisible();
   await expect(main.getByRole('button', { name: 'Semaine', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -154,4 +154,18 @@ test.describe('with the keyboard', () => {
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/calendar$/);
   });
+});
+
+test('the calendar shows another time zone, searched by city, kept after a reload', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+
+  await page.getByRole('button', { name: /^Fuseau horaire/ }).click();
+  await page.getByRole('combobox', { name: 'Rechercher une ville, un fuseau' }).fill('tokyo');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /^Fuseau horaire/ })).toContainText('UTC+9');
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: /^Fuseau horaire/ })).toContainText('UTC+9');
 });

@@ -996,6 +996,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             onSwitchApp={goApp}
             loadAccount={source.account}
             onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+            calendars={source.calendars}
           />
         </Suspense>
       )}

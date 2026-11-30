@@ -6,6 +6,8 @@ import type {
   AdminDnsCheck,
   AdminDomain,
   Attachment,
+  Calendar,
+  CalendarEvent,
   Contact,
   Delegate,
   DeparturePlan,
@@ -13,6 +15,7 @@ import type {
   Label,
   MailAccount,
   NewAdminUser,
+  NewCalendarEvent,
   PersonalSettings,
 } from '../types';
 
@@ -114,6 +117,8 @@ export interface MailSource {
   admin: AdminApi;
   /** What the person manages of their own mailbox: who may open it. */
   personal: PersonalApi;
+  /** Their calendars; absent when the server keeps none. */
+  calendars?: CalendarApi;
   /**
    * Ends the session on the server (token revoked). With `endSession`, also at
    * the identity provider, which may leave the page and come back signed out.
@@ -155,6 +160,23 @@ export interface AdminApi {
   /** Removes a group: its members lose the shared mailbox, which the mail server keeps. */
   deleteGroup(groupId: string): Promise<void>;
 }
+
+/** The calendars of every account the person can open, their own first. */
+export interface CalendarApi {
+  list(): Promise<Calendar[]>;
+  /** A new calendar of the person's own. */
+  create(name: string, color: string): Promise<Calendar>;
+  update(calendar: Calendar, patch: CalendarPatch): Promise<void>;
+  /** Events of these calendars overlapping [from, to) (instants); recurring ones by their first date only. */
+  events(calendars: Calendar[], from: Date, to: Date): Promise<CalendarEvent[]>;
+  createEvent(event: NewCalendarEvent): Promise<CalendarEvent>;
+  /** Replaces what the person can change of an event, in the same account. */
+  updateEvent(event: CalendarEvent, next: NewCalendarEvent): Promise<CalendarEvent>;
+  /** Gone for good, on the server. */
+  deleteEvent(event: CalendarEvent): Promise<void>;
+}
+
+export type CalendarPatch = Partial<Pick<Calendar, 'name' | 'color' | 'visible'>>;
 
 export interface PersonalApi {
   settings(): Promise<PersonalSettings>;

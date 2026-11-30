@@ -1,20 +1,32 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppSwitcher } from '../components/AppSwitcher';
 import { IconButton } from '../components/IconButton';
 import { Wordmark } from '../components/Logo';
+import { Toast } from '../components/Toast';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { AccountDetails } from '../types';
+import type { CalendarApi, CalendarPatch } from '../mail/source';
+import type { AccountDetails, Calendar, CalendarEvent, NewCalendarEvent } from '../types';
+import { CalendarList } from './CalendarList';
+import { colorOf } from './colors';
 import { addDays, isoDate, monthOf, sameDay, sameMonth, weekOf, weeksOf } from './dates';
+import { EventChip } from './EventChip';
+import { EventDetails } from './EventDetails';
+import { draftAt, draftOf, EventDialog, type EventDraft } from './EventDialog';
+import { allDayOn, timedOn } from './events';
 import { MiniMonth } from './MiniMonth';
 import { WeekView } from './WeekView';
+import { ZonePicker } from './ZonePicker';
+import { deviceZone, instantOf, savedZone, saveZone, useNow } from './zone';
 
 interface Props {
   onSwitchApp: (app: AppId) => void;
   loadAccount: () => Promise<AccountDetails>;
   onOpenAdmin: () => void;
+  /** Absent when the server keeps no calendars. */
+  calendars?: CalendarApi;
 }
 
 type View = 'week' | 'month';
@@ -28,13 +40,21 @@ function savedView(): View {
   }
 }
 
-/** The calendar: a week hour by hour, or a month. Events come next; for now it is there to find a day. */
-export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin }: Props) {
+/** The calendar: a week hour by hour, or a month, with the events of the calendars ticked. */
+export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, calendars: api }: Props) {
   const { t, lang } = useI18n();
-  const today = useMemo(() => new Date(), []);
+  const [zone, setZoneState] = useState(() => savedZone() ?? deviceZone());
+  /** The time where the person chose to see it: today, and the line marking now. */
+  const now = useNow(zone);
+  const today = now;
   const [view, setViewState] = useState<View>(savedView);
   /** The day shown: its week, or its month. */
-  const [day, setDay] = useState(today);
+  const [day, setDay] = useState(() => now);
+
+  const setZone = (next: string | null) => {
+    saveZone(next);
+    setZoneState(next ?? deviceZone());
+  };
 
   const setView = (next: View) => {
     setViewState(next);
@@ -44,6 +64,128 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin }: P
       // Private browsing: the choice lasts for the visit.
     }
   };
+
+  const [calendars, setCalendars] = useState<Calendar[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const dismiss = useCallback(() => setNotice(null), []);
+
+  useEffect(() => {
+    if (!api) return;
+    let current = true;
+    api.list().then(
+      (list) => current && setCalendars(list),
+      (error) => {
+        console.error(error);
+        if (current) setFailed(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [api]);
+
+  const same = (a: Calendar, b: Calendar) => a.id === b.id && a.accountId === b.accountId;
+
+  /** Shown at once, then saved; put back as it was if the server refuses. */
+  const change = (calendar: Calendar, patch: CalendarPatch) => {
+    if (!api) return;
+    const replace = (next: Calendar) =>
+      setCalendars((list) => list?.map((c) => (same(c, calendar) ? next : c)) ?? null);
+    replace({ ...calendar, ...patch });
+    api.update(calendar, patch).catch((error) => {
+      console.error(error);
+      replace(calendar);
+      setNotice(t.calendarNotSaved);
+    });
+  };
+
+  const create = (name: string, color: string) =>
+    api?.create(name, color).then(
+      (created) =>
+        setCalendars((list) => {
+          const own = (list ?? []).filter((c) => c.own);
+          return [...own, created, ...(list ?? []).filter((c) => !c.own)];
+        }),
+      (error) => {
+        console.error(error);
+        setNotice(t.calendarNotSaved);
+      },
+    );
+
+  // The events of the period shown, from the calendars ticked; fetched again when either changes.
+  const firstDay = view === 'week' ? weekOf(day) : weeksOf(day)[0][0];
+  const dayCount = view === 'week' ? 7 : weeksOf(day).length * 7;
+  const from = instantOf(isoDate(firstDay), zone).getTime();
+  const to = instantOf(isoDate(addDays(firstDay, dayCount)), zone).getTime();
+  const shown = useMemo(() => calendars?.filter((c) => c.visible) ?? [], [calendars]);
+  const shownKey = shown.map(keyOf).join(',');
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again when the calendars ticked change (shownKey), not on every rename.
+  useEffect(() => {
+    if (!api || !calendars) return;
+    let current = true;
+    api.events(shown, new Date(from), new Date(to)).then(
+      (list) => current && setEvents(list),
+      (error) => {
+        console.error(error);
+        if (current) setNotice(t.eventsUnavailable);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, shownKey, from, to]);
+  /** Only the calendars ticked: one unticked hides its events at once. */
+  const visibleEvents = useMemo(() => {
+    const keys = new Set(shown.map(keyOf));
+    return events.filter((e) => keys.has(`${e.accountId}/${e.calendarId}`));
+  }, [events, shown]);
+  const colors = useMemo(() => new Map((calendars ?? []).map((c) => [keyOf(c), colorOf(c)])), [calendars]);
+  const eventColor = useCallback(
+    (e: CalendarEvent) => colors.get(`${e.accountId}/${e.calendarId}`) ?? 'var(--color-fg-muted)',
+    [colors],
+  );
+
+  /** The calendars an event may go in: the person's own first, then the shared ones they may change. */
+  const writable = calendars?.filter((c) => c.editable) ?? [];
+  /** The form open: a new event (event null), or one being changed. */
+  const [editor, setEditor] = useState<{ draft: EventDraft; event: CalendarEvent | null } | null>(null);
+  const [opened, setOpened] = useState<CalendarEvent | null>(null);
+  const newEventAt = (d: Date, hour: number) => setEditor({ draft: draftAt(writable, d, hour), event: null });
+  const openNewEvent = () =>
+    sameDay(day, now) ? newEventAt(now, Math.min(23, now.getHours() + 1)) : newEventAt(day, 9);
+  const isEvent = (a: CalendarEvent) => (b: CalendarEvent) => a.id === b.id && a.accountId === b.accountId;
+  const notSaved = (error: unknown) => {
+    console.error(error);
+    setNotice(t.eventNotSaved);
+  };
+
+  const save = (next: NewCalendarEvent) => {
+    const event = editor?.event;
+    setEditor(null);
+    if (!api) return;
+    if (!event) {
+      api.createEvent(next).then((created) => setEvents((list) => [...list, created]), notSaved);
+      return;
+    }
+    api
+      .updateEvent(event, next)
+      .then((updated) => setEvents((list) => list.map((e) => (isEvent(event)(e) ? updated : e))), notSaved);
+  };
+
+  /** Gone from the grid at once; back if the server refuses. */
+  const remove = (event: CalendarEvent) => {
+    setOpened(null);
+    setEvents((list) => list.filter((e) => !isEvent(event)(e)));
+    api?.deleteEvent(event).catch((error) => {
+      setEvents((list) => [...list, event]);
+      notSaved(error);
+    });
+  };
+
+  const calendarOf = (event: CalendarEvent) =>
+    calendars?.find((c) => c.id === event.calendarId && c.accountId === event.accountId);
 
   const step = (direction: 1 | -1) =>
     setDay((d) => (view === 'week' ? addDays(d, 7 * direction) : monthOf(d, direction)));
@@ -65,12 +207,33 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin }: P
           <Wordmark className="text-sidebar-fg-active h-10 px-2" />
           {switcher}
         </div>
+        {writable.length > 0 && (
+          <button
+            type="button"
+            className="btn bg-sidebar-button text-sidebar-button-fg hover:bg-sidebar-button-hover mb-5 h-11 w-full justify-start gap-3 rounded-lg px-4 font-semibold shadow-[0_1px_0_rgb(0_0_0/0.2)]"
+            onClick={openNewEvent}
+          >
+            <Plus size={16} strokeWidth={2} />
+            {t.newEvent}
+          </button>
+        )}
         <MiniMonth today={today} selected={day} week={view === 'week'} onPick={setDay} />
+        {api && (
+          <CalendarList
+            calendars={calendars}
+            failed={failed}
+            onCreate={calendars?.some((c) => c.own) || calendars?.length === 0 ? create : null}
+            onChange={change}
+          />
+        )}
       </aside>
 
       <main className="bg-canvas mt-2 flex min-h-0 flex-col overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:rounded-none">
         <header className="border-line flex flex-wrap items-center gap-2 border-b px-4 py-3">
           <div className="hidden max-lg:block">{switcher}</div>
+          {writable.length > 0 && (
+            <IconButton icon={Plus} label={t.newEvent} className="hidden max-lg:inline-grid" onClick={openNewEvent} />
+          )}
           <button type="button" className="btn btn-secondary h-8" onClick={() => setDay(today)}>
             {t.today}
           </button>
@@ -81,6 +244,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin }: P
           />
           <IconButton icon={ChevronRight} label={view === 'week' ? t.nextWeek : t.nextMonth} onClick={() => step(1)} />
           <h1 className="mr-auto text-xl font-semibold tracking-[-0.01em] first-letter:uppercase">{title}</h1>
+          <ZonePicker zone={zone} onChange={setZone} />
           <fieldset className="ring-line flex rounded-md p-0.5 ring-1">
             <legend className="sr-only">{t.calendarViews}</legend>
             {(['week', 'month'] as const).map((v) => (
@@ -101,11 +265,24 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin }: P
         </header>
 
         {view === 'week' ? (
-          <WeekView key={isoDate(weekOf(day))} day={day} today={today} />
+          <WeekView
+            key={isoDate(weekOf(day))}
+            day={day}
+            now={now}
+            zone={zone}
+            events={visibleEvents}
+            colorOf={eventColor}
+            onCreateAt={(d, hour) => writable.length > 0 && newEventAt(d, hour)}
+            onOpen={setOpened}
+          />
         ) : (
           <MonthView
             day={day}
             today={today}
+            zone={zone}
+            events={visibleEvents}
+            colorOf={eventColor}
+            onOpen={setOpened}
             onOpenDay={(d) => {
               setDay(d);
               setView('week');
@@ -113,12 +290,51 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin }: P
           />
         )}
       </main>
+      {opened && (
+        <EventDetails
+          event={opened}
+          calendar={calendarOf(opened)}
+          zone={zone}
+          onEdit={() => {
+            setOpened(null);
+            setEditor({ draft: draftOf(opened, zone), event: opened });
+          }}
+          onDelete={() => remove(opened)}
+          onClose={() => setOpened(null)}
+        />
+      )}
+      {editor && (
+        <EventDialog
+          // An event stays in its account: the server moves none across.
+          calendars={editor.event ? writable.filter((c) => c.accountId === editor.event?.accountId) : writable}
+          initial={editor.draft}
+          editing={editor.event !== null}
+          zone={zone}
+          onSave={save}
+          onClose={() => setEditor(null)}
+        />
+      )}
+      {notice && <Toast text={notice} onDismiss={dismiss} />}
     </div>
   );
 }
 
-function MonthView({ day, today, onOpenDay }: { day: Date; today: Date; onOpenDay: (day: Date) => void }) {
-  const { lang } = useI18n();
+/** Events shown in a day of the month; more are counted. */
+const MONTH_CELL_EVENTS = 3;
+
+interface MonthProps {
+  day: Date;
+  today: Date;
+  zone: string;
+  events: CalendarEvent[];
+  colorOf: (event: CalendarEvent) => string;
+  onOpen: (event: CalendarEvent) => void;
+  onOpenDay: (day: Date) => void;
+}
+
+function MonthView({ day, today, zone, events, colorOf: eventColor, onOpen, onOpenDay }: MonthProps) {
+  const { t, lang } = useI18n();
+  const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', timeZone: zone });
   const weeks = weeksOf(day);
   const title = new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric' }).format(day);
   const weekday = new Intl.DateTimeFormat(lang, { weekday: 'short' });
@@ -163,6 +379,13 @@ function MonthView({ day, today, onOpenDay }: { day: Date; today: Date; onOpenDa
                     </time>
                     <span className="sr-only">{fullDate.format(d)}</span>
                   </button>
+                  <DayEvents
+                    events={[...allDayOn(events, d), ...timedOn(events, d, zone)]}
+                    colorOf={eventColor}
+                    time={(e) => (e.allDay ? undefined : time.format(new Date(e.start)))}
+                    onOpen={onOpen}
+                    more={t.moreEvents}
+                  />
                 </td>
               );
             })}
@@ -172,3 +395,32 @@ function MonthView({ day, today, onOpenDay }: { day: Date; today: Date; onOpenDa
     </table>
   );
 }
+
+function DayEvents({
+  events,
+  colorOf: eventColor,
+  time,
+  more,
+  onOpen,
+}: {
+  events: CalendarEvent[];
+  colorOf: (event: CalendarEvent) => string;
+  time: (event: CalendarEvent) => string | undefined;
+  more: (n: number) => string;
+  onOpen: (event: CalendarEvent) => void;
+}) {
+  if (events.length === 0) return null;
+  const hidden = events.length > MONTH_CELL_EVENTS ? events.length - (MONTH_CELL_EVENTS - 1) : 0;
+  return (
+    <ul className="mt-1 flex flex-col gap-0.5">
+      {events.slice(0, hidden ? MONTH_CELL_EVENTS - 1 : MONTH_CELL_EVENTS).map((e) => (
+        <li key={`${e.accountId}/${e.id}`}>
+          <EventChip event={e} color={eventColor(e)} time={time(e)} onOpen={onOpen} />
+        </li>
+      ))}
+      {hidden > 0 && <li className="text-fg-muted px-1.5 text-xs">{more(hidden)}</li>}
+    </ul>
+  );
+}
+
+const keyOf = (calendar: Calendar) => `${calendar.accountId}/${calendar.id}`;

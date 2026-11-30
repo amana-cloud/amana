@@ -1,3 +1,4 @@
+import { wallMinutes } from '../calendar/zone';
 import {
   CATEGORIES,
   CATEGORY_KEYWORDS,
@@ -14,10 +15,13 @@ import type {
   AdminDnsCheck,
   AdminDomain,
   Attachment,
+  Calendar,
+  CalendarEvent,
   Contact,
   Email,
   Label,
   MailAccount,
+  NewCalendarEvent,
   StorageFolder,
 } from '../types';
 import { toMbox } from './mbox';
@@ -27,6 +31,7 @@ import {
   AdminError,
   type AdminRefusal,
   AuthError,
+  type CalendarApi,
   type Change,
   ForbiddenError,
   type ListQuery,
@@ -59,6 +64,7 @@ const SUBMISSION = 'urn:ietf:params:jmap:submission';
 const METADATA = 'urn:ietf:params:jmap:metadata';
 const PRINCIPALS = 'urn:ietf:params:jmap:principals';
 const QUOTA = 'urn:ietf:params:jmap:quota';
+const CALENDARS = 'urn:ietf:params:jmap:calendars';
 
 const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
 
@@ -91,6 +97,65 @@ interface JmapMailbox {
   parentId?: string | null;
   metadata?: Record<string, Record<string, string>>;
 }
+
+/** JMAP for Calendars (draft-ietf-jmap-calendars), the fields the app reads. */
+interface JmapCalendar {
+  id: string;
+  name: string;
+  color?: string | null;
+  sortOrder?: number;
+  isVisible?: boolean;
+  /** The draft names the right to change a calendar mayAdmin; Stalwart grants it with mayDelete. */
+  myRights?: { mayAdmin?: boolean; mayDelete?: boolean };
+}
+
+/** JSCalendar event (RFC 8984) as JMAP for Calendars serves it; utcStart and utcEnd are Stalwart's. */
+interface JmapEvent {
+  id: string;
+  calendarIds: Record<string, boolean>;
+  title?: string;
+  showWithoutTime?: boolean;
+  description?: string | null;
+  locations?: Record<string, { name?: string | null }> | null;
+  recurrenceRules?: unknown[] | null;
+  utcStart: string;
+  utcEnd: string;
+}
+
+const EVENT_PROPERTIES = [
+  'id',
+  'calendarIds',
+  'title',
+  'showWithoutTime',
+  'description',
+  'locations',
+  'recurrenceRules',
+  'utcStart',
+  'utcEnd',
+];
+
+/** What the app writes of an event (JSCalendar): what it is, and when, as typed in the zone shown. */
+function jmapEventOf({ title, allDay, start, end, timeZone, location, description }: NewCalendarEvent): Args {
+  const minutes = wallMinutes(end) - wallMinutes(start);
+  return {
+    title,
+    description,
+    locations: location ? { l: { '@type': 'Location', name: location } } : null,
+    ...(allDay
+      ? { start: `${start}T00:00:00`, duration: durationOf(minutes, true), showWithoutTime: true, timeZone: null }
+      : { start: `${start}:00`, duration: durationOf(minutes, false), showWithoutTime: false, timeZone }),
+  };
+}
+
+/** "PT1H30M", "P3D": the JSCalendar duration of whole minutes, or of whole days. */
+function durationOf(minutes: number, days: boolean): string {
+  if (days) return `P${Math.round(minutes / 1440)}D`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `PT${h ? `${h}H` : ''}${m || !h ? `${m}M` : ''}`;
+}
+
+const CALENDAR_PROPERTIES = ['id', 'name', 'color', 'sortOrder', 'isVisible', 'myRights'];
 
 interface JmapAddress {
   name: string | null;
@@ -1071,6 +1136,141 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
   };
 
+  // Accounts with calendars: the person's own, and those of the groups and colleagues sharing theirs.
+  const ownCalendarsId: string | undefined = raw.primaryAccounts[CALENDARS];
+  const calendarAccounts = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
+    .filter(([, account]) => CALENDARS in account.accountCapabilities)
+    .map(([id, account]) => ({ id, name: account.name, own: id === ownCalendarsId }));
+
+  const eventOf = (e: JmapEvent, calendar: Calendar): CalendarEvent => {
+    const base = {
+      id: e.id,
+      accountId: calendar.accountId,
+      calendarId: calendar.id,
+      title: e.title ?? '',
+      location: Object.values(e.locations ?? {})
+        .map((l) => l.name)
+        .filter(Boolean)
+        .join(', '),
+      description: e.description ?? '',
+      recurring: (e.recurrenceRules?.length ?? 0) > 0,
+    };
+    return e.showWithoutTime
+      ? { ...base, allDay: true, start: e.utcStart.slice(0, 10), end: e.utcEnd.slice(0, 10) }
+      : { ...base, allDay: false, start: e.utcStart, end: e.utcEnd };
+  };
+
+  /** A change, then the event read back as the server now has it (its UTC times computed). */
+  async function eventSet(calendar: Calendar, change: Args, createdPath: string | null, id?: string) {
+    const ids = createdPath
+      ? { '#ids': { resultOf: 's', name: 'CalendarEvent/set', path: createdPath } }
+      : { ids: [id] };
+    const [, got] = await request(
+      [CALENDARS],
+      [
+        ['CalendarEvent/set', { accountId: calendar.accountId, ...change }, 's'],
+        ['CalendarEvent/get', { accountId: calendar.accountId, ...ids, properties: EVENT_PROPERTIES }, 'g'],
+      ],
+    );
+    const [read] = got.list as JmapEvent[];
+    if (!read) throw new Error('The event could not be read back');
+    return eventOf(read, calendar);
+  }
+
+  const calendars: CalendarApi = {
+    async list() {
+      const results = await request(
+        [CALENDARS],
+        calendarAccounts.map(({ id }, i) => [
+          'Calendar/get',
+          { accountId: id, properties: CALENDAR_PROPERTIES },
+          `c${i}`,
+        ]),
+      );
+      return calendarAccounts
+        .flatMap((account, i) =>
+          (results[i].list as JmapCalendar[])
+            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name))
+            .map(
+              (c): Calendar => ({
+                id: c.id,
+                accountId: account.id,
+                name: c.name,
+                color: c.color ?? null,
+                visible: c.isVisible ?? true,
+                own: account.own,
+                owner: account.name,
+                editable: c.myRights?.mayAdmin ?? c.myRights?.mayDelete ?? account.own,
+              }),
+            ),
+        )
+        .sort((a, b) => Number(b.own) - Number(a.own));
+    },
+    async create(name, color) {
+      if (!ownCalendarsId) throw new Error('No calendar account in the session');
+      const [result] = await request(
+        [CALENDARS],
+        [['Calendar/set', { accountId: ownCalendarsId, create: { c: { name, color } } }, 's']],
+      );
+      const { id } = (result.created as Record<string, { id: string }>).c;
+      const account = calendarAccounts.find((a) => a.id === ownCalendarsId);
+      return {
+        id,
+        accountId: ownCalendarsId,
+        name,
+        color,
+        visible: true,
+        own: true,
+        owner: account?.name ?? '',
+        editable: true,
+      };
+    },
+    async events(shown, from, to) {
+      if (shown.length === 0) return [];
+      // Whole days are floating: a day early or late in UTC, they are sorted out by the caller.
+      const after = new Date(from.getTime() - 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
+      const before = new Date(to.getTime() + 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
+      const calls: Invocation[] = shown.flatMap((calendar, i) => [
+        [
+          'CalendarEvent/query',
+          { accountId: calendar.accountId, filter: { inCalendar: calendar.id, after, before } },
+          `q${i}`,
+        ],
+        [
+          'CalendarEvent/get',
+          {
+            accountId: calendar.accountId,
+            '#ids': { resultOf: `q${i}`, name: 'CalendarEvent/query', path: '/ids' },
+            properties: EVENT_PROPERTIES,
+          },
+          `g${i}`,
+        ],
+      ]);
+      const results = await request([CALENDARS], calls);
+      return shown.flatMap((calendar, i) => (results[2 * i + 1].list as JmapEvent[]).map((e) => eventOf(e, calendar)));
+    },
+    async createEvent(event) {
+      const { calendar } = event;
+      const create = { '@type': 'Event', calendarIds: { [calendar.id]: true }, ...jmapEventOf(event) };
+      return eventSet(calendar, { create: { e: create } }, '/created/e/id');
+    },
+    async updateEvent(event, next) {
+      const { calendar } = next;
+      const patch = { calendarIds: { [calendar.id]: true }, ...jmapEventOf(next) };
+      return eventSet(calendar, { update: { [event.id]: patch } }, null, event.id);
+    },
+    async deleteEvent(event) {
+      await request([CALENDARS], [['CalendarEvent/set', { accountId: event.accountId, destroy: [event.id] }, 'd']]);
+    },
+    async update(calendar, { name, color, visible }) {
+      const patch = { name, color, isVisible: visible };
+      await request(
+        [CALENDARS],
+        [['Calendar/set', { accountId: calendar.accountId, update: { [calendar.id]: patch } }, 'u']],
+      );
+    },
+  };
+
   const personal: PersonalApi = {
     settings: async () => (await backend('GET', '/me')).json(),
     setDelegates: async (delegates) => void (await backend('PUT', '/me/delegates', { delegates })),
@@ -1081,6 +1281,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     exportPersonal,
     admin,
     personal,
+    calendars: calendarAccounts.length > 0 ? calendars : undefined,
     load,
     push,
     createLabel,

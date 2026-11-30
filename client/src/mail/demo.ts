@@ -1,3 +1,5 @@
+import { addDays, isoDate, weekOf } from '../calendar/dates';
+import { deviceZone, instantOf } from '../calendar/zone';
 import { categoryOf, sortOnArrival } from '../categories';
 import { absent, absentEmails, demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
 import { previewOf, stripAccents } from '../format';
@@ -7,15 +9,25 @@ import type {
   AdminDirectory,
   AdminDnsCheck,
   AdminDomain,
+  Calendar,
+  CalendarEvent,
   Contact,
   Delegate,
   DemoEmail,
   Email,
   Label,
   MailAccount,
+  NewCalendarEvent,
 } from '../types';
 import { toMbox } from './mbox';
-import { type AdminApi, AdminError, type ListQuery, type MailSource, type PersonalApi } from './source';
+import {
+  type AdminApi,
+  AdminError,
+  type CalendarApi,
+  type ListQuery,
+  type MailSource,
+  type PersonalApi,
+} from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
   ...email,
@@ -83,15 +95,16 @@ export function createDemoSource(): MailSource {
   const sources = new Map<string, MailSource>();
   // One organization for every mailbox of the session.
   const { admin, personal } = createDemoOrganization();
+  const calendars = createDemoCalendars();
   const open = async (id: string) => {
     let source = sources.get(id);
     if (!source) {
-      source = createMailbox(id, open, admin, personal);
+      source = createMailbox(id, open, admin, personal, calendars);
       sources.set(id, source);
     }
     return source;
   };
-  const own = createMailbox('own', open, admin, personal);
+  const own = createMailbox('own', open, admin, personal, calendars);
   sources.set('own', own);
   return own;
 }
@@ -101,6 +114,7 @@ function createMailbox(
   openAccount: (id: string) => Promise<MailSource>,
   admin: AdminApi,
   personal: PersonalApi,
+  calendars: CalendarApi,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -191,6 +205,7 @@ function createMailbox(
       manageUrl: null,
     }),
     openAccount,
+    calendars,
     admin,
     personal,
     exportPersonal: async () => {
@@ -353,6 +368,144 @@ function demoCheck(domain: AdminDomain, record: AdminDomain['records'][number]):
 const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
 
 /** The backend's rules, in memory: usernames that make an address, 8-character passwords, no self-disabling. */
+/** The person's calendars, and their team's: kept for the visit, like the rest of the demo. */
+function createDemoCalendars(): CalendarApi {
+  const mine = { accountId: 'own', own: true, owner: me.email, editable: true };
+  const store: Calendar[] = [
+    { id: 'personal', name: 'Personnel', color: '#3b82f6', visible: true, ...mine },
+    { id: 'work', name: 'Travail', color: '#16a34a', visible: true, ...mine },
+    {
+      id: 'team',
+      accountId: 'team',
+      name: 'Équipe',
+      color: '#ea580c',
+      visible: true,
+      own: false,
+      owner: team.email,
+      editable: false,
+    },
+  ];
+  // This week's, wherever and whenever the demo opens: Monday, then n days after it.
+  const monday = weekOf(new Date());
+  const day = (n: number) => isoDate(addDays(monday, n));
+  const at = (n: number, time: string) => instantOf(`${day(n)}T${time}`, deviceZone()).toISOString();
+  const timed = (
+    id: string,
+    calendar: Calendar,
+    title: string,
+    n: number,
+    from: string,
+    to: string,
+    location = '',
+    description = '',
+  ) => ({
+    id,
+    accountId: calendar.accountId,
+    calendarId: calendar.id,
+    title,
+    location,
+    description,
+    recurring: false,
+    allDay: false as const,
+    start: at(n, from),
+    end: at(n, to),
+  });
+  const [personal, work, shared] = store;
+  const events: CalendarEvent[] = [
+    timed('standup', shared, 'Point d’équipe', 0, '09:30', '10:00'),
+    timed(
+      'review',
+      work,
+      'Revue de la maquette avec Léa',
+      1,
+      '14:00',
+      '15:30',
+      'Studio Martin, 12 rue des Arts',
+      'Relire ensemble la maquette de la page d’accueil et décider des couleurs.',
+    ),
+    timed('lunch', personal, 'Déjeuner avec Camille', 2, '12:30', '13:45'),
+    timed('client', work, 'Appel client : Studio Martin', 2, '13:00', '14:00'),
+    timed('sprint', shared, 'Revue de sprint', 3, '16:00', '17:00'),
+    timed('dentist', personal, 'Dentiste', 4, '08:30', '09:15'),
+    {
+      id: 'fair',
+      accountId: work.accountId,
+      calendarId: work.id,
+      title: 'Salon du numérique',
+      location: 'Parc des expositions',
+      description: '',
+      recurring: false,
+      allDay: true,
+      start: day(3),
+      end: day(5),
+    },
+  ];
+  let next = 0;
+  let nextEvent = 0;
+  return {
+    list: async () => store.map((c) => ({ ...c })),
+    events: async (shown, from, to) =>
+      events.filter((e) => {
+        if (!shown.some((c) => c.id === e.calendarId && c.accountId === e.accountId)) return false;
+        // Whole days are floating: the caller sorts out the edges.
+        const start = new Date(e.allDay ? `${e.start}T00:00:00Z` : e.start).getTime() - (e.allDay ? 864e5 : 0);
+        const end = new Date(e.allDay ? `${e.end}T00:00:00Z` : e.end).getTime() + (e.allDay ? 864e5 : 0);
+        return start < to.getTime() && end > from.getTime();
+      }),
+    createEvent: async (next) => {
+      const event = demoEvent(`event-${nextEvent++}`, next);
+      events.push(event);
+      return event;
+    },
+    updateEvent: async (event, next) => {
+      const updated = demoEvent(event.id, next);
+      events.splice(
+        events.findIndex((e) => e.id === event.id && e.accountId === event.accountId),
+        1,
+        updated,
+      );
+      return updated;
+    },
+    deleteEvent: async (event) => {
+      const index = events.findIndex((e) => e.id === event.id && e.accountId === event.accountId);
+      if (index !== -1) events.splice(index, 1);
+    },
+    create: async (name, color) => {
+      const calendar = { id: `created-${next++}`, name, color, visible: true, ...mine };
+      store.splice(store.filter((c) => c.own).length, 0, calendar);
+      return { ...calendar };
+    },
+    update: async (calendar, patch) => {
+      const found = store.find((c) => c.id === calendar.id && c.accountId === calendar.accountId);
+      if (found) Object.assign(found, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
+    },
+  };
+}
+
+/** An event as a server would keep it: whole days as dates, timed ones as instants. */
+function demoEvent(
+  id: string,
+  { calendar, title, allDay, start, end, timeZone, location, description }: NewCalendarEvent,
+): CalendarEvent {
+  const base = {
+    id,
+    accountId: calendar.accountId,
+    calendarId: calendar.id,
+    title,
+    location,
+    description,
+    recurring: false,
+  };
+  return allDay
+    ? { ...base, allDay: true, start, end }
+    : {
+        ...base,
+        allDay: false,
+        start: instantOf(start, timeZone).toISOString(),
+        end: instantOf(end, timeZone).toISOString(),
+      };
+}
+
 function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
   const directory = structuredClone(DEMO_DIRECTORY);
   /** Automatic replies set on departed people's mailboxes. */

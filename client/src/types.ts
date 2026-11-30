@@ -223,3 +223,61 @@ export interface Draft {
   /** Message-IDs of the conversation, oldest first, when replying. */
   references?: string[];
 }
+
+/** A calendar the person can see: one of their own, or one shared with them. */
+export interface Calendar {
+  id: string;
+  /** The account holding it: the person's own, a group's, or a colleague's. */
+  accountId: string;
+  name: string;
+  /** A CSS colour, as calendar clients set it; null when none was chosen. */
+  color: string | null;
+  /** Its events are shown (the person's own choice, kept on the server). */
+  visible: boolean;
+  /** In the person's own account; the others were shared with them. */
+  own: boolean;
+  /** Who it belongs to, for the shared ones: the account's name. */
+  owner: string;
+  /** The person may rename and recolour it. */
+  editable: boolean;
+}
+
+/** An event, as the calendar shows it. */
+export type CalendarEvent = {
+  id: string;
+  accountId: string;
+  calendarId: string;
+  title: string;
+  /** Empty when none. */
+  location: string;
+  description: string;
+  /** Repeats: changed as a series, which the app does not do yet. */
+  recurring: boolean;
+} & (
+  | {
+      allDay: false;
+      /** Instants (ISO 8601, UTC): shown in whatever zone the person picked. */
+      start: string;
+      end: string;
+    }
+  | {
+      allDay: true;
+      /** Days (YYYY-MM-DD), the same everywhere; `end` is the day after the last. */
+      start: string;
+      end: string;
+    }
+);
+
+/** An event to create: its times as the person typed them, in the zone they see. */
+export interface NewCalendarEvent {
+  calendar: Calendar;
+  title: string;
+  allDay: boolean;
+  /** YYYY-MM-DDTHH:mm, or YYYY-MM-DD for a whole day; `end` is exclusive for days. */
+  start: string;
+  end: string;
+  /** IANA name, for timed events. */
+  timeZone: string;
+  location: string;
+  description: string;
+}

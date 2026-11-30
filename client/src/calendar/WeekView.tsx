@@ -1,40 +1,40 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
+import type { CalendarEvent } from '../types';
 import { daysOfWeek, isoDate, sameDay } from './dates';
+import { EventChip, eventStyle } from './EventChip';
+import { placeDay, placeWeek } from './events';
+import { offsetOf } from './zone';
 
 interface Props {
   day: Date;
-  today: Date;
+  /** The time now, in the zone shown. */
+  now: Date;
+  zone: string;
+  events: CalendarEvent[];
+  colorOf: (event: CalendarEvent) => string;
+  /** A click on an empty hour: a new event there (the button does it from the keyboard). */
+  onCreateAt: (day: Date, hour: number) => void;
+  onOpen: (event: CalendarEvent) => void;
 }
 
 /** Height of an hour, in px: the grid and the line marking the time share it. */
 const HOUR = 48;
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
-/** The time now, refreshed every minute: the line marking it moves on its own. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const tick = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(tick);
-  }, []);
-  return now;
-}
-
 /** A week, hour by hour. It opens scrolled to the morning, the night above. */
-export function WeekView({ day, today }: Props) {
+export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }: Props) {
   const { lang } = useI18n();
-  const now = useNow();
   const days = daysOfWeek(day);
   const scrollRef = useRef<HTMLDivElement>(null);
   const weekday = new Intl.DateTimeFormat(lang, { weekday: 'short' });
   const fullDate = new Intl.DateTimeFormat(lang, { dateStyle: 'full' });
   const hour = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' });
-  const offset =
-    new Intl.DateTimeFormat(lang, { timeZoneName: 'shortOffset' })
-      .formatToParts(now)
-      .find((p) => p.type === 'timeZoneName')?.value ?? '';
+  const offset = offsetOf(zone, lang);
+  const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', timeZone: zone });
+  const allDay = placeWeek(events, days);
+  const allDayRows = allDay.reduce((rows, p) => Math.max(rows, p.row + 1), 0);
 
   useLayoutEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 7 * HOUR;
@@ -46,7 +46,7 @@ export function WeekView({ day, today }: Props) {
       <div className="border-line grid [scrollbar-gutter:stable] grid-cols-[3.5rem_repeat(7,minmax(0,1fr))] overflow-hidden border-b">
         <span className="text-fg-muted self-end px-1 pb-1 text-[10px]">{offset}</span>
         {days.map((d) => {
-          const isToday = sameDay(d, today);
+          const isToday = sameDay(d, now);
           return (
             <h2
               key={isoDate(d)}
@@ -71,6 +71,23 @@ export function WeekView({ day, today }: Props) {
         })}
       </div>
 
+      {allDayRows > 0 && (
+        <div
+          data-testid="all-day"
+          className="border-line grid [scrollbar-gutter:stable] grid-cols-[3.5rem_repeat(7,minmax(0,1fr))] gap-y-0.5 overflow-hidden border-b py-1"
+        >
+          {allDay.map(({ event, from, to, row }) => (
+            <div
+              key={`${event.accountId}/${event.id}`}
+              className="px-0.5"
+              style={{ gridColumn: `${from + 2} / ${to + 3}`, gridRow: row + 1 }}
+            >
+              <EventChip event={event} color={colorOf(event)} onOpen={onOpen} />
+            </div>
+          ))}
+        </div>
+      )}
+
       <div ref={scrollRef} className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto">
         <div className="relative grid grid-cols-[3.5rem_repeat(7,minmax(0,1fr))]" style={{ height: 24 * HOUR }}>
           <div aria-hidden="true" className="relative">
@@ -85,14 +102,55 @@ export function WeekView({ day, today }: Props) {
             ))}
           </div>
           {days.map((d) => (
+            // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: a shortcut for the pointer; the "New event" button does it from the keyboard.
             <div
               key={isoDate(d)}
+              data-testid={`day-${isoDate(d)}`}
               className="border-line relative border-l"
               style={{
                 backgroundImage: 'linear-gradient(to bottom, var(--color-line) 1px, transparent 1px)',
                 backgroundSize: `100% ${HOUR}px`,
               }}
+              onClick={(e) => {
+                if (e.target !== e.currentTarget) return;
+                const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+                onCreateAt(d, Math.min(23, Math.max(0, Math.floor(y / HOUR))));
+              }}
             >
+              {placeDay(events, d, zone).map((p) => (
+                <button
+                  type="button"
+                  key={`${p.event.accountId}/${p.event.id}`}
+                  onClick={() => onOpen(p.event)}
+                  className={cx(
+                    'absolute flex flex-col items-stretch overflow-hidden rounded-md px-1.5 py-0.5 text-left text-xs leading-tight hover:brightness-110',
+                    p.continued.before && 'rounded-t-none',
+                    p.continued.after && 'rounded-b-none',
+                  )}
+                  style={{
+                    ...eventStyle(colorOf(p.event)),
+                    top: (p.top / 60) * HOUR + 1,
+                    height: ((p.bottom - p.top) / 60) * HOUR - 2,
+                    left: `calc(${(p.lane / p.lanes) * 100}% + 2px)`,
+                    width: `calc(${100 / p.lanes}% - 4px)`,
+                  }}
+                >
+                  {p.bottom - p.top < 45 ? (
+                    // Too short for two lines: the title, then when it starts.
+                    <p className="truncate">
+                      <span className="font-medium">{p.event.title || '—'}</span>
+                      <span className="text-fg-muted ml-1 tabular-nums">{time.format(new Date(p.event.start))}</span>
+                    </p>
+                  ) : (
+                    <>
+                      <p className="truncate font-medium">{p.event.title || '—'}</p>
+                      <p className="text-fg-muted truncate tabular-nums">
+                        {time.formatRange(new Date(p.event.start), new Date(p.event.end))}
+                      </p>
+                    </>
+                  )}
+                </button>
+              ))}
               {sameDay(d, now) && (
                 <div
                   aria-hidden="true"

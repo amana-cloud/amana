@@ -1,0 +1,130 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+
+/** The demo's events are this week's: the calendar opens on them. */
+test.beforeEach(async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+});
+
+const newEvent = (page: Page) => page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true });
+const pad = (n: number) => String(n).padStart(2, '0');
+const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+test('the week shows the events of the calendars ticked', async ({ page, isMobile }) => {
+  const grid = page.getByRole('main');
+  await expect(grid.getByText('Point d’équipe')).toBeVisible();
+  await expect(grid.getByText('Revue de la maquette avec Léa')).toBeVisible();
+  await expect(page.getByTestId('all-day').getByText('Salon du numérique')).toBeVisible();
+
+  test.skip(isMobile, 'the calendar list sits in the sidebar');
+  await page.getByRole('checkbox', { name: /^Équipe/ }).uncheck({ force: true });
+  await expect(grid.getByText('Point d’équipe')).toBeHidden();
+  await expect(grid.getByText('Revue de la maquette avec Léa')).toBeVisible();
+});
+
+test('the month shows them too, by day', async ({ page }) => {
+  await page.getByRole('main').getByRole('button', { name: 'Mois', exact: true }).click();
+  await expect(page.getByRole('main').getByText('Déjeuner avec Camille')).toBeVisible();
+});
+
+test('an event is created with the button, at the next hour, and shown', async ({ page }) => {
+  await newEvent(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await expect(dialog.getByLabel('Titre')).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Créer' })).toBeDisabled();
+  await dialog.getByLabel('Titre').fill('Atelier accessibilité');
+  await dialog.getByLabel('Date de début').fill(isoDay(new Date()));
+  await dialog.getByLabel('Heure de début').fill('10:00');
+  await expect(dialog.getByLabel('Heure de fin')).toHaveValue('11:00');
+  await dialog.getByLabel('Calendrier').selectOption({ label: 'Travail' });
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('main').getByText('Atelier accessibilité')).toBeVisible();
+});
+
+test('an end before the start is refused', async ({ page }) => {
+  await newEvent(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill('À l’envers');
+  await dialog.getByLabel('Heure de début').fill('15:00');
+  await dialog.getByLabel('Heure de fin').fill('14:00');
+  await expect(dialog.getByText('La fin doit venir après le début.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Créer' })).toBeDisabled();
+});
+
+test('a whole-day event goes in the band above the hours', async ({ page }) => {
+  await newEvent(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill('Congé');
+  await dialog.getByLabel('Toute la journée').check();
+  await expect(dialog.getByLabel('Heure de début')).toBeHidden();
+  await dialog.getByLabel('Date de début').fill(isoDay(new Date()));
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+  await expect(page.getByTestId('all-day').getByText('Congé')).toBeVisible();
+});
+
+test('a click on an empty hour starts an event there', async ({ page }) => {
+  const today = page.getByTestId(`day-${isoDay(new Date())}`);
+  await today.click({ position: { x: 5, y: 20 * 48 + 10 } });
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await expect(dialog.getByLabel('Heure de début')).toHaveValue('20:00');
+  await expect(dialog.getByLabel('Heure de fin')).toHaveValue('21:00');
+  await expect(dialog.getByLabel('Date de début')).toHaveValue(isoDay(new Date()));
+});
+
+test('an event opens on a click: when, where, what about, in which calendar', async ({ page }) => {
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /Revue de la maquette avec Léa/ })
+    .click();
+  const details = page.getByRole('dialog', { name: 'Revue de la maquette avec Léa' });
+  await expect(details.getByText('Studio Martin, 12 rue des Arts')).toBeVisible();
+  await expect(details.getByText('Relire ensemble la maquette')).toBeVisible();
+  await expect(details.getByText('Travail')).toBeVisible();
+  await expect(details.getByText(/14:00/)).toBeVisible();
+});
+
+test('an event shared with the person is shown, not changed', async ({ page }) => {
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /Point d’équipe/ })
+    .click();
+  const details = page.getByRole('dialog', { name: 'Point d’équipe' });
+  await expect(details.getByText(/Équipe ·/)).toBeVisible();
+  await expect(details.getByRole('button', { name: 'Modifier' })).toHaveCount(0);
+  await expect(details.getByRole('button', { name: 'Supprimer' })).toHaveCount(0);
+});
+
+test('an event is changed from its details', async ({ page }) => {
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /Dentiste/ })
+    .click();
+  await page.getByRole('dialog', { name: 'Dentiste' }).getByRole('button', { name: 'Modifier' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier' });
+  await expect(edit.getByLabel('Heure de début')).toHaveValue('08:30');
+  await expect(edit.getByLabel('Heure de fin')).toHaveValue('09:15');
+  await edit.getByLabel('Titre').fill('Dentiste (contrôle)');
+  await edit.getByLabel('Lieu').fill('Cabinet du Dr Roux');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /Dentiste \(contrôle\)/ })
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Dentiste (contrôle)' }).getByText('Cabinet du Dr Roux')).toBeVisible();
+});
+
+test('an event is deleted once confirmed', async ({ page }) => {
+  const main = page.getByRole('main');
+  await main.getByRole('button', { name: /Déjeuner avec Camille/ }).click();
+  const details = page.getByRole('dialog', { name: 'Déjeuner avec Camille' });
+  await details.getByRole('button', { name: 'Supprimer' }).click();
+  await expect(details.getByRole('alert')).toContainText('Supprimer cet événement ?');
+  await details.getByRole('button', { name: 'Annuler' }).click();
+  await details.getByRole('button', { name: 'Supprimer' }).click();
+  await details.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
+  await expect(details).toBeHidden();
+  await expect(main.getByText('Déjeuner avec Camille')).toBeHidden();
+});
