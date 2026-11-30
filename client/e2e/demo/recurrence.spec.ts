@@ -68,8 +68,10 @@ test('one occurrence is renamed, the others keep their name', async ({ page }) =
   await page.getByRole('dialog', { name: 'Course à pied' }).getByRole('button', { name: 'Modifier' }).click();
   await page.getByRole('button', { name: 'Cet événement' }).click();
   const edit = page.getByRole('dialog', { name: 'Modifier' });
-  // An occurrence follows its series' rule: no repeat to choose.
+  // An occurrence follows its series' rule: no repeat to choose; nor a whole day, nor another calendar.
   await expect(edit.getByLabel('Répétition', { exact: true })).toHaveCount(0);
+  await expect(edit.getByLabel('Toute la journée')).toHaveCount(0);
+  await expect(edit.getByLabel('Calendrier')).toBeDisabled();
   await edit.getByLabel('Titre').fill('Course au parc');
   await edit.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(grid(page).getByRole('button', { name: /^Course au parc/ })).toHaveCount(1);

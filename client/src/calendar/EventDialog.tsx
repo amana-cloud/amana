@@ -56,7 +56,10 @@ interface Props {
   initial: EventDraft;
   /** Changing an event, rather than making one. */
   editing: boolean;
-  /** False for one occurrence of a repeating event: it follows its series' rule. */
+  /**
+   * False for one occurrence of a repeating event: it follows its series' rule, and stays in its
+   * calendar, timed or whole-day like the series (an occurrence keeps neither change of its own).
+   */
   repeatable: boolean;
   zone: string;
   /** Who to suggest as participants. */
@@ -362,10 +365,12 @@ export function EventDialog({
                 </button>
               ))}
             <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={allDay} onChange={(e) => changeAllDay(e.target.checked)} />
-                {t.allDay}
-              </label>
+              {repeatable && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={allDay} onChange={(e) => changeAllDay(e.target.checked)} />
+                  {t.allDay}
+                </label>
+              )}
               {repeatable && (
                 <span className="relative flex items-center">
                   <RepeatIcon
@@ -406,6 +411,7 @@ export function EventDialog({
               className={`${FIELD} w-full pl-8`}
               aria-label={t.eventCalendar}
               value={calendarKey}
+              disabled={!repeatable}
               onChange={(e) => setCalendarKey(e.target.value)}
             >
               {calendars.map((c) => (
