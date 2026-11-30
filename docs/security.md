@@ -1,0 +1,68 @@
+# Security model
+
+What Amana sets out to protect, and how. Amana is in development: this describes the design and
+the code as they are, including what is not covered yet. To report a vulnerability, see
+[SECURITY.md](../SECURITY.md).
+
+## Who can read what
+
+- **A person reads their own mailbox**, the shared mailboxes of their groups, and the folders a
+  colleague delegated to them, until the day the delegation ends. The mail server enforces this on
+  every request, from the person's own token.
+- **A personal folder is never shared.** A person files conversations there (the web app marks the
+  folder in its metadata); the sync never shares it with delegates or a successor. Filing a
+  conversation there takes its labels off (a label is a folder too) and moves its drafts with it.
+- **Amana's own services read no message.** The relay passes requests through unread; the backend
+  API manages people and access, not mail.
+- **An administrator manages people and access, not mail.** The admin role lets them add and disable
+  people, set groups, storage, aliases, domains, delegations and departures. It opens no mailbox by
+  itself, but an administrator choosing someone's delegates or successor may choose themselves:
+  access to a mailbox is a decision the organization trusts its administrators with, and the person
+  sees in Amana who may open theirs.
+
+## Signing in and tokens
+
+- People sign in on the identity provider's pages (OpenID Connect, authorization code with PKCE).
+  Amana never sees a person's password, except the first one and the temporary ones an
+  administrator types when adding a person or resetting theirs.
+- The web app keeps the access token in the browser and sends it to `/api` and `/jmap`. Tokens are
+  short-lived (five minutes in the development realm).
+- The backend API checks a token's signature, issuer, audience and expiry, and that its holder is
+  still in the directory and enabled: a disabled person's token stops working at once, not when it
+  expires.
+- The mail server checks the same token on its own, and the sync service blocks sign-in on a
+  disabled person's mail account.
+
+## Received mail
+
+Mail HTML is treated as hostile. Each layer is enough on its own for its threat
+(`client/src/html.ts`):
+
+1. **Sanitizing** (DOMPurify): scripts, event handlers, `javascript:` links, forms and the head
+   elements that act on a page are removed.
+2. **Remote images** are taken out until the reader asks for them: loading one tells the sender the
+   message was opened, and from where.
+3. **A Content-Security-Policy** in the message's document blocks every other request (remote CSS,
+   fonts, backgrounds).
+4. **A sandboxed frame without scripts** shows the message; its links (HTML, SVG and image map
+   links) open in a new tab, without telling the target where they came from.
+
+Mail received over SMTP goes through the antivirus before the mail server accepts it.
+
+## The network
+
+In production, only a TLS proxy (the web app, `/api`, `/jmap`), the mail server's SMTP and the
+identity provider's realm face the internet; the mail server's HTTP and the sync service's webhook
+listener stay on the private network. See [Production](../README.md#production) for the details and
+the reasons.
+
+## Not covered yet
+
+- **No production guide, no backup, no upgrade path.** Do not trust Amana with an organization's
+  mail yet.
+- **Messages sent from the web app** reach the mail server without SMTP: whether the antivirus scans
+  them has not been checked.
+- **No limit on sending per account.** A compromised account could send without bound, and get the
+  domain's mail refused elsewhere. The mail server supports such limits; Amana does not set them
+  yet.
+- **A demoted administrator** keeps the admin role in tokens issued before, for their lifetime.

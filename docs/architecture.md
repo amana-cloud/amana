@@ -1,0 +1,75 @@
+# Architecture
+
+Amana is four parts. Only the web app and the sync service are Amana's own code; the identity
+provider, the mail server and the antivirus are existing software that Amana configures.
+
+```
+ browser ──► web app (client/, React)
+               │ sign-in: OpenID Connect, in the browser
+               │            │ /api (Amana's backend) and /jmap (mail)
+               ▼            ▼
+      identity provider ◄── sync service (sync/, Rust) ──► mail server ──► antivirus
+          (issuerd)                                         (Stalwart)      (ClamAV)
+```
+
+## The parts
+
+**Web app** (`client/`). A single-page React app: mail, calendar and the administration. It signs
+people in with the identity provider (authorization code with PKCE) and keeps their access token in
+the browser. It speaks JMAP to the mail server for mail and calendars, and calls Amana's
+backend API for what JMAP does not cover (the administration, delegation). It also runs entirely
+in the browser on generated demo data, with no server at all.
+
+**Sync service** (`sync/`). One Rust binary with three jobs:
+
+1. *Reconciling.* Every person of the identity provider gets a mail account, every group a shared
+   mailbox, every member access to their groups' mailboxes, every delegate access to the folders
+   they were given. It runs on start, at each change the identity provider reports (webhooks), and
+   every `SYNC_INTERVAL` seconds as a safety net. It also sets up the mail server once: the mail
+   domain, the OpenID Connect directory the mail server checks tokens against, the antivirus milter.
+2. *Backend API* (`/api`). The administration and the person's own delegation settings. Admin
+   routes check the person's token and the admin role, then act with the sync service's own rights
+   on the identity provider: a person's token never reaches the provider's admin API.
+3. *Relay* (`/jmap`). The mail server's only way in over HTTP. Requests go through as they came,
+   streamed, with the person's own token; the relay reads no message and holds no rights of its
+   own. It refuses passwords, so the mail server's administration, which shares the JMAP endpoint,
+   cannot be reached from outside.
+
+**Identity provider** (`issuerd/`). Who the people and groups are, who is an administrator (the
+`amana-admin` role), and the sign-in pages. The sync service reaches it through one Rust trait
+(`sync/src/directory.rs`): another provider can replace it by implementing that trait.
+
+**Mail server** (Stalwart). Stores the mail and calendars, sends and receives over SMTP,
+serves JMAP, and checks every request's token itself. Amana relies on its management API (JMAP,
+`urn:stalwart:jmap`) to set accounts up, so it cannot be swapped for another server today.
+
+**Antivirus** (ClamAV). Called by the mail server as a milter on mail received over SMTP.
+
+## A request, end to end
+
+Opening a conversation:
+
+1. The browser asks `/jmap` with the person's access token.
+2. The relay passes the request on unchanged, adding the person's address in `X-Forwarded-For` so
+   the mail server bans and rate-limits that address, not the relay's.
+3. The mail server checks the token against the identity provider's keys and applies the person's
+   rights: their own account, their groups' shared mailboxes, the folders delegated to them.
+
+Adding a person from the administration:
+
+1. The browser calls `POST /api/admin/users` with the admin's token.
+2. The sync service checks the token, the admin role and that the admin is still enabled, checks
+   that the address is free, then creates the person in the identity provider with its own rights.
+3. The change wakes the reconciliation: the mail server gets the new account at once.
+
+## What each part keeps
+
+| Data | Kept by |
+| --- | --- |
+| People, groups, admin role, delegations, planned departures | Identity provider |
+| Mail, folders, calendars, storage limits, aliases, automatic replies | Mail server |
+| The "personal" mark on a folder | Mail server (folder metadata, written by the web app) |
+| Reading settings, sender rules, reminders already shown | The browser (local storage) |
+
+The sync service keeps nothing of its own: everything it needs is read again from the identity
+provider and the mail server on each round.
