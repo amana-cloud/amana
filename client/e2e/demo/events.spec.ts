@@ -161,7 +161,11 @@ test('an event created late in the evening lasts an hour, past midnight', async 
   const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
   await expect(dialog.getByLabel('Heure de début')).toHaveValue('23:00');
   await expect(dialog.getByLabel('Heure de fin')).toHaveValue('00:00');
-  await expect(dialog.getByLabel('Date de fin')).toHaveValue('2026-11-21');
+  // The day after the start's, whichever day the calendar shows.
+  const start = await dialog.getByLabel('Date de début').inputValue();
+  const next = new Date(`${start}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  await expect(dialog.getByLabel('Date de fin')).toHaveValue(next.toISOString().slice(0, 10));
   // The hour follows the start.
   await dialog.getByLabel('Heure de début').fill('10:00');
   await expect(dialog.getByLabel('Heure de fin')).toHaveValue('11:00');
