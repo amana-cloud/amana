@@ -1,6 +1,6 @@
 import type { AppId } from '../apps';
 import type { Category } from '../categories';
-import type { FolderId } from '../types';
+import type { FolderId, Repeat } from '../types';
 
 /**
  * Singular and plural forms, chosen by `plural()` with the language's rules.
@@ -257,6 +257,27 @@ export const fr = {
   eventLocation: 'Lieu',
   eventTitlePlaceholder: 'Ajoutez un titre',
   eventLocationPlaceholder: 'Ajoutez un lieu',
+  repeat: 'Répétition',
+  repeatNone: 'Ne pas répéter',
+  repeatDaily: 'Tous les jours',
+  repeatWeekdays: 'Du lundi au vendredi',
+  repeatWeekly: (weekday: string) => `Chaque semaine le ${weekday}`,
+  repeatMonthly: (day: number) => `Chaque mois le ${day}`,
+  repeatYearly: (dayMonth: string) => `Chaque année le ${dayMonth}`,
+  repeatCustom: 'Personnalisée (gardée telle quelle)',
+  repeatSummary: {
+    none: '',
+    daily: 'Tous les jours',
+    weekdays: 'Du lundi au vendredi',
+    weekly: 'Chaque semaine',
+    monthly: 'Chaque mois',
+    yearly: 'Chaque année',
+    custom: 'Répétition personnalisée',
+  } satisfies Record<Repeat, string> as Record<Repeat, string>,
+  thisOccurrence: 'Cet événement',
+  wholeSeries: 'Toute la série',
+  editWhich: 'Modifier cet événement seulement, ou toute la série ?',
+  deleteWhich: 'Supprimer cet événement seulement, ou toute la série ? C’est définitif.',
   eventDescriptionPlaceholder: 'Ajoutez une description',
   eventDescription: 'Description',
   untitledEvent: '(Sans titre)',

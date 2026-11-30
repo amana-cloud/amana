@@ -1,7 +1,9 @@
 import { CalendarDays, Clock, MapPin, Repeat } from 'lucide-react';
 import { useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
+import { cx } from '../cx';
 import { useI18n } from '../i18n';
+import type { EventScope } from '../mail/source';
 import type { Calendar, CalendarEvent } from '../types';
 import { colorOf } from './colors';
 import { addDays } from './dates';
@@ -10,17 +12,21 @@ interface Props {
   event: CalendarEvent;
   calendar: Calendar | undefined;
   zone: string;
-  onEdit: () => void;
-  onDelete: () => void;
+  onEdit: (scope: EventScope) => void;
+  onDelete: (scope: EventScope) => void;
   onClose: () => void;
 }
+
+const DANGER = 'btn bg-danger-emphasis text-canvas hover:opacity-90';
 
 /** An event opened: when, where, what about, in which calendar; changed or deleted from here. */
 export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose }: Props) {
   const { t, lang } = useI18n();
-  const [confirming, setConfirming] = useState(false);
+  /** Of a repeating event, which change waits for its scope; of another, the deletion waiting to be confirmed. */
+  const [pending, setPending] = useState<'edit' | 'delete' | null>(null);
+  const repeating = event.occurrence !== null;
   const title = event.title || t.untitledEvent;
-  const changeable = (calendar?.editable ?? false) && !event.recurring;
+  const changeable = calendar?.editable ?? false;
 
   const when = event.allDay
     ? new Intl.DateTimeFormat(lang, { dateStyle: 'full' }).formatRange(
@@ -40,10 +46,10 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose 
           <Clock size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.eventWhen} />
           <span>{when}</span>
         </p>
-        {event.recurring && (
+        {repeating && (
           <p className="flex gap-3">
-            <Repeat size={16} className="text-fg-muted mt-0.5 flex-none" aria-hidden="true" />
-            <span className="text-fg-muted">{t.recurringEvent}</span>
+            <Repeat size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.repeat} />
+            <span>{t.repeatSummary[event.repeat]}</span>
           </p>
         )}
         {event.location && (
@@ -69,28 +75,47 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose 
         {event.description && <p className="border-line mt-1 border-t pt-3 whitespace-pre-wrap">{event.description}</p>}
 
         {changeable &&
-          (confirming ? (
-            <div role="alert" className="bg-danger-muted mt-2 flex flex-col gap-3 rounded-md p-3">
-              <p>{t.deleteEventConfirm}</p>
-              <div className="flex justify-end gap-2">
-                <button type="button" className="btn btn-secondary" onClick={() => setConfirming(false)}>
+          (pending ? (
+            <div
+              role="alert"
+              className={cx(
+                'mt-2 flex flex-col gap-3 rounded-md p-3',
+                pending === 'delete' ? 'bg-danger-muted' : 'bg-canvas-muted',
+              )}
+            >
+              <p>{repeating ? (pending === 'edit' ? t.editWhich : t.deleteWhich) : t.deleteEventConfirm}</p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" className="btn btn-secondary" onClick={() => setPending(null)}>
                   {t.cancel}
                 </button>
-                <button
-                  type="button"
-                  className="btn bg-danger-emphasis text-canvas hover:opacity-90"
-                  onClick={onDelete}
-                >
-                  {t.deleteEvent}
-                </button>
+                {repeating ? (
+                  (['occurrence', 'series'] as const).map((scope) => (
+                    <button
+                      key={scope}
+                      type="button"
+                      className={pending === 'delete' ? DANGER : 'btn btn-primary'}
+                      onClick={() => (pending === 'edit' ? onEdit(scope) : onDelete(scope))}
+                    >
+                      {scope === 'occurrence' ? t.thisOccurrence : t.wholeSeries}
+                    </button>
+                  ))
+                ) : (
+                  <button type="button" className={DANGER} onClick={() => onDelete('series')}>
+                    {t.deleteEvent}
+                  </button>
+                )}
               </div>
             </div>
           ) : (
             <footer className="mt-2 flex justify-end gap-2">
-              <button type="button" className="btn btn-secondary" onClick={() => setConfirming(true)}>
+              <button type="button" className="btn btn-secondary" onClick={() => setPending('delete')}>
                 {t.deleteEvent}
               </button>
-              <button type="button" className="btn btn-primary" onClick={onEdit}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => (repeating ? setPending('edit') : onEdit('series'))}
+              >
                 {t.editEvent}
               </button>
             </footer>

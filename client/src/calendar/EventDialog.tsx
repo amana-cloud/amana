@@ -1,9 +1,18 @@
-import { AlignJustify, AlignLeft, CalendarDays, Clock, type LucideIcon, MapPin } from 'lucide-react';
+import {
+  AlignJustify,
+  AlignLeft,
+  CalendarDays,
+  Clock,
+  type LucideIcon,
+  MapPin,
+  Repeat as RepeatIcon,
+} from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { Calendar, CalendarEvent, NewCalendarEvent } from '../types';
+import type { EventScope } from '../mail/source';
+import type { Calendar, CalendarEvent, NewCalendarEvent, Repeat } from '../types';
 import { colorOf } from './colors';
 import { addDays, isoDate } from './dates';
 import { offsetOf, wallClock, wallMinutes } from './zone';
@@ -19,6 +28,7 @@ export interface EventDraft {
   endTime: string;
   location: string;
   description: string;
+  repeat: Repeat;
 }
 
 interface Props {
@@ -27,6 +37,8 @@ interface Props {
   initial: EventDraft;
   /** Changing an event, rather than making one. */
   editing: boolean;
+  /** False for one occurrence of a repeating event: it follows its series' rule. */
+  repeatable: boolean;
   zone: string;
   onSave: (event: NewCalendarEvent) => void;
   onClose: () => void;
@@ -48,23 +60,26 @@ export function draftAt(calendars: Calendar[], day: Date, hour: number): EventDr
     endTime: hour === 23 ? '23:59' : `${pad(hour + 1)}:00`,
     location: '',
     description: '',
+    repeat: 'none',
   };
 }
 
-/** An event's fields, its times as the zone shows them. */
-export function draftOf(event: CalendarEvent, zone: string): EventDraft {
+/** An event's fields, its times as the zone shows them: of this occurrence, or of its series' first. */
+export function draftOf(event: CalendarEvent, zone: string, scope: EventScope): EventDraft {
+  const times = scope === 'series' && event.series ? event.series : event;
   const common = {
     title: event.title,
     calendarKey: `${event.accountId}/${event.calendarId}`,
     location: event.location,
     description: event.description,
+    repeat: event.repeat,
   };
   if (event.allDay) {
-    const last = isoDate(addDays(new Date(`${event.end}T00:00`), -1));
-    return { ...common, allDay: true, startDate: event.start, startTime: '09:00', endDate: last, endTime: '10:00' };
+    const last = isoDate(addDays(new Date(`${times.end}T00:00`), -1));
+    return { ...common, allDay: true, startDate: times.start, startTime: '09:00', endDate: last, endTime: '10:00' };
   }
-  const start = wallClock(new Date(event.start), zone);
-  const end = wallClock(new Date(event.end), zone);
+  const start = wallClock(new Date(times.start), zone);
+  const end = wallClock(new Date(times.end), zone);
   const time = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   return {
     ...common,
@@ -77,7 +92,7 @@ export function draftOf(event: CalendarEvent, zone: string): EventDraft {
 }
 
 /** An event made or changed: what, when, where, in which calendar. */
-export function EventDialog({ calendars, initial, editing, zone, onSave, onClose }: Props) {
+export function EventDialog({ calendars, initial, editing, repeatable, zone, onSave, onClose }: Props) {
   const { t, lang } = useI18n();
   const errorId = useId();
   const heading = editing ? t.editEvent : t.newEvent;
@@ -90,6 +105,7 @@ export function EventDialog({ calendars, initial, editing, zone, onSave, onClose
   const [endTime, setEndTime] = useState(initial.endTime);
   const [location, setLocation] = useState(initial.location);
   const [description, setDescription] = useState(initial.description);
+  const [repeat, setRepeat] = useState<Repeat>(initial.repeat);
 
   const start = allDay ? startDate : `${startDate}T${startTime}`;
   // Typed as the last day; stored as the day after it.
@@ -129,7 +145,23 @@ export function EventDialog({ calendars, initial, editing, zone, onSave, onClose
       timeZone: zone,
       location: location.trim(),
       description: description.trim(),
+      repeat,
     });
+  };
+
+  const repeatChoices = (date: string, custom: boolean): [Repeat, string][] => {
+    const day = date ? new Date(`${date}T00:00`) : new Date();
+    const weekday = new Intl.DateTimeFormat(lang, { weekday: 'long' }).format(day);
+    const dayMonth = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long' }).format(day);
+    const choices: [Repeat, string][] = [
+      ['none', t.repeatNone],
+      ['daily', t.repeatDaily],
+      ['weekdays', t.repeatWeekdays],
+      ['weekly', t.repeatWeekly(weekday)],
+      ['monthly', t.repeatMonthly(day.getDate())],
+      ['yearly', t.repeatYearly(dayMonth)],
+    ];
+    return custom ? [...choices, ['custom', t.repeatCustom]] : choices;
   };
 
   /** A row: its icon in the left column, its fields beside. */
@@ -220,14 +252,35 @@ export function EventDialog({ calendars, initial, editing, zone, onSave, onClose
                 {t.eventEndsBeforeStart}
               </span>
             )}
-            <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+            {!allDay && (
+              <span className="text-fg-muted col-span-2 -mt-1 text-right text-xs">
+                {offsetOf(zone, lang)} • {zone.replaceAll('_', ' ')}
+              </span>
+            )}
+            <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
                 {t.allDay}
               </label>
-              {!allDay && (
-                <span className="text-fg-muted text-xs">
-                  {offsetOf(zone, lang)} • {zone.replaceAll('_', ' ')}
+              {repeatable && (
+                <span className="relative flex items-center">
+                  <RepeatIcon
+                    size={14}
+                    aria-hidden="true"
+                    className="text-fg-muted pointer-events-none absolute left-2.5"
+                  />
+                  <select
+                    className="border-line-emphasis bg-canvas text-fg h-8 max-w-60 rounded-md border pr-2 pl-8 text-sm"
+                    aria-label={t.repeat}
+                    value={repeat}
+                    onChange={(e) => setRepeat(e.target.value as Repeat)}
+                  >
+                    {repeatChoices(startDate, initial.repeat === 'custom').map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
                 </span>
               )}
             </div>

@@ -251,8 +251,12 @@ export type CalendarEvent = {
   /** Empty when none. */
   location: string;
   description: string;
-  /** Repeats: changed as a series, which the app does not do yet. */
-  recurring: boolean;
+  /** Of a repeating event, which occurrence (its original wall-clock start); null otherwise. */
+  occurrence: string | null;
+  repeat: Repeat;
+  /** The zone its times are kept in (null: floating), and for a repeating one, its first occurrence's times. */
+  seriesZone: string | null;
+  series: { start: string; end: string } | null;
 } & (
   | {
       allDay: false;
@@ -268,6 +272,9 @@ export type CalendarEvent = {
     }
 );
 
+/** How an event repeats, among the app's choices; "custom" for rules made elsewhere, kept as they are. */
+export type Repeat = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly' | 'custom';
+
 /** An event to create: its times as the person typed them, in the zone they see. */
 export interface NewCalendarEvent {
   calendar: Calendar;
@@ -280,4 +287,5 @@ export interface NewCalendarEvent {
   timeZone: string;
   location: string;
   description: string;
+  repeat: Repeat;
 }

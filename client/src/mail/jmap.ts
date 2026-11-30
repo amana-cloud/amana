@@ -1,4 +1,14 @@
-import { wallMinutes } from '../calendar/zone';
+import {
+  type EventSeries,
+  locationOf,
+  locationsOf,
+  type Override,
+  occurrences,
+  overrideOf,
+  type RecurrenceRule,
+  rulesOf,
+  timingOf,
+} from '../calendar/recurrence';
 import {
   CATEGORIES,
   CATEGORY_KEYWORDS,
@@ -109,50 +119,36 @@ interface JmapCalendar {
   myRights?: { mayAdmin?: boolean; mayDelete?: boolean };
 }
 
-/** JSCalendar event (RFC 8984) as JMAP for Calendars serves it; utcStart and utcEnd are Stalwart's. */
+/**
+ * JSCalendar event (RFC 8984) as JMAP for Calendars serves it. Read whole: Stalwart leaves
+ * recurrenceRules out when it is asked for by name.
+ */
 interface JmapEvent {
   id: string;
-  calendarIds: Record<string, boolean>;
   title?: string;
   showWithoutTime?: boolean;
+  start: string;
+  timeZone?: string | null;
+  duration?: string;
   description?: string | null;
   locations?: Record<string, { name?: string | null }> | null;
-  recurrenceRules?: unknown[] | null;
-  utcStart: string;
-  utcEnd: string;
+  recurrenceRules?: RecurrenceRule[] | null;
+  recurrenceOverrides?: Record<string, Override> | null;
 }
 
-const EVENT_PROPERTIES = [
-  'id',
-  'calendarIds',
-  'title',
-  'showWithoutTime',
-  'description',
-  'locations',
-  'recurrenceRules',
-  'utcStart',
-  'utcEnd',
-];
-
-/** What the app writes of an event (JSCalendar): what it is, and when, as typed in the zone shown. */
-function jmapEventOf({ title, allDay, start, end, timeZone, location, description }: NewCalendarEvent): Args {
-  const minutes = wallMinutes(end) - wallMinutes(start);
+/** What the app writes of an event: what it is, when, where, and how it repeats ("custom" rules kept). */
+function jmapEventOf(next: NewCalendarEvent): Args {
+  const { allDay, start, duration, timeZone } = timingOf(next);
   return {
-    title,
-    description,
-    locations: location ? { l: { '@type': 'Location', name: location } } : null,
-    ...(allDay
-      ? { start: `${start}T00:00:00`, duration: durationOf(minutes, true), showWithoutTime: true, timeZone: null }
-      : { start: `${start}:00`, duration: durationOf(minutes, false), showWithoutTime: false, timeZone }),
+    title: next.title,
+    description: next.description,
+    locations: locationsOf(next.location),
+    start,
+    duration,
+    timeZone,
+    showWithoutTime: allDay,
+    ...(next.repeat === 'custom' ? {} : { recurrenceRules: rulesOf(next.repeat) }),
   };
-}
-
-/** "PT1H30M", "P3D": the JSCalendar duration of whole minutes, or of whole days. */
-function durationOf(minutes: number, days: boolean): string {
-  if (days) return `P${Math.round(minutes / 1440)}D`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `PT${h ? `${h}H` : ''}${m || !h ? `${m}M` : ''}`;
 }
 
 const CALENDAR_PROPERTIES = ['id', 'name', 'color', 'sortOrder', 'isVisible', 'myRights'];
@@ -1142,40 +1138,35 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     .filter(([, account]) => CALENDARS in account.accountCapabilities)
     .map(([id, account]) => ({ id, name: account.name, own: id === ownCalendarsId }));
 
-  const eventOf = (e: JmapEvent, calendar: Calendar): CalendarEvent => {
-    const base = {
-      id: e.id,
-      accountId: calendar.accountId,
-      calendarId: calendar.id,
-      title: e.title ?? '',
-      location: Object.values(e.locations ?? {})
-        .map((l) => l.name)
-        .filter(Boolean)
-        .join(', '),
-      description: e.description ?? '',
-      recurring: (e.recurrenceRules?.length ?? 0) > 0,
-    };
-    return e.showWithoutTime
-      ? { ...base, allDay: true, start: e.utcStart.slice(0, 10), end: e.utcEnd.slice(0, 10) }
-      : { ...base, allDay: false, start: e.utcStart, end: e.utcEnd };
+  const seriesOf = (e: JmapEvent, calendar: Calendar): EventSeries => ({
+    id: e.id,
+    accountId: calendar.accountId,
+    calendarId: calendar.id,
+    title: e.title ?? '',
+    location: locationOf(e.locations),
+    description: e.description ?? '',
+    allDay: e.showWithoutTime ?? false,
+    start: e.start,
+    timeZone: e.timeZone ?? null,
+    duration: e.duration ?? 'PT0S',
+    rules: e.recurrenceRules ?? [],
+    overrides: e.recurrenceOverrides ?? {},
+  });
+
+  const setEvent = async (accountId: string, change: Args) => {
+    await request([CALENDARS], [['CalendarEvent/set', { accountId, ...change }, 's']]);
   };
 
-  /** A change, then the event read back as the server now has it (its UTC times computed). */
-  async function eventSet(calendar: Calendar, change: Args, createdPath: string | null, id?: string) {
-    const ids = createdPath
-      ? { '#ids': { resultOf: 's', name: 'CalendarEvent/set', path: createdPath } }
-      : { ids: [id] };
-    const [, got] = await request(
+  /** A repeating event's overrides as the server has them now: they are replaced whole (Stalwart patches none). */
+  const overridesOf = async (event: CalendarEvent) => {
+    const [result] = await request(
       [CALENDARS],
-      [
-        ['CalendarEvent/set', { accountId: calendar.accountId, ...change }, 's'],
-        ['CalendarEvent/get', { accountId: calendar.accountId, ...ids, properties: EVENT_PROPERTIES }, 'g'],
-      ],
+      [['CalendarEvent/get', { accountId: event.accountId, ids: [event.id] }, 'g']],
     );
-    const [read] = got.list as JmapEvent[];
-    if (!read) throw new Error('The event could not be read back');
-    return eventOf(read, calendar);
-  }
+    const [found] = result.list as JmapEvent[];
+    if (!found) throw new Error('The event is gone');
+    return found.recurrenceOverrides ?? {};
+  };
 
   const calendars: CalendarApi = {
     async list() {
@@ -1225,42 +1216,54 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         editable: true,
       };
     },
-    async events(shown, from, to) {
+    async events(shown, from, to, floatingZone) {
       if (shown.length === 0) return [];
-      // Whole days are floating: a day early or late in UTC, they are sorted out by the caller.
-      const after = new Date(from.getTime() - 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
+      // Everything starting before the end: a repeating event is served from its first date only,
+      // whatever the period; its occurrences are computed here.
       const before = new Date(to.getTime() + 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
       const calls: Invocation[] = shown.flatMap((calendar, i) => [
         [
           'CalendarEvent/query',
-          { accountId: calendar.accountId, filter: { inCalendar: calendar.id, after, before } },
+          { accountId: calendar.accountId, filter: { inCalendar: calendar.id, before } },
           `q${i}`,
         ],
         [
           'CalendarEvent/get',
-          {
-            accountId: calendar.accountId,
-            '#ids': { resultOf: `q${i}`, name: 'CalendarEvent/query', path: '/ids' },
-            properties: EVENT_PROPERTIES,
-          },
+          { accountId: calendar.accountId, '#ids': { resultOf: `q${i}`, name: 'CalendarEvent/query', path: '/ids' } },
           `g${i}`,
         ],
       ]);
       const results = await request([CALENDARS], calls);
-      return shown.flatMap((calendar, i) => (results[2 * i + 1].list as JmapEvent[]).map((e) => eventOf(e, calendar)));
+      return shown.flatMap((calendar, i) =>
+        (results[2 * i + 1].list as JmapEvent[]).flatMap((e) =>
+          occurrences(seriesOf(e, calendar), from, to, floatingZone),
+        ),
+      );
     },
-    async createEvent(event) {
-      const { calendar } = event;
-      const create = { '@type': 'Event', calendarIds: { [calendar.id]: true }, ...jmapEventOf(event) };
-      return eventSet(calendar, { create: { e: create } }, '/created/e/id');
-    },
-    async updateEvent(event, next) {
+    async createEvent(next) {
       const { calendar } = next;
-      const patch = { calendarIds: { [calendar.id]: true }, ...jmapEventOf(next) };
-      return eventSet(calendar, { update: { [event.id]: patch } }, null, event.id);
+      await setEvent(calendar.accountId, {
+        create: { e: { '@type': 'Event', calendarIds: { [calendar.id]: true }, ...jmapEventOf(next) } },
+      });
     },
-    async deleteEvent(event) {
-      await request([CALENDARS], [['CalendarEvent/set', { accountId: event.accountId, destroy: [event.id] }, 'd']]);
+    async updateEvent(event, next, scope) {
+      if (event.occurrence && scope === 'occurrence') {
+        const overrides = await overridesOf(event);
+        overrides[event.occurrence] = overrideOf(next, event.seriesZone);
+        await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
+        return;
+      }
+      const patch = { calendarIds: { [next.calendar.id]: true }, ...jmapEventOf(next) };
+      await setEvent(event.accountId, { update: { [event.id]: patch } });
+    },
+    async deleteEvent(event, scope) {
+      if (event.occurrence && scope === 'occurrence') {
+        const overrides = await overridesOf(event);
+        overrides[event.occurrence] = { excluded: true };
+        await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
+        return;
+      }
+      await setEvent(event.accountId, { destroy: [event.id] });
     },
     async update(calendar, { name, color, visible }) {
       const patch = { name, color, isVisible: visible };

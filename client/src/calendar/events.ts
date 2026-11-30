@@ -102,3 +102,6 @@ export function timedOn(events: CalendarEvent[], day: Date, zone: string): (Cale
     )
     .sort((a, b) => a.start.localeCompare(b.start));
 }
+
+/** A key for an event as shown: its account, its id, and for a repeating one, which occurrence. */
+export const eventKey = (e: CalendarEvent) => `${e.accountId}/${e.id}/${e.occurrence ?? ''}`;

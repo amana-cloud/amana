@@ -167,14 +167,20 @@ export interface CalendarApi {
   /** A new calendar of the person's own. */
   create(name: string, color: string): Promise<Calendar>;
   update(calendar: Calendar, patch: CalendarPatch): Promise<void>;
-  /** Events of these calendars overlapping [from, to) (instants); recurring ones by their first date only. */
-  events(calendars: Calendar[], from: Date, to: Date): Promise<CalendarEvent[]>;
-  createEvent(event: NewCalendarEvent): Promise<CalendarEvent>;
-  /** Replaces what the person can change of an event, in the same account. */
-  updateEvent(event: CalendarEvent, next: NewCalendarEvent): Promise<CalendarEvent>;
-  /** Gone for good, on the server. */
-  deleteEvent(event: CalendarEvent): Promise<void>;
+  /**
+   * The events of these calendars overlapping [from, to) (instants), repeating ones as their
+   * occurrences; floating ones placed in `floatingZone`.
+   */
+  events(calendars: Calendar[], from: Date, to: Date, floatingZone: string): Promise<CalendarEvent[]>;
+  createEvent(event: NewCalendarEvent): Promise<void>;
+  /** Changes an event, or of a repeating one, this occurrence or the whole series; in the same account. */
+  updateEvent(event: CalendarEvent, next: NewCalendarEvent, scope: EventScope): Promise<void>;
+  /** Gone for good, on the server: the event, or of a repeating one, this occurrence or the series. */
+  deleteEvent(event: CalendarEvent, scope: EventScope): Promise<void>;
 }
+
+/** Of a repeating event, what a change is for. */
+export type EventScope = 'occurrence' | 'series';
 
 export type CalendarPatch = Partial<Pick<Calendar, 'name' | 'color' | 'visible'>>;
 

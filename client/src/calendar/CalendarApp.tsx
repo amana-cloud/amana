@@ -7,7 +7,7 @@ import { Wordmark } from '../components/Logo';
 import { Toast } from '../components/Toast';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { CalendarApi, CalendarPatch } from '../mail/source';
+import type { CalendarApi, CalendarPatch, EventScope } from '../mail/source';
 import type { AccountDetails, Calendar, CalendarEvent, NewCalendarEvent } from '../types';
 import { CalendarList } from './CalendarList';
 import { colorOf } from './colors';
@@ -15,7 +15,7 @@ import { addDays, isoDate, monthOf, sameDay, sameMonth, weekOf, weeksOf } from '
 import { EventChip } from './EventChip';
 import { EventDetails } from './EventDetails';
 import { draftAt, draftOf, EventDialog, type EventDraft } from './EventDialog';
-import { allDayOn, timedOn } from './events';
+import { allDayOn, eventKey, timedOn } from './events';
 import { MiniMonth } from './MiniMonth';
 import { WeekView } from './WeekView';
 import { ZonePicker } from './ZonePicker';
@@ -121,11 +121,14 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   const shown = useMemo(() => calendars?.filter((c) => c.visible) ?? [], [calendars]);
   const shownKey = shown.map(keyOf).join(',');
   const [events, setEvents] = useState<CalendarEvent[]>([]);
+  /** Bumped after a change: the period is read again (a series may touch any day of it). */
+  const [version, setVersion] = useState(0);
+  const reload = () => setVersion((v) => v + 1);
   // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again when the calendars ticked change (shownKey), not on every rename.
   useEffect(() => {
     if (!api || !calendars) return;
     let current = true;
-    api.events(shown, new Date(from), new Date(to)).then(
+    api.events(shown, new Date(from), new Date(to), zone).then(
       (list) => current && setEvents(list),
       (error) => {
         console.error(error);
@@ -135,7 +138,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     return () => {
       current = false;
     };
-  }, [api, shownKey, from, to]);
+  }, [api, shownKey, from, to, zone, version]);
   /** Only the calendars ticked: one unticked hides its events at once. */
   const visibleEvents = useMemo(() => {
     const keys = new Set(shown.map(keyOf));
@@ -149,37 +152,39 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
 
   /** The calendars an event may go in: the person's own first, then the shared ones they may change. */
   const writable = calendars?.filter((c) => c.editable) ?? [];
-  /** The form open: a new event (event null), or one being changed. */
-  const [editor, setEditor] = useState<{ draft: EventDraft; event: CalendarEvent | null } | null>(null);
+  /** The form open: a new event (event null), or one being changed, and of a repeating one, which part. */
+  const [editor, setEditor] = useState<{
+    draft: EventDraft;
+    event: CalendarEvent | null;
+    scope: EventScope;
+  } | null>(null);
   const [opened, setOpened] = useState<CalendarEvent | null>(null);
-  const newEventAt = (d: Date, hour: number) => setEditor({ draft: draftAt(writable, d, hour), event: null });
+  const newEventAt = (d: Date, hour: number) =>
+    setEditor({ draft: draftAt(writable, d, hour), event: null, scope: 'series' });
   const openNewEvent = () =>
     sameDay(day, now) ? newEventAt(now, Math.min(23, now.getHours() + 1)) : newEventAt(day, 9);
-  const isEvent = (a: CalendarEvent) => (b: CalendarEvent) => a.id === b.id && a.accountId === b.accountId;
+  const isEvent = (a: CalendarEvent) => (b: CalendarEvent) =>
+    a.id === b.id && a.accountId === b.accountId && (a.occurrence === null || a.occurrence === b.occurrence);
   const notSaved = (error: unknown) => {
     console.error(error);
     setNotice(t.eventNotSaved);
   };
 
   const save = (next: NewCalendarEvent) => {
-    const event = editor?.event;
+    if (!api || !editor) return;
+    const { event, scope } = editor;
     setEditor(null);
-    if (!api) return;
-    if (!event) {
-      api.createEvent(next).then((created) => setEvents((list) => [...list, created]), notSaved);
-      return;
-    }
-    api
-      .updateEvent(event, next)
-      .then((updated) => setEvents((list) => list.map((e) => (isEvent(event)(e) ? updated : e))), notSaved);
+    (event ? api.updateEvent(event, next, scope) : api.createEvent(next)).then(reload, notSaved);
   };
 
-  /** Gone from the grid at once; back if the server refuses. */
-  const remove = (event: CalendarEvent) => {
+  /** Gone from the grid at once (the whole series, or the occurrence); back if the server refuses. */
+  const remove = (event: CalendarEvent, scope: EventScope) => {
     setOpened(null);
-    setEvents((list) => list.filter((e) => !isEvent(event)(e)));
-    api?.deleteEvent(event).catch((error) => {
-      setEvents((list) => [...list, event]);
+    const gone =
+      scope === 'series' ? (e: CalendarEvent) => e.id === event.id && e.accountId === event.accountId : isEvent(event);
+    setEvents((list) => list.filter((e) => !gone(e)));
+    api?.deleteEvent(event, scope).then(reload, (error) => {
+      reload();
       notSaved(error);
     });
   };
@@ -295,11 +300,11 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
           event={opened}
           calendar={calendarOf(opened)}
           zone={zone}
-          onEdit={() => {
+          onEdit={(scope) => {
             setOpened(null);
-            setEditor({ draft: draftOf(opened, zone), event: opened });
+            setEditor({ draft: draftOf(opened, zone, scope), event: opened, scope });
           }}
-          onDelete={() => remove(opened)}
+          onDelete={(scope) => remove(opened, scope)}
           onClose={() => setOpened(null)}
         />
       )}
@@ -309,6 +314,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
           calendars={editor.event ? writable.filter((c) => c.accountId === editor.event?.accountId) : writable}
           initial={editor.draft}
           editing={editor.event !== null}
+          repeatable={!(editor.event?.occurrence && editor.scope === 'occurrence')}
           zone={zone}
           onSave={save}
           onClose={() => setEditor(null)}
@@ -414,7 +420,7 @@ function DayEvents({
   return (
     <ul className="mt-1 flex flex-col gap-0.5">
       {events.slice(0, hidden ? MONTH_CELL_EVENTS - 1 : MONTH_CELL_EVENTS).map((e) => (
-        <li key={`${e.accountId}/${e.id}`}>
+        <li key={eventKey(e)}>
           <EventChip event={e} color={eventColor(e)} time={time(e)} onOpen={onOpen} />
         </li>
       ))}

@@ -1,0 +1,308 @@
+import type { CalendarEvent, NewCalendarEvent, Repeat } from '../types';
+import { instantOf, wallClock, wallMinutes } from './zone';
+
+/**
+ * Events as JSCalendar (RFC 8984) keeps them: a start in wall-clock time, a zone, a duration,
+ * and for a repeating one, its rules and the occurrences changed or removed. The calendar is
+ * shown from occurrences, computed here for the period shown: the server hands repeating events
+ * whole, from their first date only.
+ */
+
+/** RFC 8984 §4.3.3, the parts the app reads; others make the rule "custom", kept as it is. */
+export interface RecurrenceRule {
+  '@type'?: 'RecurrenceRule';
+  frequency: 'yearly' | 'monthly' | 'weekly' | 'daily' | 'hourly' | 'minutely' | 'secondly';
+  interval?: number;
+  byDay?: { '@type'?: 'NDay'; day: Weekday; nthOfPeriod?: number }[];
+  byMonthDay?: number[];
+  byMonth?: string[];
+  count?: number;
+  /** Wall-clock time in the event's zone. */
+  until?: string;
+  [other: string]: unknown;
+}
+
+type Weekday = 'mo' | 'tu' | 'we' | 'th' | 'fr' | 'sa' | 'su';
+const WEEKDAYS: Weekday[] = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa'];
+
+/** What an occurrence may change of its series (RFC 8984 §4.3.5), the parts the app shows. */
+export interface Override {
+  excluded?: boolean;
+  start?: string;
+  duration?: string;
+  title?: string;
+  description?: string;
+  locations?: Record<string, { name?: string | null }> | null;
+  [other: string]: unknown;
+}
+
+export interface EventSeries {
+  id: string;
+  accountId: string;
+  calendarId: string;
+  title: string;
+  location: string;
+  description: string;
+  allDay: boolean;
+  /** Wall-clock time, YYYY-MM-DDTHH:mm:ss. */
+  start: string;
+  /** null: floating, the same wall-clock time wherever it is seen. */
+  timeZone: string | null;
+  /** ISO 8601 duration: P1D, PT1H30M… */
+  duration: string;
+  rules: RecurrenceRule[];
+  overrides: Record<string, Override>;
+}
+
+/** Past this many occurrences, a rule stops being expanded: a guard against endless ones. */
+const MAX_OCCURRENCES = 5000;
+
+// Wall-clock times as Date objects read in UTC: plain calendar arithmetic, no zone in it.
+const wall = (local: string) => new Date(`${local.length === 10 ? `${local}T00:00:00` : local}Z`);
+const local = (d: Date) => d.toISOString().slice(0, 19);
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 864e5);
+const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+
+/** Minutes and days of an ISO 8601 duration (weeks as 7 days). */
+export function parseDuration(duration: string): { days: number; minutes: number } {
+  const match = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(duration);
+  if (!match) return { days: 0, minutes: 0 };
+  const [, w, d, h, m] = match.map((n) => Number(n ?? 0));
+  return { days: w * 7 + d, minutes: h * 60 + m };
+}
+
+function addDuration(start: Date, duration: string): Date {
+  const { days, minutes } = parseDuration(duration);
+  return new Date(addDays(start, days).getTime() + minutes * 60_000);
+}
+
+/** The days of a period a rule picks: a month's (or a year's month) from byDay and byMonthDay. */
+function daysOfMonth(year: number, month: number, rule: RecurrenceRule, base: Date): Date[] {
+  const last = daysInMonth(year, month);
+  if (rule.byDay?.length) {
+    const days: Date[] = [];
+    for (const { day, nthOfPeriod } of rule.byDay) {
+      const matching: Date[] = [];
+      for (let d = 1; d <= last; d++) {
+        const date = new Date(Date.UTC(year, month, d));
+        if (WEEKDAYS[date.getUTCDay()] === day) matching.push(date);
+      }
+      if (!nthOfPeriod) days.push(...matching);
+      else {
+        const pick = nthOfPeriod > 0 ? matching[nthOfPeriod - 1] : matching[matching.length + nthOfPeriod];
+        if (pick) days.push(pick);
+      }
+    }
+    return days;
+  }
+  const monthDays = rule.byMonthDay?.length ? rule.byMonthDay : [base.getUTCDate()];
+  return monthDays
+    .map((d) => (d < 0 ? last + d + 1 : d))
+    .filter((d) => d >= 1 && d <= last)
+    .map((d) => new Date(Date.UTC(year, month, d)));
+}
+
+/** The wall-clock starts a rule gives, from the series' start, until `end` (exclusive). */
+function* starts(rule: RecurrenceRule, base: Date, end: Date): Generator<Date> {
+  const interval = Math.max(1, rule.interval ?? 1);
+  const until = rule.until ? wall(rule.until) : null;
+  const time = base.getTime() - Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate());
+  const at = (day: Date) => new Date(day.getTime() + time);
+  const months = rule.byMonth?.map((m) => Number.parseInt(m, 10) - 1);
+  let count = 0;
+
+  for (let period = 0; count < MAX_OCCURRENCES; period += interval) {
+    let candidates: Date[];
+    if (rule.frequency === 'daily') {
+      candidates = [addDays(base, period)];
+    } else if (rule.frequency === 'weekly') {
+      // Weeks start on Monday (the rule's firstDayOfWeek is not read).
+      // The week's Monday at midnight: each day picked gets the series' time once.
+      const day0 = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate()));
+      const monday = addDays(day0, -((base.getUTCDay() + 6) % 7) + 7 * period);
+      const days = rule.byDay?.length ? rule.byDay.map((d) => d.day) : [WEEKDAYS[base.getUTCDay()]];
+      candidates = Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+        .filter((d) => days.includes(WEEKDAYS[d.getUTCDay()]))
+        .map(at);
+    } else if (rule.frequency === 'monthly') {
+      const first = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + period, 1));
+      candidates = daysOfMonth(first.getUTCFullYear(), first.getUTCMonth(), rule, base).map(at);
+    } else if (rule.frequency === 'yearly') {
+      const year = base.getUTCFullYear() + period;
+      candidates = (months ?? [base.getUTCMonth()]).flatMap((month) =>
+        rule.byDay?.length || rule.byMonthDay?.length || months
+          ? daysOfMonth(year, month, rule, base).map(at)
+          : // The base day; a 29 February skips the years without one.
+            base.getUTCDate() <= daysInMonth(year, month)
+            ? [new Date(Date.UTC(year, month, base.getUTCDate()) + time)]
+            : [],
+      );
+    } else {
+      // Hourly and finer: the first occurrence only.
+      yield base;
+      return;
+    }
+
+    // A rule that gives nothing for a while (30 February…) still ends with the period.
+    const step = { daily: 1, weekly: 7, monthly: 28, yearly: 365 }[rule.frequency];
+    if (candidates.length === 0 && addDays(base, period * step) >= end) return;
+    candidates.sort((a, b) => a.getTime() - b.getTime());
+    for (const start of candidates) {
+      if (start < base) continue;
+      if (rule.frequency === 'daily' && months && !months.includes(start.getUTCMonth())) continue;
+      if (
+        rule.frequency === 'daily' &&
+        rule.byDay?.length &&
+        !rule.byDay.some((d) => d.day === WEEKDAYS[start.getUTCDay()])
+      )
+        continue;
+      if ((until && start > until) || (rule.count !== undefined && count >= rule.count)) return;
+      count++;
+      if (start >= end) return;
+      yield start;
+    }
+    if (candidates.length > 0 && candidates[0] >= end) return;
+  }
+}
+
+/**
+ * The occurrences of an event overlapping [from, to) (instants). A floating event is placed in
+ * `floatingZone`; whole days are kept as dates.
+ */
+export function occurrences(series: EventSeries, from: Date, to: Date, floatingZone: string): CalendarEvent[] {
+  const zone = series.timeZone ?? floatingZone;
+  const base = wall(series.start);
+  // The period in the event's wall-clock time, a day wider: zones and whole days sort themselves out below.
+  const end = addDays(new Date(to.getTime() + 14 * 3600_000), 1);
+
+  const ids = new Set<string>();
+  if (series.rules.length === 0) ids.add(local(base));
+  for (const rule of series.rules) for (const start of starts(rule, base, end)) ids.add(local(start));
+  // Occurrences added by hand (overrides of no rule's date).
+  for (const id of Object.keys(series.overrides)) if (wall(id) < end) ids.add(id);
+
+  const repeat = repeatOf(series.rules, base);
+  /** Start and end as the app keeps them: dates for whole days, instants otherwise. */
+  const times = (start: Date, duration: string) => {
+    const finish = addDuration(start, duration);
+    return series.allDay
+      ? { start: local(start).slice(0, 10), end: local(finish).slice(0, 10) }
+      : {
+          start: instantOf(local(start).slice(0, 16), zone).toISOString(),
+          end: instantOf(local(finish).slice(0, 16), zone).toISOString(),
+        };
+  };
+  const first = series.rules.length > 0 ? times(base, series.duration) : null;
+
+  const list: CalendarEvent[] = [];
+  for (const id of ids) {
+    const override = series.rules.length > 0 ? series.overrides[id] : undefined;
+    if (override?.excluded) continue;
+    const common = {
+      id: series.id,
+      accountId: series.accountId,
+      calendarId: series.calendarId,
+      occurrence: series.rules.length > 0 ? id : null,
+      title: override?.title ?? series.title,
+      location: override && 'locations' in override ? locationOf(override.locations) : series.location,
+      description: override?.description ?? series.description,
+      repeat,
+      seriesZone: series.timeZone,
+      series: first,
+      ...times(wall(override?.start ?? id), override?.duration ?? series.duration),
+    };
+    const event: CalendarEvent = series.allDay ? { ...common, allDay: true } : { ...common, allDay: false };
+    const startAt = event.allDay ? new Date(`${event.start}T00:00:00Z`).getTime() - 864e5 : Date.parse(event.start);
+    const endAt = event.allDay ? new Date(`${event.end}T00:00:00Z`).getTime() + 864e5 : Date.parse(event.end);
+    if (startAt < to.getTime() && endAt > from.getTime()) list.push(event);
+  }
+  return list;
+}
+
+/** The app's repeat choices, as rules; null for none. */
+export function rulesOf(repeat: Repeat): RecurrenceRule[] {
+  const rule = (frequency: RecurrenceRule['frequency'], extra: Partial<RecurrenceRule> = {}): RecurrenceRule[] => [
+    { '@type': 'RecurrenceRule', frequency, ...extra },
+  ];
+  switch (repeat) {
+    case 'daily':
+      return rule('daily');
+    case 'weekdays':
+      return rule('weekly', {
+        byDay: (['mo', 'tu', 'we', 'th', 'fr'] as const).map((day) => ({ '@type': 'NDay', day })),
+      });
+    case 'weekly':
+      return rule('weekly');
+    case 'monthly':
+      return rule('monthly');
+    case 'yearly':
+      return rule('yearly');
+    default:
+      return [];
+  }
+}
+
+/** Which of the app's choices rules are, "custom" when none (kept as they are when the event changes). */
+export function repeatOf(rules: RecurrenceRule[], base: Date): Repeat {
+  if (rules.length === 0) return 'none';
+  if (rules.length > 1) return 'custom';
+  const [{ frequency, byDay, ...rest }] = rules;
+  delete rest['@type'];
+  if (Object.keys(rest).some((k) => k !== 'interval' && k !== 'firstDayOfWeek' && k !== 'rscale' && k !== 'skip'))
+    return 'custom';
+  if ((rest.interval ?? 1) !== 1) return 'custom';
+  const days = byDay
+    ?.map((d) => (d.nthOfPeriod ? '' : d.day))
+    .sort()
+    .join(',');
+  if (frequency === 'weekly' && days === 'fr,mo,th,tu,we') return 'weekdays';
+  if (byDay?.length && !(frequency === 'weekly' && days === WEEKDAYS[base.getUTCDay()])) return 'custom';
+  return (['daily', 'weekly', 'monthly', 'yearly'] as const).find((f) => f === frequency) ?? 'custom';
+}
+
+/** "PT1H30M", "P3D": the JSCalendar duration of whole minutes, or of whole days. */
+export function durationOf(minutes: number, days: boolean): string {
+  if (days) return `P${Math.round(minutes / 1440)}D`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `PT${h ? `${h}H` : ''}${m || !h ? `${m}M` : ''}`;
+}
+
+/** An event's timing as JSCalendar keeps it, from the form (times typed in the zone shown). */
+export function timingOf({ allDay, start, end, timeZone }: NewCalendarEvent) {
+  const minutes = wallMinutes(end) - wallMinutes(start);
+  return allDay
+    ? { allDay, start: `${start}T00:00:00`, duration: durationOf(minutes, true), timeZone: null }
+    : { allDay, start: `${start}:00`, duration: durationOf(minutes, false), timeZone };
+}
+
+/** JSCalendar locations from the one the form names. */
+export const locationsOf = (location: string) => (location ? { l: { '@type': 'Location', name: location } } : null);
+
+/** The names of JSCalendar locations, as one line. */
+export const locationOf = (locations: Record<string, { name?: string | null }> | null | undefined) =>
+  Object.values(locations ?? {})
+    .map((l) => l.name)
+    .filter(Boolean)
+    .join(', ');
+
+/**
+ * One occurrence changed: an override of its series. Its start is the series' wall-clock time,
+ * so a time typed in another zone is moved to the series' first.
+ */
+export function overrideOf(next: NewCalendarEvent, seriesZone: string | null): Override {
+  const timing = timingOf(next);
+  let start = timing.start;
+  if (!next.allDay && seriesZone && seriesZone !== next.timeZone) {
+    const there = wallClock(instantOf(next.start, next.timeZone), seriesZone);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    start = `${there.getFullYear()}-${pad(there.getMonth() + 1)}-${pad(there.getDate())}T${pad(there.getHours())}:${pad(there.getMinutes())}:00`;
+  }
+  return {
+    start,
+    duration: timing.duration,
+    title: next.title,
+    description: next.description,
+    locations: locationsOf(next.location),
+  };
+}

@@ -4,7 +4,7 @@ import { useI18n } from '../i18n';
 import type { CalendarEvent } from '../types';
 import { daysOfWeek, isoDate, sameDay } from './dates';
 import { EventChip, eventStyle } from './EventChip';
-import { placeDay, placeWeek } from './events';
+import { eventKey, placeDay, placeWeek } from './events';
 import { offsetOf } from './zone';
 
 interface Props {
@@ -78,7 +78,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
         >
           {allDay.map(({ event, from, to, row }) => (
             <div
-              key={`${event.accountId}/${event.id}`}
+              key={eventKey(event)}
               className="px-0.5"
               style={{ gridColumn: `${from + 2} / ${to + 3}`, gridRow: row + 1 }}
             >
@@ -120,7 +120,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
               {placeDay(events, d, zone).map((p) => (
                 <button
                   type="button"
-                  key={`${p.event.accountId}/${p.event.id}`}
+                  key={eventKey(p.event)}
                   onClick={() => onOpen(p.event)}
                   className={cx(
                     'absolute flex flex-col items-stretch overflow-hidden rounded-md px-1.5 py-0.5 text-left text-xs leading-tight hover:brightness-110',

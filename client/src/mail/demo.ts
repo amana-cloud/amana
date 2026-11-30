@@ -1,5 +1,6 @@
 import { addDays, isoDate, weekOf } from '../calendar/dates';
-import { deviceZone, instantOf } from '../calendar/zone';
+import { type EventSeries, occurrences, overrideOf, rulesOf, timingOf } from '../calendar/recurrence';
+import { deviceZone } from '../calendar/zone';
 import { categoryOf, sortOnArrival } from '../categories';
 import { absent, absentEmails, demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
 import { previewOf, stripAccents } from '../format';
@@ -385,90 +386,98 @@ function createDemoCalendars(): CalendarApi {
       editable: false,
     },
   ];
-  // This week's, wherever and whenever the demo opens: Monday, then n days after it.
+  // This week's, wherever and whenever the demo opens: Monday, then n days after it, in this device's zone.
   const monday = weekOf(new Date());
   const day = (n: number) => isoDate(addDays(monday, n));
-  const at = (n: number, time: string) => instantOf(`${day(n)}T${time}`, deviceZone()).toISOString();
+  const zone = deviceZone();
   const timed = (
     id: string,
     calendar: Calendar,
     title: string,
     n: number,
-    from: string,
-    to: string,
-    location = '',
-    description = '',
-  ) => ({
+    start: string,
+    duration: string,
+    more: Partial<EventSeries> = {},
+  ): EventSeries => ({
     id,
     accountId: calendar.accountId,
     calendarId: calendar.id,
     title,
-    location,
-    description,
-    recurring: false,
-    allDay: false as const,
-    start: at(n, from),
-    end: at(n, to),
+    location: '',
+    description: '',
+    allDay: false,
+    start: `${day(n)}T${start}:00`,
+    timeZone: zone,
+    duration,
+    rules: [],
+    overrides: {},
+    ...more,
   });
   const [personal, work, shared] = store;
-  const events: CalendarEvent[] = [
-    timed('standup', shared, 'Point d’équipe', 0, '09:30', '10:00'),
-    timed(
-      'review',
-      work,
-      'Revue de la maquette avec Léa',
-      1,
-      '14:00',
-      '15:30',
-      'Studio Martin, 12 rue des Arts',
-      'Relire ensemble la maquette de la page d’accueil et décider des couleurs.',
-    ),
-    timed('lunch', personal, 'Déjeuner avec Camille', 2, '12:30', '13:45'),
-    timed('client', work, 'Appel client : Studio Martin', 2, '13:00', '14:00'),
-    timed('sprint', shared, 'Revue de sprint', 3, '16:00', '17:00'),
-    timed('dentist', personal, 'Dentiste', 4, '08:30', '09:15'),
+  const series: EventSeries[] = [
+    // Every Monday, from a month ago: the weeks before and after show it too.
+    timed('standup', shared, 'Point d’équipe', -28, '09:30', 'PT30M', { rules: rulesOf('weekly') }),
+    timed('review', work, 'Revue de la maquette avec Léa', 1, '14:00', 'PT1H30M', {
+      location: 'Studio Martin, 12 rue des Arts',
+      description: 'Relire ensemble la maquette de la page d’accueil et décider des couleurs.',
+    }),
+    timed('lunch', personal, 'Déjeuner avec Camille', 2, '12:30', 'PT1H15M'),
+    timed('client', work, 'Appel client : Studio Martin', 2, '13:00', 'PT1H'),
+    timed('sprint', shared, 'Revue de sprint', 3, '16:00', 'PT1H'),
+    timed('dentist', personal, 'Dentiste', 4, '08:30', 'PT45M'),
+    // Mondays, Wednesdays and Fridays: a rule of the app's choices does not name, kept as it is.
+    timed('run', personal, 'Course à pied', -7, '07:00', 'PT45M', {
+      rules: [
+        {
+          '@type': 'RecurrenceRule',
+          frequency: 'weekly',
+          byDay: (['mo', 'we', 'fr'] as const).map((d) => ({ '@type': 'NDay', day: d })),
+        },
+      ],
+    }),
     {
-      id: 'fair',
-      accountId: work.accountId,
-      calendarId: work.id,
-      title: 'Salon du numérique',
-      location: 'Parc des expositions',
-      description: '',
-      recurring: false,
+      ...timed('fair', work, 'Salon du numérique', 3, '00:00', 'P2D', { location: 'Parc des expositions' }),
       allDay: true,
-      start: day(3),
-      end: day(5),
+      timeZone: null,
     },
   ];
+  const find = (event: CalendarEvent) => series.find((e) => e.id === event.id && e.accountId === event.accountId);
+  const fromForm = (id: string, next: NewCalendarEvent, previous?: EventSeries): EventSeries => ({
+    id,
+    accountId: next.calendar.accountId,
+    calendarId: next.calendar.id,
+    title: next.title,
+    location: next.location,
+    description: next.description,
+    ...timingOf(next),
+    rules: next.repeat === 'custom' ? (previous?.rules ?? []) : rulesOf(next.repeat),
+    overrides: previous?.overrides ?? {},
+  });
   let next = 0;
   let nextEvent = 0;
   return {
     list: async () => store.map((c) => ({ ...c })),
-    events: async (shown, from, to) =>
-      events.filter((e) => {
-        if (!shown.some((c) => c.id === e.calendarId && c.accountId === e.accountId)) return false;
-        // Whole days are floating: the caller sorts out the edges.
-        const start = new Date(e.allDay ? `${e.start}T00:00:00Z` : e.start).getTime() - (e.allDay ? 864e5 : 0);
-        const end = new Date(e.allDay ? `${e.end}T00:00:00Z` : e.end).getTime() + (e.allDay ? 864e5 : 0);
-        return start < to.getTime() && end > from.getTime();
-      }),
-    createEvent: async (next) => {
-      const event = demoEvent(`event-${nextEvent++}`, next);
-      events.push(event);
-      return event;
+    events: async (shown, from, to, floatingZone) =>
+      series
+        .filter((e) => shown.some((c) => c.id === e.calendarId && c.accountId === e.accountId))
+        .flatMap((e) => occurrences(e, from, to, floatingZone)),
+    createEvent: async (form) => {
+      series.push(fromForm(`event-${nextEvent++}`, form));
     },
-    updateEvent: async (event, next) => {
-      const updated = demoEvent(event.id, next);
-      events.splice(
-        events.findIndex((e) => e.id === event.id && e.accountId === event.accountId),
-        1,
-        updated,
-      );
-      return updated;
+    updateEvent: async (event, form, scope) => {
+      const found = find(event);
+      if (!found) return;
+      if (event.occurrence && scope === 'occurrence') {
+        found.overrides[event.occurrence] = overrideOf(form, found.timeZone);
+        return;
+      }
+      series.splice(series.indexOf(found), 1, fromForm(found.id, form, found));
     },
-    deleteEvent: async (event) => {
-      const index = events.findIndex((e) => e.id === event.id && e.accountId === event.accountId);
-      if (index !== -1) events.splice(index, 1);
+    deleteEvent: async (event, scope) => {
+      const found = find(event);
+      if (!found) return;
+      if (event.occurrence && scope === 'occurrence') found.overrides[event.occurrence] = { excluded: true };
+      else series.splice(series.indexOf(found), 1);
     },
     create: async (name, color) => {
       const calendar = { id: `created-${next++}`, name, color, visible: true, ...mine };
@@ -480,30 +489,6 @@ function createDemoCalendars(): CalendarApi {
       if (found) Object.assign(found, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
     },
   };
-}
-
-/** An event as a server would keep it: whole days as dates, timed ones as instants. */
-function demoEvent(
-  id: string,
-  { calendar, title, allDay, start, end, timeZone, location, description }: NewCalendarEvent,
-): CalendarEvent {
-  const base = {
-    id,
-    accountId: calendar.accountId,
-    calendarId: calendar.id,
-    title,
-    location,
-    description,
-    recurring: false,
-  };
-  return allDay
-    ? { ...base, allDay: true, start, end }
-    : {
-        ...base,
-        allDay: false,
-        start: instantOf(start, timeZone).toISOString(),
-        end: instantOf(end, timeZone).toISOString(),
-      };
 }
 
 function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
