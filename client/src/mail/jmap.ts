@@ -549,11 +549,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   function toEmail(e: Cached, labelIds: Set<string>): Email {
     const roles = new Set(Object.keys(e.mailboxIds).map((id) => mailboxes.find((m) => m.id === id)?.role));
     const personal = roleMailbox('personal');
-    const folder: StorageFolder = e.keywords.$draft
-      ? 'drafts'
+    // A draft thrown away or kept personal keeps its $draft keyword: where it sits comes first.
+    const folder: StorageFolder = roles.has(ROLES.trash)
+      ? 'trash'
       : personal && e.mailboxIds[personal]
         ? 'personal'
-        : (FOLDER_PRIORITY.find((f) => roles.has(ROLES[f])) ?? 'archive');
+        : e.keywords.$draft
+          ? 'drafts'
+          : (FOLDER_PRIORITY.find((f) => roles.has(ROLES[f])) ?? 'archive');
     const attachments: Attachment[] = e.attachments.map((a) => ({
       name: a.name ?? 'attachment',
       size: a.size,
