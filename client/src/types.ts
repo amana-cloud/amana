@@ -1,3 +1,4 @@
+import type { CustomRule } from './calendar/recurrence';
 import type { Category } from './categories';
 export type FolderId = 'inbox' | 'drafts' | 'sent' | 'starred' | 'archive' | 'personal' | 'spam' | 'trash';
 
@@ -254,6 +255,8 @@ export type CalendarEvent = {
   /** Of a repeating event, which occurrence (its original wall-clock start); null otherwise. */
   occurrence: string | null;
   repeat: Repeat;
+  /** Of a repeating event, its rule as the form edits it; null when the form cannot say it. */
+  rule: CustomRule | null;
   /** Reminders, in minutes before its start (a whole day starts at midnight: -540 is 9:00 that day). */
   reminders: number[];
   /** The zone its times are kept in (null: floating), and for a repeating one, its first occurrence's times. */
@@ -290,6 +293,8 @@ export interface NewCalendarEvent {
   location: string;
   description: string;
   repeat: Repeat;
+  /** Of a "custom" repeat, the rule; null keeps the rules the event has. */
+  rule: CustomRule | null;
   /** Minutes before the start, as on CalendarEvent. */
   reminders: number[];
 }

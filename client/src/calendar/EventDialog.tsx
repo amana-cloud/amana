@@ -18,7 +18,10 @@ import type { EventScope } from '../mail/source';
 import type { Calendar, CalendarEvent, NewCalendarEvent, Repeat } from '../types';
 import { colorOf } from './colors';
 import { addDays, isoDate } from './dates';
+import { RuleEditor } from './RuleEditor';
+import { type CustomRule, customFor } from './recurrence';
 import { defaultReminders, REMINDER_CHOICES, reminderLabel } from './reminders';
+import { describeRule } from './ruleText';
 import { ZonePicker } from './ZonePicker';
 import { deviceZone, offsetOf, wallClock, wallMinutes } from './zone';
 
@@ -34,6 +37,8 @@ export interface EventDraft {
   location: string;
   description: string;
   repeat: Repeat;
+  /** Of a custom repeat, its rule; null when the form cannot say it (kept as it is). */
+  rule: CustomRule | null;
   /** The zone its times are typed in, and kept in. */
   timeZone: string;
   /** Minutes before the start. */
@@ -72,6 +77,7 @@ export function draftAt(calendars: Calendar[], day: Date, hour: number, zone: st
     location: '',
     description: '',
     repeat: 'none',
+    rule: null,
     timeZone: zone,
     reminders: defaultReminders(false),
   };
@@ -90,6 +96,7 @@ export function draftOf(event: CalendarEvent, shownZone: string, scope: EventSco
     location: event.location,
     description: event.description,
     repeat: event.repeat,
+    rule: event.repeat === 'custom' ? event.rule : null,
     timeZone: zone,
     reminders: event.reminders,
   };
@@ -125,6 +132,16 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
   const [location, setLocation] = useState(initial.location);
   const [description, setDescription] = useState(initial.description);
   const [repeat, setRepeat] = useState<Repeat>(initial.repeat);
+  const [rule, setRule] = useState<CustomRule | null>(initial.rule);
+  /** Made elsewhere, beyond what the form says: kept as it is, unless another repeat is chosen. */
+  const keptAsIs = initial.repeat === 'custom' && initial.rule === null;
+  // The first occurrence's day, its wall-clock date read in UTC.
+  const base = new Date(`${startDate || isoDate(new Date())}T00:00:00Z`);
+  const ruleInvalid = repeat === 'custom' && rule?.end.kind === 'until' && rule.end.date < startDate;
+  const chooseRepeat = (next: Repeat) => {
+    setRepeat(next);
+    if (next === 'custom' && !rule && !keptAsIs) setRule(customFor(base));
+  };
   const [zone, setZone] = useState(initial.timeZone);
   const [reminders, setReminders] = useState(initial.reminders);
   /** The zone is offered when asked for, or from the start when it is not the one the calendar shows. */
@@ -158,7 +175,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || backwards || !calendar) return;
+    if (!title.trim() || backwards || ruleInvalid || !calendar) return;
     // Asked while the person acts: browsers refuse the question otherwise.
     if (reminders.length > 0 && 'Notification' in window && Notification.permission === 'default')
       void Notification.requestPermission();
@@ -172,6 +189,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
       location: location.trim(),
       description: description.trim(),
       repeat,
+      rule: repeat === 'custom' ? rule : null,
       reminders: [...new Set(reminders)].sort((a, b) => a - b),
     });
   };
@@ -194,7 +212,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
   };
   const blocked = reminders.length > 0 && 'Notification' in window && Notification.permission === 'denied';
 
-  const repeatChoices = (date: string, custom: boolean): [Repeat, string][] => {
+  const repeatChoices = (date: string): [Repeat, string][] => {
     const day = date ? new Date(`${date}T00:00`) : new Date();
     const weekday = new Intl.DateTimeFormat(lang, { weekday: 'long' }).format(day);
     const dayMonth = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long' }).format(day);
@@ -206,7 +224,8 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
       ['monthly', t.repeatMonthly(day.getDate())],
       ['yearly', t.repeatYearly(dayMonth)],
     ];
-    return custom ? [...choices, ['custom', t.repeatCustom]] : choices;
+    const custom = rule ? describeRule(t, lang, rule, base) : keptAsIs ? t.repeatCustom : t.repeatCustomize;
+    return [...choices, ['custom', custom]];
   };
 
   /** A row: its icon in the left column, its fields beside. */
@@ -332,9 +351,9 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
                     className="border-line-emphasis bg-canvas text-fg h-8 max-w-60 rounded-md border pr-2 pl-8 text-sm"
                     aria-label={t.repeat}
                     value={repeat}
-                    onChange={(e) => setRepeat(e.target.value as Repeat)}
+                    onChange={(e) => chooseRepeat(e.target.value as Repeat)}
                   >
-                    {repeatChoices(startDate, initial.repeat === 'custom').map(([value, label]) => (
+                    {repeatChoices(startDate).map(([value, label]) => (
                       <option key={value} value={value}>
                         {label}
                       </option>
@@ -343,6 +362,9 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
                 </span>
               )}
             </div>
+            {repeatable && repeat === 'custom' && rule && (
+              <RuleEditor rule={rule} base={base} startDate={startDate} onChange={setRule} />
+            )}
           </fieldset>,
         )}
 
@@ -446,7 +468,11 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t.cancel}
           </button>
-          <button type="submit" className="btn btn-primary" disabled={!title.trim() || backwards || !calendar}>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={!title.trim() || backwards || ruleInvalid || !calendar}
+          >
             {editing ? t.saveChanges : t.create}
           </button>
         </footer>

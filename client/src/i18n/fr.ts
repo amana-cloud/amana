@@ -278,6 +278,41 @@ export const fr = {
           : `${daysBefore} jours avant à ${time}`,
   dismissReminder: (title: string) => `Fermer le rappel de « ${title} »`,
   notificationsBlocked: 'Le navigateur bloque les notifications : les rappels s’affichent seulement dans Amana ouvert.',
+  repeatCustomize: 'Personnalisée…',
+  repeatEvery: 'Répéter tous les',
+  repeatInterval: 'Intervalle',
+  repeatUnit: 'Unité',
+  repeatUnits: (n: number) => ({
+    daily: n > 1 ? 'jours' : 'jour',
+    weekly: n > 1 ? 'semaines' : 'semaine',
+    monthly: 'mois',
+    yearly: n > 1 ? 'ans' : 'an',
+  }),
+  repeatOnWeekdays: 'Jours de la semaine',
+  repeatMonthDay: 'Jour du mois',
+  repeatMonthDate: (day: number) => `Le ${day} du mois`,
+  repeatMonthNth: (nth: number, weekday: string) => `Le ${nth === 1 ? '1er' : `${nth}e`} ${weekday} du mois`,
+  repeatMonthLast: (weekday: string) => `Le dernier ${weekday} du mois`,
+  repeatEnds: 'Fin',
+  repeatNever: 'Jamais',
+  repeatOnDate: 'Le',
+  repeatUntilDate: 'Date de fin de la répétition',
+  repeatAfter: 'Après',
+  repeatCount: 'Nombre de fois',
+  repeatTimesUnit: 'fois',
+  ruleEvery: (n: number, unit: 'daily' | 'weekly' | 'monthly' | 'yearly') =>
+    unit === 'weekly'
+      ? n > 1
+        ? `Toutes les ${n} semaines`
+        : 'Toutes les semaines'
+      : n > 1
+        ? `Tous les ${n} ${{ daily: 'jours', monthly: 'mois', yearly: 'ans' }[unit]}`
+        : { daily: 'Tous les jours', monthly: 'Tous les mois', yearly: 'Tous les ans' }[unit],
+  ruleOn: (what: string) => ` le ${what}`,
+  ruleNth: (nth: number, weekday: string) => `${nth === 1 ? '1er' : `${nth}e`} ${weekday}`,
+  ruleLast: (weekday: string) => `dernier ${weekday}`,
+  ruleUntil: (date: string) => `, jusqu’au ${date}`,
+  ruleTimes: (n: number) => `, ${n} fois`,
   repeatNone: 'Ne pas répéter',
   repeatDaily: 'Tous les jours',
   repeatWeekdays: 'Du lundi au vendredi',

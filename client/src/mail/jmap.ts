@@ -7,7 +7,7 @@ import {
   occurrences,
   overrideOf,
   type RecurrenceRule,
-  rulesOf,
+  rulesFor,
   timingOf,
 } from '../calendar/recurrence';
 import {
@@ -141,6 +141,7 @@ interface JmapEvent {
 /** What the app writes of an event: what it is, when, where, and how it repeats ("custom" rules kept). */
 function jmapEventOf(next: NewCalendarEvent): Args {
   const { allDay, start, duration, timeZone } = timingOf(next);
+  const rules = rulesFor(next);
   return {
     title: next.title,
     description: next.description,
@@ -152,7 +153,7 @@ function jmapEventOf(next: NewCalendarEvent): Args {
     duration,
     timeZone,
     showWithoutTime: allDay,
-    ...(next.repeat === 'custom' ? {} : { recurrenceRules: rulesOf(next.repeat) }),
+    ...(rules ? { recurrenceRules: rules } : {}),
   };
 }
 

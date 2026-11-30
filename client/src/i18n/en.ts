@@ -1,5 +1,8 @@
 import type { Messages } from './fr';
 
+/** 1st, 2nd, 3rd, 4th, 5th. */
+const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n] ?? 'th'}`;
+
 export const en: Messages = {
   me: 'Me',
   folders: {
@@ -256,6 +259,37 @@ export const en: Messages = {
           : `${daysBefore} days before at ${time}`,
   dismissReminder: (title: string) => `Dismiss the reminder for “${title}”`,
   notificationsBlocked: 'The browser blocks notifications: reminders only show while Amana is open.',
+  repeatCustomize: 'Custom…',
+  repeatEvery: 'Repeat every',
+  repeatInterval: 'Interval',
+  repeatUnit: 'Unit',
+  repeatUnits: (n: number) => ({
+    daily: n > 1 ? 'days' : 'day',
+    weekly: n > 1 ? 'weeks' : 'week',
+    monthly: n > 1 ? 'months' : 'month',
+    yearly: n > 1 ? 'years' : 'year',
+  }),
+  repeatOnWeekdays: 'Days of the week',
+  repeatMonthDay: 'Day of the month',
+  repeatMonthDate: (day: number) => `On day ${day} of the month`,
+  repeatMonthNth: (nth: number, weekday: string) => `On the ${ordinal(nth)} ${weekday} of the month`,
+  repeatMonthLast: (weekday: string) => `On the last ${weekday} of the month`,
+  repeatEnds: 'Ends',
+  repeatNever: 'Never',
+  repeatOnDate: 'On',
+  repeatUntilDate: 'Repeat end date',
+  repeatAfter: 'After',
+  repeatCount: 'Number of times',
+  repeatTimesUnit: 'times',
+  ruleEvery: (n: number, unit: 'daily' | 'weekly' | 'monthly' | 'yearly') =>
+    n > 1
+      ? `Every ${n} ${{ daily: 'days', weekly: 'weeks', monthly: 'months', yearly: 'years' }[unit]}`
+      : { daily: 'Every day', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' }[unit],
+  ruleOn: (what: string) => ` on ${what}`,
+  ruleNth: (nth: number, weekday: string) => `the ${ordinal(nth)} ${weekday}`,
+  ruleLast: (weekday: string) => `the last ${weekday}`,
+  ruleUntil: (date: string) => `, until ${date}`,
+  ruleTimes: (n: number) => `, ${n} times`,
   repeatNone: 'Does not repeat',
   repeatDaily: 'Every day',
   repeatWeekdays: 'Monday to Friday',

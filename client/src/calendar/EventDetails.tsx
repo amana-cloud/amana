@@ -8,6 +8,7 @@ import type { Calendar, CalendarEvent } from '../types';
 import { colorOf } from './colors';
 import { addDays } from './dates';
 import { reminderLabel } from './reminders';
+import { describeRule } from './ruleText';
 import { cityOf } from './zone';
 
 interface Props {
@@ -66,7 +67,11 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose 
         {repeating && (
           <p className="flex gap-3">
             <Repeat size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.repeat} />
-            <span>{t.repeatSummary[event.repeat]}</span>
+            <span>
+              {event.rule && event.repeat === 'custom' && event.occurrence
+                ? describeRule(t, lang, event.rule, new Date(`${event.occurrence.slice(0, 10)}T00:00:00Z`))
+                : t.repeatSummary[event.repeat]}
+            </span>
           </p>
         )}
         {event.reminders.length > 0 && (

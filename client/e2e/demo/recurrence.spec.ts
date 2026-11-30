@@ -33,7 +33,7 @@ test('an event made to repeat every week shows the next week too', async ({ page
   const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
   await dialog.getByLabel('Titre').fill('Cours de piano');
   await dialog.getByLabel('Heure de début').fill('18:00');
-  await dialog.getByLabel('Répétition').selectOption('weekly');
+  await dialog.getByLabel('Répétition', { exact: true }).selectOption('weekly');
   await dialog.getByRole('button', { name: 'Créer' }).click();
   await expect(grid(page).getByText('Cours de piano')).toBeVisible();
 
@@ -69,20 +69,66 @@ test('one occurrence is renamed, the others keep their name', async ({ page }) =
   await page.getByRole('button', { name: 'Cet événement' }).click();
   const edit = page.getByRole('dialog', { name: 'Modifier' });
   // An occurrence follows its series' rule: no repeat to choose.
-  await expect(edit.getByLabel('Répétition')).toHaveCount(0);
+  await expect(edit.getByLabel('Répétition', { exact: true })).toHaveCount(0);
   await edit.getByLabel('Titre').fill('Course au parc');
   await edit.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(grid(page).getByRole('button', { name: /^Course au parc/ })).toHaveCount(1);
   await expect(runs(page)).toHaveCount(2);
 });
 
-test('the series is renamed, its rule made elsewhere kept as it is', async ({ page }) => {
+test('the series is renamed, its custom rule kept', async ({ page }) => {
   await runs(page).first().click();
-  await page.getByRole('dialog', { name: 'Course à pied' }).getByRole('button', { name: 'Modifier' }).click();
+  const details = page.getByRole('dialog', { name: 'Course à pied' });
+  await expect(details.getByText('Toutes les semaines le lundi, mercredi et vendredi')).toBeVisible();
+  await details.getByRole('button', { name: 'Modifier' }).click();
   await page.getByRole('button', { name: 'Toute la série' }).click();
   const edit = page.getByRole('dialog', { name: 'Modifier' });
-  await expect(edit.getByLabel('Répétition')).toHaveValue('custom');
+  await expect(edit.getByLabel('Répétition', { exact: true })).toHaveValue('custom');
+  for (const day of ['lundi', 'mercredi', 'vendredi'])
+    await expect(edit.getByRole('button', { name: day, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(edit.getByRole('button', { name: 'mardi', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await edit.getByLabel('Titre').fill('Footing');
   await edit.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(grid(page).getByRole('button', { name: /^Footing/ })).toHaveCount(3);
+});
+
+test('a custom repeat: every two days, three times', async ({ page }) => {
+  await page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill('Arrosage');
+  await dialog.getByLabel('Heure de début').fill('19:00');
+  await dialog.getByLabel('Répétition', { exact: true }).selectOption('custom');
+  await dialog.getByLabel('Unité').selectOption('daily');
+  await dialog.getByLabel('Intervalle').fill('2');
+  await dialog.getByLabel('Après').check();
+  await dialog.getByLabel('Nombre de fois').fill('3');
+  await expect(dialog.getByLabel('Répétition', { exact: true }).locator('option:checked')).toHaveText(
+    'Tous les 2 jours, 3 fois',
+  );
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+
+  // Three, over this week and the next; none after.
+  const watering = grid(page).getByRole('button', { name: /^Arrosage/ });
+  await expect(watering.first()).toBeVisible();
+  const thisWeek = await watering.count();
+  await grid(page).getByRole('button', { name: 'Semaine suivante' }).click();
+  await expect(watering).toHaveCount(3 - thisWeek);
+  await grid(page).getByRole('button', { name: 'Semaine suivante' }).click();
+  await expect(watering).toHaveCount(0);
+});
+
+test('a repeat ends on a date, not before the start', async ({ page }) => {
+  await page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill('Stage');
+  await dialog.getByLabel('Date de début').fill('2030-03-04');
+  await dialog.getByLabel('Répétition', { exact: true }).selectOption('custom');
+  await dialog.getByLabel('Le', { exact: true }).check();
+  await dialog.getByLabel('Date de fin de la répétition').fill('2030-03-01');
+  await expect(dialog.getByRole('button', { name: 'Créer' })).toBeDisabled();
+  await dialog.getByLabel('Date de fin de la répétition').fill('2030-03-25');
+  await expect(dialog.getByLabel('Répétition', { exact: true }).locator('option:checked')).toHaveText(
+    'Toutes les semaines le lundi, jusqu’au 25 mars 2030',
+  );
+  await expect(dialog.getByRole('button', { name: 'Créer' })).toBeEnabled();
 });

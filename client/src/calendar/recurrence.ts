@@ -290,6 +290,7 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
       description: override?.description ?? series.description,
       reminders: remindersOf(override ? patched(series.alerts, override, 'alerts') : series.alerts),
       repeat,
+      rule: series.rules.length > 0 ? customOf(series.rules, base) : null,
       seriesZone: series.timeZone,
       series: first,
       ...times(wall(override?.start ?? id), override?.duration ?? series.duration),
@@ -359,6 +360,12 @@ export function timingOf({ allDay, start, end, timeZone }: NewCalendarEvent) {
     : { allDay, start: `${start}:00`, duration: durationOf(minutes, false), timeZone };
 }
 
+/** The rules an event made or changed gets; undefined keeps those it has (a custom rule the form cannot say). */
+export function rulesFor(next: NewCalendarEvent): RecurrenceRule[] | undefined {
+  if (next.repeat !== 'custom') return rulesOf(next.repeat);
+  return next.rule ? [ruleOf(next.rule, wall(timingOf(next).start))] : undefined;
+}
+
 /** JSCalendar locations from the one the form names. */
 export const locationsOf = (location: string) => (location ? { l: { '@type': 'Location', name: location } } : null);
 
@@ -389,4 +396,102 @@ export function overrideOf(next: NewCalendarEvent, seriesZone: string | null): O
     locations: locationsOf(next.location),
     alerts: alertsOf(next.reminders),
   };
+}
+
+/** A rule the form edits: every N days, weeks (on some days), months (on a date or a weekday), or years; until when. */
+export interface CustomRule {
+  frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  interval: number;
+  /** Of a weekly rule, Monday first. */
+  weekdays: Weekday[];
+  /** Of a monthly rule: the same date, the same nth weekday (the 2nd Tuesday), or the last one. */
+  monthly: 'date' | 'nth' | 'last';
+  end: { kind: 'never' } | { kind: 'until'; date: string } | { kind: 'count'; count: number };
+}
+
+export type { Weekday };
+/** Monday first, as the week is shown. */
+export const WEEK: Weekday[] = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
+
+/** Which week of its month a day is in (1–5), and whether it is that weekday's last. */
+export function nthOf(day: Date): { nth: number; last: boolean } {
+  const date = day.getUTCDate();
+  return { nth: Math.ceil(date / 7), last: date + 7 > daysInMonth(day.getUTCFullYear(), day.getUTCMonth()) };
+}
+
+/** A new custom rule, from the first occurrence's day: every week on its weekday. */
+export function customFor(base: Date): CustomRule {
+  return {
+    frequency: 'weekly',
+    interval: 1,
+    weekdays: [WEEKDAYS[base.getUTCDay()]],
+    monthly: 'date',
+    end: { kind: 'never' },
+  };
+}
+
+const CUSTOM_KEYS = new Set([
+  '@type',
+  'frequency',
+  'interval',
+  'byDay',
+  'byMonthDay',
+  'count',
+  'until',
+  'firstDayOfWeek',
+  'rscale',
+  'skip',
+]);
+
+/** Rules as the form edits them; null when the form cannot say them (kept as they are). */
+export function customOf(rules: RecurrenceRule[], base: Date): CustomRule | null {
+  if (rules.length !== 1) return null;
+  const [rule] = rules;
+  if (Object.keys(rule).some((k) => !CUSTOM_KEYS.has(k))) return null;
+  if ((rule.rscale && rule.rscale !== 'gregorian') || (rule.skip && rule.skip !== 'omit')) return null;
+  const { frequency, byDay, byMonthDay } = rule;
+  if (frequency !== 'daily' && frequency !== 'weekly' && frequency !== 'monthly' && frequency !== 'yearly') return null;
+  const weekday = WEEKDAYS[base.getUTCDay()];
+  let weekdays: Weekday[] = [weekday];
+  let monthly: CustomRule['monthly'] = 'date';
+  if (frequency === 'weekly') {
+    if (byMonthDay?.length || byDay?.some((d) => d.nthOfPeriod)) return null;
+    if (byDay?.length) weekdays = WEEK.filter((d) => byDay.some((b) => b.day === d));
+  } else if (frequency === 'monthly') {
+    if (byMonthDay?.length && !(byMonthDay.length === 1 && byMonthDay[0] === base.getUTCDate())) return null;
+    if (byDay?.length) {
+      if (byMonthDay?.length || byDay.length !== 1 || byDay[0].day !== weekday) return null;
+      const { nth, last } = nthOf(base);
+      if (byDay[0].nthOfPeriod === nth) monthly = 'nth';
+      else if (byDay[0].nthOfPeriod === -1 && last) monthly = 'last';
+      else return null;
+    }
+  } else if (byDay?.length || byMonthDay?.length) return null;
+  const end: CustomRule['end'] =
+    rule.count !== undefined
+      ? { kind: 'count', count: rule.count }
+      : rule.until
+        ? { kind: 'until', date: rule.until.slice(0, 10) }
+        : { kind: 'never' };
+  return { frequency, interval: Math.max(1, rule.interval ?? 1), weekdays, monthly, end };
+}
+
+/** The rule a custom one is, for the first occurrence's day. */
+export function ruleOf(custom: CustomRule, base: Date): RecurrenceRule {
+  const rule: RecurrenceRule = { '@type': 'RecurrenceRule', frequency: custom.frequency };
+  if (custom.interval > 1) rule.interval = custom.interval;
+  if (custom.frequency === 'weekly' && custom.weekdays.length > 0)
+    rule.byDay = WEEK.filter((d) => custom.weekdays.includes(d)).map((day) => ({ '@type': 'NDay', day }));
+  if (custom.frequency === 'monthly' && custom.monthly !== 'date')
+    rule.byDay = [
+      {
+        '@type': 'NDay',
+        day: WEEKDAYS[base.getUTCDay()],
+        nthOfPeriod: custom.monthly === 'last' ? -1 : nthOf(base).nth,
+      },
+    ];
+  if (custom.end.kind === 'count') rule.count = Math.max(1, custom.end.count);
+  // The last day included, to its end, in the event's wall-clock time.
+  if (custom.end.kind === 'until') rule.until = `${custom.end.date}T23:59:59`;
+  return rule;
 }

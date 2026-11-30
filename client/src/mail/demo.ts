@@ -5,6 +5,7 @@ import {
   locationsOf,
   occurrences,
   overrideOf,
+  rulesFor,
   rulesOf,
   timingOf,
 } from '../calendar/recurrence';
@@ -461,7 +462,7 @@ function createDemoCalendars(): CalendarApi {
     locations: locationsOf(next.location),
     description: next.description,
     ...timingOf(next),
-    rules: next.repeat === 'custom' ? (previous?.rules ?? []) : rulesOf(next.repeat),
+    rules: rulesFor(next) ?? previous?.rules ?? [],
     overrides: previous?.overrides ?? {},
     alerts: alertsOf(next.reminders) ?? {},
   });
