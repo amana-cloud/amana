@@ -3,6 +3,11 @@
 Open-source webmail for an organization that hosts its own mail. People sign in
 with the organization's identity provider; nobody outside reads their messages.
 
+> **Status: in development, not ready for production.** Amana runs locally on a development
+> stack. Interfaces, configuration and stored data may still change without notice, and there is
+> no upgrade path, backup procedure or production guide yet. Try it, read it, report what you
+> find; do not trust it with an organization's mail for now.
+
 ## How it fits together
 
 ```
@@ -94,6 +99,9 @@ the web app checks and build, the demo tests in Chromium, and the sync service
 format, lint and tests.
 
 ## Production
+
+Amana is not ready for production yet (see the status above). The notes below record the
+deployment model it is being built for.
 
 `docker-compose.yml` is a development stack only: it publishes the mail server's HTTP and runs it
 with a recovery administrator, so that the seed script and the stack tests can reach it. In

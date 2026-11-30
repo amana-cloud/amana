@@ -77,6 +77,19 @@ h1 {
   line-height: 1.55;
 }
 .hero-lead { margin: 1rem auto 0; text-wrap: pretty; }
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0 0 1.25rem;
+  padding: .3rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: .85rem;
+}
+.status-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #d08a12; }
 .hero-actions {
   display: flex;
   justify-content: center;
@@ -235,6 +248,7 @@ figcaption strong { color: var(--ink); }
   .hero { padding-top: 2rem; }
   h1 { font-size: clamp(2rem, 10vw, 2.9rem); }
   .hero-lead { font-size: 1rem; }
+  .status-pill { font-size: .75rem; padding-inline: .65rem; }
   .hero-actions .button { padding-inline: .6rem; font-size: .9rem; }
   .showcase-tab { min-height: 44px; padding-inline: .7rem; }
   .showcase-panel { max-width: 25.75rem; margin-inline: auto; }
