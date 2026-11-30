@@ -42,7 +42,8 @@ interface Props extends ConversationHandlers {
   onReply: (email: Email) => void;
   onReplyAll: (email: Email) => void;
   onForward: (email: Email) => void;
-  onEditDraft: (email: Email) => void;
+  /** Resumes a draft; absent in a colleague's delegated mailbox, whose drafts stay theirs. */
+  onEditDraft?: (email: Email) => void;
   /** Saves an attachment; absent when attachments have no content (demo data). */
   onDownload?: (attachment: Attachment) => void;
   /** HTML body of a message that has one. */
@@ -274,7 +275,8 @@ interface CardProps {
   expanded: boolean;
   collapsible: boolean;
   onToggle: () => void;
-  onEditDraft: (email: Email) => void;
+  /** Resumes a draft; absent in a colleague's delegated mailbox, whose drafts stay theirs. */
+  onEditDraft?: (email: Email) => void;
   onDownload?: (attachment: Attachment) => void;
   loadHtml: (email: Email) => Promise<MessageHtml>;
   /** Whole text, once loaded: until then, the preview stands in. */
@@ -453,7 +455,7 @@ function MessageCard({
         </div>
       ) : null}
 
-      {isDraft && (
+      {isDraft && onEditDraft && (
         <div className="pb-4 pl-[52px] @max-[560px]/reader:pl-0">
           <button type="button" className="btn btn-primary btn-sm" onClick={() => onEditDraft(email)}>
             <Pencil size={15} />

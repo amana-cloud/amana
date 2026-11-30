@@ -944,7 +944,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             onReply={reply}
             onReplyAll={replyAll}
             onForward={forward}
-            onEditDraft={editDraft}
+            // A colleague's draft cannot move to one's own mailbox: it would be written and sent from there.
+            onEditDraft={openAccount?.delegated ? undefined : editDraft}
             onDownload={download}
             loadHtml={source.html}
             loadTexts={texts}
