@@ -17,6 +17,8 @@ const CI = !!process.env.CI;
 const ISSUERD_PORT = process.env.ISSUERD_PORT;
 
 const french = { locale: 'fr-FR', timezoneId: 'Europe/Paris' };
+// The tests compute days and times on the runner: in the browser's zone, wherever they run (CI is UTC).
+process.env.TZ = french.timezoneId;
 
 export default defineConfig({
   testDir: 'e2e',
