@@ -154,3 +154,15 @@ test('an event is kept in its own time zone, shown in the calendar’s', async (
   await expect(edit.getByLabel('Heure de début')).toHaveValue('10:00');
   await expect(edit.getByRole('button', { name: /^Fuseau de l’événement/ })).toContainText('Asia/Tokyo');
 });
+
+test('an event created late in the evening lasts an hour, past midnight', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-20T22:30:00+01:00'));
+  await newEvent(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await expect(dialog.getByLabel('Heure de début')).toHaveValue('23:00');
+  await expect(dialog.getByLabel('Heure de fin')).toHaveValue('00:00');
+  await expect(dialog.getByLabel('Date de fin')).toHaveValue('2026-11-21');
+  // The hour follows the start.
+  await dialog.getByLabel('Heure de début').fill('10:00');
+  await expect(dialog.getByLabel('Heure de fin')).toHaveValue('11:00');
+});

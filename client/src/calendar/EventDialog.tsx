@@ -79,8 +79,9 @@ export function draftAt(calendars: Calendar[], day: Date, hour: number, zone: st
     allDay: false,
     startDate: isoDate(day),
     startTime: `${pad(hour)}:00`,
-    endDate: isoDate(day),
-    endTime: hour === 23 ? '23:59' : `${pad(hour + 1)}:00`,
+    // An hour long, past midnight from 23:00: the length follows the start when it moves.
+    endDate: isoDate(hour === 23 ? addDays(day, 1) : day),
+    endTime: `${pad((hour + 1) % 24)}:00`,
     location: '',
     description: '',
     repeat: 'none',
