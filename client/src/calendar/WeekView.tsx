@@ -155,7 +155,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
                 <div
                   aria-hidden="true"
                   data-testid="now"
-                  className="bg-danger-emphasis absolute inset-x-0 z-10 h-0.5 before:absolute before:-top-1 before:-left-1 before:size-2.5 before:rounded-full before:bg-inherit"
+                  className="bg-danger-emphasis pointer-events-none absolute inset-x-0 z-10 h-0.5 before:absolute before:-top-1 before:-left-1 before:size-2.5 before:rounded-full before:bg-inherit"
                   style={{ top: ((now.getHours() * 60 + now.getMinutes()) / 60) * HOUR }}
                 />
               )}
