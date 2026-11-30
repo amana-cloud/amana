@@ -638,6 +638,26 @@ test('a conversation filed as personal leaves every shared folder, labels includ
   ).toHaveCount(0);
 });
 
+test('a reply being written goes to Personnel with its conversation, out of the shared Drafts', async ({
+  mailbox,
+  page,
+}) => {
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  const composer = page.getByRole('dialog');
+  await composer.getByPlaceholder('Votre message…').fill('Jeudi 14h, parfait.');
+  await composer.getByPlaceholder('Votre message…').press('Escape');
+
+  await mailbox.reader.getByRole('button', { name: 'Déplacer vers' }).click();
+  await page.getByRole('menuitem', { name: 'Personnel' }).click();
+  await expect(mailbox.toast).toContainText('Conversation rangée dans Personnel');
+
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  await mailbox.goTo('Brouillons');
+  await expect(mailbox.list.getByText(TEAM_MEETING)).toHaveCount(0);
+});
+
 test('a person leaves: access cut, mail handed over until a date, an automatic reply; it can be cancelled', async ({
   mailbox,
   page,

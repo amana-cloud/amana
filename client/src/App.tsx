@@ -90,8 +90,8 @@ const messageIds = (c: Conversation) => new Set(c.messages.map((m) => m.id));
 
 /** Where a message goes when its conversation moves: my own mail stays in "Sent" unless thrown away. */
 function relocate(email: Email, folder: StorageFolder, fromMe: boolean): Email {
-  if (email.folder === 'drafts') return email;
-  // Personal takes my own messages too: none may stay behind in a folder others can open.
+  // Personal takes my own messages and drafts too: none may stay behind in a folder others can open.
+  if (email.folder === 'drafts') return folder === 'personal' ? { ...email, folder, labels: [] } : email;
   const target = fromMe && folder !== 'trash' && folder !== 'personal' ? 'sent' : folder;
   if (target === 'personal') return { ...email, folder: target, labels: [] };
   return email.folder === target ? email : { ...email, folder: target };
