@@ -217,6 +217,8 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
       (error) => {
         console.error(error);
         reload();
+        // The grid comes back from the server; the open event, as it was before the answer.
+        setOpened((open) => (open && open.id === event.id && open.accountId === event.accountId ? event : open));
         setNotice(t.answerNotSent);
       },
     );
