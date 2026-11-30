@@ -93,6 +93,30 @@ Continuous integration (`.github/workflows/ci.yml`) runs what needs no stack:
 the web app checks and build, the demo tests in Chromium, and the sync service
 format, lint and tests.
 
+## Production
+
+`docker-compose.yml` is a development stack only: it publishes the mail server's HTTP and runs it
+with a recovery administrator, so that the seed script and the stack tests can reach it. In
+production, only these face the internet:
+
+| Public | For |
+| --- | --- |
+| A TLS proxy (443) | The web app's files on `/`, and `/api` and `/jmap` to the sync service (`API_LISTEN`). Give its address in `API_TRUSTED_PROXIES`. |
+| The mail server's SMTP (25) | Mail from other servers. Also submission (465) and IMAP (993) if people use a regular mail client. |
+| The identity provider's sign-in pages | People sign in there (`OIDC_ISSUER` is the address their browser uses). Its admin console stays private. |
+
+Everything else stays on the private network:
+
+- **The mail server's HTTP**, web admin included. The sync service reaches it at `STALWART_URL`, and
+  relays the web app's JMAP to it. It must not be reachable from anywhere else: the mail server
+  trusts the `X-Forwarded-For` the relay writes, and the same JMAP endpoint carries its
+  administration.
+- **The sync service's webhook listener** (`WEBHOOK_LISTEN`), which only the identity provider calls.
+- **The sync service itself**, apart from what the proxy passes on to it.
+
+Give the sync service an administrator account of its own in `STALWART_ADMIN`, rather than a
+recovery administrator (`STALWART_RECOVERY_ADMIN`), and keep its password out of the repository.
+
 ## License
 
 [MIT](LICENSE), copyright (c) 2026 Mlanawo MBECHEZI.
