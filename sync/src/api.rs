@@ -1043,13 +1043,13 @@ mod tests {
                 format!("{name}. IN MX 10 mail.amana.test.\n_jmap._tcp.{name}. IN SRV 0 1 443 mail.amana.test.\n")
             };
             Ok(vec![
-                MailDomain { id: "d2".into(), name: "amana.fr".into(), zone: zone("amana.fr") },
+                MailDomain { id: "d2".into(), name: "amana.example".into(), zone: zone("amana.example") },
                 MailDomain { id: "d1".into(), name: "amana.test".into(), zone: zone("amana.test") },
             ])
         }
         fn create_domain(&mut self, name: &str) -> Result<Option<String>> {
             let changes = self.0.as_ref().ok_or("down")?;
-            if name == "amana.fr" {
+            if name == "amana.example" {
                 return Ok(None);
             }
             changes.lock().unwrap().push(format!("domain {name}"));
@@ -1083,7 +1083,7 @@ mod tests {
             Ok(match (name, kind) {
                 ("amana.test", "MX") => vec!["10 mail.amana.test.".into()],
                 ("_jmap._tcp.amana.test", "SRV") => vec!["0 1 443 elsewhere.example.".into()],
-                ("amana.fr", "MX") => return Err("timed out".into()),
+                ("amana.example", "MX") => return Err("timed out".into()),
                 _ => vec![],
             })
         }
@@ -1175,7 +1175,7 @@ mod tests {
         assert_eq!(body["domain"], "amana.test");
         assert_eq!(body["users"][0]["storage"], json!({ "used": 1_500, "limit": 5_000 }));
         assert_eq!(body["users"][0]["aliases"], json!(["c.laurent@amana.test"]));
-        assert_eq!(body["domains"], json!(["amana.test", "amana.fr"]));
+        assert_eq!(body["domains"], json!(["amana.test", "amana.example"]));
         // No mailbox yet, or none read: unknown.
         assert_eq!(body["users"][1]["storage"], Value::Null);
         assert_eq!(body["users"][0]["username"], "camille");
@@ -1345,19 +1345,19 @@ mod tests {
             (status, body["reason"].as_str().unwrap_or_default().to_owned())
         };
         // Local parts go on the main domain; whole addresses on any of the organization's.
-        assert_eq!(put("g1", json!(["Contact", "contact@amana.test", "bureau@AMANA.fr"])).0, 204);
+        assert_eq!(put("g1", json!(["Contact", "contact@amana.test", "bureau@AMANA.example"])).0, 204);
         assert_eq!(put("g1", json!([])).0, 204);
         assert_eq!(put("g1", json!(["camille"])), (409, "taken".into()));
         assert_eq!(put("g1", json!(["support"])), (409, "taken".into()));
         // A person's name is free on another domain.
-        assert_eq!(put("g1", json!(["camille@amana.fr"])).0, 204);
+        assert_eq!(put("g1", json!(["camille@amana.example"])).0, 204);
         assert_eq!(put("g1", json!(["c.laurent"])), (409, "taken".into()));
-        assert_eq!(put("g1", json!(["contact@ailleurs.fr"])), (422, "invalid".into()));
+        assert_eq!(put("g1", json!(["contact@ailleurs.example"])), (422, "invalid".into()));
         assert_eq!(put("g1", json!(["é"])), (422, "invalid".into()));
         assert_eq!(put("u2", json!(["moi.bis"])).0, 404);
         assert_eq!(
             setup.changes(),
-            ["aliases g1 =contact@amana.test,bureau@amana.fr", "aliases g1 =", "aliases g1 =camille@amana.fr"]
+            ["aliases g1 =contact@amana.test,bureau@amana.example", "aliases g1 =", "aliases g1 =camille@amana.example"]
         );
     }
 
@@ -1391,8 +1391,8 @@ mod tests {
         let mut setup = Setup::new(Some(directory()));
         let mut post = |name: &str| setup.admin(Method::POST, "/api/admin/domains", json!({ "name": name }));
         assert_eq!(post("Amana.org."), (201, json!({ "id": "d9", "name": "amana.org" })));
-        assert_eq!(post("amana.fr").0, 409);
-        for bad in ["amana", "-amana.fr", "ama na.fr", "amana..fr", "amaña.fr"] {
+        assert_eq!(post("amana.example").0, 409);
+        for bad in ["amana", "-amana.example", "ama na.example", "amana..example", "amaña.example"] {
             assert_eq!(post(bad).0, 422, "{bad}");
         }
         let mut delete = |id: &str| {

@@ -56,7 +56,7 @@ for (const { lang, locale, t } of languages) {
     });
 
     test('admin', async ({ page }) => {
-      await (await sidebarButton(page, t, /moi@amana\.local/)).click();
+      await (await sidebarButton(page, t, /moi@amana\.test/)).click();
       await page
         .getByRole('dialog', { name: t.account })
         .getByRole('button', { name: new RegExp(`^${t.administration}`) })

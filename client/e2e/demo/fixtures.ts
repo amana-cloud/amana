@@ -40,7 +40,7 @@ export class Mailbox {
 
   /** Opens the account panel, from the account button at the bottom of the sidebar. */
   async openAccount(): Promise<Locator> {
-    await (await this.sidebarButton(/moi@amana\.local/)).click();
+    await (await this.sidebarButton(/moi@amana\.test/)).click();
     const panel = this.page.getByRole('dialog', { name: 'Compte' });
     await expect(panel).toBeVisible();
     return panel;

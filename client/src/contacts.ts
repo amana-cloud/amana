@@ -39,7 +39,7 @@ export function suggestContacts(contacts: Contact[], text: string, exclude: Cont
   return result;
 }
 
-/** `Camille <camille@x.fr>, hugo@y.fr` → contacts, reusing the names we already know. */
+/** `Camille <camille@x.example>, hugo@y.example` → contacts, reusing the names we already know. */
 export function parseAddresses(text: string, known: Contact[]): Contact[] {
   return text
     .split(/[,;\n]/)

@@ -317,7 +317,7 @@ const DEMO_DIRECTORY: AdminDirectory = {
     {
       id: 'g1',
       name: 'direction',
-      address: 'direction@amana.local',
+      address: 'direction@amana.test',
       members: 1,
       storage: { used: Math.round(0.2 * GB), limit: null },
       aliases: [],
@@ -325,20 +325,20 @@ const DEMO_DIRECTORY: AdminDirectory = {
     {
       id: 'g2',
       name: 'equipe',
-      address: 'equipe@amana.local',
+      address: 'equipe@amana.test',
       members: 3,
       storage: { used: Math.round(3.4 * GB), limit: 10 * GB },
-      aliases: ['contact@amana.local'],
+      aliases: ['contact@amana.test'],
     },
   ],
   you: 'u4',
-  domain: 'amana.local',
-  domains: ['amana.local'],
+  domain: 'amana.test',
+  domains: ['amana.test'],
 };
 
 /** The records a mail server asks a domain to publish, as Stalwart writes them. */
 function demoRecords(name: string): AdminDomain['records'] {
-  const host = 'mail.amana.local';
+  const host = 'mail.amana.test';
   return [
     {
       name: `v1-ed25519-20261126._domainkey.${name}`,
@@ -431,8 +431,8 @@ function createDemoCalendars(): CalendarApi {
     ...more,
   });
   const [personal, work, shared] = store;
-  const lea = { name: 'Léa Martin', email: 'lea@studio-martin.fr' };
-  const camille = { name: 'Camille Laurent', email: 'camille@amana.local' };
+  const lea = { name: 'Léa Martin', email: 'lea@studio-martin.example' };
+  const camille = { name: 'Camille Laurent', email: 'camille@amana.test' };
   /** Invited by the person, with the answers given: as the server would keep them. */
   const invites = (contacts: Contact[], answers: ParticipationStatus[]) => {
     const { participants } = participantsFor(contacts, me, []);

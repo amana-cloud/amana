@@ -93,8 +93,8 @@ test('shows inline images from their Content-ID, and drops unknown ones', async 
 });
 
 test('opens links in a new tab without a referrer, but keeps in-message anchors', async ({ page }) => {
-  const { document } = await prepare(page, '<a href="https://exemple.fr">Site</a><a href="#bas">Bas</a>');
-  expect(document).toContain('<a href="https://exemple.fr" target="_blank" rel="noopener noreferrer">');
+  const { document } = await prepare(page, '<a href="https://example.org">Site</a><a href="#bas">Bas</a>');
+  expect(document).toContain('<a href="https://example.org" target="_blank" rel="noopener noreferrer">');
   expect(document).toContain('<a href="#bas">');
 });
 

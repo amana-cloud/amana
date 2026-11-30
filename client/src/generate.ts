@@ -66,7 +66,7 @@ const LAST = [
   'Picard',
   'Rolland',
 ];
-const DOMAINS = ['exemple.fr', 'mail.exemple', 'studio.exemple', 'agence.exemple', 'asso.exemple'];
+const DOMAINS = ['example.org', 'mail.example', 'studio.example', 'agence.example', 'asso.example'];
 
 const HUMAN_SUBJECTS = [
   'Point sur le projet',
@@ -144,49 +144,49 @@ interface Sender {
 const AUTOMATED: Sender[] = [
   {
     kind: 'newsletter',
-    contact: { name: 'La Lettre du Dev', email: 'hebdo@lettre-du-dev.exemple' },
+    contact: { name: 'La Lettre du Dev', email: 'hebdo@lettre-du-dev.example' },
     subjects: ['Le récap de la semaine n°{n}', 'Dossier : tester ses interfaces', 'Les articles à ne pas manquer'],
     body: 'Au sommaire cette semaine : les nouveautés des navigateurs, un retour d’expérience sur une migration et une sélection de lectures.',
   },
   {
     kind: 'newsletter',
-    contact: { name: 'Le Petit Écho', email: 'redaction@petit-echo.exemple' },
+    contact: { name: 'Le Petit Écho', email: 'redaction@petit-echo.example' },
     subjects: ['Le récap de la semaine', 'L’agenda du week-end', 'Ce qui change en ville ce mois-ci'],
     body: 'Cette semaine : les travaux du centre-ville, la réouverture du marché couvert et notre sélection de sorties.',
   },
   {
     kind: 'newsletter',
-    contact: { name: 'Cuisine & Saisons', email: 'bonjour@cuisine-saisons.exemple' },
+    contact: { name: 'Cuisine & Saisons', email: 'bonjour@cuisine-saisons.example' },
     subjects: ['3 recettes de saison', 'Le menu de la semaine', 'Nos idées pour le dimanche'],
     body: 'Des légumes de saison, des recettes simples et un dessert pour finir en beauté.',
   },
   {
     kind: 'newsletter',
-    contact: { name: 'Tech Hebdo', email: 'news@tech-hebdo.exemple' },
+    contact: { name: 'Tech Hebdo', email: 'news@tech-hebdo.example' },
     subjects: ['L’essentiel de la tech n°{n}', 'Ce qu’il fallait retenir cette semaine'],
     body: 'Les annonces marquantes de la semaine, résumées en cinq minutes de lecture.',
   },
   {
     kind: 'promo',
-    contact: { name: 'Boutique Mode', email: 'offres@boutique-mode.exemple' },
+    contact: { name: 'Boutique Mode', email: 'offres@boutique-mode.example' },
     subjects: ['-{p} % sur une sélection', 'Les soldes continuent', 'Offre réservée aux membres'],
     body: 'Profitez de nos remises sur toute la collection, dans la limite des stocks disponibles.',
   },
   {
     kind: 'promo',
-    contact: { name: 'Sport Avenue', email: 'promo@sport-avenue.exemple' },
+    contact: { name: 'Sport Avenue', email: 'promo@sport-avenue.example' },
     subjects: ['Livraison gratuite ce week-end', '-{p} % sur le running', 'Black Friday : jusqu’à -{p} %'],
     body: 'Équipez-vous pour la saison avec nos meilleures remises.',
   },
   {
     kind: 'promo',
-    contact: { name: 'Maison & Déco', email: 'news@maison-deco.exemple' },
+    contact: { name: 'Maison & Déco', email: 'news@maison-deco.example' },
     subjects: ['Offre spéciale salon', 'Soldes d’hiver : -{p} %'],
     body: 'Nouvelle collection et remises exceptionnelles en magasin et en ligne.',
   },
   {
     kind: 'social',
-    contact: { name: 'Réseau Pro', email: 'notifications@reseau-pro.exemple' },
+    contact: { name: 'Réseau Pro', email: 'notifications@reseau-pro.example' },
     subjects: [
       '{name} a commenté votre publication',
       '{name} souhaite rejoindre votre réseau',
@@ -196,40 +196,40 @@ const AUTOMATED: Sender[] = [
   },
   {
     kind: 'social',
-    contact: { name: 'Photogram', email: 'no-reply@photogram.exemple' },
+    contact: { name: 'Photogram', email: 'no-reply@photogram.example' },
     subjects: ['{n} nouvelles personnes vous suivent', '{name} a aimé votre photo'],
     body: 'Découvrez qui interagit avec vos publications.',
   },
   {
     kind: 'transactional',
-    contact: { name: 'Banque Horizon', email: 'notifications@banque-horizon.exemple' },
+    contact: { name: 'Banque Horizon', email: 'notifications@banque-horizon.example' },
     subjects: ['Votre relevé mensuel est disponible', 'Opération sur votre compte'],
     body: 'Votre document est disponible dans votre espace client.',
     labels: ['factures'],
   },
   {
     kind: 'transactional',
-    contact: { name: 'Énergie Verte', email: 'facturation@energie-verte.exemple' },
+    contact: { name: 'Énergie Verte', email: 'facturation@energie-verte.example' },
     subjects: ['Votre facture d’électricité', 'Échéancier mis à jour'],
     body: 'Votre facture est disponible. Elle sera prélevée à la date prévue.',
     labels: ['factures'],
   },
   {
     kind: 'transactional',
-    contact: { name: 'Rail Express', email: 'billets@rail-express.exemple' },
+    contact: { name: 'Rail Express', email: 'billets@rail-express.example' },
     subjects: ['Confirmation de réservation', 'Votre billet électronique'],
     body: 'Votre réservation est confirmée. Pensez à télécharger votre billet avant le départ.',
     labels: ['voyages'],
   },
   {
     kind: 'transactional',
-    contact: { name: 'Colis Rapide', email: 'suivi@colis-rapide.exemple' },
+    contact: { name: 'Colis Rapide', email: 'suivi@colis-rapide.example' },
     subjects: ['Votre colis est en route', 'Votre colis a été livré'],
     body: 'Suivez l’acheminement de votre colis en temps réel.',
   },
   {
     kind: 'spam',
-    contact: { name: 'Super Gagnant', email: 'win@promo-incroyable.exemple' },
+    contact: { name: 'Super Gagnant', email: 'win@promo-incroyable.example' },
     subjects: ['Vous avez été sélectionné !!!', 'Dernière chance pour votre cadeau'],
     body: 'Cliquez vite pour récupérer votre lot.',
   },

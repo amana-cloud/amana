@@ -24,8 +24,8 @@ const SOCIAL_DOMAINS = [
   'pinterest.com',
   'tiktok.com',
   // Demo senders.
-  'reseau-pro.exemple',
-  'photogram.exemple',
+  'reseau-pro.example',
+  'photogram.example',
 ];
 
 const PROMOTIONAL_SUBJECT = /(-\s?\d+\s?%|promo|soldes|black friday|réduction|offre|gratuit|gagn)/i;

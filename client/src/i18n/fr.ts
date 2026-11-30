@@ -481,7 +481,7 @@ export const fr = {
   adminDomainName: 'Nom de domaine',
   adminDomainHint:
     'Un domaine de plus sert aux autres adresses des boîtes. Publiez ensuite ses enregistrements chez l’hébergeur du domaine.',
-  adminDomainInvalid: 'Un nom de domaine, comme exemple.fr.',
+  adminDomainInvalid: 'Un nom de domaine, comme example.org.',
   adminDomainTaken: 'Ce domaine est déjà là.',
   adminPrimary: 'principal',
   adminDnsHelp:

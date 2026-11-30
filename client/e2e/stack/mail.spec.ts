@@ -129,11 +129,11 @@ test('an HTML message shows with its inline image, which is not listed as an att
   const subject = `${PREFIX} HTML ${Date.now()}`;
   await deliver(
     'moi',
-    `From: Banque Horizon <notifications@banque-horizon.exemple>
+    `From: Banque Horizon <notifications@banque-horizon.example>
 To: moi@amana.test
 Subject: ${subject}
 Date: ${new Date().toUTCString()}
-Message-ID: <${Date.now()}@banque-horizon.exemple>
+Message-ID: <${Date.now()}@banque-horizon.example>
 MIME-Version: 1.0
 Content-Type: multipart/related; boundary="related"
 
@@ -169,11 +169,11 @@ test('the server finds words deep in a message, and opening it shows the whole t
   const filler = 'Une phrase de remplissage pour éloigner le mot cherché du début du message. '.repeat(6);
   await deliver(
     'moi',
-    `From: Thomas Petit <thomas@exemple.fr>
+    `From: Thomas Petit <thomas@example.org>
 To: moi@amana.test
 Subject: ${subject}
 Date: ${new Date().toUTCString()}
-Message-ID: <${Date.now()}@exemple.fr>
+Message-ID: <${Date.now()}@example.org>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 8bit
@@ -205,12 +205,12 @@ test('a newsletter received unsorted is sorted into its tab, and the sort is kep
   // Imported: no sorting on delivery, the app sorts it.
   const id = await deliver(
     'moi',
-    `From: La Lettre du jeudi <lettre@journal.exemple>
+    `From: La Lettre du jeudi <lettre@journal.example>
 To: moi@amana.test
 Subject: ${subject}
 Date: ${new Date().toUTCString()}
-Message-ID: <${Date.now()}@journal.exemple>
-List-Unsubscribe: <mailto:desinscription@journal.exemple>
+Message-ID: <${Date.now()}@journal.example>
+List-Unsubscribe: <mailto:desinscription@journal.example>
 MIME-Version: 1.0
 Content-Type: text/plain; charset=utf-8
 

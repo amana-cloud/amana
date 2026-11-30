@@ -2,9 +2,9 @@ import { stripAccents } from './format';
 import { generateEmails } from './generate';
 import type { Contact, DemoEmail, Label } from './types';
 
-export const me: Contact = { name: 'Moi', email: 'moi@amana.local' };
+export const me: Contact = { name: 'Moi', email: 'moi@amana.test' };
 /** The shared mailbox of the demo user's group. */
-export const team: Contact = { name: 'Équipe', email: 'equipe@amana.local' };
+export const team: Contact = { name: 'Équipe', email: 'equipe@amana.test' };
 /** The demo user's identities: their own, and the shared mailbox they belong to. */
 export const identities: Contact[] = [me, team];
 
@@ -15,12 +15,12 @@ export const labels: Label[] = [
   { id: 'voyages', name: 'Voyages', hue: 278 },
 ];
 
-const camille = { name: 'Camille Laurent', email: 'camille.laurent@exemple.fr' };
-const hugo = { name: 'Hugo Bernard', email: 'hugo.bernard@exemple.fr' };
-const lea = { name: 'Léa Martin', email: 'lea@studio-martin.fr' };
-const sofia = { name: 'Sofia Moreau', email: 'sofia.moreau@exemple.fr' };
-const thomas = { name: 'Thomas Petit', email: 'thomas.petit@exemple.fr' };
-const ines = { name: 'Inès Garnier', email: 'ines.garnier@exemple.fr' };
+const camille = { name: 'Camille Laurent', email: 'camille.laurent@example.org' };
+const hugo = { name: 'Hugo Bernard', email: 'hugo.bernard@example.org' };
+const lea = { name: 'Léa Martin', email: 'lea@studio-martin.example' };
+const sofia = { name: 'Sofia Moreau', email: 'sofia.moreau@example.org' };
+const thomas = { name: 'Thomas Petit', email: 'thomas.petit@example.org' };
+const ines = { name: 'Inès Garnier', email: 'ines.garnier@example.org' };
 
 function ago(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString();
@@ -53,7 +53,7 @@ const LAST_NAMES = ['Roux', 'Fontaine', 'Chevalier', 'Mercier', 'Blanc', 'Guéri
 const committee: Contact[] = Array.from({ length: 48 }, (_, i) => {
   const first = FIRST_NAMES[i % FIRST_NAMES.length];
   const last = LAST_NAMES[i % LAST_NAMES.length];
-  return { name: `${first} ${last}`, email: stripAccents(`${first}.${last}.${i}@exemple.fr`).toLowerCase() };
+  return { name: `${first} ${last}`, email: stripAccents(`${first}.${last}.${i}@example.org`).toLowerCase() };
 });
 
 const longReport = [
@@ -64,7 +64,7 @@ const longReport = [
     (_, i) =>
       `${i + 1}. Point ${i + 1} de l’ordre du jour\nNous avons passé en revue l’avancement du chantier, les risques identifiés et les arbitrages budgétaires associés. L’équipe a confirmé que les délais restaient tenables à condition de geler le périmètre d’ici la fin du mois. Les responsables de lot doivent transmettre leur estimation révisée avant vendredi, en précisant les dépendances avec les autres équipes et les besoins éventuels en renfort.`,
   ),
-  'Le support de présentation est disponible ici : https://intranet.exemple.fr/projets/refonte-plateforme/comites/2026/novembre/compte-rendu-comite-de-pilotage-version-definitive-relue-et-validee.pdf',
+  'Le support de présentation est disponible ici : https://intranet.example.org/projets/refonte-plateforme/comites/2026/novembre/compte-rendu-comite-de-pilotage-version-definitive-relue-et-validee.pdf',
   'Merci à tous pour votre implication.\nThomas',
 ].join('\n\n');
 
@@ -100,7 +100,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm2',
     folder: 'inbox',
-    from: { name: 'Banque Horizon', email: 'notifications@banque-horizon.exemple' },
+    from: { name: 'Banque Horizon', email: 'notifications@banque-horizon.example' },
     to: [me],
     subject: 'Votre relevé de novembre est disponible',
     hasHtml: true,
@@ -145,7 +145,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm5',
     folder: 'inbox',
-    from: { name: 'Rail Express', email: 'billets@rail-express.exemple' },
+    from: { name: 'Rail Express', email: 'billets@rail-express.example' },
     to: [me],
     subject: 'Votre billet Paris → Lyon',
     body: 'Bonjour,\n\nVotre réservation est confirmée.\n\nAller : vendredi 28 novembre, départ 08:12, arrivée 10:08\nVoiture 14, place 52\n\nPensez à télécharger votre billet avant le départ.\n\nBon voyage !',
@@ -158,7 +158,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm6',
     folder: 'inbox',
-    from: { name: 'La Lettre du Dev', email: 'hebdo@lettre-du-dev.exemple' },
+    from: { name: 'La Lettre du Dev', email: 'hebdo@lettre-du-dev.example' },
     to: [me],
     subject: 'Les nouveautés de la semaine',
     body: "Au sommaire cette semaine : les nouveautés des navigateurs, un retour d'expérience sur la migration d'une base de code vers TypeScript strict, et une sélection d'outils pour mieux tester vos interfaces.\n\nBonne lecture !",
@@ -171,7 +171,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm17',
     folder: 'inbox',
-    from: { name: 'Réseau Pro', email: 'notifications@reseau-pro.exemple' },
+    from: { name: 'Réseau Pro', email: 'notifications@reseau-pro.example' },
     to: [me],
     subject: 'Camille Laurent a commenté votre publication',
     body: '« Super retour d’expérience, merci pour le partage ! »\n\nRépondez directement depuis l’application.',
@@ -183,7 +183,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm18',
     folder: 'inbox',
-    from: { name: 'Photogram', email: 'no-reply@photogram.exemple' },
+    from: { name: 'Photogram', email: 'no-reply@photogram.example' },
     to: [me],
     subject: '3 nouvelles personnes vous suivent',
     body: 'Hugo Bernard et 2 autres personnes ont commencé à vous suivre. Découvrez leurs profils.',
@@ -195,7 +195,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm19',
     folder: 'inbox',
-    from: { name: 'Boutique Mode', email: 'offres@boutique-mode.exemple' },
+    from: { name: 'Boutique Mode', email: 'offres@boutique-mode.example' },
     to: [me],
     subject: 'Black Friday : -40 % sur tout le site',
     body: 'Le Black Friday commence maintenant ! Profitez de -40 % sur toute la collection hiver jusqu’à dimanche minuit.',
@@ -208,7 +208,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm20',
     folder: 'inbox',
-    from: { name: 'Librairie du Coin', email: 'bonjour@librairie-du-coin.exemple' },
+    from: { name: 'Librairie du Coin', email: 'bonjour@librairie-du-coin.example' },
     to: [me],
     subject: 'Une réduction de 10 € sur votre prochain achat',
     body: 'Merci pour votre fidélité ! Bénéficiez de 10 € de réduction dès 40 € d’achat, valable jusqu’à la fin du mois.',
@@ -221,7 +221,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm21',
     folder: 'inbox',
-    from: { name: 'Le Petit Écho', email: 'redaction@petit-echo.exemple' },
+    from: { name: 'Le Petit Écho', email: 'redaction@petit-echo.example' },
     to: [me],
     subject: 'Le récap de la semaine',
     body: 'Cette semaine : le nouveau plan vélo de la ville, la réouverture du marché couvert et notre sélection de sorties pour le week-end.',
@@ -259,7 +259,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm9',
     folder: 'inbox',
-    from: { name: 'Énergie Verte', email: 'facturation@energie-verte.exemple' },
+    from: { name: 'Énergie Verte', email: 'facturation@energie-verte.example' },
     to: [me],
     subject: "Votre facture d'électricité",
     body: "Bonjour,\n\nVotre facture d'un montant de 64,20 € est disponible. Elle sera prélevée le 5 du mois prochain.\n\nMerci de votre confiance.",
@@ -320,7 +320,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm14',
     folder: 'archive',
-    from: { name: 'Club de lecture', email: 'contact@club-lecture.exemple' },
+    from: { name: 'Club de lecture', email: 'contact@club-lecture.example' },
     to: [me],
     subject: "Confirmation d'inscription",
     body: 'Bienvenue au club ! Votre inscription est confirmée. La prochaine rencontre aura lieu le premier mardi du mois.',
@@ -332,7 +332,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm15',
     folder: 'spam',
-    from: { name: 'Super Gagnant', email: 'win@promo-incroyable.exemple' },
+    from: { name: 'Super Gagnant', email: 'win@promo-incroyable.example' },
     to: [me],
     subject: 'Félicitations, vous avez gagné un smartphone !!!',
     body: 'Cliquez vite pour récupérer votre lot avant minuit.',
@@ -344,7 +344,7 @@ const curated: DemoEmail[] = [
   {
     id: 'm16',
     folder: 'trash',
-    from: { name: 'Boutique Mode', email: 'offres@boutique-mode.exemple' },
+    from: { name: 'Boutique Mode', email: 'offres@boutique-mode.example' },
     to: [me],
     subject: 'Jusqu’à -50 % ce week-end',
     body: 'Profitez de nos offres exceptionnelles sur toute la collection.',
@@ -486,7 +486,7 @@ export function demoHtml(id: string): string | null {
         <tr><td style="padding:8px 0; border-bottom:1px solid #e3e7ef;">Solde au 30 novembre</td><td style="padding:8px 0; border-bottom:1px solid #e3e7ef; text-align:right; font-weight:600;">2 418,36 €</td></tr>
         <tr><td style="padding:8px 0;">Opérations du mois</td><td style="padding:8px 0; text-align:right;">27</td></tr>
       </table>
-      <a class="cta" href="https://banque-horizon.exemple/espace-client">Accéder à mon espace</a>
+      <a class="cta" href="https://banque-horizon.example/espace-client">Accéder à mon espace</a>
       <p style="margin:24px 0 0; line-height:1.6;">Cordialement,<br>Le service client</p>
     </td></tr>
     <tr><td style="padding:16px 28px; background:#f4f6fa; font-size:12px; color:#6b7689; border-radius:0 0 8px 8px;">
@@ -504,7 +504,7 @@ export const teamEmails: DemoEmail[] = [
   {
     id: 't1',
     folder: 'inbox',
-    from: { name: 'Nora Chevalier', email: 'nora.chevalier@client-exemple.fr' },
+    from: { name: 'Nora Chevalier', email: 'nora.chevalier@client.example' },
     to: [team],
     subject: 'Demande de devis pour la refonte du site',
     body: "Bonjour à toute l'équipe,\n\nNous souhaiterions un devis pour la refonte de notre site, avec un espace client. Pouvez-vous nous proposer un rendez-vous la semaine prochaine ?\n\nBien cordialement,\nNora Chevalier",
@@ -542,13 +542,13 @@ export const teamEmails: DemoEmail[] = [
 ];
 
 /** A colleague away, whose mailbox was delegated to the demo person: read and handled, not written from. */
-export const absent: Contact = { name: 'Sofia Moreau', email: 'sofia@amana.local' };
+export const absent: Contact = { name: 'Sofia Moreau', email: 'sofia@amana.test' };
 
 export const absentEmails: DemoEmail[] = [
   {
     id: 'd1',
     folder: 'inbox',
-    from: { name: 'Bruno Lefèvre', email: 'bruno.lefevre@fournisseur-exemple.fr' },
+    from: { name: 'Bruno Lefèvre', email: 'bruno.lefevre@fournisseur.example' },
     to: [absent],
     subject: 'Facture de novembre à valider',
     body: 'Bonjour Sofia,\n\nVous trouverez la facture de novembre. Pouvez-vous la valider avant vendredi ?\n\nMerci,\nBruno Lefèvre',

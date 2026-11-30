@@ -164,13 +164,13 @@ test('replaces a saved draft when its subject changes', async ({ mailbox, page }
 
 test('the account panel shows who is signed in, their role, storage and shared mailboxes', async ({ mailbox }) => {
   const panel = await mailbox.openAccount();
-  await expect(panel).toContainText('moi@amana.local');
+  await expect(panel).toContainText('moi@amana.test');
   await expect(panel).toContainText('Admin');
   const meter = panel.getByRole('meter', { name: 'Stockage' });
   await expect(meter).toHaveAttribute('max', String(5 * 1024 ** 3));
   await expect(meter).toHaveAttribute('value', String(Math.round(1.3 * 1024 ** 3)));
   await expect(panel).toContainText('1,3 Go sur 5 Go');
-  await expect(panel.getByRole('region', { name: 'Boîtes partagées' })).toContainText('equipe@amana.local');
+  await expect(panel.getByRole('region', { name: 'Boîtes partagées' })).toContainText('equipe@amana.test');
   await expect(panel).toContainText('Compte de démonstration');
   // No identity provider in the demo: nothing to manage.
   await expect(panel.getByRole('link', { name: /Gérer mon compte/ })).toHaveCount(0);
@@ -212,7 +212,7 @@ test.describe('with a keyboard', () => {
     await mailbox.openAccount();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Compte' })).toBeHidden();
-    await expect(page.getByRole('button', { name: /moi@amana\.local/ })).toBeFocused();
+    await expect(page.getByRole('button', { name: /moi@amana\.test/ })).toBeFocused();
   });
 });
 
@@ -279,7 +279,7 @@ test('an admin opens the administration, finds people and groups, and goes back 
     .getByRole('navigation', { name: 'Sections de l’administration' })
     .getByRole('button', { name: /Groupes/ })
     .click();
-  await expect(page.getByRole('row', { name: /equipe/ })).toContainText('equipe@amana.local');
+  await expect(page.getByRole('row', { name: /equipe/ })).toContainText('equipe@amana.test');
 
   // The mail is where it was left.
   await page.keyboard.press('Escape');
@@ -309,7 +309,7 @@ test('an admin adds a person and manages their groups and access, but cannot dis
   await create.getByRole('button', { name: 'Générer' }).click();
   await expect(create.getByRole('textbox', { name: 'Mot de passe temporaire' })).toHaveValue(/^\w{4}-\w{4}-\w{4}$/);
   await create.getByRole('button', { name: 'Ajouter', exact: true }).click();
-  await expect(create.getByRole('status')).toContainText('zoe@amana.local peut se connecter');
+  await expect(create.getByRole('status')).toContainText('zoe@amana.test peut se connecter');
   await create.getByRole('button', { name: 'Terminé' }).click();
   await expect(page.getByRole('row', { name: /Hugo/ })).toHaveCount(2);
 
@@ -357,14 +357,14 @@ test('an admin adds and deletes groups, whose names are addresses', async ({ mai
   await name.fill('la compta');
   await expect(create).toContainText('Lettres minuscules sans accent');
   await name.fill('Compta');
-  await expect(create).toContainText('Sa boîte partagée sera compta@amana.local');
+  await expect(create).toContainText('Sa boîte partagée sera compta@amana.test');
   await create.getByRole('button', { name: 'Créer' }).click();
   await expect(create).toHaveCount(0);
-  await expect(page.getByRole('row', { name: /compta/ })).toContainText('compta@amana.local');
+  await expect(page.getByRole('row', { name: /compta/ })).toContainText('compta@amana.test');
 
   await page.getByRole('button', { name: 'Supprimer le groupe equipe' }).click();
   const remove = page.getByRole('dialog', { name: 'Supprimer le groupe equipe' });
-  await expect(remove).toContainText('Ses membres n’auront plus accès à la boîte partagée equipe@amana.local.');
+  await expect(remove).toContainText('Ses membres n’auront plus accès à la boîte partagée equipe@amana.test.');
   await remove.getByRole('button', { name: 'Supprimer' }).click();
   await expect(page.getByRole('row', { name: /equipe/ })).toHaveCount(0);
 
@@ -423,7 +423,7 @@ test('an admin gives a mailbox other addresses, each one free', async ({ mailbox
     .getByRole('navigation', { name: 'Sections de l’administration' })
     .getByRole('button', { name: /Groupes/ })
     .click();
-  await expect(page.getByRole('row', { name: /equipe/ })).toContainText('Aussi : contact@amana.local');
+  await expect(page.getByRole('row', { name: /equipe/ })).toContainText('Aussi : contact@amana.test');
 
   await page.getByRole('button', { name: 'Gérer equipe' }).click();
   const team = page.getByRole('dialog', { name: 'Gérer equipe' });
@@ -432,8 +432,8 @@ test('an admin gives a mailbox other addresses, each one free', async ({ mailbox
   await expect(team.getByRole('alert')).toContainText('déjà celle d’une autre boîte');
   await other.fill('Bureau');
   await team.getByRole('button', { name: 'Ajouter' }).click();
-  await expect(team).toContainText('bureau@amana.local');
-  await team.getByRole('button', { name: 'Retirer contact@amana.local' }).click();
+  await expect(team).toContainText('bureau@amana.test');
+  await team.getByRole('button', { name: 'Retirer contact@amana.test' }).click();
   await expect(team.getByRole('listitem')).toHaveCount(2); // its own address, then bureau@
   await page.keyboard.press('Escape');
 
@@ -446,9 +446,9 @@ test('an admin gives a mailbox other addresses, each one free', async ({ mailbox
   const hugo = page.getByRole('dialog', { name: 'Gérer Hugo Bernard' });
   await hugo.getByRole('textbox', { name: 'Autre adresse' }).fill('bureau');
   await expect(hugo.getByRole('button', { name: 'Ajouter' })).toBeDisabled();
-  await hugo.getByRole('textbox', { name: 'Autre adresse' }).fill('h.bernard@amana.local');
+  await hugo.getByRole('textbox', { name: 'Autre adresse' }).fill('h.bernard@amana.test');
   await hugo.getByRole('button', { name: 'Ajouter' }).click();
-  await expect(hugo).toContainText('h.bernard@amana.local');
+  await expect(hugo).toContainText('h.bernard@amana.test');
 });
 
 test('the administration lives in the address bar: a reload, or back, keeps the place', async ({ mailbox, page }) => {
@@ -491,11 +491,11 @@ test('an admin sees what each domain needs in the DNS, adds a domain for aliases
     .getByRole('button', { name: /Domaines/ })
     .click();
   await expect(page).toHaveURL(/\/admin\/domains$/);
-  await expect(page.getByRole('row', { name: /amana\.local/ })).toContainText('3 sur 5 indispensables publiés');
+  await expect(page.getByRole('row', { name: /amana\.test/ })).toContainText('3 sur 5 indispensables publiés');
 
-  await page.getByRole('button', { name: 'Gérer amana.local' }).click();
-  const main = page.getByRole('dialog', { name: 'Gérer amana.local' });
-  const dmarc = main.getByRole('listitem').filter({ hasText: '_dmarc.amana.local' });
+  await page.getByRole('button', { name: 'Gérer amana.test' }).click();
+  const main = page.getByRole('dialog', { name: 'Gérer amana.test' });
+  const dmarc = main.getByRole('listitem').filter({ hasText: '_dmarc.amana.test' });
   await expect(dmarc).toContainText('Différent');
   await expect(dmarc).toContainText('Publié aujourd’hui : v=DMARC1; p=none');
   await expect(main.getByRole('listitem').filter({ hasText: 'MX' }).first()).toContainText('Publié');
@@ -505,12 +505,12 @@ test('an admin sees what each domain needs in the DNS, adds a domain for aliases
   await page.getByRole('button', { name: 'Ajouter un domaine' }).click();
   const create = page.getByRole('dialog', { name: 'Ajouter un domaine' });
   await create.getByRole('textbox', { name: 'Nom de domaine' }).fill('exemple');
-  await expect(create).toContainText('Un nom de domaine, comme exemple.fr.');
-  await create.getByRole('textbox', { name: 'Nom de domaine' }).fill('Exemple.fr');
+  await expect(create).toContainText('Un nom de domaine, comme example.org.');
+  await create.getByRole('textbox', { name: 'Nom de domaine' }).fill('Example.org');
   await create.getByRole('button', { name: 'Ajouter' }).click();
   // Its page opens, to publish its records.
-  const added = page.getByRole('dialog', { name: 'Gérer exemple.fr' });
-  await expect(added).toContainText('_dmarc.exemple.fr');
+  const added = page.getByRole('dialog', { name: 'Gérer example.org' });
+  await expect(added).toContainText('_dmarc.example.org');
   await page.keyboard.press('Escape');
 
   // Aliases may go on it.
@@ -520,10 +520,10 @@ test('an admin sees what each domain needs in the DNS, adds a domain for aliases
     .click();
   await page.getByRole('button', { name: 'Gérer equipe' }).click();
   const team = page.getByRole('dialog', { name: 'Gérer equipe' });
-  await team.getByRole('combobox', { name: 'Domaine de l’adresse' }).selectOption('exemple.fr');
+  await team.getByRole('combobox', { name: 'Domaine de l’adresse' }).selectOption('example.org');
   await team.getByRole('textbox', { name: 'Autre adresse' }).fill('bonjour');
   await team.getByRole('button', { name: 'Ajouter' }).click();
-  await expect(team).toContainText('bonjour@exemple.fr');
+  await expect(team).toContainText('bonjour@example.org');
   await page.keyboard.press('Escape');
 
   // Not removed while an address uses it.
@@ -531,8 +531,8 @@ test('an admin sees what each domain needs in the DNS, adds a domain for aliases
     .getByRole('navigation', { name: 'Sections de l’administration' })
     .getByRole('button', { name: /Domaines/ })
     .click();
-  await page.getByRole('button', { name: 'Supprimer le domaine exemple.fr' }).click();
-  const remove = page.getByRole('dialog', { name: 'Supprimer le domaine exemple.fr' });
+  await page.getByRole('button', { name: 'Supprimer le domaine example.org' }).click();
+  const remove = page.getByRole('dialog', { name: 'Supprimer le domaine example.org' });
   await remove.getByRole('button', { name: 'Supprimer' }).click();
   await expect(remove.getByRole('alert')).toContainText('Des adresses utilisent encore ce domaine');
   await page.keyboard.press('Escape');
@@ -542,19 +542,19 @@ test('an admin sees what each domain needs in the DNS, adds a domain for aliases
     .getByRole('button', { name: /Groupes/ })
     .click();
   await page.getByRole('button', { name: 'Gérer equipe' }).click();
-  await page.getByRole('button', { name: 'Retirer bonjour@exemple.fr' }).click();
-  await expect(page.getByRole('dialog', { name: 'Gérer equipe' })).not.toContainText('bonjour@exemple.fr');
+  await page.getByRole('button', { name: 'Retirer bonjour@example.org' }).click();
+  await expect(page.getByRole('dialog', { name: 'Gérer equipe' })).not.toContainText('bonjour@example.org');
   await page.keyboard.press('Escape');
   await page
     .getByRole('navigation', { name: 'Sections de l’administration' })
     .getByRole('button', { name: /Domaines/ })
     .click();
-  await page.getByRole('button', { name: 'Supprimer le domaine exemple.fr' }).click();
+  await page.getByRole('button', { name: 'Supprimer le domaine example.org' }).click();
   await page
-    .getByRole('dialog', { name: 'Supprimer le domaine exemple.fr' })
+    .getByRole('dialog', { name: 'Supprimer le domaine example.org' })
     .getByRole('button', { name: 'Supprimer' })
     .click();
-  await expect(page.getByRole('row', { name: /exemple\.fr/ })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /example\.org/ })).toHaveCount(0);
 });
 
 test('a colleague’s delegated mailbox shows its unread mail, and a reply from it is written in one’s own', async ({
@@ -572,7 +572,7 @@ test('a colleague’s delegated mailbox shows its unread mail, and a reply from 
   const composer = page.getByRole('dialog', { name: 'Nouveau message' });
   await expect(composer).toBeVisible();
   await expect(composer.getByRole('textbox', { name: 'Objet' })).toHaveValue('Re: Facture de novembre à valider');
-  await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue(/moi@amana\.local/);
+  await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue(/moi@amana\.test/);
   await expect(mailbox.list.getByRole('note')).toHaveCount(0);
 });
 
@@ -673,7 +673,7 @@ test('a person leaves: access cut, mail handed over until a date, an automatic r
   const departure = page.getByRole('dialog', { name: 'Départ de Hugo Bernard' });
   await departure.getByRole('combobox', { name: 'Successeur' }).selectOption({ label: 'Camille Laurent' });
   await expect(departure.getByRole('textbox', { name: 'Réponse automatique' })).toHaveValue(
-    /Hugo Bernard a quitté l’organisation\. Pour toute demande, écrivez à camille@amana\.local\./,
+    /Hugo Bernard a quitté l’organisation\. Pour toute demande, écrivez à camille@amana\.test\./,
   );
   await departure.getByRole('combobox', { name: 'Conservation du courrier' }).selectOption({ label: '30 jours' });
   // Nothing happens before the deletion is acknowledged.

@@ -331,7 +331,7 @@ export function CreateDomainDialog({
               className={INPUT}
               value={typed}
               maxLength={253}
-              placeholder="exemple.fr"
+              placeholder="example.org"
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
