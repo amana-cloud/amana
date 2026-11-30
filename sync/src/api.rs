@@ -516,6 +516,7 @@ impl Api {
         if new.password.is_empty() {
             return Err(invalid("a password is required"));
         }
+        self.free_address(&username)?;
         let name = |part: Option<String>| part.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
         let email = format!("{username}@{}", self.domain);
         let user = NewUser {
@@ -675,30 +676,35 @@ impl Api {
         }
     }
 
+    /// A new person's or group's name becomes an address on the main domain: refused when a person,
+    /// a group, a mailbox kept from before or another mailbox's alias already answers there.
+    fn free_address(&mut self, name: &str) -> std::result::Result<(), Reply> {
+        let directory = self.directory.directory().map_err(|error| {
+            eprintln!("api: directory: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        })?;
+        let named = |other: &str| mailbox_name(other).as_deref() == Some(name);
+        if directory.groups.iter().any(|g| named(&g.name)) || directory.users.iter().any(|u| named(&u.username)) {
+            return Err((409, json!({ "error": "this name is already taken", "reason": "taken" })));
+        }
+        if self.mail.in_use(name).map_err(mail_failed)? {
+            let error = "the mail server still has a mailbox at this address, kept from before";
+            return Err((409, json!({ "error": error, "reason": "kept" })));
+        }
+        let address = format!("{name}@{}", self.domain);
+        if self.mail.mailboxes().map_err(mail_failed)?.values().any(|m| m.aliases.contains(&address)) {
+            let error = "another mailbox already receives mail at this address";
+            return Err((409, json!({ "error": error, "reason": "taken" })));
+        }
+        Ok(())
+    }
+
     /// A group's name is its shared mailbox's address: it must make one, and a free one.
     fn create_group(&mut self, new: CreateGroup) -> std::result::Result<Reply, Reply> {
         let name = mailbox_name(&new.name).ok_or_else(|| {
             invalid("the name becomes the mail address: lowercase letters, digits, dots, dashes or underscores")
         })?;
-        let directory = self.directory.directory().map_err(|error| {
-            eprintln!("api: directory: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        })?;
-        let named = |other: &str| mailbox_name(other).as_deref() == Some(name.as_str());
-        if directory.groups.iter().any(|g| named(&g.name)) || directory.users.iter().any(|u| named(&u.username)) {
-            return Err((409, json!({ "error": "this name is already taken", "reason": "taken" })));
-        }
-        match self.mail.in_use(&name) {
-            Ok(false) => {}
-            Ok(true) => {
-                let error = "the mail server still has a mailbox at this address, kept from before";
-                return Err((409, json!({ "error": error, "reason": "kept" })));
-            }
-            Err(error) => {
-                eprintln!("api: mail server: {error}");
-                return Err((502, json!({ "error": "the mail server did not answer" })));
-            }
-        }
+        self.free_address(&name)?;
         let address = format!("{name}@{}", self.domain);
         match self.directory.create_group(&name) {
             Ok(id) => Ok((201, json!({ "id": id, "address": address }))),
@@ -1242,7 +1248,14 @@ mod tests {
                 setup.admin(Method::POST, "/api/admin/users", json!({ "username": username, "password": password }));
             (reply.0, reply.1["error"].as_str().unwrap_or_default().to_owned())
         };
-        assert_eq!(create("camille", "Bienvenue-2026"), (409, "this username is already taken".into()));
+        assert_eq!(create("camille", "Bienvenue-2026"), (409, "this name is already taken".into()));
+        // A group, a kept mailbox and another mailbox's alias answer at these addresses already.
+        assert_eq!(create("support", "Bienvenue-2026"), (409, "this name is already taken".into()));
+        assert_eq!(create("archives", "Bienvenue-2026").0, 409);
+        assert_eq!(
+            create("c.laurent", "Bienvenue-2026"),
+            (409, "another mailbox already receives mail at this address".into())
+        );
         assert_eq!(create("léa", "Bienvenue-2026").0, 422);
         assert_eq!(create("nina", ""), (422, "a password is required".into()));
         assert_eq!(create("nina", "court"), (422, "password must be at least 8 characters long".into()));
@@ -1305,6 +1318,7 @@ mod tests {
         assert_eq!(refusal("Support"), (409, "taken".into()));
         assert_eq!(refusal("camille"), (409, "taken".into()));
         assert_eq!(refusal("archives"), (409, "kept".into()));
+        assert_eq!(refusal("c.laurent"), (409, "taken".into()));
         assert_eq!(refusal("ma compta").0, 422);
         assert_eq!(setup.changes(), ["group compta"]);
         assert_eq!(setup.wakes(), 1);
