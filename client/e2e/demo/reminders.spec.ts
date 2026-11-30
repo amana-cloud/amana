@@ -78,12 +78,15 @@ test('a meeting moved after its reminder showed is reminded again at its new tim
 
   // Two minutes later: due again, at another time.
   const later = new Date(start.getTime() + 2 * 60_000);
+  // Late in the evening it runs past midnight, in two pieces: either opens it.
   await page
     .getByRole('main')
     .getByRole('button', { name: /^Appel décalé/ })
+    .first()
     .click();
   await page.getByRole('dialog', { name: 'Appel décalé' }).getByRole('button', { name: 'Modifier' }).click();
   const edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Date de début').fill(isoDay(later));
   await edit.getByLabel('Heure de début').fill(time(later));
   await edit.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(reminder).toBeVisible();
