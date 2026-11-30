@@ -104,7 +104,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
             {HOURS.slice(1).map((h) => (
               <span
                 key={h}
-                className="text-fg-muted absolute right-2 -translate-y-1/2 whitespace-nowrap text-[11px] tabular-nums"
+                className="text-fg-muted absolute right-2 -translate-y-1/2 text-[11px] whitespace-nowrap tabular-nums"
                 style={{ top: h * HOUR }}
               >
                 {hour.format(new Date(2000, 0, 1, h))}
