@@ -15,6 +15,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "hickory-proto",
+ "http-body",
  "http-body-util",
  "hyper-rustls",
  "hyper-util",

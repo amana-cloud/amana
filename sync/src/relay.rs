@@ -9,11 +9,14 @@
 //! which shares the same JMAP endpoint, cannot be reached from outside. Paths that could step out of
 //! /jmap once the mail server decodes them (`..`, encoded slashes) are not relayed either.
 
+use std::future::{Future, poll_fn};
 use std::net::{IpAddr, SocketAddr};
+use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
 use axum::http::uri::{Authority, Scheme};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Uri, header};
@@ -39,8 +42,9 @@ const HOP_BY_HOP: [HeaderName; 8] = [
 
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
-/// How long the mail server may take to start answering. Once it has, the body is not bounded:
-/// a push channel stays open as long as the app listens.
+/// How long the mail server may take to start answering once the request is all sent: an upload
+/// takes the time it needs before. Once it answers, the body is not bounded either: a push channel
+/// stays open as long as the app listens.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -117,20 +121,90 @@ impl Relay {
         let client = client_ip(peer.ip(), &parts.headers, &self.trusted_proxies);
         parts.headers.insert(X_FORWARDED_FOR, HeaderValue::from_str(&client.to_string()).expect("an IP address"));
 
-        let answer =
-            match tokio::time::timeout(ANSWER_WITHIN, self.client.request(Request::from_parts(parts, body))).await {
-                Ok(Ok(answer)) => answer,
-                Ok(Err(error)) => {
-                    eprintln!("relay: {error}");
-                    return refusal(502, "the mail server did not answer");
-                }
-                Err(_) => return refusal(504, "the mail server did not answer in time"),
-            };
+        let (body, sent) = Sent::new(body);
+        let request = self.client.request(Request::from_parts(parts, Body::new(body)));
+        let answer = match answered(request, sent, ANSWER_WITHIN).await {
+            Some(Ok(answer)) => answer,
+            Some(Err(error)) => {
+                eprintln!("relay: {error}");
+                return refusal(502, "the mail server did not answer");
+            }
+            None => return refusal(504, "the mail server did not answer in time"),
+        };
         let (mut parts, body) = answer.into_parts();
         strip_hop_by_hop(&mut parts.headers);
         bearer_challenge_only(&mut parts.headers);
         Response::from_parts(parts, Body::new(body))
     }
+}
+
+/// A request body that says when it has all been read.
+struct Sent {
+    inner: Body,
+    done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl Sent {
+    fn new(inner: Body) -> (Self, tokio::sync::oneshot::Receiver<()>) {
+        let (done, sent) = tokio::sync::oneshot::channel();
+        let mut body = Self { inner, done: Some(done) };
+        // An empty body may never be read at all.
+        if body.inner.is_end_stream() {
+            body.finish();
+        }
+        (body, sent)
+    }
+
+    fn finish(&mut self) {
+        if let Some(done) = self.done.take() {
+            let _ = done.send(());
+        }
+    }
+}
+
+impl HttpBody for Sent {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<std::result::Result<http_body::Frame<Bytes>, Self::Error>>> {
+        let frame = Pin::new(&mut self.inner).poll_frame(cx);
+        if matches!(frame, Poll::Ready(None | Some(Err(_)))) {
+            self.finish();
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+/// The answer, or none when it has not come `within` this long after the request was all `sent`.
+async fn answered<T>(
+    answer: impl Future<Output = T>,
+    sent: tokio::sync::oneshot::Receiver<()>,
+    within: Duration,
+) -> Option<T> {
+    let mut answer = pin!(answer);
+    let mut deadline = pin!(async {
+        // A body dropped unread (the request failed) counts as sent: the answer is near.
+        let _ = sent.await;
+        tokio::time::sleep(within).await;
+    });
+    poll_fn(|cx| {
+        if let Poll::Ready(answer) = answer.as_mut().poll(cx) {
+            return Poll::Ready(Some(answer));
+        }
+        deadline.as_mut().poll(cx).map(|()| None)
+    })
+    .await
 }
 
 /// Who is asking: the caller, or the address a trusted proxy in front saw (the last it added); an
@@ -184,6 +258,45 @@ fn refusal(status: u16, message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http_body_util::BodyExt;
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
+    }
+
+    #[test]
+    fn a_body_says_when_it_has_all_been_read() {
+        runtime().block_on(async {
+            let (body, mut sent) = Sent::new(Body::from("attachment"));
+            assert!(sent.try_recv().is_err());
+            assert_eq!(body.collect().await.unwrap().to_bytes(), "attachment");
+            assert!(sent.try_recv().is_ok());
+            // Nothing to read: sent from the start.
+            let (_body, mut sent) = Sent::new(Body::empty());
+            assert!(sent.try_recv().is_ok());
+        });
+    }
+
+    #[test]
+    fn the_wait_for_the_answer_starts_once_the_request_is_sent() {
+        let ms = Duration::from_millis;
+        runtime().block_on(async {
+            // A slow upload, then a prompt answer: answered, though it all took longer than the wait.
+            let (done, sent) = tokio::sync::oneshot::channel();
+            let upload = async {
+                tokio::time::sleep(ms(150)).await;
+                let _ = done.send(());
+                tokio::time::sleep(ms(20)).await;
+                "answer"
+            };
+            assert_eq!(answered(upload, sent, ms(100)).await, Some("answer"));
+
+            // All sent, then no answer within the wait.
+            let (done, sent) = tokio::sync::oneshot::channel();
+            done.send(()).unwrap();
+            assert_eq!(answered(tokio::time::sleep(ms(300)), sent, ms(50)).await, None);
+        });
+    }
 
     #[test]
     fn only_bearer_tokens_pass() {
