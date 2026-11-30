@@ -139,7 +139,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const [labelTargets, setLabelTargets] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [category, setCategory] = useState<Category>('primary');
-  const [senderRules, setSenderRules] = useSenderRules(me.email.toLowerCase());
   const [settings, updateSettings] = useSettings();
   const { t, lang, setLang, formatFull, displayName, plural } = useI18n();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -183,6 +182,10 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   });
   /** The mailbox open, and the person's own (where mail from a delegated one is written). */
   const openAccount = accounts.find((a) => a.id === accountId);
+  // A delegated mailbox shows the person's own identity: its rules are kept apart from their own.
+  const [senderRules, setSenderRules] = useSenderRules(
+    openAccount?.delegated ? `${me.email.toLowerCase()}/${accountId}` : me.email.toLowerCase(),
+  );
   const ownAccount = accounts.find((a) => !a.shared);
 
   const download = source.download
