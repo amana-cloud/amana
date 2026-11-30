@@ -8,7 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
  *   e2e/site:  the presentation site's screenshots (website/), not a test.
  *
  *   bun run test:e2e                       (demo, all browsers)
- *   bun run test:e2e --project=stack       (real stack)
+ *   bun run test:e2e:stack                 (real stack, one test at a time)
  *   bun run site:screenshots               (the site's images, written to website/dist/assets)
  */
 const CI = !!process.env.CI;
@@ -48,7 +48,8 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
     { name: 'site-mobile', testDir: 'e2e/site', use: { ...devices['Pixel 7'] } },
-    // Real accounts share one mailbox server: one test at a time.
+    // Real accounts share one mailbox server: one test at a time, the files in turn too
+    // (fullyParallel only orders the tests of a file; test:e2e:stack runs one worker).
     { name: 'stack', testDir: 'e2e/stack', fullyParallel: false, use: { ...devices['Desktop Chrome'], ...french } },
   ],
   webServer: {
