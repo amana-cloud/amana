@@ -707,8 +707,8 @@ impl Api {
         }
     }
 
-    /// Lets through a valid token carrying the admin role.
-    fn admin(&self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
+    /// Lets through a valid token carrying the admin role, from someone still enabled.
+    fn admin(&mut self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
         let claims = self.signed_in(authorization, now)?;
         if !claims.roles.iter().any(|role| role == &self.admin_role) {
             return Err((403, json!({ "error": format!("the {} role is required", self.admin_role) })));
@@ -716,8 +716,9 @@ impl Api {
         Ok(claims)
     }
 
-    /// Lets through a valid token.
-    fn signed_in(&self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
+    /// Lets through a valid token, from someone the directory still has and has not disabled: a
+    /// token outlives a departure by its lifetime, and must not carry on acting for its holder.
+    fn signed_in(&mut self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
         let token = authorization
             .and_then(|value| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")))
             .ok_or((401, json!({ "error": "a bearer token is required" })))?;
@@ -728,6 +729,13 @@ impl Api {
                 (503, json!({ "error": "the identity provider's keys could not be read" }))
             }
         })?;
+        let directory = self.directory.directory().map_err(|error| {
+            eprintln!("api: directory: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        })?;
+        if !directory.users.iter().any(|u| u.id == claims.subject && u.enabled) {
+            return Err((403, json!({ "error": "this account is disabled", "reason": "disabled" })));
+        }
         Ok(claims)
     }
 }
@@ -1420,6 +1428,28 @@ mod tests {
         assert_eq!(call(Method::POST, "/api/me", Value::Null).0, 405);
         assert_eq!(setup.api.respond(&Method::GET, "/api/me", None, b"", NOW).0, 401);
         assert_eq!(setup.changes(), ["delegates u2 =u1"]);
+    }
+
+    #[test]
+    fn a_disabled_person_s_token_no_longer_acts_while_it_lasts() {
+        // u2, an admin, has left: disabled, their token still within its lifetime.
+        let mut directory = directory();
+        directory.users.iter_mut().find(|u| u.id == "u2").unwrap().enabled = false;
+        let mut setup = Setup::new(Some(directory));
+        let (status, body) = setup.admin(Method::PUT, "/api/me/delegates", json!({ "delegates": [] }));
+        assert_eq!((status, &body["reason"]), (403, &json!("disabled")));
+        assert_eq!(setup.admin(Method::GET, "/api/me", Value::Null).0, 403);
+        assert_eq!(setup.admin(Method::PATCH, "/api/admin/users/u1", json!({ "enabled": false })).0, 403);
+        assert_eq!(setup.admin(Method::GET, "/api/admin/directory", Value::Null).0, 403);
+        assert!(setup.changes().is_empty());
+    }
+
+    #[test]
+    fn someone_the_directory_no_longer_has_is_refused() {
+        let mut directory = directory();
+        directory.users.retain(|u| u.id != "u2");
+        let mut setup = Setup::new(Some(directory));
+        assert_eq!(setup.admin(Method::GET, "/api/admin/directory", Value::Null).0, 403);
     }
 
     #[test]
