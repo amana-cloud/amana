@@ -98,6 +98,22 @@ test('opens links in a new tab without a referrer, but keeps in-message anchors'
   expect(document).toContain('<a href="#bas">');
 });
 
+test('opens SVG links and image map areas in a new tab too', async ({ page }) => {
+  const { document } = await prepare(
+    page,
+    `<svg><a href="https://link.example/svg"><text y="20">SVG</text></a></svg>
+     <svg><a xlink:href="https://link.example/xlink"><text y="20">XLink</text></a></svg>
+     <img usemap="#m" alt="map"><map name="m"><area shape="rect" coords="0,0,10,10" href="https://link.example/area"></map>`,
+  );
+  for (const target of ['svg', 'xlink', 'area']) {
+    expect(document).toMatch(
+      new RegExp(
+        `href="https://link\\.example/${target}"[^>]*target="_blank"|target="_blank"[^>]*href="https://link\\.example/${target}"`,
+      ),
+    );
+  }
+});
+
 test('keeps the message styles', async ({ page }) => {
   const { document } = await prepare(
     page,

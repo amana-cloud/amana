@@ -31,6 +31,8 @@ export interface PreparedHtml {
 /** Image sources served by the message itself or the app; anything else is fetched from elsewhere. */
 const LOCAL = /^(data|blob|cid):/i;
 const REMOTE_CSS_URL = /url\(\s*['"]?\s*(https?:)?\/\//i;
+/** Elements that navigate when clicked: left alone, they would load the target inside the message frame. */
+const LINKS = new Set(['a', 'area']);
 
 /** The message's own page: always light, as senders design for it, whatever the app's theme. */
 function baseStyle(): string {
@@ -65,8 +67,9 @@ purify.addHook('afterSanitizeAttributes', (node) => {
   if (!current || !(node instanceof Element)) return;
   const { options } = current;
 
-  const href = node.getAttribute('href');
-  if (node.tagName === 'A' && href && !href.startsWith('#')) {
+  // HTML and SVG links (an SVG `a` has a lowercase tag name, and may use xlink:href), and image map areas.
+  const href = node.getAttribute('href') ?? node.getAttribute('xlink:href');
+  if (LINKS.has(node.nodeName.toLowerCase()) && href && !href.startsWith('#')) {
     // Links open outside the app, without telling the target where they came from.
     node.setAttribute('target', '_blank');
     node.setAttribute('rel', 'noopener noreferrer');
