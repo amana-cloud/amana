@@ -119,7 +119,10 @@ pub fn plan_users(users: &[DirectoryUser], groups: &[DirectoryGroup], all: &[Mai
             Some((g.id.as_str(), account.id.as_str()))
         })
         .collect();
-    let managed_groups: HashSet<&str> = group_account.values().copied().collect();
+    // Every group account the sync made, its group still in the directory or not: a deleted
+    // group's mailbox is kept, but nobody stays a member of it.
+    let managed_groups: HashSet<&str> =
+        accounts.iter().filter(|a| a.kind == "Group" && a.external_id.is_some()).map(|a| a.id.as_str()).collect();
 
     for user in users {
         let Some(name) = mailbox_name(&user.username) else {
@@ -446,6 +449,15 @@ mod tests {
         let plan = plan_users(&[member], &[support()], &[current, support_account(), manual], DOMAIN);
         let expected = AccountFields { member_group_ids: Some(groups(&["ga", "gm"])), ..Default::default() };
         assert_eq!(plan.update, update(expected));
+    }
+
+    #[test]
+    fn removes_memberships_of_a_group_deleted_from_the_directory() {
+        let member = MailAccount { member_group_ids: groups(&["ga"]), ..account() };
+        let user = DirectoryUser { group_ids: vec!["g1".into()], ..user() };
+        // The group is gone from the directory; its mailbox stays, kept by plan_groups.
+        let plan = plan_users(&[user], &[], &[member, support_account()], DOMAIN);
+        assert_eq!(plan.update, update(AccountFields { member_group_ids: Some(groups(&[])), ..Default::default() }));
     }
 
     #[test]
