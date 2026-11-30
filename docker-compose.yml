@@ -88,7 +88,7 @@ services:
   sync:
     build: ./sync
     restart: unless-stopped
-    # Forwards stop signals to the binary, which runs as PID 1.
+    # A small init as PID 1 forwards stop signals to the binary, which would otherwise be PID 1 itself.
     init: true
     environment:
       ISSUERD_URL: http://issuerd:${ISSUERD_PORT:-8080}
