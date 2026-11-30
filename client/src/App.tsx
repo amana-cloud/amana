@@ -38,6 +38,7 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
+import { restore } from './mail/diff';
 import { saveFile } from './mail/mbox';
 import { AuthError, type ListQuery, type Mailbox, type MailSource } from './mail/source';
 import { useList } from './mail/useList';
@@ -357,9 +358,10 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     change: (conversation: Conversation) => (email: Email) => Email | null,
   ) => {
     if (targets.length === 0) return;
-    const snapshot = emails;
-    notifyUndo(plural(targets.length, text), () => setEmails(snapshot));
     const ids = new Set(targets.map((c) => c.id));
+    // Only these conversations' messages, as they were: mail loaded or received since stays.
+    const before = emails.filter((email) => ids.has(threadOf(email)));
+    notifyUndo(plural(targets.length, text), () => setEmails((list) => restore(list, before)));
     if (selectedId && ids.has(selectedId)) openNeighbour(ids);
     setChecked(new Set());
     updateConversations(targets, change);

@@ -27,3 +27,14 @@ export function diff(server: Map<string, Email>, local: Email[]): Change[] {
   }
   return changes;
 }
+
+/**
+ * The list with these messages put back as they were: replaced where they still are, added back
+ * where they were taken out. Everything else in the list is left as it is.
+ */
+export function restore(list: Email[], before: Email[]): Email[] {
+  const previous = new Map(before.map((email) => [email.id, email]));
+  const kept = list.map((email) => previous.get(email.id) ?? email);
+  const present = new Set(list.map((email) => email.id));
+  return [...kept, ...before.filter((email) => !present.has(email.id))];
+}
