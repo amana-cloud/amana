@@ -293,7 +293,17 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
           end: instantOf(local(finish).slice(0, 16), zone).toISOString(),
         };
   };
-  const first = series.rules.length > 0 ? times(base, series.duration) : null;
+  const first =
+    series.rules.length > 0
+      ? {
+          ...times(base, series.duration),
+          title: series.title,
+          location: locationOf(series.locations),
+          description: series.description,
+          reminders: remindersOf(series.alerts),
+          participants: participantList(series.participants, series.organizer),
+        }
+      : null;
 
   const list: CalendarEvent[] = [];
   for (const id of ids) {

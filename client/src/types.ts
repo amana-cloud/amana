@@ -278,9 +278,21 @@ export type CalendarEvent = {
   cancelled: boolean;
   /** Reminders, in minutes before its start (a whole day starts at midnight: -540 is 9:00 that day). */
   reminders: number[];
-  /** The zone its times are kept in (null: floating), and for a repeating one, its first occurrence's times. */
+  /** The zone its times are kept in (null: floating). */
   seriesZone: string | null;
-  series: { start: string; end: string } | null;
+  /**
+   * Of a repeating event, the series as a whole: its first occurrence's times, and its own fields,
+   * which an occurrence changed on its own does not show.
+   */
+  series: {
+    start: string;
+    end: string;
+    title: string;
+    location: string;
+    description: string;
+    reminders: number[];
+    participants: EventParticipant[];
+  } | null;
 } & (
   | {
       allDay: false;

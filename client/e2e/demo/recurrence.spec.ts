@@ -76,6 +76,27 @@ test('one occurrence is renamed, the others keep their name', async ({ page }) =
   await expect(runs(page)).toHaveCount(2);
 });
 
+test('the series edited from an occurrence renamed on its own keeps the series’ name', async ({ page }) => {
+  await runs(page).first().click();
+  await page.getByRole('dialog', { name: 'Course à pied' }).getByRole('button', { name: 'Modifier' }).click();
+  await page.getByRole('button', { name: 'Cet événement' }).click();
+  let edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Titre').fill('Course au parc');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+
+  // From that occurrence, the whole series: its own name, not the occurrence's.
+  await grid(page)
+    .getByRole('button', { name: /^Course au parc/ })
+    .click();
+  await page.getByRole('dialog', { name: 'Course au parc' }).getByRole('button', { name: 'Modifier' }).click();
+  await page.getByRole('button', { name: 'Toute la série' }).click();
+  edit = page.getByRole('dialog', { name: 'Modifier' });
+  await expect(edit.getByLabel('Titre')).toHaveValue('Course à pied');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(runs(page)).toHaveCount(2);
+  await expect(grid(page).getByRole('button', { name: /^Course au parc/ })).toHaveCount(1);
+});
+
 test('the series is renamed, its custom rule kept', async ({ page }) => {
   await runs(page).first().click();
   const details = page.getByRole('dialog', { name: 'Course à pied' });

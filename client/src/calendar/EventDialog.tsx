@@ -97,25 +97,26 @@ export function draftAt(calendars: Calendar[], day: Date, hour: number, zone: st
  * floating one in the zone shown).
  */
 export function draftOf(event: CalendarEvent, shownZone: string, scope: EventScope): EventDraft {
-  const times = scope === 'series' && event.series ? event.series : event;
+  // The whole series: its own fields, not those this occurrence may have changed on its own.
+  const source = scope === 'series' && event.series ? event.series : event;
   const zone = event.seriesZone ?? shownZone;
   const common = {
-    title: event.title,
+    title: source.title,
     calendarKey: `${event.accountId}/${event.calendarId}`,
-    location: event.location,
-    description: event.description,
+    location: source.location,
+    description: source.description,
     repeat: event.repeat,
     rule: event.repeat === 'custom' ? event.rule : null,
     timeZone: zone,
-    reminders: event.reminders,
-    participants: event.participants.filter((p) => !p.organizer).map(({ name, email }) => ({ name, email })),
+    reminders: source.reminders,
+    participants: source.participants.filter((p) => !p.organizer).map(({ name, email }) => ({ name, email })),
   };
   if (event.allDay) {
-    const last = isoDate(addDays(new Date(`${times.end}T00:00`), -1));
-    return { ...common, allDay: true, startDate: times.start, startTime: '09:00', endDate: last, endTime: '10:00' };
+    const last = isoDate(addDays(new Date(`${source.end}T00:00`), -1));
+    return { ...common, allDay: true, startDate: source.start, startTime: '09:00', endDate: last, endTime: '10:00' };
   }
-  const start = wallClock(new Date(times.start), zone);
-  const end = wallClock(new Date(times.end), zone);
+  const start = wallClock(new Date(source.start), zone);
+  const end = wallClock(new Date(source.end), zone);
   const time = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   return {
     ...common,
