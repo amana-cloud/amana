@@ -5,9 +5,11 @@ import { defineConfig, devices } from '@playwright/test';
  *   e2e/demo:  the app on its demo data, no server needed; every browser.
  *   e2e/stack: the app against the real stack (root docker-compose.yml, sync done).
  *   e2e/visual: reference screenshots of the demo, one browser.
+ *   e2e/site:  the presentation site's screenshots (website/), not a test.
  *
  *   bun run test:e2e                       (demo, all browsers)
  *   bun run test:e2e --project=stack       (real stack)
+ *   bun run site:screenshots               (the site's images, written to website/dist/assets)
  */
 const CI = !!process.env.CI;
 
@@ -40,6 +42,12 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], ...french, viewport: { width: 1440, height: 900 } },
     },
     { name: 'visual-mobile', testDir: 'e2e/visual', use: { ...devices['Pixel 7'], ...french } },
+    {
+      name: 'site',
+      testDir: 'e2e/site',
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+    },
+    { name: 'site-mobile', testDir: 'e2e/site', use: { ...devices['Pixel 7'] } },
     // Real accounts share one mailbox server: one test at a time.
     { name: 'stack', testDir: 'e2e/stack', fullyParallel: false, use: { ...devices['Desktop Chrome'], ...french } },
   ],
