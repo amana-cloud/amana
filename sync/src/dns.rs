@@ -1,6 +1,6 @@
 //! The DNS records a mail domain needs, from the zone file the mail server writes for it, and
-//! whether each one is published: asked of the system's resolver (resolv.conf) over UDP, so no
-//! outside service learns the organization's domains.
+//! whether each one is published: asked of the system's resolver (resolv.conf) over UDP, not of a
+//! third-party checking service. That resolver, and those it forwards to, still see the names.
 
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
