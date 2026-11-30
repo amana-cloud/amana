@@ -1,10 +1,12 @@
 import { Command, Keyboard, Pencil, Plus, Settings, User, UserCheck, Users } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
+import type { AppId } from '../apps';
 import { cx } from '../cx';
 import { FOLDER_ICONS, FOLDERS } from '../folders';
 import { useI18n } from '../i18n';
 import type { AccountDetails, Contact, Label, MailAccount, View } from '../types';
 import { AccountMenu } from './AccountMenu';
+import { AppSwitcher } from './AppSwitcher';
 import { Wordmark } from './Logo';
 
 const FOOTER_BUTTON =
@@ -29,6 +31,7 @@ interface Props {
   demo: boolean;
   loadAccount: () => Promise<AccountDetails>;
   onOpenAdmin: () => void;
+  onSwitchApp: (app: AppId) => void;
   onSignOut: () => void;
 }
 
@@ -50,6 +53,7 @@ export function Sidebar({
   demo,
   loadAccount,
   onOpenAdmin,
+  onSwitchApp,
   onSignOut,
 }: Props) {
   const { t } = useI18n();
@@ -70,7 +74,10 @@ export function Sidebar({
         open ? 'max-lg:shadow-lg' : 'max-lg:invisible max-lg:-translate-x-full',
       )}
     >
-      <Wordmark className="text-sidebar-fg-active mt-1 mb-5 h-10 px-2" />
+      <div className="mt-1 mb-5 flex items-center justify-between gap-2">
+        <Wordmark className="text-sidebar-fg-active h-10 px-2" />
+        <AppSwitcher current="mail" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+      </div>
 
       <button
         type="button"

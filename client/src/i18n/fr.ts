@@ -1,3 +1,4 @@
+import type { AppId } from '../apps';
 import type { Category } from '../categories';
 import type { FolderId } from '../types';
 
@@ -210,6 +211,20 @@ export const fr = {
   textUnavailable: 'Le texte complet de ce message n’a pas pu être chargé. En voici le début.',
   messageUnavailable: 'Le message n’a pas pu être chargé. Réessayez dans un instant.',
   searchFailed: 'La recherche sur le serveur n’a pas abouti : résultats limités aux messages déjà chargés.',
+  // Apps
+  apps: 'Applications',
+  appNames: { mail: 'Mail', calendar: 'Agenda' } satisfies Record<AppId, string> as Record<AppId, string>,
+  today: 'Aujourd’hui',
+  previousMonth: 'Mois précédent',
+  nextMonth: 'Mois suivant',
+  previousWeek: 'Semaine précédente',
+  nextWeek: 'Semaine suivante',
+  calendarViews: 'Affichage',
+  weekView: 'Semaine',
+  monthView: 'Mois',
+  weekNumber: 'Semaine',
+  pickDay: 'Choisir un jour',
+
   account: 'Compte',
   admin: 'Admin',
   adminHint: 'Administre l’organisation',

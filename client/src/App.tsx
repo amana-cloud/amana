@@ -1,4 +1,5 @@
 import {
+  CalendarDays,
   Inbox,
   Keyboard,
   Languages,
@@ -57,8 +58,11 @@ import type { Attachment, Contact, Draft, Email, FolderId, StorageFolder, View }
 
 /** Only admins download it, when they open it. */
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
+/** Downloaded when the calendar is first opened. */
+const CalendarApp = lazy(() => import('./calendar/CalendarApp'));
 
 import { useAdminRoute } from './admin/route';
+import { useApp } from './apps';
 
 interface ToastState {
   id: number;
@@ -126,6 +130,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   /** The organization's administration, open over the mail (admins only), and where in it. */
   const [adminRoute, goAdmin] = useAdminRoute();
   const adminOpen = adminRoute !== null;
+  /** The app shown: the mail stays mounted under the calendar, a draft and the list as they were. */
+  const [app, goApp] = useApp();
+  const calendarOpen = app === 'calendar';
   /** Conversations a label created from the "Labels" menu gets applied to. */
   const [labelTargets, setLabelTargets] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -683,8 +690,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   // Keyboard shortcuts. Re-bound on each render so handlers see fresh state.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // The administration has keys of its own; the mail's wait until it closes.
-      if (adminOpen) return;
+      // The administration has keys of its own; the mail's wait until it closes, and while the
+      // calendar is shown.
+      if (adminOpen || calendarOpen) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setDialog((d) => (d === 'palette' ? null : 'palette'));
@@ -733,6 +741,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         icon: Tag,
         run: () => changeView(`label:${l.id}`),
       })),
+      {
+        id: 'go:calendar',
+        group: t.goTo,
+        label: t.appNames.calendar,
+        icon: CalendarDays,
+        run: () => goApp('calendar'),
+      },
       { id: 'new-label', group: t.actions, label: t.newLabel, icon: Plus, run: () => openLabelDialog() },
       {
         id: 'theme',
@@ -790,175 +805,200 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const allChecked = checkedConversations.length === conversations.length;
 
   return (
-    <div className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]">
-      <Sidebar
-        view={view}
-        labels={labels}
-        counts={counts}
-        open={sidebarOpen}
-        onSelect={changeView}
-        onCompose={() => {
-          setSidebarOpen(false);
-          compose();
-        }}
-        onOpenSettings={() => setDialog('settings')}
-        onOpenShortcuts={() => setDialog('shortcuts')}
-        onOpenPalette={() => setDialog('palette')}
-        me={me}
-        accounts={accounts}
-        accountId={accountId}
-        onOpenAccount={(id) => {
-          setSidebarOpen(false);
-          onOpenAccount(id);
-        }}
-        demo={source.kind === 'demo'}
-        loadAccount={source.account}
-        onOpenAdmin={() => {
-          setSidebarOpen(false);
-          goAdmin({ section: 'users', dialog: null });
-        }}
-        onSignOut={() => onSignOut()}
-        onCreateLabel={() => openLabelDialog()}
-      />
-      {sidebarOpen && (
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={t.closeMenu}
-          className="max-lg:bg-backdrop hidden max-lg:fixed max-lg:inset-0 max-lg:z-25 max-lg:block max-lg:cursor-default"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      <main
-        className={cx(
-          'mt-2 grid min-h-0 overflow-hidden rounded-tl-xl bg-canvas max-lg:m-0 max-lg:rounded-none',
-          // Reading pane off (and on small screens): the list takes the whole panel, a conversation
-          // replaces it. Both stay laid out in the same cell (visibility, not display: none) so the
-          // virtualized list keeps its row measurements and scroll position.
-          settings.readingPane === 'off'
-            ? cx('grid-cols-[minmax(0,1fr)] *:[grid-area:1/1]', selected ? '*:first:invisible' : '*:last:invisible')
-            : cx(
-                'grid-cols-[minmax(320px,400px)_minmax(0,1fr)] max-xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:*:[grid-area:1/1]',
-                selected ? 'max-md:*:first:invisible' : 'max-md:*:last:invisible',
-              ),
-        )}
+    <>
+      <div
+        hidden={calendarOpen}
+        className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]"
       >
-        <MessageList
-          title={title}
-          notice={
-            openAccount?.delegated
-              ? t.delegatedNotice(openAccount.name)
-              : scope === 'personal'
-                ? t.personalHint
-                : undefined
-          }
-          noticeAction={scope === 'personal' ? { label: t.exportPersonal, onClick: () => exportPersonal() } : undefined}
-          conversations={conversations}
-          selectedId={selected?.id ?? null}
-          checked={visibleChecked}
-          labelsById={labelsById}
-          showRecipient={scope === 'sent' || scope === 'drafts'}
-          density={settings.density}
-          resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}`}
-          loading={listLoading}
-          totals={unread?.list ?? null}
-          onEndReached={list.loadMore}
-          query={query}
-          toolbar={
-            checkedConversations.length > 0 ? (
-              <BulkBar
-                count={checkedConversations.length}
-                total={conversations.length}
-                onToggleAll={() => setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)))}
-              >
-                <ConversationActions conversations={checkedConversations} view={scope} labels={labels} {...handlers} />
-              </BulkBar>
-            ) : undefined
-          }
-          tabs={tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />}
-          empty={{
-            icon: label ? Tag : FOLDER_ICONS[view as FolderId],
-            ...(tabsActive ? t.emptyTab : label ? t.emptyLabel : t.empty[view as FolderId]),
-          }}
-          me={me}
-          searchRef={searchRef}
-          onQuery={changeQuery}
-          onSelect={open}
-          onCheck={check}
-          onToggleStar={(c) => toggleStar([c])}
-          onOpenMenu={() => setSidebarOpen(true)}
-          rowActions={(c) => <QuickActions conversation={c} view={scope} {...handlers} />}
-          swipe={{
-            ...primaryAction(scope, archiveTarget(scope, []), t),
-            run: (c) => handlers.onMove([c], archiveTarget(scope, [c])),
-          }}
-        />
-        <ThreadView
-          conversation={selected}
-          view={scope}
-          me={me}
+        <Sidebar
+          view={view}
           labels={labels}
-          labelsById={labelsById}
-          canMoveToPrimary={tabsActive && category !== 'primary'}
-          showBack={settings.readingPane === 'off'}
-          onBack={() => setSelectedId(null)}
-          onToggleStar={(c) => toggleStar([c])}
-          onMoveToPrimary={moveToPrimary}
-          onReply={reply}
-          onReplyAll={replyAll}
-          onForward={forward}
-          onEditDraft={editDraft}
-          onDownload={download}
-          loadHtml={source.html}
-          loadTexts={texts}
-          {...handlers}
+          counts={counts}
+          open={sidebarOpen}
+          onSelect={changeView}
+          onCompose={() => {
+            setSidebarOpen(false);
+            compose();
+          }}
+          onOpenSettings={() => setDialog('settings')}
+          onOpenShortcuts={() => setDialog('shortcuts')}
+          onOpenPalette={() => setDialog('palette')}
+          me={me}
+          accounts={accounts}
+          accountId={accountId}
+          onOpenAccount={(id) => {
+            setSidebarOpen(false);
+            onOpenAccount(id);
+          }}
+          demo={source.kind === 'demo'}
+          loadAccount={source.account}
+          onOpenAdmin={() => {
+            setSidebarOpen(false);
+            goAdmin({ section: 'users', dialog: null });
+          }}
+          onSwitchApp={(next) => {
+            setSidebarOpen(false);
+            goApp(next);
+          }}
+          onSignOut={() => onSignOut()}
+          onCreateLabel={() => openLabelDialog()}
         />
-      </main>
+        {sidebarOpen && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t.closeMenu}
+            className="max-lg:bg-backdrop hidden max-lg:fixed max-lg:inset-0 max-lg:z-25 max-lg:block max-lg:cursor-default"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
 
-      {/* Small screens: writing is one tap away, not behind the menu. */}
-      {!draft && !selected && (
-        <button
-          type="button"
-          className="bg-primary text-on-primary fixed right-4 bottom-4 z-10 hidden size-14 place-items-center rounded-[18px] shadow-lg max-lg:grid"
-          aria-label={t.compose}
-          title={t.compose}
-          onClick={() => compose()}
+        <main
+          className={cx(
+            'mt-2 grid min-h-0 overflow-hidden rounded-tl-xl bg-canvas max-lg:m-0 max-lg:rounded-none',
+            // Reading pane off (and on small screens): the list takes the whole panel, a conversation
+            // replaces it. Both stay laid out in the same cell (visibility, not display: none) so the
+            // virtualized list keeps its row measurements and scroll position.
+            settings.readingPane === 'off'
+              ? cx('grid-cols-[minmax(0,1fr)] *:[grid-area:1/1]', selected ? '*:first:invisible' : '*:last:invisible')
+              : cx(
+                  'grid-cols-[minmax(320px,400px)_minmax(0,1fr)] max-xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:*:[grid-area:1/1]',
+                  selected ? 'max-md:*:first:invisible' : 'max-md:*:last:invisible',
+                ),
+          )}
         >
-          <Pencil size={22} />
-        </button>
-      )}
-      {draft && (
-        <Composer
-          key={draft.key}
-          initial={draft.value}
-          identities={identities}
-          contacts={contacts}
-          onSend={send}
-          onClose={closeComposer}
-          onDiscard={discardDraft}
-        />
-      )}
-      {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
+          <MessageList
+            title={title}
+            notice={
+              openAccount?.delegated
+                ? t.delegatedNotice(openAccount.name)
+                : scope === 'personal'
+                  ? t.personalHint
+                  : undefined
+            }
+            noticeAction={
+              scope === 'personal' ? { label: t.exportPersonal, onClick: () => exportPersonal() } : undefined
+            }
+            conversations={conversations}
+            selectedId={selected?.id ?? null}
+            checked={visibleChecked}
+            labelsById={labelsById}
+            showRecipient={scope === 'sent' || scope === 'drafts'}
+            density={settings.density}
+            resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}`}
+            loading={listLoading}
+            totals={unread?.list ?? null}
+            onEndReached={list.loadMore}
+            query={query}
+            toolbar={
+              checkedConversations.length > 0 ? (
+                <BulkBar
+                  count={checkedConversations.length}
+                  total={conversations.length}
+                  onToggleAll={() => setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)))}
+                >
+                  <ConversationActions
+                    conversations={checkedConversations}
+                    view={scope}
+                    labels={labels}
+                    {...handlers}
+                  />
+                </BulkBar>
+              ) : undefined
+            }
+            tabs={tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />}
+            empty={{
+              icon: label ? Tag : FOLDER_ICONS[view as FolderId],
+              ...(tabsActive ? t.emptyTab : label ? t.emptyLabel : t.empty[view as FolderId]),
+            }}
+            me={me}
+            searchRef={searchRef}
+            onQuery={changeQuery}
+            onSelect={open}
+            onCheck={check}
+            onToggleStar={(c) => toggleStar([c])}
+            onOpenMenu={() => setSidebarOpen(true)}
+            rowActions={(c) => <QuickActions conversation={c} view={scope} {...handlers} />}
+            swipe={{
+              ...primaryAction(scope, archiveTarget(scope, []), t),
+              run: (c) => handlers.onMove([c], archiveTarget(scope, [c])),
+            }}
+          />
+          <ThreadView
+            conversation={selected}
+            view={scope}
+            me={me}
+            labels={labels}
+            labelsById={labelsById}
+            canMoveToPrimary={tabsActive && category !== 'primary'}
+            showBack={settings.readingPane === 'off'}
+            onBack={() => setSelectedId(null)}
+            onToggleStar={(c) => toggleStar([c])}
+            onMoveToPrimary={moveToPrimary}
+            onReply={reply}
+            onReplyAll={replyAll}
+            onForward={forward}
+            onEditDraft={editDraft}
+            onDownload={download}
+            loadHtml={source.html}
+            loadTexts={texts}
+            {...handlers}
+          />
+        </main>
 
-      {dialog === 'settings' && (
-        <SettingsDialog
-          settings={settings}
-          onChange={changeSettings}
-          personal={source.personal}
-          onClose={closeDialog}
-        />
-      )}
-      {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
-      {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
-      {dialog === 'palette' && (
-        <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
-      )}
-      {adminRoute && (
+        {/* Small screens: writing is one tap away, not behind the menu. */}
+        {!draft && !selected && (
+          <button
+            type="button"
+            className="bg-primary text-on-primary fixed right-4 bottom-4 z-10 hidden size-14 place-items-center rounded-[18px] shadow-lg max-lg:grid"
+            aria-label={t.compose}
+            title={t.compose}
+            onClick={() => compose()}
+          >
+            <Pencil size={22} />
+          </button>
+        )}
+        {draft && (
+          <Composer
+            key={draft.key}
+            initial={draft.value}
+            identities={identities}
+            contacts={contacts}
+            onSend={send}
+            onClose={closeComposer}
+            onDiscard={discardDraft}
+          />
+        )}
+        {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
+
+        {dialog === 'settings' && (
+          <SettingsDialog
+            settings={settings}
+            onChange={changeSettings}
+            personal={source.personal}
+            onClose={closeDialog}
+          />
+        )}
+        {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+        {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
+        {dialog === 'palette' && (
+          <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
+        )}
+        {adminRoute && (
+          <Suspense fallback={null}>
+            <AdminConsole admin={source.admin} route={adminRoute} onNavigate={goAdmin} onClose={() => goAdmin(null)} />
+          </Suspense>
+        )}
+      </div>
+      {calendarOpen && (
         <Suspense fallback={null}>
-          <AdminConsole admin={source.admin} route={adminRoute} onNavigate={goAdmin} onClose={() => goAdmin(null)} />
+          <CalendarApp
+            onSwitchApp={goApp}
+            loadAccount={source.account}
+            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+          />
         </Suspense>
       )}
-    </div>
+    </>
   );
 }

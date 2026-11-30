@@ -1,0 +1,157 @@
+import { expect, test } from './fixtures';
+
+/** The heading of the week the calendar opens on, `offset` weeks away: its months, then its year. */
+function weekTitle(offset = 0): RegExp {
+  const today = new Date();
+  const monday = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - ((today.getDay() + 6) % 7) + 7 * offset,
+  );
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  const title = new Intl.DateTimeFormat('fr', { month: 'short', year: 'numeric' }).formatRange(monday, sunday);
+  return new RegExp(`^${title.replace(/[.]/g, '\\.')}$`, 'i');
+}
+
+/** The heading of a month, `offset` months from this one. */
+function monthTitle(offset = 0): RegExp {
+  const today = new Date();
+  const month = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+  return new RegExp(`^${new Intl.DateTimeFormat('fr', { month: 'long', year: 'numeric' }).format(month)}$`, 'i');
+}
+
+test('the app switcher goes to the calendar and back, the draft kept as it was', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'the composer covers small screens: no switching while writing');
+  await (await mailbox.sidebarButton('Nouveau message')).click();
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  await composer.getByLabel('Objet').fill('Brouillon en cours');
+
+  await (await mailbox.sidebarButton('Applications')).click();
+  const apps = page.getByRole('dialog', { name: 'Applications' });
+  await expect(apps.getByRole('link', { name: 'Mail' })).toHaveAttribute('aria-current', 'page');
+  await apps.getByRole('link', { name: 'Agenda' }).click();
+
+  await expect(page).toHaveURL(/\/calendar$/);
+  await expect(page.getByRole('heading', { level: 1, name: weekTitle() })).toBeVisible();
+  await expect(composer).toBeHidden();
+
+  // Back is a step out of the calendar, to the mail as it was left.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(composer.getByLabel('Objet')).toHaveValue('Brouillon en cours');
+});
+
+test('the calendar is its own address: a reload stays there', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: weekTitle() })).toBeVisible();
+
+  const switcher = page.getByRole('button', { name: 'Applications' }).filter({ visible: true });
+  await switcher.click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Mail' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(mailbox.list.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
+});
+
+test('the calendar shows a week, hour by hour, today marked', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+  const main = page.getByRole('main');
+
+  const today = new Intl.DateTimeFormat('fr', { dateStyle: 'full' }).format(new Date());
+  await expect(page.getByRole('heading', { level: 2, name: today })).toHaveAttribute('aria-current', 'date');
+  await expect(page.getByTestId('now')).toBeVisible();
+  await main.getByRole('button', { name: 'Semaine suivante' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: weekTitle(1) })).toBeVisible();
+  await expect(page.getByTestId('now')).toHaveCount(0);
+  await main.getByRole('button', { name: 'Semaine précédente' }).click();
+  await main.getByRole('button', { name: 'Semaine précédente' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: weekTitle(-1) })).toBeVisible();
+  await main.getByRole('button', { name: 'Aujourd’hui' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: weekTitle() })).toBeVisible();
+});
+
+test('the calendar shows a month, remembered, and a day of it opens its week', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+  const main = page.getByRole('main');
+
+  await main.getByRole('button', { name: 'Mois', exact: true }).click();
+  await expect(main.getByRole('button', { name: 'Mois', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const today = new Intl.DateTimeFormat('fr', { dateStyle: 'full' }).format(new Date());
+  await expect(main.getByRole('cell', { name: today })).toHaveAttribute('aria-current', 'date');
+  await main.getByRole('button', { name: 'Mois suivant' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: monthTitle(1) })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: monthTitle() })).toBeVisible();
+
+  await main.getByRole('cell', { name: today }).getByRole('button').click();
+  await expect(page.getByRole('heading', { level: 1, name: weekTitle() })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Semaine', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the sidebar month picks a day, its weeks numbered', async ({ mailbox, page, isMobile }) => {
+  test.skip(isMobile, 'no sidebar on small screens');
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+  const picker = page.getByRole('navigation', { name: 'Choisir un jour' });
+
+  // 4 January is always in ISO week 1; 28 December always in the last week of its year.
+  const year = new Date().getFullYear() + 1;
+  await page.getByRole('main').getByRole('button', { name: 'Mois', exact: true }).click();
+  for (let i = 0; i < 13 && !(await picker.getByRole('heading', { name: `janvier ${year}` }).isVisible()); i++) {
+    await picker.getByRole('button', { name: 'Mois suivant' }).click();
+  }
+  const fourth = new Intl.DateTimeFormat('fr', { dateStyle: 'full' }).format(new Date(year, 0, 4));
+  await expect(
+    picker
+      .getByRole('row')
+      .filter({ has: page.getByRole('button', { name: fourth }) })
+      .getByRole('rowheader'),
+  ).toHaveText('1');
+
+  await picker.getByRole('button', { name: fourth }).click();
+  await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^janvier ${year}$`, 'i') })).toBeVisible();
+  await expect(picker.getByRole('button', { name: fourth })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the app switcher offers the administration to an admin', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('button', { name: 'Administration' }).click();
+  await expect(page).toHaveURL(/\/admin\/users$/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toBeVisible();
+});
+
+test.describe('with the keyboard', () => {
+  test.skip(({ isMobile }) => isMobile, 'keyboard');
+
+  test('the app switcher is used with arrows, Enter and Escape', async ({ mailbox, page }) => {
+    const trigger = await mailbox.sidebarButton('Applications');
+    await trigger.click();
+    const apps = page.getByRole('dialog', { name: 'Applications' });
+    await expect(apps.getByRole('link', { name: 'Mail' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(apps).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowRight');
+    await expect(apps.getByRole('link', { name: 'Agenda' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/calendar$/);
+  });
+
+  test('the command palette goes to the calendar', async ({ mailbox, page }) => {
+    await expect(mailbox.list).toBeVisible();
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox').fill('agenda');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/calendar$/);
+  });
+});

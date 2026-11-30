@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+import { back, navigate, usePathname } from '../location';
 
 /**
  * Where the administration is, in the address bar: a reload or a shared link opens the same
@@ -52,30 +53,18 @@ export function adminPath({ section, dialog }: AdminRoute): string {
  * history entry or, with `replace`, in place of the current one; null leaves for the mail.
  */
 export function useAdminRoute(): [AdminRoute | null, (route: AdminRoute | null, replace?: boolean) => void] {
-  const [route, setRoute] = useState(() => parseAdminPath(location.pathname));
-
-  useEffect(() => {
-    const onPop = () => setRoute(parseAdminPath(location.pathname));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  const pathname = usePathname();
+  const route = useMemo(() => parseAdminPath(pathname), [pathname]);
 
   const go = useCallback((next: AdminRoute | null, replace = false) => {
     const current = parseAdminPath(location.pathname);
     // A dialog this app opened closes by stepping back, so back never lands on it twice. The mark
     // survives a reload; a link opened as it is has none, and is replaced instead.
     if (replace && current?.dialog && next && !next.dialog && history.state?.[PUSHED]) {
-      history.back();
+      back();
       return;
     }
-    const path = next ? adminPath(next) : '/';
-    if (path === location.pathname) {
-      setRoute(next);
-      return;
-    }
-    if (replace) history.replaceState(history.state, '', path);
-    else history.pushState({ [PUSHED]: true }, '', path);
-    setRoute(next);
+    navigate(next ? adminPath(next) : '/', replace ? { replace } : { state: { [PUSHED]: true } });
   }, []);
 
   return [route, go];
