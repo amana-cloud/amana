@@ -6,9 +6,11 @@ test.beforeEach(async ({ mailbox, page }) => {
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
 });
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const time = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** The page's day and time, in its time zone (playwright.config.ts), whatever the runner's: CI runs in UTC. */
+const zone = 'Europe/Paris';
+const isoDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(d);
+const time = (d: Date) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
 const newEvent = async (page: Page) => {
   await page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
   return page.getByRole('dialog', { name: 'Nouvel événement' });
