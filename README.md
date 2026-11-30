@@ -24,7 +24,7 @@ with the organization's identity provider; nobody outside reads their messages.
 | `client/` | The web app. Talks JMAP to the mail server, through the sync service, with the user's access token. See [client/README.md](client/README.md). |
 | `sync/` | Keeps the mail server in step with the identity provider: an account for every user, a shared mailbox for every group. Also configures the mail server (mail domain, OIDC directory, antivirus) and the claims of the web app's tokens, and serves Amana's backend API (the administration: people, groups, access, temporary passwords, storage, aliases, the domains with the DNS records each needs, delegation and departures). It is also the mail server's only way in over HTTP: it relays `/jmap` as it came, streamed and with the person's own token, reading no message, and refuses passwords there, so the mail server's administration stays out of reach. The mail server is told to ban and rate-limit the address the relay names, the person's, not the relay's (behind a TLS proxy, give its address in `API_TRUSTED_PROXIES`); its HTTP must then be reachable from the sync service only. It also shares a person's folders with their delegates (never their personal ones), blocks signing in on a disabled account, and deletes a departed person's mailbox and account once their retention is over. The identity provider sits behind one Rust trait (`sync/src/directory.rs`), so another one, such as Keycloak, can replace issuerd. |
 | `issuerd/` | Identity provider configuration: realm, web client, `amana-admin` role, development users and groups. |
-| `clamav/` | Antivirus milter configuration: every incoming message is scanned. |
+| `clamav/` | Antivirus milter configuration: mail received over SMTP is scanned before it is accepted. Messages sent from the web app reach the mail server without SMTP: whether they are scanned too has not been checked yet. |
 | `scripts/seed-mail.ts` | Fills the development accounts with a few conversations. |
 
 ## Running it locally
@@ -111,7 +111,7 @@ production, only these face the internet:
 | --- | --- |
 | A TLS proxy (443) | The web app's files on `/`, and `/api` and `/jmap` to the sync service (`API_LISTEN`). Give its address in `API_TRUSTED_PROXIES`. |
 | The mail server's SMTP (25) | Mail from other servers. Also submission (465) and IMAP (993) if people use a regular mail client. |
-| The identity provider's sign-in pages | People sign in there (`OIDC_ISSUER` is the address their browser uses). Its admin console stays private. |
+| The identity provider's realm | People sign in on its pages, and the browser calls its OpenID Connect endpoints directly: discovery, token, userinfo, revocation and sign-out (`OIDC_ISSUER` is the address it uses). Its admin console and admin API stay private. |
 
 Everything else stays on the private network:
 
@@ -122,8 +122,11 @@ Everything else stays on the private network:
 - **The sync service's webhook listener** (`WEBHOOK_LISTEN`), which only the identity provider calls.
 - **The sync service itself**, apart from what the proxy passes on to it.
 
-Give the sync service an administrator account of its own in `STALWART_ADMIN`, rather than a
-recovery administrator (`STALWART_RECOVERY_ADMIN`), and keep its password out of the repository.
+The development stack gives the sync service the mail server's recovery administrator
+(`STALWART_RECOVERY_ADMIN`, in `STALWART_ADMIN`). An administrator account of its own would be
+better, but since the sync points the mail server's sign-in at the identity provider, whether such
+an account still signs in with a password has not been checked yet. Either way, keep its password
+out of the repository, as the secrets of `issuerd/provision.yaml`, which are for development only.
 
 ## License
 

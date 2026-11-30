@@ -2,7 +2,7 @@
 #   - stalwart: mail server, JMAP API and web admin on http://localhost:8580
 #   - issuerd:  identity provider (OpenID Connect), consoles on http://issuerd.localhost:8080
 #               (ISSUERD_PORT=18080 docker compose up -d when 8080 is taken: see the README)
-#   - clamav:   antivirus, called by the mail server as a milter on every message
+#   - clamav:   antivirus, called by the mail server as a milter on mail received over SMTP
 #   - sync:     sets up the mail server, then gives every issuerd user and group a mail account,
 #               told of each change by issuerd's webhooks; also Amana's backend API on http://localhost:8590
 #   - certs:    makes the certificate the sync service receives webhooks with (issuerd sends over HTTPS only)

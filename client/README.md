@@ -30,15 +30,15 @@ share one origin.
 
 ## Account panel
 
-The account button at the bottom of the sidebar opens a panel. Its details are
-read each time it opens, from the servers that own them:
+The account button at the bottom of the sidebar opens a panel. It shows what
+the servers that own each detail say:
 
 | Shown | Source |
 | --- | --- |
 | Name, address | JMAP identity |
 | Admin badge | `amana-admin` in the identity provider's userinfo (`realm_access.roles`) |
-| Shared mailboxes | The other mail accounts of the JMAP session (the user's groups) |
-| Storage | JMAP `Quota/get` (RFC 9425), shown only when a limit is set |
+| Shared mailboxes | The other mail accounts of the JMAP session (the user's groups), as of signing in: one granted or taken away since shows after the next sign-in |
+| Storage | JMAP `Quota/get` (RFC 9425), read each time the panel opens, shown only when a limit is set |
 | Manage my account | `VITE_OIDC_ACCOUNT_URL`, shown only when set |
 
 Each source can fail on its own: the panel shows what it could read. The admin
@@ -88,7 +88,9 @@ it is needed:
 The badges and the list header totals come from the server. They are counted
 again whenever its state changes:
 
-- the sidebar badges use `Mailbox/get` (`unreadThreads`);
+- the sidebar badges use `Mailbox/get`: unread conversations (`unreadThreads`)
+  for the person's own mailbox, unread messages (`unreadEmails`) for shared and
+  delegated ones;
 - the tab and list totals use `Email/query` with `calculateTotal`.
 
 A search is a list like the others, and a message found by either of two
@@ -205,7 +207,8 @@ Shared building blocks live in `@layer components`: `.btn` (with `.btn-sm`,
 | Command | What runs |
 | --- | --- |
 | `bun run test:e2e` | `e2e/demo`: the app on demo data in Chromium, Firefox, WebKit and a mobile viewport. No server needed. |
-| `bun run test:visual` | `e2e/visual`: reference screenshots of every main screen, light and dark, desktop and mobile. |
+| `bun run test:visual` | `e2e/visual`: reference screenshots of the mail and administration screens, light and dark, desktop and mobile (the calendar has none yet). |
+| `bun run site:screenshots` | `e2e/site`: the presentation site's images (`website/dist/assets`), from the demo; not a test. |
 | `bun run test:e2e:stack` | `e2e/stack`: sign-in and mail against the running stack, one test at a time. |
 | `bun run typecheck` | TypeScript, app and tests. |
 
