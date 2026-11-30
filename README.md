@@ -8,6 +8,10 @@ with the organization's identity provider; nobody outside reads their messages.
 > no upgrade path, backup procedure or production guide yet. Try it, read it, report what you
 > find; do not trust it with an organization's mail for now.
 
+The [documentation](docs/README.md) explains the architecture, the security model, the
+configuration and the administration. To report a vulnerability, see [SECURITY.md](SECURITY.md);
+to contribute, [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## How it fits together
 
 ```
