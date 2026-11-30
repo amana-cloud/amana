@@ -33,6 +33,15 @@ export interface Override {
   title?: string;
   description?: string;
   locations?: Record<string, { name?: string | null }> | null;
+  alerts?: Record<string, Alert> | null;
+  [other: string]: unknown;
+}
+
+/** RFC 8984 §4.5.2: the app writes offsets from the start, and reads those. */
+export interface Alert {
+  '@type'?: 'Alert';
+  trigger: { '@type'?: string; offset?: string; relativeTo?: 'start' | 'end'; [other: string]: unknown };
+  action?: string;
   [other: string]: unknown;
 }
 
@@ -52,6 +61,7 @@ export interface EventSeries {
   duration: string;
   rules: RecurrenceRule[];
   overrides: Record<string, Override>;
+  alerts: Record<string, Alert>;
 }
 
 /** Past this many occurrences, a rule stops being expanded: a guard against endless ones. */
@@ -69,6 +79,78 @@ export function parseDuration(duration: string): { days: number; minutes: number
   if (!match) return { days: 0, minutes: 0 };
   const [, w, d, h, m] = match.map((n) => Number(n ?? 0));
   return { days: w * 7 + d, minutes: h * 60 + m };
+}
+
+/** Minutes of a signed ISO 8601 duration, "-PT15M" is -15; null when it is not one. */
+function signedMinutes(duration: string): number | null {
+  const match = /^([+-]?)(P.*)$/.exec(duration);
+  if (!match || !/^P(?:\d+W)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$/.test(match[2])) return null;
+  const { days, minutes } = parseDuration(match[2]);
+  return (match[1] === '-' ? -1 : 1) * (days * 1440 + minutes);
+}
+
+/**
+ * Reminders in minutes before the start, from JSCalendar alerts: offsets from the start.
+ * Others (at a fixed time, from the end) are not the app's, and left out.
+ */
+export function remindersOf(alerts: Record<string, Alert> | null | undefined): number[] {
+  const minutes = Object.values(alerts ?? {}).flatMap(({ trigger }) => {
+    if (trigger['@type'] !== 'OffsetTrigger' || (trigger.relativeTo ?? 'start') !== 'start' || !trigger.offset)
+      return [];
+    const offset = signedMinutes(trigger.offset);
+    return offset === null ? [] : [-offset];
+  });
+  return [...new Set(minutes)].sort((a, b) => a - b);
+}
+
+/** JSCalendar alerts from reminders in minutes before the start; null for none. */
+export function alertsOf(reminders: number[]): Record<string, Alert> | null {
+  if (reminders.length === 0) return null;
+  const offset = (before: number) => {
+    const sign = before > 0 ? '-' : '';
+    const minutes = Math.abs(before);
+    return `${sign}${minutes % 1440 === 0 && minutes > 0 ? `P${minutes / 1440}D` : durationOf(minutes, false)}`;
+  };
+  return Object.fromEntries(
+    reminders.map((before, i) => [
+      `r${i + 1}`,
+      {
+        '@type': 'Alert',
+        trigger: { '@type': 'OffsetTrigger', offset: offset(before), relativeTo: 'start' },
+        action: 'display',
+      },
+    ]),
+  );
+}
+
+/**
+ * A property of a series as an override changes it (RFC 8984 §1.4.9, PatchObject): replaced
+ * whole ("alerts"), or in part by paths ("alerts/r1/trigger"), as servers store it.
+ */
+export function patched<T extends Record<string, unknown>>(
+  base: T | null | undefined,
+  override: Override,
+  property: string,
+): T | null {
+  let value: Record<string, unknown> | null = (property in override ? override[property] : base) as T | null;
+  value = value ? structuredClone(value) : null;
+  for (const [path, change] of Object.entries(override)) {
+    if (!path.startsWith(`${property}/`)) continue;
+    const keys = path
+      .slice(property.length + 1)
+      .split('/')
+      .map((k) => k.replaceAll('~1', '/').replaceAll('~0', '~'));
+    value ??= {};
+    let target = value;
+    for (const key of keys.slice(0, -1)) {
+      if (typeof target[key] !== 'object' || target[key] === null) target[key] = {};
+      target = target[key] as Record<string, unknown>;
+    }
+    const last = keys[keys.length - 1];
+    if (change === null) delete target[last];
+    else target[last] = change;
+  }
+  return value as T | null;
 }
 
 function addDuration(start: Date, duration: string): Date {
@@ -206,6 +288,7 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
       title: override?.title ?? series.title,
       location: override && 'locations' in override ? locationOf(override.locations) : series.location,
       description: override?.description ?? series.description,
+      reminders: remindersOf(override ? patched(series.alerts, override, 'alerts') : series.alerts),
       repeat,
       seriesZone: series.timeZone,
       series: first,
@@ -304,5 +387,6 @@ export function overrideOf(next: NewCalendarEvent, seriesZone: string | null): O
     title: next.title,
     description: next.description,
     locations: locationsOf(next.location),
+    alerts: alertsOf(next.reminders),
   };
 }

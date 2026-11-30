@@ -13,6 +13,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Reminders } from './calendar/Reminders';
 import { CATEGORIES, type Category } from './categories';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
@@ -1000,6 +1001,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           />
         </Suspense>
       )}
+      {/* Outside the mail, hidden while the calendar shows: due wherever the person is. */}
+      {source.calendars && <Reminders api={source.calendars} />}
     </>
   );
 }

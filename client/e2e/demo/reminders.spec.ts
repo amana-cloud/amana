@@ -1,0 +1,62 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+
+test.beforeEach(async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+});
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const time = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const newEvent = async (page: Page) => {
+  await page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  return page.getByRole('dialog', { name: 'Nouvel événement' });
+};
+
+test('a new event is reminded half an hour before; its reminders changed are kept', async ({ page }) => {
+  const dialog = await newEvent(page);
+  await expect(dialog.getByLabel('Rappel 1')).toHaveValue('30');
+  await dialog.getByLabel('Titre').fill('Atelier rappels');
+  await dialog.getByLabel('Date de début').fill(isoDay(new Date()));
+  await dialog.getByLabel('Heure de début').fill('11:00');
+  await dialog.getByRole('button', { name: 'Ajouter un rappel' }).click();
+  await dialog.getByLabel('Rappel 2').selectOption({ label: '1 jour avant' });
+  await dialog.getByRole('button', { name: 'Retirer le rappel « 30 minutes avant »' }).click();
+  await expect(dialog.getByLabel('Rappel 2')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^Atelier rappels/ })
+    .click();
+  const details = page.getByRole('dialog', { name: 'Atelier rappels' });
+  await expect(details.getByText('1 jour avant')).toBeVisible();
+  await details.getByRole('button', { name: 'Modifier' }).click();
+  await expect(page.getByRole('dialog', { name: 'Modifier' }).getByLabel('Rappel 1')).toHaveValue('1440');
+});
+
+test('a whole day is reminded at a time of a day before it', async ({ page }) => {
+  const dialog = await newEvent(page);
+  await dialog.getByLabel('Toute la journée').check();
+  await expect(dialog.getByLabel('Rappel 1')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ajouter un rappel' }).click();
+  await expect(dialog.getByLabel('Rappel 1')).toHaveValue('900');
+  await expect(dialog.getByLabel('Rappel 1').locator('option:checked')).toHaveText('La veille à 09:00');
+});
+
+test('a reminder due shows in the page, until dismissed', async ({ page }) => {
+  // Ten minutes from now, reminded fifteen minutes before: due already.
+  const start = new Date(Date.now() + 10 * 60_000);
+  const dialog = await newEvent(page);
+  await dialog.getByLabel('Titre').fill('Appel imminent');
+  await dialog.getByLabel('Date de début').fill(isoDay(start));
+  await dialog.getByLabel('Heure de début').fill(time(start));
+  await dialog.getByLabel('Rappel 1').selectOption({ label: '15 minutes avant' });
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+
+  const reminder = page.getByRole('region', { name: 'Rappels' }).getByRole('alert', { name: 'Appel imminent' });
+  await expect(reminder).toContainText(/dans \d+ minutes/);
+  await reminder.getByRole('button', { name: 'Fermer le rappel de « Appel imminent »' }).click();
+  await expect(reminder).toBeHidden();
+});

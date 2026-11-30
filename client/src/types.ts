@@ -254,6 +254,8 @@ export type CalendarEvent = {
   /** Of a repeating event, which occurrence (its original wall-clock start); null otherwise. */
   occurrence: string | null;
   repeat: Repeat;
+  /** Reminders, in minutes before its start (a whole day starts at midnight: -540 is 9:00 that day). */
+  reminders: number[];
   /** The zone its times are kept in (null: floating), and for a repeating one, its first occurrence's times. */
   seriesZone: string | null;
   series: { start: string; end: string } | null;
@@ -288,4 +290,6 @@ export interface NewCalendarEvent {
   location: string;
   description: string;
   repeat: Repeat;
+  /** Minutes before the start, as on CalendarEvent. */
+  reminders: number[];
 }

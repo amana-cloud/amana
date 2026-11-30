@@ -1,11 +1,14 @@
 import {
   AlignJustify,
   AlignLeft,
+  Bell,
   CalendarDays,
   Clock,
   type LucideIcon,
   MapPin,
+  Plus,
   Repeat as RepeatIcon,
+  X,
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
@@ -15,6 +18,7 @@ import type { EventScope } from '../mail/source';
 import type { Calendar, CalendarEvent, NewCalendarEvent, Repeat } from '../types';
 import { colorOf } from './colors';
 import { addDays, isoDate } from './dates';
+import { defaultReminders, REMINDER_CHOICES, reminderLabel } from './reminders';
 import { ZonePicker } from './ZonePicker';
 import { deviceZone, offsetOf, wallClock, wallMinutes } from './zone';
 
@@ -32,6 +36,8 @@ export interface EventDraft {
   repeat: Repeat;
   /** The zone its times are typed in, and kept in. */
   timeZone: string;
+  /** Minutes before the start. */
+  reminders: number[];
 }
 
 interface Props {
@@ -50,6 +56,8 @@ interface Props {
 const FIELD =
   'border-line-emphasis bg-canvas text-fg focus-visible:border-accent-emphasis h-[38px] rounded-md border px-3';
 const pad = (n: number) => String(n).padStart(2, '0');
+/** Past these, more reminders are noise. */
+const MAX_REMINDERS = 5;
 
 /** A new event at an hour of a day, in the first calendar offered. */
 export function draftAt(calendars: Calendar[], day: Date, hour: number, zone: string): EventDraft {
@@ -65,6 +73,7 @@ export function draftAt(calendars: Calendar[], day: Date, hour: number, zone: st
     description: '',
     repeat: 'none',
     timeZone: zone,
+    reminders: defaultReminders(false),
   };
 }
 
@@ -82,6 +91,7 @@ export function draftOf(event: CalendarEvent, shownZone: string, scope: EventSco
     description: event.description,
     repeat: event.repeat,
     timeZone: zone,
+    reminders: event.reminders,
   };
   if (event.allDay) {
     const last = isoDate(addDays(new Date(`${times.end}T00:00`), -1));
@@ -116,6 +126,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
   const [description, setDescription] = useState(initial.description);
   const [repeat, setRepeat] = useState<Repeat>(initial.repeat);
   const [zone, setZone] = useState(initial.timeZone);
+  const [reminders, setReminders] = useState(initial.reminders);
   /** The zone is offered when asked for, or from the start when it is not the one the calendar shows. */
   const [zoneShown, setZoneShown] = useState(initial.timeZone !== shownZone);
 
@@ -148,6 +159,9 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim() || backwards || !calendar) return;
+    // Asked while the person acts: browsers refuse the question otherwise.
+    if (reminders.length > 0 && 'Notification' in window && Notification.permission === 'default')
+      void Notification.requestPermission();
     onSave({
       calendar,
       title: title.trim(),
@@ -158,8 +172,27 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
       location: location.trim(),
       description: description.trim(),
       repeat,
+      reminders: [...new Set(reminders)].sort((a, b) => a - b),
     });
   };
+
+  /** A whole day's reminders are times of day, not lengths before: switching starts over from the defaults. */
+  const changeAllDay = (next: boolean) => {
+    setAllDay(next);
+    setReminders(defaultReminders(next));
+  };
+  const choices = REMINDER_CHOICES[allDay ? 'allDay' : 'timed'];
+  /** A reminder's choices: those offered and its own, less those the other reminders took. */
+  const choicesFor = (i: number) =>
+    [...new Set([...choices, reminders[i]])]
+      .filter((m) => m === reminders[i] || !reminders.includes(m))
+      .sort((a, b) => a - b);
+  const addReminder = () => {
+    const free = choices.filter((m) => !reminders.includes(m));
+    const next = free.find((m) => m >= (allDay ? 900 : 30)) ?? free[0];
+    if (next !== undefined) setReminders([...reminders, next]);
+  };
+  const blocked = reminders.length > 0 && 'Notification' in window && Notification.permission === 'denied';
 
   const repeatChoices = (date: string, custom: boolean): [Repeat, string][] => {
     const day = date ? new Date(`${date}T00:00`) : new Date();
@@ -285,7 +318,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
               ))}
             <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
+                <input type="checkbox" checked={allDay} onChange={(e) => changeAllDay(e.target.checked)} />
                 {t.allDay}
               </label>
               {repeatable && (
@@ -334,6 +367,54 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
               ))}
             </select>
           </span>,
+        )}
+
+        {row(
+          Bell,
+          <fieldset className="m-0 flex flex-col items-start gap-2 border-0 p-0">
+            <legend className="sr-only">{t.reminders}</legend>
+            {reminders.map((minutes, i) => {
+              const label = reminderLabel(t, minutes, allDay);
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: a reminder is its place in the list, its value changes.
+                <span key={i} className="flex w-full items-center gap-1">
+                  <select
+                    className={`${FIELD} min-w-0 flex-1`}
+                    aria-label={t.reminderN(i + 1)}
+                    value={minutes}
+                    onChange={(e) => setReminders(reminders.map((m, j) => (j === i ? Number(e.target.value) : m)))}
+                  >
+                    {choicesFor(i).map((m) => (
+                      <option key={m} value={m}>
+                        {reminderLabel(t, m, allDay)}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="text-fg-muted hover:bg-canvas-muted hover:text-fg grid size-8 flex-none place-items-center rounded-md"
+                    aria-label={t.removeReminder(label)}
+                    title={t.removeReminder(label)}
+                    onClick={() => setReminders(reminders.filter((_, j) => j !== i))}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </span>
+              );
+            })}
+            {reminders.length < Math.min(MAX_REMINDERS, choices.length) && (
+              <button
+                type="button"
+                className="text-fg-accent flex h-8 items-center gap-1.5 text-sm hover:underline"
+                onClick={addReminder}
+              >
+                <Plus size={14} aria-hidden="true" />
+                {t.addReminder}
+              </button>
+            )}
+            {blocked && <span className="text-fg-muted text-xs">{t.notificationsBlocked}</span>}
+          </fieldset>,
+          reminders.length > 0 ? 'start' : 'center',
         )}
 
         {row(

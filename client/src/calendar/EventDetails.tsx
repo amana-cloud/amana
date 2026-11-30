@@ -1,4 +1,4 @@
-import { CalendarDays, Clock, MapPin, Repeat } from 'lucide-react';
+import { Bell, CalendarDays, Clock, MapPin, Repeat } from 'lucide-react';
 import { useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
 import { cx } from '../cx';
@@ -7,6 +7,7 @@ import type { EventScope } from '../mail/source';
 import type { Calendar, CalendarEvent } from '../types';
 import { colorOf } from './colors';
 import { addDays } from './dates';
+import { reminderLabel } from './reminders';
 import { cityOf } from './zone';
 
 interface Props {
@@ -67,6 +68,16 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose 
             <Repeat size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.repeat} />
             <span>{t.repeatSummary[event.repeat]}</span>
           </p>
+        )}
+        {event.reminders.length > 0 && (
+          <div className="flex gap-3">
+            <Bell size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.reminders} />
+            <ul className="m-0 list-none p-0">
+              {event.reminders.map((minutes) => (
+                <li key={minutes}>{reminderLabel(t, minutes, event.allDay)}</li>
+              ))}
+            </ul>
+          </div>
         )}
         {event.location && (
           <p className="flex gap-3">

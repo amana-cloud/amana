@@ -1,5 +1,5 @@
 import { addDays, isoDate, weekOf } from '../calendar/dates';
-import { type EventSeries, occurrences, overrideOf, rulesOf, timingOf } from '../calendar/recurrence';
+import { alertsOf, type EventSeries, occurrences, overrideOf, rulesOf, timingOf } from '../calendar/recurrence';
 import { deviceZone } from '../calendar/zone';
 import { categoryOf, sortOnArrival } from '../categories';
 import { absent, absentEmails, demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
@@ -411,6 +411,7 @@ function createDemoCalendars(): CalendarApi {
     duration,
     rules: [],
     overrides: {},
+    alerts: {},
     ...more,
   });
   const [personal, work, shared] = store;
@@ -424,7 +425,7 @@ function createDemoCalendars(): CalendarApi {
     timed('lunch', personal, 'Déjeuner avec Camille', 2, '12:30', 'PT1H15M'),
     timed('client', work, 'Appel client : Studio Martin', 2, '13:00', 'PT1H'),
     timed('sprint', shared, 'Revue de sprint', 3, '16:00', 'PT1H'),
-    timed('dentist', personal, 'Dentiste', 4, '08:30', 'PT45M'),
+    timed('dentist', personal, 'Dentiste', 4, '08:30', 'PT45M', { alerts: alertsOf([1440]) ?? {} }),
     // Mondays, Wednesdays and Fridays: a rule of the app's choices does not name, kept as it is.
     timed('run', personal, 'Course à pied', -7, '07:00', 'PT45M', {
       rules: [
@@ -452,6 +453,7 @@ function createDemoCalendars(): CalendarApi {
     ...timingOf(next),
     rules: next.repeat === 'custom' ? (previous?.rules ?? []) : rulesOf(next.repeat),
     overrides: previous?.overrides ?? {},
+    alerts: alertsOf(next.reminders) ?? {},
   });
   let next = 0;
   let nextEvent = 0;

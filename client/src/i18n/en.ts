@@ -240,6 +240,22 @@ export const en: Messages = {
   eventTimeZone: 'Event time zone',
   inZone: (time: string, city: string) => `${time}, ${city} time`,
   changeTimeZone: 'change',
+  reminders: 'Reminders',
+  reminderN: (n: number) => `Reminder ${n}`,
+  addReminder: 'Add a reminder',
+  removeReminder: (label: string) => `Remove the reminder “${label}”`,
+  reminderAtStart: 'When the event starts',
+  reminderBefore: (n: number, unit: 'minute' | 'hour' | 'day' | 'week') => `${n} ${unit}${n > 1 ? 's' : ''} before`,
+  reminderOnDay: (daysBefore: number, time: string) =>
+    daysBefore === 0
+      ? `On the day at ${time}`
+      : daysBefore === 1
+        ? `The day before at ${time}`
+        : daysBefore === 7
+          ? `A week before at ${time}`
+          : `${daysBefore} days before at ${time}`,
+  dismissReminder: (title: string) => `Dismiss the reminder for “${title}”`,
+  notificationsBlocked: 'The browser blocks notifications: reminders only show while Amana is open.',
   repeatNone: 'Does not repeat',
   repeatDaily: 'Every day',
   repeatWeekdays: 'Monday to Friday',

@@ -17,6 +17,7 @@ import { EventDetails } from './EventDetails';
 import { draftAt, draftOf, EventDialog, type EventDraft } from './EventDialog';
 import { allDayOn, eventKey, timedOn } from './events';
 import { MiniMonth } from './MiniMonth';
+import { calendarChanged } from './Reminders';
 import { WeekView } from './WeekView';
 import { ZonePicker } from './ZonePicker';
 import { deviceZone, instantOf, savedZone, saveZone, useNow } from './zone';
@@ -174,7 +175,10 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     if (!api || !editor) return;
     const { event, scope } = editor;
     setEditor(null);
-    (event ? api.updateEvent(event, next, scope) : api.createEvent(next)).then(reload, notSaved);
+    (event ? api.updateEvent(event, next, scope) : api.createEvent(next)).then(() => {
+      reload();
+      calendarChanged();
+    }, notSaved);
   };
 
   /** Gone from the grid at once (the whole series, or the occurrence); back if the server refuses. */
@@ -183,10 +187,16 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     const gone =
       scope === 'series' ? (e: CalendarEvent) => e.id === event.id && e.accountId === event.accountId : isEvent(event);
     setEvents((list) => list.filter((e) => !gone(e)));
-    api?.deleteEvent(event, scope).then(reload, (error) => {
-      reload();
-      notSaved(error);
-    });
+    api?.deleteEvent(event, scope).then(
+      () => {
+        reload();
+        calendarChanged();
+      },
+      (error) => {
+        reload();
+        notSaved(error);
+      },
+    );
   };
 
   const calendarOf = (event: CalendarEvent) =>

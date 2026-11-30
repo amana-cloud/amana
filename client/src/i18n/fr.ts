@@ -261,6 +261,23 @@ export const fr = {
   eventTimeZone: 'Fuseau de l’événement',
   inZone: (time: string, city: string) => `${time}, heure de ${city}`,
   changeTimeZone: 'changer',
+  reminders: 'Rappels',
+  reminderN: (n: number) => `Rappel ${n}`,
+  addReminder: 'Ajouter un rappel',
+  removeReminder: (label: string) => `Retirer le rappel « ${label} »`,
+  reminderAtStart: 'Au début de l’événement',
+  reminderBefore: (n: number, unit: 'minute' | 'hour' | 'day' | 'week') =>
+    `${unit === 'week' && n === 1 ? 'Une' : n} ${{ minute: 'minute', hour: 'heure', day: 'jour', week: 'semaine' }[unit]}${n > 1 ? 's' : ''} avant`,
+  reminderOnDay: (daysBefore: number, time: string) =>
+    daysBefore === 0
+      ? `Le jour même à ${time}`
+      : daysBefore === 1
+        ? `La veille à ${time}`
+        : daysBefore === 7
+          ? `Une semaine avant à ${time}`
+          : `${daysBefore} jours avant à ${time}`,
+  dismissReminder: (title: string) => `Fermer le rappel de « ${title} »`,
+  notificationsBlocked: 'Le navigateur bloque les notifications : les rappels s’affichent seulement dans Amana ouvert.',
   repeatNone: 'Ne pas répéter',
   repeatDaily: 'Tous les jours',
   repeatWeekdays: 'Du lundi au vendredi',

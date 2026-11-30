@@ -1,4 +1,6 @@
 import {
+  type Alert,
+  alertsOf,
   type EventSeries,
   locationOf,
   locationsOf,
@@ -134,6 +136,7 @@ interface JmapEvent {
   locations?: Record<string, { name?: string | null }> | null;
   recurrenceRules?: RecurrenceRule[] | null;
   recurrenceOverrides?: Record<string, Override> | null;
+  alerts?: Record<string, Alert> | null;
 }
 
 /** What the app writes of an event: what it is, when, where, and how it repeats ("custom" rules kept). */
@@ -143,6 +146,9 @@ function jmapEventOf(next: NewCalendarEvent): Args {
     title: next.title,
     description: next.description,
     locations: locationsOf(next.location),
+    alerts: alertsOf(next.reminders),
+    // The calendar's own default alerts would come on top of the person's choice.
+    useDefaultAlerts: false,
     start,
     duration,
     timeZone,
@@ -1151,6 +1157,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     duration: e.duration ?? 'PT0S',
     rules: e.recurrenceRules ?? [],
     overrides: e.recurrenceOverrides ?? {},
+    alerts: e.alerts ?? {},
   });
 
   const setEvent = async (accountId: string, change: Args) => {
