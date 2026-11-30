@@ -244,6 +244,19 @@ export interface Calendar {
 }
 
 /** An event, as the calendar shows it. */
+/** RFC 8984 §4.4.6: a participant's answer. */
+export type ParticipationStatus = 'needs-action' | 'accepted' | 'declined' | 'tentative' | 'delegated';
+
+/** Someone an event is with: invited, or organizing it. */
+export interface EventParticipant {
+  /** Its id in the event: what an answer changes. */
+  key: string;
+  name: string;
+  email: string;
+  status: ParticipationStatus;
+  organizer: boolean;
+}
+
 export type CalendarEvent = {
   id: string;
   accountId: string;
@@ -257,6 +270,12 @@ export type CalendarEvent = {
   repeat: Repeat;
   /** Of a repeating event, its rule as the form edits it; null when the form cannot say it. */
   rule: CustomRule | null;
+  /** Organizer first; empty when the event is the person's alone. */
+  participants: EventParticipant[];
+  /** Of an event someone else organizes, the person's own participant: they answer it, not change it. */
+  me: string | null;
+  /** Called off by its organizer: kept in the calendar, struck through, until deleted. */
+  cancelled: boolean;
   /** Reminders, in minutes before its start (a whole day starts at midnight: -540 is 9:00 that day). */
   reminders: number[];
   /** The zone its times are kept in (null: floating), and for a repeating one, its first occurrence's times. */
@@ -297,4 +316,6 @@ export interface NewCalendarEvent {
   rule: CustomRule | null;
   /** Minutes before the start, as on CalendarEvent. */
   reminders: number[];
+  /** Invited, the organizer (the person) aside. */
+  participants: Contact[];
 }

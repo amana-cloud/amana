@@ -5,6 +5,8 @@ import {
   locationsOf,
   occurrences,
   overrideOf,
+  participantList,
+  participantsFor,
   rulesFor,
   rulesOf,
   timingOf,
@@ -28,6 +30,7 @@ import type {
   Label,
   MailAccount,
   NewCalendarEvent,
+  ParticipationStatus,
 } from '../types';
 import { toMbox } from './mbox';
 import {
@@ -421,13 +424,29 @@ function createDemoCalendars(): CalendarApi {
     rules: [],
     overrides: {},
     alerts: {},
+    participants: null,
+    organizer: null,
+    me: null,
+    cancelled: false,
     ...more,
   });
   const [personal, work, shared] = store;
+  const lea = { name: 'Léa Martin', email: 'lea@studio-martin.fr' };
+  const camille = { name: 'Camille Laurent', email: 'camille@amana.local' };
+  /** Invited by the person, with the answers given: as the server would keep them. */
+  const invites = (contacts: Contact[], answers: ParticipationStatus[]) => {
+    const { participants } = participantsFor(contacts, me, []);
+    for (const [i, p] of Object.values(participants ?? {})
+      .slice(1)
+      .entries())
+      p.participationStatus = answers[i];
+    return { participants, organizer: me.email };
+  };
   const series: EventSeries[] = [
     // Every Monday, from a month ago: the weeks before and after show it too.
     timed('standup', shared, 'Point d’équipe', -28, '09:30', 'PT30M', { rules: rulesOf('weekly') }),
     timed('review', work, 'Revue de la maquette avec Léa', 1, '14:00', 'PT1H30M', {
+      ...invites([lea], ['accepted']),
       locations: locationsOf('Studio Martin, 12 rue des Arts'),
       description: 'Relire ensemble la maquette de la page d’accueil et décider des couleurs.',
     }),
@@ -444,6 +463,31 @@ function createDemoCalendars(): CalendarApi {
           byDay: (['mo', 'we', 'fr'] as const).map((d) => ({ '@type': 'NDay', day: d })),
         },
       ],
+    }),
+    // Léa invites the person: theirs to answer.
+    timed('workshop', personal, 'Atelier design system', 3, '10:00', 'PT2H', {
+      participants: {
+        lea: {
+          name: lea.name,
+          calendarAddress: `mailto:${lea.email}`,
+          roles: { owner: true },
+          participationStatus: 'accepted',
+        },
+        me: {
+          name: me.name,
+          calendarAddress: `mailto:${me.email}`,
+          roles: { attendee: true },
+          participationStatus: 'needs-action',
+        },
+        camille: {
+          name: camille.name,
+          calendarAddress: `mailto:${camille.email}`,
+          roles: { attendee: true },
+          participationStatus: 'tentative',
+        },
+      },
+      organizer: lea.email,
+      me: 'me',
     }),
     {
       ...timed('fair', work, 'Salon du numérique', 3, '00:00', 'P2D', {
@@ -465,6 +509,11 @@ function createDemoCalendars(): CalendarApi {
     rules: rulesFor(next) ?? previous?.rules ?? [],
     overrides: previous?.overrides ?? {},
     alerts: alertsOf(next.reminders) ?? {},
+    ...(() => {
+      const before = previous ? participantList(previous.participants, previous.organizer) : [];
+      const { participants } = participantsFor(next.participants, me, before);
+      return { participants, organizer: participants ? me.email : null, me: null, cancelled: false };
+    })(),
   });
   let next = 0;
   let nextEvent = 0;
@@ -485,6 +534,10 @@ function createDemoCalendars(): CalendarApi {
         return;
       }
       series.splice(series.indexOf(found), 1, fromForm(found.id, form, found));
+    },
+    respond: async (event, status) => {
+      const mine = event.me ? find(event)?.participants?.[event.me] : undefined;
+      if (mine) mine.participationStatus = status;
     },
     deleteEvent: async (event, scope) => {
       const found = find(event);

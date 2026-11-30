@@ -8,14 +8,17 @@ import {
   MapPin,
   Plus,
   Repeat as RepeatIcon,
+  Users,
   X,
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
+import { RecipientField } from '../components/RecipientField';
+import { isValidEmail, parseAddresses } from '../contacts';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { EventScope } from '../mail/source';
-import type { Calendar, CalendarEvent, NewCalendarEvent, Repeat } from '../types';
+import type { Calendar, CalendarEvent, Contact, NewCalendarEvent, Repeat } from '../types';
 import { colorOf } from './colors';
 import { addDays, isoDate } from './dates';
 import { RuleEditor } from './RuleEditor';
@@ -43,6 +46,8 @@ export interface EventDraft {
   timeZone: string;
   /** Minutes before the start. */
   reminders: number[];
+  /** Invited, the person (organizing) aside. */
+  participants: Contact[];
 }
 
 interface Props {
@@ -54,6 +59,8 @@ interface Props {
   /** False for one occurrence of a repeating event: it follows its series' rule. */
   repeatable: boolean;
   zone: string;
+  /** Who to suggest as participants. */
+  contacts: Contact[];
   onSave: (event: NewCalendarEvent) => void;
   onClose: () => void;
 }
@@ -80,6 +87,7 @@ export function draftAt(calendars: Calendar[], day: Date, hour: number, zone: st
     rule: null,
     timeZone: zone,
     reminders: defaultReminders(false),
+    participants: [],
   };
 }
 
@@ -99,6 +107,7 @@ export function draftOf(event: CalendarEvent, shownZone: string, scope: EventSco
     rule: event.repeat === 'custom' ? event.rule : null,
     timeZone: zone,
     reminders: event.reminders,
+    participants: event.participants.filter((p) => !p.organizer).map(({ name, email }) => ({ name, email })),
   };
   if (event.allDay) {
     const last = isoDate(addDays(new Date(`${times.end}T00:00`), -1));
@@ -118,7 +127,16 @@ export function draftOf(event: CalendarEvent, shownZone: string, scope: EventSco
 }
 
 /** An event made or changed: what, when, where, in which calendar. */
-export function EventDialog({ calendars, initial, editing, repeatable, zone: shownZone, onSave, onClose }: Props) {
+export function EventDialog({
+  calendars,
+  initial,
+  editing,
+  repeatable,
+  zone: shownZone,
+  contacts,
+  onSave,
+  onClose,
+}: Props) {
   const { t, lang } = useI18n();
   const errorId = useId();
   const heading = editing ? t.editEvent : t.newEvent;
@@ -144,6 +162,11 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
   };
   const [zone, setZone] = useState(initial.timeZone);
   const [reminders, setReminders] = useState(initial.reminders);
+  const [participants, setParticipants] = useState(initial.participants);
+  /** An address typed, not yet a chip: it counts when the event is saved. */
+  const [typed, setTyped] = useState('');
+  const invited = [...participants, ...(typed.trim() ? parseAddresses(typed, contacts) : [])];
+  const badAddress = invited.some((c) => !isValidEmail(c.email));
   /** The zone is offered when asked for, or from the start when it is not the one the calendar shows. */
   const [zoneShown, setZoneShown] = useState(initial.timeZone !== shownZone);
 
@@ -175,7 +198,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || backwards || ruleInvalid || !calendar) return;
+    if (!title.trim() || backwards || ruleInvalid || badAddress || !calendar) return;
     // Asked while the person acts: browsers refuse the question otherwise.
     if (reminders.length > 0 && 'Notification' in window && Notification.permission === 'default')
       void Notification.requestPermission();
@@ -190,6 +213,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
       description: description.trim(),
       repeat,
       rule: repeat === 'custom' ? rule : null,
+      participants: invited,
       reminders: [...new Set(reminders)].sort((a, b) => a - b),
     });
   };
@@ -391,6 +415,22 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
           </span>,
         )}
 
+        {/* One occurrence keeps its series' participants. */}
+        {repeatable &&
+          row(
+            Users,
+            <RecipientField
+              boxed
+              label={t.participants}
+              value={participants}
+              text={typed}
+              contacts={contacts}
+              placeholder={t.addParticipants}
+              onChange={setParticipants}
+              onText={setTyped}
+            />,
+          )}
+
         {row(
           Bell,
           <fieldset className="m-0 flex flex-col items-start gap-2 border-0 p-0">
@@ -471,7 +511,7 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone: sho
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={!title.trim() || backwards || ruleInvalid || !calendar}
+            disabled={!title.trim() || backwards || ruleInvalid || badAddress || !calendar}
           >
             {editing ? t.saveChanges : t.create}
           </button>

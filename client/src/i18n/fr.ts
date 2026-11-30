@@ -1,6 +1,6 @@
 import type { AppId } from '../apps';
 import type { Category } from '../categories';
-import type { FolderId, Repeat } from '../types';
+import type { FolderId, ParticipationStatus, Repeat } from '../types';
 
 /**
  * Singular and plural forms, chosen by `plural()` with the language's rules.
@@ -261,6 +261,23 @@ export const fr = {
   eventTimeZone: 'Fuseau de l’événement',
   inZone: (time: string, city: string) => `${time}, heure de ${city}`,
   changeTimeZone: 'changer',
+  participants: 'Participants',
+  addParticipants: 'Ajoutez des participants',
+  organizer: 'organisateur',
+  participationStatus: {
+    'needs-action': 'en attente',
+    accepted: 'participe',
+    declined: 'ne participe pas',
+    tentative: 'peut-être',
+    delegated: 'a délégué',
+  } satisfies Record<ParticipationStatus, string> as Record<ParticipationStatus, string>,
+  attending: 'Vous participez ?',
+  answerYes: 'Oui',
+  answerMaybe: 'Peut-être',
+  answerNo: 'Non',
+  answerNotSent: 'La réponse n’a pas pu être envoyée.',
+  eventCancelled: 'Annulé par l’organisateur',
+  invitedBy: (name: string) => `Invitation de ${name}`,
   reminders: 'Rappels',
   reminderN: (n: number) => `Rappel ${n}`,
   addReminder: 'Ajouter un rappel',

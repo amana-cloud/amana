@@ -128,7 +128,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
                     p.continued.after && 'rounded-b-none',
                   )}
                   style={{
-                    ...eventStyle(colorOf(p.event)),
+                    ...eventStyle(colorOf(p.event), p.event),
                     top: (p.top / 60) * HOUR + 1,
                     height: ((p.bottom - p.top) / 60) * HOUR - 2,
                     left: `calc(${(p.lane / p.lanes) * 100}% + 2px)`,

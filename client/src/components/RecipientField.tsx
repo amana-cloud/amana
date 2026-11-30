@@ -17,6 +17,8 @@ interface Props {
   inputRef?: Ref<HTMLInputElement>;
   /** Rendered at the end of the field, e.g. the "Cc" toggle. */
   trailing?: ReactNode;
+  /** A field of a form (a box, its label for screen readers), rather than a line of the composer. */
+  boxed?: boolean;
   onChange: (value: Contact[]) => void;
   onText: (text: string) => void;
 }
@@ -30,6 +32,7 @@ export function RecipientField({
   placeholder,
   inputRef,
   trailing,
+  boxed = false,
   onChange,
   onText,
 }: Props) {
@@ -91,8 +94,15 @@ export function RecipientField({
   };
 
   return (
-    <label className="border-line focus-within:border-b-accent-emphasis relative mx-4 flex min-h-11 flex-none cursor-text items-start gap-3 border-b">
-      <span className="text-fg-muted w-10 flex-none pt-[11px] text-sm">{label}</span>
+    <label
+      className={cx(
+        'relative flex flex-none cursor-text items-start',
+        boxed
+          ? 'border-line-emphasis bg-canvas focus-within:border-accent-emphasis min-h-[38px] rounded-md border px-2'
+          : 'border-line focus-within:border-b-accent-emphasis mx-4 min-h-11 gap-3 border-b',
+      )}
+    >
+      <span className={boxed ? 'sr-only' : 'text-fg-muted w-10 flex-none pt-[11px] text-sm'}>{label}</span>
       {/* A reply-all to 50 people wraps, then scrolls past ~4 lines. */}
       <span className="flex max-h-28 min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto py-2">
         {value.map((contact) => {
@@ -127,6 +137,8 @@ export function RecipientField({
           ref={inputRef}
           type="text"
           role="combobox"
+          // Named by the label alone, not by the chips the label also holds.
+          aria-label={label}
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
@@ -140,7 +152,9 @@ export function RecipientField({
           onFocus={() => setFocused(true)}
           onBlur={() => {
             setFocused(false);
-            commit();
+            // In a form, the text typed counts as it is: made a chip on leaving, it would move the
+            // button being pressed.
+            if (!boxed) commit();
           }}
         />
       </span>
@@ -149,7 +163,10 @@ export function RecipientField({
         <div
           id={listId}
           role="listbox"
-          className="border-line bg-canvas absolute top-[calc(100%+4px)] right-0 left-10 z-5 m-0 list-none rounded-md border p-1 shadow-lg"
+          className={cx(
+            'border-line bg-canvas absolute top-[calc(100%+4px)] right-0 z-5 m-0 list-none rounded-md border p-1 shadow-lg',
+            boxed ? 'left-0' : 'left-10',
+          )}
         >
           {suggestions.map((contact, i) => (
             // Keyboard selection goes through the combobox (arrows + Enter).

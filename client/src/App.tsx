@@ -272,7 +272,10 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const targets = checkedConversations.length > 0 ? checkedConversations : selected ? [selected] : [];
 
   const composing = draft !== null;
-  const contacts = useMemo(() => (composing ? collectContacts(emails, me) : []), [composing, emails, me]);
+  const contacts = useMemo(
+    () => (composing || calendarOpen ? collectContacts(emails, me) : []),
+    [composing, calendarOpen, emails, me],
+  );
 
   // Unread badges, counted by the server: again whenever its state is read again.
   const [unread, setUnread] = useState<Counts | null>(null);
@@ -998,6 +1001,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             loadAccount={source.account}
             onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
             calendars={source.calendars}
+            contacts={contacts}
           />
         </Suspense>
       )}

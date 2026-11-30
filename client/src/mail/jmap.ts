@@ -1,11 +1,15 @@
 import {
   type Alert,
+  addressOf,
   alertsOf,
   type EventSeries,
   locationsOf,
+  meOf,
   type Override,
   occurrences,
   overrideOf,
+  type Participant,
+  participantsFor,
   type RecurrenceRule,
   rulesFor,
   timingOf,
@@ -30,6 +34,7 @@ import type {
   CalendarEvent,
   Contact,
   Email,
+  EventParticipant,
   Label,
   MailAccount,
   NewCalendarEvent,
@@ -136,10 +141,14 @@ interface JmapEvent {
   recurrenceRules?: RecurrenceRule[] | null;
   recurrenceOverrides?: Record<string, Override> | null;
   alerts?: Record<string, Alert> | null;
+  participants?: Record<string, Participant> | null;
+  organizerCalendarAddress?: string | null;
+  replyTo?: { imip?: string } | null;
+  status?: string | null;
 }
 
 /** What the app writes of an event: what it is, when, where, and how it repeats ("custom" rules kept). */
-function jmapEventOf(next: NewCalendarEvent): Args {
+function jmapEventOf(next: NewCalendarEvent, organizer: Contact, previous: EventParticipant[] = []): Args {
   const { allDay, start, duration, timeZone } = timingOf(next);
   const rules = rulesFor(next);
   return {
@@ -154,6 +163,7 @@ function jmapEventOf(next: NewCalendarEvent): Args {
     timeZone,
     showWithoutTime: allDay,
     ...(rules ? { recurrenceRules: rules } : {}),
+    ...participantsFor(next.participants, organizer, previous),
   };
 }
 
@@ -1144,24 +1154,54 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     .filter(([, account]) => CALENDARS in account.accountCapabilities)
     .map(([id, account]) => ({ id, name: account.name, own: id === ownCalendarsId }));
 
-  const seriesOf = (e: JmapEvent, calendar: Calendar): EventSeries => ({
-    id: e.id,
-    accountId: calendar.accountId,
-    calendarId: calendar.id,
-    title: e.title ?? '',
-    locations: e.locations ?? null,
-    description: e.description ?? '',
-    allDay: e.showWithoutTime ?? false,
-    start: e.start,
-    timeZone: e.timeZone ?? null,
-    duration: e.duration ?? 'PT0S',
-    rules: e.recurrenceRules ?? [],
-    overrides: e.recurrenceOverrides ?? {},
-    alerts: e.alerts ?? {},
-  });
+  const seriesOf = (e: JmapEvent, calendar: Calendar, mine: string[]): EventSeries => {
+    const organizer = e.participants ? addressOf(e.organizerCalendarAddress ?? e.replyTo?.imip) || null : null;
+    return {
+      id: e.id,
+      accountId: calendar.accountId,
+      calendarId: calendar.id,
+      title: e.title ?? '',
+      locations: e.locations ?? null,
+      description: e.description ?? '',
+      allDay: e.showWithoutTime ?? false,
+      start: e.start,
+      timeZone: e.timeZone ?? null,
+      duration: e.duration ?? 'PT0S',
+      rules: e.recurrenceRules ?? [],
+      overrides: e.recurrenceOverrides ?? {},
+      alerts: e.alerts ?? {},
+      participants: e.participants ?? null,
+      organizer,
+      me: meOf(e.participants, organizer, mine),
+      cancelled: e.status === 'cancelled',
+    };
+  };
+
+  /** The person's addresses as a participant, the default one first: fetched once. */
+  let participantAddresses: Promise<Contact[]> | null = null;
+  const participantIdentities = () => {
+    participantAddresses ??= (async () => {
+      if (!ownCalendarsId) return [];
+      const [result] = await request([CALENDARS], [['ParticipantIdentity/get', { accountId: ownCalendarsId }, 'p']]);
+      return (result.list as { name?: string; calendarAddress: string; isDefault?: boolean }[])
+        .sort((a, b) => Number(b.isDefault ?? false) - Number(a.isDefault ?? false))
+        .map((p) => ({ name: p.name ?? '', email: addressOf(p.calendarAddress) }));
+    })().catch((error) => {
+      participantAddresses = null;
+      throw error;
+    });
+    return participantAddresses;
+  };
+  /** Who organizes what the person invites to: their default participant address. */
+  const organizer = async (): Promise<Contact> => {
+    const [first] = await participantIdentities();
+    if (!first) throw new Error('No participant identity');
+    return first;
+  };
 
   const setEvent = async (accountId: string, change: Args) => {
-    await request([CALENDARS], [['CalendarEvent/set', { accountId, ...change }, 's']]);
+    // Invitations, changes and cancellations reach the participants, when there are some.
+    await request([CALENDARS], [['CalendarEvent/set', { accountId, sendSchedulingMessages: true, ...change }, 's']]);
   };
 
   /** A repeating event's overrides as the server has them now: they are replaced whole (Stalwart patches none). */
@@ -1240,17 +1280,22 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           `g${i}`,
         ],
       ]);
-      const results = await request([CALENDARS], calls);
+      const [results, mine] = await Promise.all([
+        request([CALENDARS], calls),
+        participantIdentities().then((list) => list.map((c) => c.email)),
+      ]);
       return shown.flatMap((calendar, i) =>
         (results[2 * i + 1].list as JmapEvent[]).flatMap((e) =>
-          occurrences(seriesOf(e, calendar), from, to, floatingZone),
+          occurrences(seriesOf(e, calendar, mine), from, to, floatingZone),
         ),
       );
     },
     async createEvent(next) {
       const { calendar } = next;
       await setEvent(calendar.accountId, {
-        create: { e: { '@type': 'Event', calendarIds: { [calendar.id]: true }, ...jmapEventOf(next) } },
+        create: {
+          e: { '@type': 'Event', calendarIds: { [calendar.id]: true }, ...jmapEventOf(next, await organizer()) },
+        },
       });
     },
     async updateEvent(event, next, scope) {
@@ -1260,7 +1305,10 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
         return;
       }
-      const patch = { calendarIds: { [next.calendar.id]: true }, ...jmapEventOf(next) };
+      const patch = {
+        calendarIds: { [next.calendar.id]: true },
+        ...jmapEventOf(next, await organizer(), event.participants),
+      };
       await setEvent(event.accountId, { update: { [event.id]: patch } });
     },
     async deleteEvent(event, scope) {
@@ -1271,6 +1319,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         return;
       }
       await setEvent(event.accountId, { destroy: [event.id] });
+    },
+    async respond(event, status) {
+      if (!event.me) return;
+      await setEvent(event.accountId, {
+        update: { [event.id]: { [`participants/${event.me}/participationStatus`]: status } },
+      });
     },
     async update(calendar, { name, color, visible }) {
       const patch = { name, color, isVisible: visible };

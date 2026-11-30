@@ -1,6 +1,8 @@
-import { expect, PREFIX, signIn, test } from './stack';
+import type { Page } from '@playwright/test';
+import { expect, PREFIX, signedIn, signIn, test } from './stack';
 
 const pad = (n: number) => String(n).padStart(2, '0');
+const escapeRegex = (text: string) => text.replace(/[[\]]/g, '\\$&');
 const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 test('an event’s reminders are kept by the mail server, and the one due shows once', async ({ page }) => {
@@ -38,4 +40,70 @@ test('an event’s reminders are kept by the mail server, and the one due shows 
   await details.getByRole('button', { name: 'Supprimer' }).click();
   await details.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
   await expect(details).toBeHidden();
+});
+
+const openCalendar = async (page: Page) => {
+  await page.getByRole('button', { name: 'Applications' }).filter({ visible: true }).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+};
+
+test('an invitation reaches who is invited, their answer the organizer; cancelled, it shows so', async ({
+  browser,
+}) => {
+  const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
+  await Promise.all([openCalendar(moi), openCalendar(camille)]);
+
+  const title = `${PREFIX} invitation ${Date.now()}`;
+  await moi.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  const dialog = moi.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill(title);
+  // Ahead: the mail server sends no invitation to what is over.
+  const start = new Date(Date.now() + 2 * 3600_000);
+  await dialog.getByLabel('Date de début').fill(isoDay(start));
+  await dialog.getByLabel('Heure de début').fill(`${pad(start.getHours())}:00`);
+  await dialog.getByRole('combobox', { name: 'Participants' }).fill('camille@amana.test');
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+  await expect(dialog).toBeHidden();
+
+  // Delivered by the mail server into Camille's calendar: hers to answer.
+  const event = (page: Page) =>
+    page.getByRole('main').getByRole('button', { name: new RegExp(`^${escapeRegex(title)}`) });
+  await expect(async () => {
+    await camille.reload();
+    await expect(event(camille)).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await event(camille).click();
+  const invitation = camille.getByRole('dialog', { name: title });
+  await expect(invitation.getByText(/^Invitation de /)).toBeVisible();
+  await invitation.getByRole('button', { name: 'Oui' }).click();
+  await expect(invitation.getByRole('button', { name: 'Oui' })).toHaveAttribute('aria-pressed', 'true');
+
+  // The organizer's copy carries the answer.
+  await expect(async () => {
+    await moi.reload();
+    await event(moi).click();
+    await expect(
+      moi
+        .getByRole('dialog', { name: title })
+        .getByRole('list', { name: 'Participants' })
+        .getByText(/· participe$/),
+    ).toBeVisible({ timeout: 2000 });
+  }).toPass();
+
+  // Deleted by its organizer: called off for Camille, who can then remove it.
+  const details = moi.getByRole('dialog', { name: title });
+  await details.getByRole('button', { name: 'Supprimer' }).click();
+  await details.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
+  await expect(details).toBeHidden();
+  await expect(async () => {
+    await camille.reload();
+    await event(camille).click();
+    await expect(camille.getByRole('dialog', { name: title }).getByText('Annulé par l’organisateur')).toBeVisible({
+      timeout: 2000,
+    });
+  }).toPass();
+  const cancelled = camille.getByRole('dialog', { name: title });
+  await cancelled.getByRole('button', { name: 'Supprimer' }).click();
+  await cancelled.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
+  await expect(event(camille)).toBeHidden();
 });

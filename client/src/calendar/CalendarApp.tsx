@@ -8,7 +8,7 @@ import { Toast } from '../components/Toast';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { CalendarApi, CalendarPatch, EventScope } from '../mail/source';
-import type { AccountDetails, Calendar, CalendarEvent, NewCalendarEvent } from '../types';
+import type { AccountDetails, Calendar, CalendarEvent, Contact, NewCalendarEvent, ParticipationStatus } from '../types';
 import { CalendarList } from './CalendarList';
 import { colorOf } from './colors';
 import { addDays, isoDate, monthOf, sameDay, sameMonth, weekOf, weeksOf } from './dates';
@@ -28,6 +28,8 @@ interface Props {
   onOpenAdmin: () => void;
   /** Absent when the server keeps no calendars. */
   calendars?: CalendarApi;
+  /** Who to suggest as participants. */
+  contacts: Contact[];
 }
 
 type View = 'week' | 'month';
@@ -42,7 +44,7 @@ function savedView(): View {
 }
 
 /** The calendar: a week hour by hour, or a month, with the events of the calendars ticked. */
-export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, calendars: api }: Props) {
+export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, calendars: api, contacts }: Props) {
   const { t, lang } = useI18n();
   const [zone, setZoneState] = useState(() => savedZone() ?? deviceZone());
   /** The time where the person chose to see it: today, and the line marking now. */
@@ -199,6 +201,27 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     );
   };
 
+  /** The person's answer, shown at once on every occurrence; back as it was if the server refuses. */
+  const respond = (event: CalendarEvent, status: ParticipationStatus) => {
+    const answered = (e: CalendarEvent): CalendarEvent =>
+      e.id === event.id && e.accountId === event.accountId
+        ? { ...e, participants: e.participants.map((p) => (p.key === event.me ? { ...p, status } : p)) }
+        : e;
+    setEvents((list) => list.map(answered));
+    setOpened((open) => open && answered(open));
+    api?.respond(event, status).then(
+      () => {
+        reload();
+        calendarChanged();
+      },
+      (error) => {
+        console.error(error);
+        reload();
+        setNotice(t.answerNotSent);
+      },
+    );
+  };
+
   const calendarOf = (event: CalendarEvent) =>
     calendars?.find((c) => c.id === event.calendarId && c.accountId === event.accountId);
 
@@ -315,6 +338,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
             setEditor({ draft: draftOf(opened, zone, scope), event: opened, scope });
           }}
           onDelete={(scope) => remove(opened, scope)}
+          onRespond={(status) => respond(opened, status)}
           onClose={() => setOpened(null)}
         />
       )}
@@ -326,6 +350,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
           editing={editor.event !== null}
           repeatable={!(editor.event?.occurrence && editor.scope === 'occurrence')}
           zone={zone}
+          contacts={contacts}
           onSave={save}
           onClose={() => setEditor(null)}
         />

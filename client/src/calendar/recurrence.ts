@@ -1,4 +1,4 @@
-import type { CalendarEvent, NewCalendarEvent, Repeat } from '../types';
+import type { CalendarEvent, Contact, EventParticipant, NewCalendarEvent, ParticipationStatus, Repeat } from '../types';
 import { instantOf, wallClock, wallMinutes } from './zone';
 
 /**
@@ -45,6 +45,19 @@ export interface Alert {
   [other: string]: unknown;
 }
 
+/** RFC 8984 §4.4.6, the parts the app reads and writes. */
+export interface Participant {
+  '@type'?: 'Participant';
+  name?: string | null;
+  email?: string | null;
+  calendarAddress?: string | null;
+  sendTo?: { imip?: string; [method: string]: string | undefined } | null;
+  roles?: Record<string, boolean> | null;
+  participationStatus?: ParticipationStatus;
+  expectReply?: boolean;
+  [other: string]: unknown;
+}
+
 export interface EventSeries {
   id: string;
   accountId: string;
@@ -62,6 +75,12 @@ export interface EventSeries {
   rules: RecurrenceRule[];
   overrides: Record<string, Override>;
   alerts: Record<string, Alert>;
+  participants: Record<string, Participant> | null;
+  /** Address of who organizes it; null when it has no participants. */
+  organizer: string | null;
+  /** Key of the person's participant, when someone else organizes it. */
+  me: string | null;
+  cancelled: boolean;
 }
 
 /** Past this many occurrences, a rule stops being expanded: a guard against endless ones. */
@@ -288,6 +307,12 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
       title: override?.title ?? series.title,
       location: locationOf(override ? patched(series.locations, override, 'locations') : series.locations),
       description: override?.description ?? series.description,
+      participants: participantList(
+        override ? patched(series.participants, override, 'participants') : series.participants,
+        series.organizer,
+      ),
+      me: series.me,
+      cancelled: series.cancelled || override?.status === 'cancelled',
       reminders: remindersOf(override ? patched(series.alerts, override, 'alerts') : series.alerts),
       repeat,
       rule: series.rules.length > 0 ? customOf(series.rules, base) : null,
@@ -494,4 +519,87 @@ export function ruleOf(custom: CustomRule, base: Date): RecurrenceRule {
   // The last day included, to its end, in the event's wall-clock time.
   if (custom.end.kind === 'until') rule.until = `${custom.end.date}T23:59:59`;
   return rule;
+}
+
+/** An address without its "mailto:", lower-cased: how participants are told apart. */
+export const addressOf = (uri: string | null | undefined) =>
+  (uri ?? '')
+    .replace(/^mailto:/i, '')
+    .trim()
+    .toLowerCase();
+
+const emailOf = (p: Participant) => addressOf(p.calendarAddress ?? p.sendTo?.imip ?? p.email);
+
+/** Participants as the app shows them: the organizer first, then by name. */
+export function participantList(
+  participants: Record<string, Participant> | null | undefined,
+  organizer: string | null,
+): EventParticipant[] {
+  return Object.entries(participants ?? {})
+    .map(([key, p]) => {
+      const email = emailOf(p);
+      return {
+        key,
+        name: p.name || email,
+        email,
+        status: p.participationStatus ?? 'needs-action',
+        organizer: email === organizer || !!p.roles?.owner,
+      };
+    })
+    .sort((a, b) => Number(b.organizer) - Number(a.organizer) || a.name.localeCompare(b.name));
+}
+
+/** Of an event's raw participants, the person's key, when someone else organizes it. */
+export function meOf(
+  participants: Record<string, Participant> | null | undefined,
+  organizer: string | null,
+  mine: string[],
+): string | null {
+  if (!organizer || mine.includes(organizer)) return null;
+  return Object.entries(participants ?? {}).find(([, p]) => mine.includes(emailOf(p)))?.[0] ?? null;
+}
+
+/**
+ * JSCalendar participants of an event the person organizes: them, then those invited. Those
+ * already invited keep their key and answer; new ones are asked for one. None: no participants.
+ */
+export function participantsFor(
+  invited: Contact[],
+  organizer: Contact,
+  previous: EventParticipant[],
+): { participants: Record<string, Participant> | null; replyTo: { imip: string } | null } {
+  if (invited.length === 0) return { participants: null, replyTo: null };
+  const address = (email: string) => `mailto:${email}`;
+  const taken = new Set(previous.map((p) => p.key));
+  let n = 0;
+  const freshKey = () => {
+    while (taken.has(`p${++n}`));
+    return `p${n}`;
+  };
+  const own = addressOf(organizer.email);
+  const participants: Record<string, Participant> = {
+    [previous.find((p) => p.email === own)?.key ?? 'organizer']: {
+      '@type': 'Participant',
+      name: organizer.name,
+      calendarAddress: address(own),
+      sendTo: { imip: address(own) },
+      roles: { owner: true, attendee: true },
+      participationStatus: 'accepted',
+    },
+  };
+  for (const contact of invited) {
+    const email = addressOf(contact.email);
+    if (email === own) continue;
+    const before = previous.find((p) => p.email === email);
+    participants[before?.key ?? freshKey()] = {
+      '@type': 'Participant',
+      name: contact.name || email,
+      calendarAddress: address(email),
+      sendTo: { imip: address(email) },
+      roles: { attendee: true },
+      participationStatus: before?.status ?? 'needs-action',
+      expectReply: true,
+    };
+  }
+  return { participants, replyTo: { imip: address(own) } };
 }

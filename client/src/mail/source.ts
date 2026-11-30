@@ -16,6 +16,7 @@ import type {
   MailAccount,
   NewAdminUser,
   NewCalendarEvent,
+  ParticipationStatus,
   PersonalSettings,
 } from '../types';
 
@@ -177,6 +178,8 @@ export interface CalendarApi {
   updateEvent(event: CalendarEvent, next: NewCalendarEvent, scope: EventScope): Promise<void>;
   /** Gone for good, on the server: the event, or of a repeating one, this occurrence or the series. */
   deleteEvent(event: CalendarEvent, scope: EventScope): Promise<void>;
+  /** The person's answer to an invitation (`event.me`), for the whole series; its organizer is told. */
+  respond(event: CalendarEvent, status: ParticipationStatus): Promise<void>;
 }
 
 /** Of a repeating event, what a change is for. */

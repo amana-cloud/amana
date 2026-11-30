@@ -1,10 +1,10 @@
-import { Bell, CalendarDays, Clock, MapPin, Repeat } from 'lucide-react';
+import { Bell, CalendarDays, Clock, MapPin, Repeat, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { EventScope } from '../mail/source';
-import type { Calendar, CalendarEvent } from '../types';
+import type { Calendar, CalendarEvent, ParticipationStatus } from '../types';
 import { colorOf } from './colors';
 import { addDays } from './dates';
 import { reminderLabel } from './reminders';
@@ -17,19 +17,38 @@ interface Props {
   zone: string;
   onEdit: (scope: EventScope) => void;
   onDelete: (scope: EventScope) => void;
+  /** The person's answer to an invitation. */
+  onRespond: (status: ParticipationStatus) => void;
   onClose: () => void;
 }
 
 const DANGER = 'btn bg-danger-emphasis text-canvas hover:opacity-90';
+const ANSWERS = [
+  ['accepted', 'answerYes'],
+  ['tentative', 'answerMaybe'],
+  ['declined', 'answerNo'],
+] as const;
+const STATUS_DOT: Record<ParticipationStatus, string> = {
+  accepted: 'bg-accent-emphasis',
+  tentative: 'border border-fg-muted',
+  declined: 'bg-danger-emphasis',
+  'needs-action': 'bg-fg-muted/40',
+  delegated: 'bg-fg-muted',
+};
 
 /** An event opened: when, where, what about, in which calendar; changed or deleted from here. */
-export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose }: Props) {
+export function EventDetails({ event, calendar, zone, onEdit, onDelete, onRespond, onClose }: Props) {
   const { t, lang } = useI18n();
   /** Of a repeating event, which change waits for its scope; of another, the deletion waiting to be confirmed. */
   const [pending, setPending] = useState<'edit' | 'delete' | null>(null);
   const repeating = event.occurrence !== null;
   const title = event.title || t.untitledEvent;
-  const changeable = calendar?.editable ?? false;
+  const ownCalendar = calendar?.editable ?? false;
+  // Someone else's invitation is answered, not changed; once called off, it can go.
+  const changeable = ownCalendar && !event.me;
+  const deletable = ownCalendar && (!event.me || event.cancelled);
+  const mine = event.participants.find((p) => p.key === event.me);
+  const organizer = event.participants.find((p) => p.organizer);
 
   const when = event.allDay
     ? new Intl.DateTimeFormat(lang, { dateStyle: 'full' }).formatRange(
@@ -57,6 +76,8 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose 
     <Modal label={title} onClose={onClose} className="w-[min(440px,calc(100vw-32px))]">
       <ModalHeader title={title} onClose={onClose} />
       <div className="flex flex-col gap-3 px-6 pb-6 text-sm">
+        {event.cancelled && <p className="text-fg-danger font-semibold">{t.eventCancelled}</p>}
+        {event.me && organizer && !event.cancelled && <p className="text-fg-muted">{t.invitedBy(organizer.name)}</p>}
         <p className="flex gap-3">
           <Clock size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.eventWhen} />
           <span>
@@ -104,9 +125,53 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose 
             </span>
           </p>
         )}
+        {event.participants.length > 0 && (
+          <div className="flex gap-3">
+            <Users size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.participants} />
+            <ul aria-label={t.participants} className="m-0 flex list-none flex-col gap-0.5 p-0">
+              {event.participants.map((p) => (
+                <li key={p.key} className="flex items-center gap-2">
+                  <span aria-hidden="true" className={cx('size-2 flex-none rounded-full', STATUS_DOT[p.status])} />
+                  <span>
+                    <span title={p.email}>{p.name}</span>
+                    <span className="text-fg-muted">
+                      {` · ${p.organizer ? t.organizer : t.participationStatus[p.status]}`}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {event.description && <p className="border-line mt-1 border-t pt-3 whitespace-pre-wrap">{event.description}</p>}
 
-        {changeable &&
+        {mine && !event.cancelled && ownCalendar && (
+          <fieldset className="border-line mt-2 flex flex-wrap items-center justify-between gap-2 border-0 border-t p-0 pt-3">
+            <legend className="float-left font-semibold">{t.attending}</legend>
+            <span className="flex gap-1">
+              {ANSWERS.map(([status, label]) => (
+                <button
+                  key={status}
+                  type="button"
+                  aria-pressed={mine.status === status}
+                  className={cx('btn', mine.status === status ? 'btn-primary' : 'btn-secondary')}
+                  onClick={() => onRespond(status)}
+                >
+                  {t[label]}
+                </button>
+              ))}
+            </span>
+          </fieldset>
+        )}
+
+        {deletable && !changeable && !pending && (
+          <footer className="mt-2 flex justify-end">
+            <button type="button" className="btn btn-secondary" onClick={() => setPending('delete')}>
+              {t.deleteEvent}
+            </button>
+          </footer>
+        )}
+        {(changeable || (deletable && pending === 'delete')) &&
           (pending ? (
             <div
               role="alert"
