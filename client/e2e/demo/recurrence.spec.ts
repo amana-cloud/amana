@@ -153,3 +153,23 @@ test('a repeat ends on a date, not before the start', async ({ page }) => {
   );
   await expect(dialog.getByRole('button', { name: 'Créer' })).toBeEnabled();
 });
+
+test('an occurrence moved into an earlier week shows there', async ({ page }) => {
+  // The Monday run two weeks on, moved eight days earlier: its first date is past the week shown.
+  await grid(page).getByRole('button', { name: 'Semaine suivante' }).click();
+  await grid(page).getByRole('button', { name: 'Semaine suivante' }).click();
+  await runs(page).first().click();
+  await page.getByRole('dialog', { name: 'Course à pied' }).getByRole('button', { name: 'Modifier' }).click();
+  await page.getByRole('button', { name: 'Cet événement' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier' });
+  const monday = await edit.getByLabel('Date de début').inputValue();
+  const sunday = new Date(`${monday}T12:00:00Z`);
+  sunday.setUTCDate(sunday.getUTCDate() - 8);
+  await edit.getByLabel('Titre').fill('Course avancée');
+  await edit.getByLabel('Date de début').fill(sunday.toISOString().slice(0, 10));
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+
+  await grid(page).getByRole('button', { name: 'Semaine précédente' }).click();
+  await grid(page).getByRole('button', { name: 'Semaine précédente' }).click();
+  await expect(grid(page).getByRole('button', { name: /^Course avancée/ })).toHaveCount(1);
+});

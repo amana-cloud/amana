@@ -279,8 +279,9 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
   const ids = new Set<string>();
   if (series.rules.length === 0) ids.add(local(base));
   for (const rule of series.rules) for (const start of starts(rule, base, end)) ids.add(local(start));
-  // Occurrences added by hand (overrides of no rule's date).
-  for (const id of Object.keys(series.overrides)) if (wall(id) < end) ids.add(id);
+  // Occurrences added by hand (overrides of no rule's date), and those moved: by where they are now.
+  for (const [id, override] of Object.entries(series.overrides))
+    if (wall(id) < end || (override.start && wall(override.start) < end)) ids.add(id);
 
   const repeat = repeatOf(series.rules, base);
   /** Start and end as the app keeps them: dates for whole days, instants otherwise. */
