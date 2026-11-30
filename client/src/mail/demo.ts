@@ -1,5 +1,13 @@
 import { addDays, isoDate, weekOf } from '../calendar/dates';
-import { alertsOf, type EventSeries, occurrences, overrideOf, rulesOf, timingOf } from '../calendar/recurrence';
+import {
+  alertsOf,
+  type EventSeries,
+  locationsOf,
+  occurrences,
+  overrideOf,
+  rulesOf,
+  timingOf,
+} from '../calendar/recurrence';
 import { deviceZone } from '../calendar/zone';
 import { categoryOf, sortOnArrival } from '../categories';
 import { absent, absentEmails, demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
@@ -403,7 +411,7 @@ function createDemoCalendars(): CalendarApi {
     accountId: calendar.accountId,
     calendarId: calendar.id,
     title,
-    location: '',
+    locations: null,
     description: '',
     allDay: false,
     start: `${day(n)}T${start}:00`,
@@ -419,7 +427,7 @@ function createDemoCalendars(): CalendarApi {
     // Every Monday, from a month ago: the weeks before and after show it too.
     timed('standup', shared, 'Point d’équipe', -28, '09:30', 'PT30M', { rules: rulesOf('weekly') }),
     timed('review', work, 'Revue de la maquette avec Léa', 1, '14:00', 'PT1H30M', {
-      location: 'Studio Martin, 12 rue des Arts',
+      locations: locationsOf('Studio Martin, 12 rue des Arts'),
       description: 'Relire ensemble la maquette de la page d’accueil et décider des couleurs.',
     }),
     timed('lunch', personal, 'Déjeuner avec Camille', 2, '12:30', 'PT1H15M'),
@@ -437,7 +445,9 @@ function createDemoCalendars(): CalendarApi {
       ],
     }),
     {
-      ...timed('fair', work, 'Salon du numérique', 3, '00:00', 'P2D', { location: 'Parc des expositions' }),
+      ...timed('fair', work, 'Salon du numérique', 3, '00:00', 'P2D', {
+        locations: locationsOf('Parc des expositions'),
+      }),
       allDay: true,
       timeZone: null,
     },
@@ -448,7 +458,7 @@ function createDemoCalendars(): CalendarApi {
     accountId: next.calendar.accountId,
     calendarId: next.calendar.id,
     title: next.title,
-    location: next.location,
+    locations: locationsOf(next.location),
     description: next.description,
     ...timingOf(next),
     rules: next.repeat === 'custom' ? (previous?.rules ?? []) : rulesOf(next.repeat),

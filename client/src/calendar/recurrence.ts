@@ -50,7 +50,7 @@ export interface EventSeries {
   accountId: string;
   calendarId: string;
   title: string;
-  location: string;
+  locations: Record<string, { name?: string | null }> | null;
   description: string;
   allDay: boolean;
   /** Wall-clock time, YYYY-MM-DDTHH:mm:ss. */
@@ -286,7 +286,7 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
       calendarId: series.calendarId,
       occurrence: series.rules.length > 0 ? id : null,
       title: override?.title ?? series.title,
-      location: override && 'locations' in override ? locationOf(override.locations) : series.location,
+      location: locationOf(override ? patched(series.locations, override, 'locations') : series.locations),
       description: override?.description ?? series.description,
       reminders: remindersOf(override ? patched(series.alerts, override, 'alerts') : series.alerts),
       repeat,
