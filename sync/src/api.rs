@@ -1357,7 +1357,11 @@ mod tests {
         assert_eq!(put("u2", json!(["moi.bis"])).0, 404);
         assert_eq!(
             setup.changes(),
-            ["aliases g1 =contact@amana.test,bureau@amana.example", "aliases g1 =", "aliases g1 =camille@amana.example"]
+            [
+                "aliases g1 =contact@amana.test,bureau@amana.example",
+                "aliases g1 =",
+                "aliases g1 =camille@amana.example"
+            ]
         );
     }
 
