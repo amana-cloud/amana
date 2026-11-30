@@ -23,6 +23,16 @@ interface Props {
 const HOUR = 48;
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
+/**
+ * The hours down the side of the grid: "08:00" on a 24-hour clock, "8 AM" on a
+ * 12-hour one, whose minutes would not fit the column.
+ */
+function hourLabel(lang: string): Intl.DateTimeFormat {
+  const { hourCycle } = new Intl.DateTimeFormat(lang, { hour: 'numeric' }).resolvedOptions();
+  const twelveHour = hourCycle === 'h11' || hourCycle === 'h12';
+  return new Intl.DateTimeFormat(lang, twelveHour ? { hour: 'numeric' } : { hour: '2-digit', minute: '2-digit' });
+}
+
 /** A week, hour by hour. It opens scrolled to the morning, the night above. */
 export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }: Props) {
   const { lang } = useI18n();
@@ -30,7 +40,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
   const scrollRef = useRef<HTMLDivElement>(null);
   const weekday = new Intl.DateTimeFormat(lang, { weekday: 'short' });
   const fullDate = new Intl.DateTimeFormat(lang, { dateStyle: 'full' });
-  const hour = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' });
+  const hour = hourLabel(lang);
   const offset = offsetOf(zone, lang);
   const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', timeZone: zone });
   const allDay = placeWeek(events, days);
@@ -94,7 +104,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
             {HOURS.slice(1).map((h) => (
               <span
                 key={h}
-                className="text-fg-muted absolute right-2 -translate-y-1/2 text-[11px] tabular-nums"
+                className="text-fg-muted absolute right-2 -translate-y-1/2 whitespace-nowrap text-[11px] tabular-nums"
                 style={{ top: h * HOUR }}
               >
                 {hour.format(new Date(2000, 0, 1, h))}
