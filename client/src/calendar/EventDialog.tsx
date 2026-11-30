@@ -15,7 +15,8 @@ import type { EventScope } from '../mail/source';
 import type { Calendar, CalendarEvent, NewCalendarEvent, Repeat } from '../types';
 import { colorOf } from './colors';
 import { addDays, isoDate } from './dates';
-import { offsetOf, wallClock, wallMinutes } from './zone';
+import { ZonePicker } from './ZonePicker';
+import { deviceZone, offsetOf, wallClock, wallMinutes } from './zone';
 
 /** The form's fields; for a whole day, `endDate` is the last day (the event ends the day after). */
 export interface EventDraft {
@@ -29,6 +30,8 @@ export interface EventDraft {
   location: string;
   description: string;
   repeat: Repeat;
+  /** The zone its times are typed in, and kept in. */
+  timeZone: string;
 }
 
 interface Props {
@@ -49,7 +52,7 @@ const FIELD =
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** A new event at an hour of a day, in the first calendar offered. */
-export function draftAt(calendars: Calendar[], day: Date, hour: number): EventDraft {
+export function draftAt(calendars: Calendar[], day: Date, hour: number, zone: string): EventDraft {
   return {
     title: '',
     calendarKey: keyOf(calendars[0]),
@@ -61,18 +64,24 @@ export function draftAt(calendars: Calendar[], day: Date, hour: number): EventDr
     location: '',
     description: '',
     repeat: 'none',
+    timeZone: zone,
   };
 }
 
-/** An event's fields, its times as the zone shows them: of this occurrence, or of its series' first. */
-export function draftOf(event: CalendarEvent, zone: string, scope: EventScope): EventDraft {
+/**
+ * An event's fields: of this occurrence, or of its series' first; its times in its own zone (a
+ * floating one in the zone shown).
+ */
+export function draftOf(event: CalendarEvent, shownZone: string, scope: EventScope): EventDraft {
   const times = scope === 'series' && event.series ? event.series : event;
+  const zone = event.seriesZone ?? shownZone;
   const common = {
     title: event.title,
     calendarKey: `${event.accountId}/${event.calendarId}`,
     location: event.location,
     description: event.description,
     repeat: event.repeat,
+    timeZone: zone,
   };
   if (event.allDay) {
     const last = isoDate(addDays(new Date(`${times.end}T00:00`), -1));
@@ -92,7 +101,7 @@ export function draftOf(event: CalendarEvent, zone: string, scope: EventScope): 
 }
 
 /** An event made or changed: what, when, where, in which calendar. */
-export function EventDialog({ calendars, initial, editing, repeatable, zone, onSave, onClose }: Props) {
+export function EventDialog({ calendars, initial, editing, repeatable, zone: shownZone, onSave, onClose }: Props) {
   const { t, lang } = useI18n();
   const errorId = useId();
   const heading = editing ? t.editEvent : t.newEvent;
@@ -106,6 +115,9 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone, onS
   const [location, setLocation] = useState(initial.location);
   const [description, setDescription] = useState(initial.description);
   const [repeat, setRepeat] = useState<Repeat>(initial.repeat);
+  const [zone, setZone] = useState(initial.timeZone);
+  /** The zone is offered when asked for, or from the start when it is not the one the calendar shows. */
+  const [zoneShown, setZoneShown] = useState(initial.timeZone !== shownZone);
 
   const start = allDay ? startDate : `${startDate}T${startTime}`;
   // Typed as the last day; stored as the day after it.
@@ -252,11 +264,25 @@ export function EventDialog({ calendars, initial, editing, repeatable, zone, onS
                 {t.eventEndsBeforeStart}
               </span>
             )}
-            {!allDay && (
-              <span className="text-fg-muted col-span-2 -mt-1 text-right text-xs">
-                {offsetOf(zone, lang)} • {zone.replaceAll('_', ' ')}
-              </span>
-            )}
+            {!allDay &&
+              (zoneShown ? (
+                <div className="col-span-2 flex items-center justify-end">
+                  <ZonePicker
+                    zone={zone}
+                    label={t.eventTimeZone}
+                    className="border-line-emphasis bg-canvas text-fg flex h-8 items-center gap-1.5 rounded-md border px-2 text-sm"
+                    onChange={(next) => setZone(next ?? deviceZone())}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="text-fg-accent col-span-2 -mt-1 justify-self-end text-xs hover:underline"
+                  onClick={() => setZoneShown(true)}
+                >
+                  {offsetOf(zone, lang)} • {zone.replaceAll('_', ' ')} · {t.changeTimeZone}
+                </button>
+              ))}
             <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />

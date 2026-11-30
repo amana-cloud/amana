@@ -160,7 +160,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   } | null>(null);
   const [opened, setOpened] = useState<CalendarEvent | null>(null);
   const newEventAt = (d: Date, hour: number) =>
-    setEditor({ draft: draftAt(writable, d, hour), event: null, scope: 'series' });
+    setEditor({ draft: draftAt(writable, d, hour, zone), event: null, scope: 'series' });
   const openNewEvent = () =>
     sameDay(day, now) ? newEventAt(now, Math.min(23, now.getHours() + 1)) : newEventAt(day, 9);
   const isEvent = (a: CalendarEvent) => (b: CalendarEvent) =>

@@ -7,6 +7,7 @@ import type { EventScope } from '../mail/source';
 import type { Calendar, CalendarEvent } from '../types';
 import { colorOf } from './colors';
 import { addDays } from './dates';
+import { cityOf } from './zone';
 
 interface Props {
   event: CalendarEvent;
@@ -38,13 +39,28 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onClose 
         new Date(event.end),
       );
 
+  // Kept in another zone than the one shown: its own time too ("9:00 – 10:00, Tokyo time").
+  const elsewhere =
+    !event.allDay && event.seriesZone && event.seriesZone !== zone
+      ? t.inZone(
+          new Intl.DateTimeFormat(lang, { timeStyle: 'short', timeZone: event.seriesZone }).formatRange(
+            new Date(event.start),
+            new Date(event.end),
+          ),
+          cityOf(event.seriesZone),
+        )
+      : null;
+
   return (
     <Modal label={title} onClose={onClose} className="w-[min(440px,calc(100vw-32px))]">
       <ModalHeader title={title} onClose={onClose} />
       <div className="flex flex-col gap-3 px-6 pb-6 text-sm">
         <p className="flex gap-3">
           <Clock size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.eventWhen} />
-          <span>{when}</span>
+          <span>
+            {when}
+            {elsewhere && <span className="text-fg-muted block text-xs">{elsewhere}</span>}
+          </span>
         </p>
         {repeating && (
           <p className="flex gap-3">

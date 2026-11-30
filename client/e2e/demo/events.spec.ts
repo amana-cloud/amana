@@ -128,3 +128,29 @@ test('an event is deleted once confirmed', async ({ page }) => {
   await expect(details).toBeHidden();
   await expect(main.getByText('Déjeuner avec Camille')).toBeHidden();
 });
+
+test('an event is kept in its own time zone, shown in the calendar’s', async ({ page }) => {
+  await newEvent(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill('Appel avec Tokyo');
+  await dialog.getByLabel('Date de début').fill(isoDay(new Date()));
+  await dialog.getByLabel('Heure de début').fill('10:00');
+  await dialog.getByRole('button', { name: /changer$/ }).click();
+  await dialog.getByRole('button', { name: /^Fuseau de l’événement/ }).click();
+  await dialog.getByRole('combobox', { name: 'Rechercher une ville, un fuseau' }).fill('tokyo');
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('button', { name: /^Fuseau de l’événement/ })).toContainText('Asia/Tokyo');
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+
+  // 10:00 in Tokyo (UTC+9) is 02:00 in Paris (UTC+1), the zone the calendar shows.
+  const event = page.getByRole('main').getByRole('button', { name: /^Appel avec Tokyo/ });
+  await expect(event).toContainText('02:00');
+  await event.click();
+  const details = page.getByRole('dialog', { name: 'Appel avec Tokyo' });
+  await expect(details.getByText('10:00 – 11:00, heure de Tokyo')).toBeVisible();
+
+  await details.getByRole('button', { name: 'Modifier' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier' });
+  await expect(edit.getByLabel('Heure de début')).toHaveValue('10:00');
+  await expect(edit.getByRole('button', { name: /^Fuseau de l’événement/ })).toContainText('Asia/Tokyo');
+});

@@ -9,13 +9,18 @@ interface Props {
   zone: string;
   /** null: the device's zone again. */
   onChange: (zone: string | null) => void;
+  /** What the zone is for, when not the calendar's ("Time zone"). */
+  label?: string;
+  /** The button's look, when not the header's. */
+  className?: string;
 }
 
 const normalize = (text: string) => stripAccents(text).toLowerCase().replaceAll('_', ' ');
 
 /** The zone the calendar shows, and a searchable list of the others. */
-export function ZonePicker({ zone, onChange }: Props) {
+export function ZonePicker({ zone, onChange, label, className }: Props) {
   const { t, lang } = useI18n();
+  const name = label ?? t.timeZone;
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -105,13 +110,16 @@ export function ZonePicker({ zone, onChange }: Props) {
       <button
         ref={triggerRef}
         type="button"
-        className={cx('hover:bg-hover flex h-8 items-center gap-1.5 rounded-md px-2 text-sm', open && 'bg-hover')}
+        className={cx(
+          className ?? 'hover:bg-hover flex h-8 items-center gap-1.5 rounded-md px-2 text-sm',
+          open && 'bg-hover',
+        )}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={t.timeZone}
+        title={name}
         onClick={() => setOpen((o) => !o)}
       >
-        <span className="sr-only">{t.timeZone} : </span>
+        <span className="sr-only">{name} : </span>
         <span className="text-fg-muted tabular-nums">{offsetOf(zone, lang)}</span>
         <span aria-hidden="true" className="text-fg-muted">
           •
@@ -123,7 +131,7 @@ export function ZonePicker({ zone, onChange }: Props) {
       {open && (
         <div
           role="dialog"
-          aria-label={t.timeZone}
+          aria-label={name}
           className="bg-canvas text-fg ring-line motion-safe:animate-dialog-enter absolute top-[calc(100%+6px)] right-0 z-40 flex w-80 max-w-[calc(100vw-32px)] flex-col rounded-lg shadow-lg ring-1"
         >
           <input
