@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="Amana is open source webmail for organizations that host their own email. Your messages stay on your server." />
+    <meta property="og:title" content="Amana — Your email, on your server" />
+    <meta property="og:description" content="Open source webmail for teams that host their own email." />
+    <meta property="og:type" content="website" />
+    <link rel="alternate" hreflang="fr" href="index.html" />
+    <link rel="alternate" hreflang="en" href="en.html" />
+    <link rel="icon" href="assets/amana.svg" type="image/svg+xml" />
+    <link rel="preload" href="assets/onest.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css" />
+    <title>Amana — Open source webmail for organizations</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="site-shell">
+      <header class="site-header" id="top">
+        <div class="container header-inner">
+          <a class="brand" href="#top" aria-label="Amana, back to top">
+            <img src="assets/amana.svg" alt="" width="35" height="35" />
+            <span>amana</span>
+          </a>
+          <button class="menu-toggle" type="button" aria-label="Open menu" data-close-label="Close menu" aria-controls="main-nav" aria-expanded="false">
+            <span></span><span></span><span></span>
+          </button>
+          <nav class="main-nav" id="main-nav" aria-label="Main navigation">
+            <a href="#produit">Product</a>
+            <a href="#fonctionnement">How it works</a>
+            <a href="#open-source">Open source</a>
+            <div class="nav-actions">
+              <a class="language-switch" href="index.html" lang="fr" hreflang="fr">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2 5h12M8 2v3m3 0c0 4-4 9-8 12m2-9c1.5 2.8 3.5 5 6 6.8M13 21l4.5-10 4.5 10m-7.5-3h6"/>
+                </svg>
+                Français
+              </a>
+              <a class="nav-github" href="https://github.com/amana-cloud/amana" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.69c-2.78.61-3.37-1.18-3.37-1.18-.46-1.16-1.12-1.47-1.12-1.47-.91-.62.07-.61.07-.61 1.01.07 1.54 1.04 1.54 1.04.9 1.53 2.36 1.09 2.94.83.09-.65.35-1.09.64-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.57 9.57 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.33 4.68-4.56 4.93.36.31.68.91.68 1.84v2.73c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>
+                GitHub
+              </a>
+            </div>
+          </nav>
+        </div>
+      </header>
+
+      <main id="main">
+        <section class="hero section-grid" aria-labelledby="hero-title">
+          <div class="container hero-content">
+            <h1 id="hero-title">Your email,<br />on your server.</h1>
+            <p class="hero-lead">Open source webmail for your organization. Your teams share mailboxes and your messages stay on your server.</p>
+            <div class="hero-actions">
+              <a class="button button-primary" href="#apercu">Preview the inbox</a>
+              <a class="button button-secondary" href="https://github.com/amana-cloud/amana#running-it-locally" target="_blank" rel="noopener noreferrer">Try Amana</a>
+            </div>
+            <div class="hero-visual" id="apercu">
+            <div class="showcase-tabs" role="tablist" aria-label="Product previews">
+              <button class="showcase-tab" id="tab-mail" type="button" role="tab" aria-selected="true" aria-controls="panel-preview" data-image="assets/en/reading.png" data-alt="An open conversation in Amana" data-title="Reading and replying" data-description="Read a conversation, reply, or switch between your personal mailbox and a team inbox." data-mobile="assets/en/reading-mobile.png"> Reading</button>
+              <button class="showcase-tab" id="tab-inbox" type="button" role="tab" aria-selected="false" aria-controls="panel-preview" tabindex="-1" data-image="assets/en/inbox.png" data-alt="The Amana inbox" data-title="Find a message" data-description="Follow a conversation or find a message using search, filters, and labels." data-mobile="assets/en/inbox-mobile.png"> Inbox</button>
+              <button class="showcase-tab" id="tab-calendar" type="button" role="tab" aria-selected="false" aria-controls="panel-preview" tabindex="-1" data-image="assets/en/calendar.png" data-alt="A week in the Amana calendar" data-title="The team’s calendar" data-description="Your calendars and your team’s side by side, with reminders, repeats and invitations." data-mobile="assets/en/calendar-mobile.png"> Calendar</button>
+              <button class="showcase-tab" id="tab-admin" type="button" role="tab" aria-selected="false" aria-controls="panel-preview" tabindex="-1" data-image="assets/en/admin.png" data-alt="The user list in the Amana admin console" data-title="Managing access" data-description="Manage users and their access in your organization’s admin console." data-mobile="assets/en/admin-mobile.png"> Admin</button>
+            </div>
+              <figure class="showcase-panel" id="panel-preview" role="tabpanel" aria-labelledby="tab-mail" tabindex="0">
+                <div class="hero-window">
+                  <picture>
+                    <source id="preview-mobile" media="(max-width: 600px)" srcset="assets/en/reading-mobile.png" />
+                    <img id="preview-image" src="assets/en/reading.png" alt="An open conversation in Amana" width="1440" height="900" fetchpriority="high" />
+                  </picture>
+                </div>
+                <figcaption>
+                  <strong id="preview-title">Reading and replying</strong>
+                  <span id="preview-description">Read a conversation, reply, or switch between your personal mailbox and a team inbox.</span>
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </section>
+
+        <section class="intro section-pad" id="produit" aria-labelledby="intro-title">
+          <div class="container">
+            <div class="section-heading centered">
+              <h2 id="intro-title">A mailbox for every team</h2>
+              <p>A familiar inbox for your team, with tools to manage people, groups, and mailboxes across your organization.</p>
+            </div>
+            <div class="feature-grid">
+              <article class="feature-card">
+                <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="m3 8 9 6 9-6"/></svg></span>
+                <h3>Keep your inbox organized</h3>
+                <p>Catch up on conversations, search for a message, and organize your email with labels, categories, and folders.</p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M2.5 20v-2a5.5 5.5 0 0 1 11 0v2m1-7a4.5 4.5 0 0 1 7 3.7V20"/></svg></span>
+                <h3>Shared team inboxes</h3>
+                <p>Each group has a shared mailbox where members can follow conversations and respond together.</p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/></svg></span>
+                <h3>A shared calendar</h3>
+                <p>Plan events, invite colleagues and follow their answers, with reminders, repeats and time zones.</p>
+              </article>
+              <article class="feature-card">
+                <span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span>
+                <h3>Built-in administration</h3>
+                <p>Manage users, groups, domains, aliases, mailbox delegation, and storage in Amana.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+
+        <section class="architecture section-pad" id="fonctionnement" aria-labelledby="architecture-title">
+          <div class="container architecture-inner">
+            <div class="architecture-copy section-heading">
+              <h2 id="architecture-title">How Amana connects to your services</h2>
+              <p>Amana connects to your mail server and identity provider. People sign in with their existing accounts, and their messages stay on the infrastructure you run.</p>
+              <ul class="check-list">
+                <li><span class="check-mark">✓</span> Sign-in through your organization’s identity provider</li>
+                <li><span class="check-mark">✓</span> Account and group synchronization</li>
+                <li><span class="check-mark">✓</span> Virus scanning for incoming mail</li>
+              </ul>
+            </div>
+            <div class="architecture-diagram" aria-label="Architecture diagram showing Amana connected to the identity provider and mail server hosted by your organization">
+              <div class="diagram-topline"><span class="diagram-pulse"></span> YOUR ORGANIZATION’S INFRASTRUCTURE</div>
+              <div class="diagram-card diagram-client"><span class="diagram-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-14-3h.01m3 0h.01"/></svg></span><span><strong>Amana</strong><small>Web interface</small></span></div>
+              <div class="diagram-branches" aria-hidden="true"><span></span><span></span></div>
+              <div class="diagram-bottom">
+                <div class="diagram-card"><span class="diagram-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg></span><span><strong>Identity provider</strong><small>User sign-in</small></span></div>
+                <div class="diagram-card"><span class="diagram-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="m3 8 9 6 9-6"/></svg></span><span><strong>Mail server</strong><small>Messages and mailboxes</small></span></div>
+              </div>
+              <div class="diagram-footnote">Amana uses OpenID Connect and JMAP.</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="open-source section-pad" id="open-source" aria-labelledby="open-source-title">
+          <div class="container open-source-inner">
+            <h2 id="open-source-title">Try Amana</h2>
+            <p>Amana is available under the MIT License. Explore the source, run it on your machine, and adapt it to your organization. A production guide is on its way.</p>
+            <div class="hero-actions"><a class="button button-primary" href="https://github.com/amana-cloud/amana" target="_blank" rel="noopener noreferrer">View on GitHub</a><a class="button button-secondary" href="https://github.com/amana-cloud/amana#running-it-locally" target="_blank" rel="noopener noreferrer">Run it locally</a></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <div class="container footer-inner"><a class="brand" href="#top"><img src="assets/amana.svg" alt="" width="31" height="31" /><span>amana</span></a><p>Open source webmail for organizations.</p><div class="footer-links"><a href="https://github.com/amana-cloud/amana" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://github.com/amana-cloud/amana/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a><a href="#top">Back to top</a></div></div>
+      </footer>
+    </div>
+    <script src="script.js" defer></script>
+  </body>
+</html>

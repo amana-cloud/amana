@@ -1,5 +1,7 @@
 node_modules
 dist
+# The presentation site is static files, committed as they are served.
+!website/dist/
 
 # Playwright
 test-results
