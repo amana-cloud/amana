@@ -106,6 +106,11 @@ pub fn compare(record: &DnsRecord, found: &[String]) -> Published {
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             }
         };
+        // A domain with two SPF records has none that counts (RFC 7208 §4.5: a permanent error):
+        // the right one alongside another is not published yet.
+        if tag(&record.value) == "v=spf1" && same.len() > 1 {
+            return Published::Different(same.into_iter().cloned().collect());
+        }
         if same.iter().any(|text| normal(text) == normal(&record.value)) {
             return Published::Yes;
         }
@@ -240,6 +245,8 @@ mod tests {
         assert_eq!(compare(&spf, &[other.clone(), "v=spf1  mx -all".into()]), Published::Yes);
         assert_eq!(compare(&spf, std::slice::from_ref(&other)), Published::No);
         assert_eq!(compare(&spf, &["v=spf1 -all".into()]), Published::Different(vec!["v=spf1 -all".into()]));
+        let twice = vec!["v=spf1 mx -all".to_owned(), "v=spf1 include:mail.example -all".to_owned()];
+        assert_eq!(compare(&spf, &twice), Published::Different(twice.clone()));
         // A DKIM key is the same key whatever the other tags say.
         let dkim = record("s._domainkey.amana.test", "TXT", "v=DKIM1; k=rsa; h=sha256; p=MIIBAQAB");
         assert_eq!(compare(&dkim, &["v=DKIM1; k=rsa; p=MIIBAQAB".into()]), Published::Yes);
