@@ -5,7 +5,7 @@ import type { Contact, Email, FolderId } from './types';
  * Gmail-like search: free words plus operators.
  *   from:camille  to:hugo  subject:devis  has:attachment
  *   is:unread  is:read  is:starred  before:2026-01-01  after:2025-06
- *   in:archive  label:travail  "exact phrase"  from:"Camille Laurent"
+ *   in:archive  in:personal  label:travail  "exact phrase"  from:"Camille Laurent"
  * Every term must match the same message. Accents and case are ignored.
  * Like Gmail, a search covers all mail except spam and trash (see searchScope).
  */
@@ -15,7 +15,15 @@ export type Matcher = (email: Email) => boolean;
 export const QUICK_FILTERS = ['is:unread', 'is:starred', 'has:attachment'] as const;
 export type QuickFilter = (typeof QUICK_FILTERS)[number];
 
-const FOLDERS = new Set<string>(['inbox', 'drafts', 'sent', 'archive', 'spam', 'trash'] satisfies FolderId[]);
+const FOLDERS = new Set<string>([
+  'inbox',
+  'drafts',
+  'sent',
+  'archive',
+  'personal',
+  'spam',
+  'trash',
+] satisfies FolderId[]);
 
 const OPERATORS = new Set(['from', 'to', 'subject', 'has', 'is', 'in', 'label', 'before', 'after']);
 

@@ -741,7 +741,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         if (value === 'unread' && op === 'is') return { notKeyword: '$seen' };
         if (value === 'read' && op === 'is') return { hasKeyword: '$seen' };
         if (value === 'starred') return { hasKeyword: '$flagged' };
-        const folder = op === 'in' && (Object.keys(ROLES) as StorageFolder[]).find((f) => f === value);
+        const folder = op === 'in' && ([...Object.keys(ROLES), 'personal'] as StorageFolder[]).find((f) => f === value);
         if (!folder) return asText;
         const id = roleMailbox(folder);
         return id ? { inMailbox: id } : null;

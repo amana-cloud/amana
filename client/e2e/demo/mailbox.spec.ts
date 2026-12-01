@@ -699,6 +699,16 @@ test('a person leaves: access cut, mail handed over until a date, an automatic r
   await expect(page.getByRole('row', { name: /Hugo Bernard/ })).toContainText('Actif');
 });
 
+test('a search with in:personal finds what was filed as personal', async ({ mailbox, page }) => {
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: 'Déplacer vers' }).click();
+  await page.getByRole('menuitem', { name: 'Personnel' }).click();
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  await mailbox.list.getByRole('searchbox').fill('in:personal');
+  await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
+});
+
 test('the Personnel folder exports as an mbox file', async ({ mailbox, page }) => {
   await mailbox.openConversation(TEAM_MEETING);
   await mailbox.reader.getByRole('button', { name: 'Déplacer vers' }).click();
