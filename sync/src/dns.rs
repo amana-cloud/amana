@@ -96,15 +96,12 @@ fn quoted(text: &str) -> String {
 /// How a published value compares with the expected one, kind by kind.
 pub fn compare(record: &DnsRecord, found: &[String]) -> Published {
     if record.kind == "TXT" {
-        // Only the records of the same family (SPF, DKIM, DMARC…) count; a DKIM key is its p= part.
+        // Only the records of the same family (SPF, DKIM, DMARC…) count; a DKIM key is its type and
+        // its p= part.
         let tag = |text: &str| text.split([';', ' ']).next().unwrap_or_default().to_owned();
         let same: Vec<&String> = found.iter().filter(|text| tag(text) == tag(&record.value)).collect();
         let normal = |text: &str| {
-            if tag(text) == "v=DKIM1" {
-                text.split(';').map(str::trim).find(|part| part.starts_with("p=")).unwrap_or_default().to_owned()
-            } else {
-                text.split_whitespace().collect::<Vec<_>>().join(" ")
-            }
+            if tag(text) == "v=DKIM1" { dkim_key(text) } else { text.split_whitespace().collect::<Vec<_>>().join(" ") }
         };
         // A domain with two SPF records has none that counts (RFC 7208 §4.5: a permanent error):
         // the right one alongside another is not published yet.
@@ -125,6 +122,19 @@ pub fn compare(record: &DnsRecord, found: &[String]) -> Published {
     } else {
         Published::Different(found.to_vec())
     }
+}
+
+/// A DKIM record's key, as `k=type; p=data`: the same data read as another type of key is not the
+/// same key. The type is rsa when not given (RFC 6376 §3.6.1).
+fn dkim_key(text: &str) -> String {
+    let tag = |name: &str| {
+        text.split(';')
+            .filter_map(|part| part.split_once('='))
+            .find(|(key, _)| key.trim() == name)
+            .map(|(_, value)| value.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+    };
+    let kind = tag("k").unwrap_or_else(|| "rsa".into()).to_lowercase();
+    format!("k={kind}; p={}", tag("p").unwrap_or_default())
 }
 
 /// Looks records up by name and kind.
@@ -250,6 +260,9 @@ mod tests {
         // A DKIM key is the same key whatever the other tags say.
         let dkim = record("s._domainkey.amana.test", "TXT", "v=DKIM1; k=rsa; h=sha256; p=MIIBAQAB");
         assert_eq!(compare(&dkim, &["v=DKIM1; k=rsa; p=MIIBAQAB".into()]), Published::Yes);
+        assert_eq!(compare(&dkim, &["v=DKIM1; p=MIIBAQAB".into()]), Published::Yes);
+        let ed25519 = "v=DKIM1; k=ed25519; p=MIIBAQAB".to_owned();
+        assert_eq!(compare(&dkim, std::slice::from_ref(&ed25519)), Published::Different(vec![ed25519]));
     }
 
     #[test]
