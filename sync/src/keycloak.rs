@@ -108,8 +108,17 @@ impl DirectoryProvider for Keycloak {
             if present.iter().any(|mapper| same_mapper(mapper, &wanted)) {
                 continue;
             }
-            self.post(&path, &wanted)?;
-            added.push(wanted["name"].as_str().unwrap_or_default().to_owned());
+            let name = wanted["name"].as_str().unwrap_or_default().to_owned();
+            match self.change(Verb::Post, &path, Some(&wanted)) {
+                Ok(_) => added.push(name),
+                // Changed by hand since the sync added it: kept as it is, and said once per start.
+                Err(Refusal::Conflict) => {
+                    eprintln!(
+                        "! identity provider: mapper \"{name}\" of {client_id} was changed by hand: kept as it is"
+                    );
+                }
+                Err(refusal) => failure::<()>(&path, Err(refusal))?,
+            }
         }
         Ok(added)
     }
@@ -281,10 +290,6 @@ impl Keycloak {
     fn get<T: DeserializeOwned>(&mut self, path: &str) -> Result<T> {
         let response = self.send(Verb::Get, path, None)?;
         http::json(&format!("keycloak {path}"), response)
-    }
-
-    fn post(&mut self, path: &str, body: &Value) -> Result<()> {
-        failure(path, self.change(Verb::Post, path, Some(body))).map(drop)
     }
 
     /// Creates a user or a group; returns its id.
