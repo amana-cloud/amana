@@ -7,12 +7,14 @@ import {
   deliver,
   deliverAll,
   expect,
+  fileAlsoIn,
   keywordsOf,
   mailAccounts,
   mailStatus,
   PREFIX,
   removeGroup,
   removeUser,
+  rolesOf,
   setAttribute,
   setStorageLimit,
   signedIn,
@@ -257,6 +259,28 @@ Au sommaire cette semaine.
   await list.getByRole('tab', { name: /^Newsletters/ }).click();
   await expect(list.getByText(subject, { exact: true })).toBeVisible();
   await expect.poll(() => keywordsOf('moi', id)).toMatchObject({ $newsletters: true, '$amana-sorted': true });
+});
+
+test('reading a message filed in two places by a mail client leaves it in both', async ({ page }) => {
+  const subject = `${PREFIX} two places ${Date.now()}`;
+  const id = await deliver(
+    'moi',
+    `From: Camille <camille@amana.test>
+To: moi@amana.test
+Subject: ${subject}
+Date: ${new Date().toUTCString()}
+Message-ID: <two-places-${Date.now()}@amana.test>
+
+Classé deux fois.
+`,
+  );
+  await fileAlsoIn('moi', id, 'archive');
+  expect(await rolesOf('moi', id)).toEqual(['archive', 'inbox']);
+
+  await signIn(page, 'moi');
+  await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
+  await expect.poll(() => keywordsOf('moi', id)).toMatchObject({ $seen: true });
+  expect(await rolesOf('moi', id)).toEqual(['archive', 'inbox']);
 });
 
 test('the inbox loads older conversations by pages as the reader scrolls down', async ({ page }) => {

@@ -300,6 +300,26 @@ export async function keywordsOf(username: string, id: string): Promise<Record<s
   return result.list[0]?.keywords ?? {};
 }
 
+/** The roles of the mailboxes a message is in, on the server. */
+export async function rolesOf(username: string, id: string): Promise<string[]> {
+  const { accountId, jmap } = await asUser(username);
+  const [[, email], [, mailboxes]] = await jmap([
+    ['Email/get', { accountId, ids: [id], properties: ['mailboxIds'] }, 'e'],
+    ['Mailbox/get', { accountId, properties: ['role'] }, 'm'],
+  ]);
+  const roles = new Map<string, string>(mailboxes.list.map((m: { id: string; role: string }) => [m.id, m.role]));
+  return Object.keys(email.list[0]?.mailboxIds ?? {})
+    .map((mailbox) => roles.get(mailbox) ?? '')
+    .sort();
+}
+
+/** Files a message in one more mailbox, by its role, as a mail client may (IMAP COPY). */
+export async function fileAlsoIn(username: string, id: string, role: string) {
+  const { accountId, jmap } = await asUser(username);
+  const [[, query]] = await jmap([['Mailbox/query', { accountId, filter: { role } }, 'q']]);
+  await jmap([['Email/set', { accountId, update: { [id]: { [`mailboxIds/${query.ids[0]}`]: true } } }, 's']]);
+}
+
 /** Deletes the messages tests sent, from every listed user's mailboxes, shared ones included. */
 export async function cleanUp(usernames: string[]) {
   for (const username of usernames) {

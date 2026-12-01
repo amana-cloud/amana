@@ -1,12 +1,13 @@
 import type { Email } from '../types';
 import type { Change } from './source';
 
-const sameState = (a: Email, b: Email) =>
+/** Same folder and labels: where the message is filed. */
+export const samePlace = (a: Email, b: Email) =>
   a.folder === b.folder &&
-  a.read === b.read &&
-  a.starred === b.starred &&
   a.labels.length === b.labels.length &&
   a.labels.every((label, index) => label === b.labels[index]);
+
+const sameState = (a: Email, b: Email) => samePlace(a, b) && a.read === b.read && a.starred === b.starred;
 
 /** What changed between the last state known to the server and the local list. */
 export function diff(server: Map<string, Email>, local: Email[]): Change[] {
@@ -19,7 +20,7 @@ export function diff(server: Map<string, Email>, local: Email[]): Change[] {
     if (!before) {
       changes.push({ type: 'create', email });
     } else if (!sameState(before, email)) {
-      changes.push({ type: 'update', email });
+      changes.push({ type: 'update', email, before });
     }
   }
   for (const id of server.keys()) {

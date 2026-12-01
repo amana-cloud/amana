@@ -40,6 +40,7 @@ import type {
   NewCalendarEvent,
   StorageFolder,
 } from '../types';
+import { samePlace } from './diff';
 import { toMbox } from './mbox';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import {
@@ -1010,9 +1011,10 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       if (change.type === 'destroy') {
         destroy.push(change.id);
       } else if (change.type === 'update') {
-        const { email } = change;
+        const { email, before } = change;
         update[email.id] = {
-          mailboxIds: mailboxIdsOf(email),
+          // Only when it moved: other mailboxes it is in (filed there by a mail client) stay.
+          ...(!samePlace(email, before) && { mailboxIds: mailboxIdsOf(email) }),
           'keywords/$seen': email.read || null,
           'keywords/$flagged': email.starred || null,
         };

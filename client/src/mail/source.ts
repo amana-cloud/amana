@@ -69,8 +69,8 @@ export interface PageStart {
  * the source only has to replay the difference on the server.
  */
 export type Change =
-  /** Folder, labels, read or starred changed. */
-  | { type: 'update'; email: Email }
+  /** Folder, labels, read or starred changed: `before` is the state the server has. */
+  | { type: 'update'; email: Email; before: Email }
   /** A draft saved, or a message sent (folder "sent"). */
   | { type: 'create'; email: Email }
   | { type: 'destroy'; id: string };
