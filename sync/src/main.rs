@@ -10,20 +10,19 @@
 //! and exits. With API_LISTEN, also serves Amana's backend API for the web app (api.rs).
 
 mod api;
-mod auth;
 mod config;
 mod delegation;
 mod departure;
-mod directory;
 mod dns;
-mod http;
-mod issuerd;
-mod keycloak;
 mod plan;
 mod relay;
 mod setup;
 mod stalwart;
 mod webhook;
+
+// The identity provider, shared with Amana's other services (crates/identity): reached as if they
+// were modules of this crate.
+use amana_identity::{auth, directory, http, issuerd, keycloak};
 
 use std::collections::{BTreeSet, HashMap};
 use std::process::ExitCode;

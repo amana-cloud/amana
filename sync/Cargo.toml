@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+amana-identity = { path = "../crates/identity" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.22"
 hickory-proto = { version = "0.26.4", default-features = false, features = ["std"] }
@@ -20,9 +21,5 @@ serde_json = "1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time"] }
 ureq = { version = "3.5", features = ["json"] }
 
-[profile.release]
-strip = true
-lto = true
-
-# Standalone: not part of any workspace above.
-[workspace]
+[dev-dependencies]
+amana-identity = { path = "../crates/identity", features = ["testing"] }

@@ -5,7 +5,8 @@ and in `client/.env.example` (the web app).
 
 ## Sync service
 
-Read from the environment when the service starts (`sync/src/config.rs`).
+Read from the environment when the service starts (`sync/src/config.rs`; the identity provider and
+the tokens in `crates/identity/src/config.rs`).
 
 ### Identity provider
 

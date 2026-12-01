@@ -43,7 +43,7 @@ in the browser on generated demo data, with no server at all.
 
 **Identity provider** (issuerd or Keycloak). Who the people and groups are, who is an administrator
 (the `amana-admin` role), and the sign-in pages. The sync service reaches it through one Rust trait
-(`sync/src/directory.rs`), implemented for each (`issuerd.rs`, `keycloak.rs`): another provider can
+(`crates/identity/src/directory.rs`), implemented for each (`issuerd.rs`, `keycloak.rs`): another provider can
 be added by implementing that trait.
 
 **Mail server** (Stalwart). Stores the mail and calendars, sends and receives over SMTP,

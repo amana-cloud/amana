@@ -1,4 +1,6 @@
 node_modules
+# Rust workspace builds
+/target
 dist
 # The presentation site is static files, committed as they are served.
 !website/dist/
