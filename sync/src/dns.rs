@@ -5,7 +5,7 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use hickory_proto::op::{Edns, Message, Query};
+use hickory_proto::op::{Edns, Message, Query, ResponseCode};
 use hickory_proto::rr::{Name, RData, RecordType};
 
 use crate::http::Result;
@@ -172,20 +172,33 @@ impl Resolver for SystemResolver {
                 break reply;
             }
         };
-        Ok(reply
-            .answers
-            .iter()
-            .filter_map(|answer| match &answer.data {
-                RData::MX(mx) => Some(format!("{} {}", mx.preference, mx.exchange)),
-                RData::TXT(txt) => {
-                    Some(txt.txt_data.iter().map(|part| String::from_utf8_lossy(part)).collect::<String>())
-                }
-                RData::CNAME(cname) => Some(cname.0.to_string()),
-                RData::SRV(srv) => Some(format!("{} {} {} {}", srv.priority, srv.weight, srv.port, srv.target)),
-                _ => None,
-            })
-            .collect())
+        values(&reply)
     }
+}
+
+/// The values a reply gives, as a zone writes them. A reply that is cut short or a failure of the
+/// resolver says nothing about what is published: an error, never "missing".
+fn values(reply: &Message) -> Result<Vec<String>> {
+    if reply.metadata.truncation {
+        return Err("DNS: the answer was cut short".into());
+    }
+    match reply.metadata.response_code {
+        ResponseCode::NoError => {}
+        // The name does not exist: no record of any kind.
+        ResponseCode::NXDomain => return Ok(Vec::new()),
+        code => return Err(format!("DNS: {code}").into()),
+    }
+    Ok(reply
+        .answers
+        .iter()
+        .filter_map(|answer| match &answer.data {
+            RData::MX(mx) => Some(format!("{} {}", mx.preference, mx.exchange)),
+            RData::TXT(txt) => Some(txt.txt_data.iter().map(|part| String::from_utf8_lossy(part)).collect::<String>()),
+            RData::CNAME(cname) => Some(cname.0.to_string()),
+            RData::SRV(srv) => Some(format!("{} {} {} {}", srv.priority, srv.weight, srv.port, srv.target)),
+            _ => None,
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -230,5 +243,31 @@ mod tests {
         // A DKIM key is the same key whatever the other tags say.
         let dkim = record("s._domainkey.amana.test", "TXT", "v=DKIM1; k=rsa; h=sha256; p=MIIBAQAB");
         assert_eq!(compare(&dkim, &["v=DKIM1; k=rsa; p=MIIBAQAB".into()]), Published::Yes);
+    }
+
+    #[test]
+    fn a_failed_or_truncated_answer_is_not_taken_for_a_missing_record() {
+        use hickory_proto::op::OpCode;
+        use hickory_proto::rr::Record;
+        use hickory_proto::rr::rdata::TXT;
+
+        let mut reply = Message::response(1, OpCode::Query);
+        let name = Name::from_ascii("amana.test.").unwrap();
+        reply.add_answer(Record::from_rdata(
+            name,
+            300,
+            RData::TXT(TXT::try_new(["v=spf1 mx -all".as_bytes()].into_iter()).unwrap()),
+        ));
+        assert_eq!(values(&reply).unwrap(), ["v=spf1 mx -all"]);
+
+        reply.metadata.truncation = true;
+        assert!(values(&reply).is_err());
+        assert!(values(&Message::error_msg(1, OpCode::Query, ResponseCode::ServFail)).is_err());
+        assert!(values(&Message::error_msg(1, OpCode::Query, ResponseCode::Refused)).is_err());
+        // A name that does not exist has no records.
+        assert_eq!(
+            values(&Message::error_msg(1, OpCode::Query, ResponseCode::NXDomain)).unwrap(),
+            Vec::<String>::new()
+        );
     }
 }
