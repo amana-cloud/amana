@@ -522,7 +522,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return {
       threadId: threadOf(email),
       from: as && identities.find((i) => sameAddress(i, as)),
-      to: fromMe ? email.to : [email.from],
+      to: fromMe ? email.to : (email.replyTo ?? [email.from]),
       cc: all ? (fromMe ? (email.cc ?? []) : others) : [],
       subject: replySubject(email.subject),
       body: quote(email, body),

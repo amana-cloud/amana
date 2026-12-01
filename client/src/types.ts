@@ -179,6 +179,8 @@ export interface Email {
   from: Contact;
   to: Contact[];
   cc?: Contact[];
+  /** Where replies go, when the sender asked for somewhere else than their own address (Reply-To). */
+  replyTo?: Contact[];
   subject: string;
   /** Start of the text, as the server summarizes it: what the list shows. */
   preview: string;

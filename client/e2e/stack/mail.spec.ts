@@ -125,6 +125,29 @@ test('a reply to mail sent to a shared mailbox goes out as that mailbox', async 
   await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue('direction@amana.test');
 });
 
+test('a reply goes where the sender asked replies to go (Reply-To)', async ({ page }) => {
+  const subject = `${PREFIX} réponse ailleurs ${Date.now()}`;
+  await deliver(
+    'moi',
+    [
+      'From: Lettre <envoi@example.com>',
+      'Reply-To: Service lecteurs <lecteurs@example.com>',
+      'To: moi@amana.test',
+      `Subject: ${subject}`,
+      `Message-ID: <reply-to-${Date.now()}@example.com>`,
+      '',
+      'Répondez à ce message pour nous écrire.',
+    ].join('\n'),
+  );
+  await signIn(page, 'moi');
+  await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
+  await page.getByRole('button', { name: /^Répondre à Lettre/ }).click();
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  // The recipients' chips, each with its button to take it out.
+  await expect(composer.getByRole('button', { name: /Service lecteurs/ })).toBeVisible();
+  await expect(composer.getByRole('button', { name: /Lettre/ })).toHaveCount(0);
+});
+
 test('a member opens the shared mailbox, reads what it received and answers as it', async ({ browser }) => {
   const subject = `${PREFIX} à la direction ${Date.now()}`;
   const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);

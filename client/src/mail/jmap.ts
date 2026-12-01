@@ -194,6 +194,7 @@ interface JmapEmail {
   from: JmapAddress[] | null;
   to: JmapAddress[] | null;
   cc: JmapAddress[] | null;
+  replyTo: JmapAddress[] | null;
   subject: string | null;
   preview: string;
   receivedAt: string;
@@ -234,6 +235,7 @@ const EMAIL_PROPERTIES = [
   'from',
   'to',
   'cc',
+  'replyTo',
   'subject',
   'preview',
   'receivedAt',
@@ -276,13 +278,14 @@ function toCached({ htmlBody, ...email }: Omit<JmapEmail, 'textBody' | 'bodyValu
   return { ...email, hasHtml: htmlBody.some((part) => part.type === 'text/html') };
 }
 
-/** The text parts of a message, the HTML ones turned into text. */
 /** Bytes as a string of one character each (0 to 255), which any charset survives unchanged. */
 function bytesToText(bytes: Uint8Array): string {
   let text = '';
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return text;
 }
+
+/** The text parts of a message, the HTML ones turned into text. */
 
 function textOf({ textBody, bodyValues }: Pick<JmapEmail, 'textBody' | 'bodyValues'>): string {
   return textBody
@@ -605,6 +608,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       from: e.from?.[0] ? toContact(e.from[0]) : { name: '', email: '' },
       to: (e.to ?? []).map(toContact),
       cc: e.cc?.length ? e.cc.map(toContact) : undefined,
+      replyTo: e.replyTo?.length ? e.replyTo.map(toContact) : undefined,
       subject: e.subject ?? '',
       preview: e.preview ?? '',
       hasHtml: e.hasHtml,
