@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App';
 import { Logo, Wordmark } from './components/Logo';
 import { useI18n } from './i18n';
-import { createDemoSource } from './mail/demo';
 import { connectJmap } from './mail/jmap';
 import { completeSignIn, resumeSession, type Session, startSignIn } from './mail/oauth';
 import { AuthError, type Mailbox, type MailSource } from './mail/source';
@@ -56,7 +55,8 @@ export function Root() {
   const openSession = useCallback((session: Session) => open(() => connectJmap(session)), [open]);
   const openDemo = useCallback(() => {
     setDemo(true);
-    open(async () => createDemoSource());
+    // Loaded on demand: its thousands of generated messages are no use to a signed-in person.
+    open(async () => (await import('./mail/demo')).createDemoSource());
   }, [open]);
 
   // Back from the sign-in page, or a session kept from last time. Once, even under StrictMode.
