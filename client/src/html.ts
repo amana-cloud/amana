@@ -90,6 +90,27 @@ purify.addHook('afterSanitizeAttributes', (node) => {
     node.removeAttribute('srcset');
   }
 
+  // Other images: a video's still, an SVG image, the candidates of a <picture>.
+  const remote = (url: string | null) => !!url && !LOCAL.test(url) && !options.remoteImages;
+  const name = node.nodeName.toLowerCase();
+  if (name === 'video' && remote(node.getAttribute('poster'))) {
+    node.removeAttribute('poster');
+    current.blocked++;
+  }
+  if (name === 'image') {
+    for (const attribute of ['href', 'xlink:href']) {
+      if (remote(node.getAttribute(attribute))) {
+        node.removeAttribute(attribute);
+        current.blocked++;
+      }
+    }
+  }
+  if (name === 'source' && node.hasAttribute('srcset')) {
+    // The <img> inside the <picture> is enough, as for srcset above.
+    if (remote(node.getAttribute('srcset'))) current.blocked++;
+    node.removeAttribute('srcset');
+  }
+
   // Table backgrounds from old-school newsletters.
   const background = node.getAttribute('background');
   if (background && !LOCAL.test(background) && !options.remoteImages) {

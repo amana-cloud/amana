@@ -68,6 +68,17 @@ test('hides remote images, relative ones included, and counts them', async ({ pa
   expect(document).toContain(`img-src data: blob:"`);
 });
 
+test('hides and counts the other remote images: a video still, an SVG image, a picture source', async ({ page }) => {
+  const { document, blockedImages } = await prepare(
+    page,
+    `<video poster="https://tracker.example/still.png"></video>
+     <svg><image href="https://tracker.example/svg.png"></image></svg>
+     <picture><source srcset="https://tracker.example/wide.png 2x"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></picture>`,
+  );
+  expect(blockedImages).toBe(3);
+  expect(document).not.toContain('tracker.example');
+});
+
 test('loads remote images once the reader asks', async ({ page }) => {
   const { document, blockedImages } = await prepare(page, '<img src="https://cdn.example/logo.png">', {
     remoteImages: true,
