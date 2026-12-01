@@ -1,5 +1,6 @@
 import { Check, Copy, RefreshCw, Trash2 } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
+import { DOMAIN } from '../addresses';
 import { IconButton } from '../components/IconButton';
 import { Modal, ModalHeader } from '../components/Modal';
 import { cx } from '../cx';
@@ -18,8 +19,6 @@ const domainFailure = (t: Messages, error: unknown) => {
   if (error.refusal === 'primary') return t.adminDomainPrimaryHint;
   return failureText(t, error);
 };
-
-const DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
 const STATUS_STYLE: Record<AdminDnsCheck['status'], string> = {
   published: 'bg-accent-muted text-fg-accent',

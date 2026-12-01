@@ -1,5 +1,6 @@
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { USERNAME } from '../addresses';
 import { Avatar } from '../components/Avatar';
 import { DelegationEditor } from '../components/DelegationEditor';
 import { Modal, ModalHeader } from '../components/Modal';
@@ -16,7 +17,6 @@ export const fullName = (user: Pick<AdminUser, 'firstName' | 'lastName' | 'usern
   [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username;
 
 /** The backend's own rule: the username is the address's local part. */
-export const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
 const MIN_PASSWORD = 8;
 
 /** Easy to read out or type: no 0/O, 1/l/I. */

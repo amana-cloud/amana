@@ -1,10 +1,10 @@
 import { X } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
+import { USERNAME } from '../addresses';
 import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
 import { type AdminApi, AdminError } from '../mail/source';
 import { failureText, useChange } from './queries';
-import { USERNAME } from './UserDialogs';
 
 const aliasFailure = (t: Messages, error: unknown) =>
   error instanceof AdminError && error.refusal === 'taken'

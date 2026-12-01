@@ -307,6 +307,9 @@ test('an admin adds a person and manages their groups and access, but cannot dis
   await expect(create).toContainText('Cet identifiant est déjà pris.');
   await create.getByRole('textbox', { name: 'Identifiant' }).fill('Zoé');
   await expect(create).toContainText('Lettres minuscules sans accent');
+  // Two dots in a row: no mail address has them.
+  await create.getByRole('textbox', { name: 'Identifiant' }).fill('zoe..roy');
+  await expect(create).toContainText('Lettres minuscules sans accent');
   await create.getByRole('textbox', { name: 'Identifiant' }).fill('zoe');
   await create.getByRole('textbox', { name: 'Mot de passe temporaire' }).fill('court');
   await expect(create).toContainText('Au moins 8 caractères.');

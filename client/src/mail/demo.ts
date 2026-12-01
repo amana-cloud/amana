@@ -1,3 +1,4 @@
+import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
 import {
   alertsOf,
@@ -378,7 +379,6 @@ function demoCheck(domain: AdminDomain, record: AdminDomain['records'][number]):
 }
 
 /** A username, or a group name: the local part of an address. */
-const USERNAME = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
 
 /** The backend's rules, in memory: usernames that make an address, 8-character passwords, no self-disabling. */
 /** The person's calendars, and their team's: kept for the visit, like the rest of the demo. */
@@ -708,7 +708,7 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
     },
     createDomain: async (input) => {
       const name = input.trim().replace(/\.$/, '').toLowerCase();
-      if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name)) {
+      if (!DOMAIN.test(name)) {
         throw new AdminError('invalid', 'not a domain name');
       }
       if (domains.some((d) => d.name === name)) throw new AdminError('taken', 'this domain is there already');

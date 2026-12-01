@@ -1,5 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
+import { USERNAME } from '../addresses';
 import { Modal, ModalHeader } from '../components/Modal';
 import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
@@ -8,7 +9,7 @@ import type { AdminDirectory, AdminGroup } from '../types';
 import { AliasEditor, takenElsewhere } from './Aliases';
 import { failureText, useChange } from './queries';
 import { LimitSelect, StorageUsage } from './Storage';
-import { Alert, Field, INPUT, SECTION, SECTION_TITLE, USERNAME } from './UserDialogs';
+import { Alert, Field, INPUT, SECTION, SECTION_TITLE } from './UserDialogs';
 
 /** A group taken by someone else says so in a group's words. */
 const groupFailure = (t: Messages, error: unknown) =>
