@@ -41,6 +41,8 @@ struct Sync {
     directory: Box<dyn DirectoryProvider>,
     stalwart: Stalwart,
     ready: bool,
+    /// Settings changed on the mail server that it has not reloaded yet.
+    reload_pending: bool,
     departures: departure::DepartureLock,
     /// Notices already logged: each is logged once, until it goes away.
     reported: BTreeSet<String>,
@@ -53,7 +55,8 @@ impl Sync {
             println!("+ mail server: domain {}", self.config.domain);
         }
         if !self.ready {
-            setup::set_up(self.directory.as_mut(), &mut self.stalwart, &self.config, &domain_id)?;
+            let pending = &mut self.reload_pending;
+            setup::set_up(self.directory.as_mut(), &mut self.stalwart, &self.config, &domain_id, pending)?;
             self.ready = true;
         }
         let directory = {
@@ -119,6 +122,7 @@ fn main() -> ExitCode {
         stalwart: Stalwart::new(config.stalwart.clone()),
         config,
         ready: false,
+        reload_pending: false,
         departures: departure::DepartureLock::default(),
         reported: BTreeSet::new(),
     };

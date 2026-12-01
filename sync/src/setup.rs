@@ -7,26 +7,38 @@ use crate::directory::DirectoryProvider;
 use crate::http::Result;
 use crate::stalwart::Stalwart;
 
+/// `reload_pending` outlives a failed attempt: a change made by a round whose reload (or a later
+/// step) failed is not seen as a change by the next round, which must still reload it.
 pub fn set_up(
     directory: &mut dyn DirectoryProvider,
     stalwart: &mut Stalwart,
     config: &Config,
     domain_id: &str,
+    reload_pending: &mut bool,
 ) -> Result<()> {
     for name in directory.ensure_token_claims(&config.oidc.audience)? {
         println!("+ identity provider: {name} in {} tokens", config.oidc.audience);
     }
-    let trusted = trust_identity_provider(stalwart, config, domain_id)?;
-    let scanned = match &config.milter {
-        Some(milter) => scan_with_antivirus(stalwart, milter)?,
-        None => false,
-    };
-    let relayed = config.api.is_some() && know_people_behind_the_relay(stalwart)?;
-    let limited = limit_sending(stalwart, config.send_limit)?;
-    if trusted || scanned || relayed || limited {
-        stalwart.reload_settings()?;
-        println!("+ mail server: settings reloaded");
+    *reload_pending |= trust_identity_provider(stalwart, config, domain_id)?;
+    if let Some(milter) = &config.milter {
+        *reload_pending |= scan_with_antivirus(stalwart, milter)?;
     }
+    if config.api.is_some() {
+        *reload_pending |= know_people_behind_the_relay(stalwart)?;
+    }
+    *reload_pending |= limit_sending(stalwart, config.send_limit)?;
+    reload_if_pending(reload_pending, || stalwart.reload_settings())
+}
+
+/// Reloads the mail server's settings when a change waits for it, and only clears the wait once
+/// the reload went through.
+fn reload_if_pending(pending: &mut bool, reload: impl FnOnce() -> Result<()>) -> Result<()> {
+    if !*pending {
+        return Ok(());
+    }
+    reload()?;
+    *pending = false;
+    println!("+ mail server: settings reloaded");
     Ok(())
 }
 
@@ -158,6 +170,23 @@ fn send_limit_change(current: Option<&serde_json::Value>, limit: Option<u64>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reload_that_failed_is_tried_again_until_it_goes_through() {
+        let mut pending = true;
+        assert!(reload_if_pending(&mut pending, || Err("mail server down".into())).is_err());
+        assert!(pending);
+        let mut reloads = 0;
+        reload_if_pending(&mut pending, || {
+            reloads += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!pending);
+        // Nothing waits any more: no reload.
+        reload_if_pending(&mut pending, || panic!("reloaded without a change")).unwrap();
+        assert_eq!(reloads, 1);
+    }
 
     #[test]
     fn each_account_s_sending_is_limited_as_configured() {
