@@ -32,7 +32,11 @@ function markShown(due: Due) {
   const shown = shownReminders();
   shown[due.key] = due.at;
   const recent = Object.entries(shown).filter(([, at]) => at > Date.now() - AHEAD);
-  localStorage.setItem(SHOWN_KEY, JSON.stringify(Object.fromEntries(recent)));
+  try {
+    localStorage.setItem(SHOWN_KEY, JSON.stringify(Object.fromEntries(recent)));
+  } catch {
+    // Storage full or refused (private browsing): the reminder shows anyway, maybe again later.
+  }
 }
 
 /**
