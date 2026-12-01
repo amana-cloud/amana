@@ -372,10 +372,7 @@ impl Api {
     fn me(&mut self, claims: &Claims) -> Reply {
         let directory = match self.directory.directory() {
             Ok(directory) => directory,
-            Err(error) => {
-                eprintln!("api: directory: {error}");
-                return (502, json!({ "error": "the identity provider did not answer" }));
-            }
+            Err(error) => return provider_failed(error),
         };
         let Some(me) = directory.users.iter().find(|u| u.id == claims.subject) else {
             return (404, json!({ "error": "you are not in the directory" }));
@@ -401,10 +398,7 @@ impl Api {
     /// automatic reply on their address. The sync purges the mailbox and the account after the date.
     fn plan_departure(&mut self, id: &str, body: DepartureBody) -> std::result::Result<Reply, Reply> {
         let _guard = self.departures.lock().map_err(mail_failed)?;
-        let directory = self.directory.directory().map_err(|error| {
-            eprintln!("api: directory: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        })?;
+        let directory = self.directory.directory().map_err(provider_failed)?;
         if !directory.users.iter().any(|u| u.id == id) {
             return Err((404, json!({ "error": "no such user" })));
         }
@@ -441,10 +435,7 @@ impl Api {
     /// They stay after all: access back, no successor, no automatic reply.
     fn cancel_departure(&mut self, id: &str) -> std::result::Result<Reply, Reply> {
         let _guard = self.departures.lock().map_err(mail_failed)?;
-        let directory = self.directory.directory().map_err(|error| {
-            eprintln!("api: directory: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        })?;
+        let directory = self.directory.directory().map_err(provider_failed)?;
         let Some(user) = directory.users.iter().find(|u| u.id == id) else {
             return Err((404, json!({ "error": "no such user" })));
         };
@@ -463,10 +454,7 @@ impl Api {
 
     /// Delegations must name other people of the directory, and end today at the earliest.
     fn set_delegates(&mut self, user_id: &str, wanted: Vec<DelegateBody>) -> std::result::Result<Reply, Reply> {
-        let directory = self.directory.directory().map_err(|error| {
-            eprintln!("api: directory: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        })?;
+        let directory = self.directory.directory().map_err(provider_failed)?;
         if !directory.users.iter().any(|u| u.id == user_id) {
             return Err((404, json!({ "error": "no such user" })));
         }
@@ -518,10 +506,7 @@ impl Api {
                 listing["you"] = json!(claims.subject);
                 (200, listing)
             }
-            Err(error) => {
-                eprintln!("api: directory: {error}");
-                (502, json!({ "error": "the identity provider did not answer" }))
-            }
+            Err(error) => provider_failed(error),
         }
     }
 
@@ -588,10 +573,7 @@ impl Api {
         if aliases.len() > MAX_ALIASES {
             return Err(invalid(&format!("at most {MAX_ALIASES} aliases")));
         }
-        let directory = self.directory.directory().map_err(|error| {
-            eprintln!("api: directory: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        })?;
+        let directory = self.directory.directory().map_err(provider_failed)?;
         let named = |name: &str, other: &str| mailbox_name(other).as_deref() == Some(name);
         let taken = aliases.iter().filter_map(|a| a.strip_suffix(&format!("@{primary}"))).find(|alias| {
             directory.users.iter().any(|u| named(alias, &u.username))
@@ -681,10 +663,7 @@ impl Api {
     /// A new person's or group's name becomes an address on the main domain: refused when a person,
     /// a group, a mailbox kept from before or another mailbox's alias already answers there.
     fn free_address(&mut self, name: &str) -> std::result::Result<(), Reply> {
-        let directory = self.directory.directory().map_err(|error| {
-            eprintln!("api: directory: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        })?;
+        let directory = self.directory.directory().map_err(provider_failed)?;
         let named = |other: &str| mailbox_name(other).as_deref() == Some(name);
         if directory.groups.iter().any(|g| named(&g.name)) || directory.users.iter().any(|u| named(&u.username)) {
             return Err((409, json!({ "error": "this name is already taken", "reason": "taken" })));
@@ -737,10 +716,7 @@ impl Api {
                 (503, json!({ "error": "the identity provider's keys could not be read" }))
             }
         })?;
-        let directory = self.directory.directory().map_err(|error| {
-            eprintln!("api: directory: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        })?;
+        let directory = self.directory.directory().map_err(provider_failed)?;
         if !directory.users.iter().any(|u| u.id == claims.subject && u.enabled) {
             return Err((403, json!({ "error": "this account is disabled", "reason": "disabled" })));
         }
@@ -782,6 +758,11 @@ impl Answer {
 
 fn delegates_json(delegates: &[Delegation]) -> Value {
     json!(delegates.iter().map(|d| json!({ "id": d.to, "until": d.until })).collect::<Vec<_>>())
+}
+
+fn provider_failed(error: crate::http::Error) -> Reply {
+    eprintln!("api: identity provider: {error}");
+    (502, json!({ "error": "the identity provider did not answer" }))
 }
 
 fn mail_failed(error: crate::http::Error) -> Reply {
@@ -898,10 +879,7 @@ fn refused(what: &'static str) -> impl Fn(Refusal) -> Reply {
         Refusal::NotFound => (404, json!({ "error": format!("no such {what}") })),
         Refusal::Conflict => (409, json!({ "error": "this conflicts with the directory as it is" })),
         Refusal::Invalid(message) => invalid(&message),
-        Refusal::Failed(error) => {
-            eprintln!("api: {error}");
-            (502, json!({ "error": "the identity provider did not answer" }))
-        }
+        Refusal::Failed(error) => provider_failed(error),
     }
 }
 
