@@ -372,8 +372,16 @@ test('the account panel shows the storage limit set on the mail server', async (
 test('signing out goes back to sign-in, and stays signed out', async ({ page }) => {
   await signIn(page, 'moi');
   const panel = await openAccount(page, 'moi@amana.test');
+  // Signed out at once, then through the provider's logout and back: the reload waits for that.
+  const app = new URL(page.url()).origin;
+  const back = page.waitForEvent(
+    'framenavigated',
+    (frame) => frame === page.mainFrame() && new URL(frame.url()).origin === app,
+  );
   await panel.getByRole('button', { name: 'Se déconnecter' }).click();
   await expect(page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
+  await back;
+  await page.waitForLoadState();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Se connecter' })).toBeVisible();
   // The provider's session ended too: signing in again asks for the password.
