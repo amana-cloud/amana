@@ -175,3 +175,22 @@ test('an occurrence moved into an earlier week shows there', async ({ page }) =>
   await grid(page).getByRole('button', { name: 'Semaine précédente' }).click();
   await expect(grid(page).getByRole('button', { name: /^Course avancée/ })).toHaveCount(1);
 });
+
+test('an event repeated every day for years still shows this week', async ({ page }) => {
+  await page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill('Relevé quotidien');
+  // More than 5,000 days ago: the occurrences before this week are not counted against the cap.
+  await dialog.getByLabel('Date de début').fill('2010-01-04');
+  await dialog.getByLabel('Heure de début').fill('08:00');
+  await dialog.getByLabel('Répétition', { exact: true }).selectOption('daily');
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+  await expect(dialog).toBeHidden();
+
+  await grid(page).getByRole('button', { name: 'Aujourd’hui' }).click();
+  await expect(
+    grid(page)
+      .getByRole('button', { name: /^Relevé quotidien/ })
+      .first(),
+  ).toBeVisible();
+});

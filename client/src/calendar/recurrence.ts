@@ -1,5 +1,5 @@
 import type { CalendarEvent, Contact, EventParticipant, NewCalendarEvent, ParticipationStatus, Repeat } from '../types';
-import { instantOf, wallClock, wallMinutes } from './zone';
+import { instantOf, wallClock, wallMinutes, wallMinutesAt } from './zone';
 
 /**
  * Events as JSCalendar (RFC 8984) keeps them: a start in wall-clock time, a zone, a duration,
@@ -208,8 +208,28 @@ function daysOfMonth(year: number, month: number, rule: RecurrenceRule, base: Da
     .map((d) => new Date(Date.UTC(year, month, d)));
 }
 
-/** The wall-clock starts a rule gives, from the series' start, until `end` (exclusive). */
-function* starts(rule: RecurrenceRule, base: Date, end: Date): Generator<Date> {
+/**
+ * The first period worth going through for occurrences from `from` on: a rule without a count
+ * needs none of its earlier ones, so a daily series begun years ago is not cut short by
+ * MAX_OCCURRENCES before reaching the days shown. A year early, for events that last long.
+ */
+function firstPeriod(rule: RecurrenceRule, base: Date, from: Date | undefined, interval: number): number {
+  if (!from || rule.count !== undefined) return 0;
+  const since = addDays(from, -400);
+  if (since <= base) return 0;
+  const days = Math.floor((since.getTime() - base.getTime()) / 864e5);
+  const months = (since.getUTCFullYear() - base.getUTCFullYear()) * 12 + since.getUTCMonth() - base.getUTCMonth() - 1;
+  const periods = {
+    daily: days,
+    weekly: Math.floor(days / 7) - 1,
+    monthly: months,
+    yearly: Math.floor(months / 12),
+  }[rule.frequency as 'daily' | 'weekly' | 'monthly' | 'yearly'];
+  return periods > 0 ? Math.floor(periods / interval) * interval : 0;
+}
+
+/** The wall-clock starts a rule gives, from the series' start (or about `from`), until `end` (exclusive). */
+function* starts(rule: RecurrenceRule, base: Date, end: Date, from?: Date): Generator<Date> {
   const interval = Math.max(1, rule.interval ?? 1);
   const until = rule.until ? wall(rule.until) : null;
   const time = base.getTime() - Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate());
@@ -217,7 +237,7 @@ function* starts(rule: RecurrenceRule, base: Date, end: Date): Generator<Date> {
   const months = rule.byMonth?.map((m) => Number.parseInt(m, 10) - 1);
   let count = 0;
 
-  for (let period = 0; count < MAX_OCCURRENCES; period += interval) {
+  for (let period = firstPeriod(rule, base, from, interval); count < MAX_OCCURRENCES; period += interval) {
     let candidates: Date[];
     if (rule.frequency === 'daily') {
       candidates = [addDays(base, period)];
@@ -283,7 +303,8 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
 
   const ids = new Set<string>();
   if (series.rules.length === 0) ids.add(local(base));
-  for (const rule of series.rules) for (const start of starts(rule, base, end)) ids.add(local(start));
+  const since = new Date(wallMinutesAt(from, zone) * 60_000);
+  for (const rule of series.rules) for (const start of starts(rule, base, end, since)) ids.add(local(start));
   // Occurrences added by hand (overrides of no rule's date), and those moved: by where they are now.
   for (const [id, override] of Object.entries(series.overrides))
     if (wall(id) < end || (override.start && wall(override.start) < end)) ids.add(id);
