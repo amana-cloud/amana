@@ -26,7 +26,9 @@ pub fn mailbox_name(name: &str) -> Option<String> {
     let lower = name.trim().to_lowercase();
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-');
     let edge = |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-    let valid = lower.chars().all(allowed) && edge(lower.chars().next()) && edge(lower.chars().last());
+    // Dots separate the words of an address (RFC 5322 dot-atom): never two in a row.
+    let valid =
+        lower.chars().all(allowed) && edge(lower.chars().next()) && edge(lower.chars().last()) && !lower.contains("..");
     valid.then_some(lower)
 }
 
@@ -267,7 +269,7 @@ mod tests {
 
     #[test]
     fn mailbox_name_rejects_what_cannot_be_an_address() {
-        for name in ["léa", "a b", "-lea", "lea.", ""] {
+        for name in ["léa", "a b", "-lea", "lea.", ".lea", "lea..martin", ""] {
             assert_eq!(mailbox_name(name), None, "{name}");
         }
     }
