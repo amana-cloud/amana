@@ -277,18 +277,22 @@ impl Stalwart {
             .collect()
     }
 
-    /// Creates and updates accounts in one request.
+    /// Creates and updates accounts in one request. The server applies each change on its own:
+    /// those it refused are returned, by creation key or account id, with its reason, so one
+    /// account it turns down does not stop the others.
     pub fn set_accounts(
         &mut self,
         create: &BTreeMap<String, NewAccount>,
         update: &BTreeMap<String, AccountFields>,
-    ) -> Result<()> {
+    ) -> Result<BTreeMap<String, Value>> {
         if create.is_empty() && update.is_empty() {
-            return Ok(());
+            return Ok(BTreeMap::new());
         }
         let account_id = self.account_id()?;
-        self.call(json!([["x:Account/set", { "accountId": account_id, "create": create, "update": update }, "s"]]))?;
-        Ok(())
+        let results = self.call_raw(
+            json!([["x:Account/set", { "accountId": account_id, "create": create, "update": update }, "s"]]),
+        )?;
+        Ok(refusals(&results))
     }
 
     /// The folders of these mailboxes, by account id, with whom each is shared.
@@ -526,6 +530,19 @@ impl crate::api::MailServer for Stalwart {
     }
 }
 
+/// The changes a `/set` call refused, by creation key or object id, with the server's reason.
+fn refusals(results: &[Value]) -> BTreeMap<String, Value> {
+    let mut refused = BTreeMap::new();
+    for args in results {
+        for key in ["notCreated", "notUpdated", "notDestroyed"] {
+            for (id, reason) in args[key].as_object().into_iter().flatten() {
+                refused.insert(id.clone(), reason.clone());
+            }
+        }
+    }
+    refused
+}
+
 /// How the sync signs in to the management API: `user:password` as Basic, or else an API key as a bearer token.
 fn authorization(admin: &str) -> String {
     if admin.contains(':') { format!("Basic {}", STANDARD.encode(admin)) } else { format!("Bearer {admin}") }
@@ -614,6 +631,21 @@ mod tests {
         // Each mailbox gets its own answer, across the requests.
         assert_eq!(folders["a39"][0].id, "inbox-a39");
         assert_eq!(folders["a0"][0].id, "inbox-a0");
+    }
+
+    #[test]
+    fn reads_which_changes_the_server_refused() {
+        let results = [json!({
+            "created": { "user-u1": { "id": "a" } },
+            "notCreated": { "user-u2": { "type": "primaryKeyViolation" } },
+            "updated": { "b": null },
+            "notUpdated": { "c": { "type": "invalidProperties" } },
+            "notDestroyed": null,
+        })];
+        let refused = refusals(&results);
+        assert_eq!(refused.keys().collect::<Vec<_>>(), ["c", "user-u2"]);
+        assert_eq!(refused["user-u2"]["type"], "primaryKeyViolation");
+        assert!(refusals(&[json!({ "created": {}, "notCreated": {} })]).is_empty());
     }
 
     #[test]

@@ -59,24 +59,29 @@ impl Sync {
             setup::set_up(self.directory.as_mut(), &mut self.stalwart, &self.config, &domain_id, pending)?;
             self.ready = true;
         }
+        // What one person or account needs that was refused: the round goes on with the others,
+        // and fails at its end so the refusal shows.
+        let mut failures: Vec<String> = Vec::new();
         let directory = {
             let _guard = self.departures.lock()?;
             let mut directory = self.directory.directory()?;
-            departure::purge_due(&mut directory, self.directory.as_mut(), &mut self.stalwart, &domain_id)?;
+            let mail: &mut dyn departure::MailAccounts = &mut self.stalwart;
+            failures.extend(departure::purge_due(&mut directory, self.directory.as_mut(), mail, &domain_id)?);
             directory
         };
 
         // Groups first: user memberships point to their account ids.
         let groups = plan::plan_groups(&directory.groups, &self.stalwart.accounts()?, &domain_id);
-        self.stalwart.set_accounts(&groups.create, &groups.update)?;
+        let mut refused = self.stalwart.set_accounts(&groups.create, &groups.update)?;
         let users = plan::plan_users(&directory.users, &directory.groups, &self.stalwart.accounts()?, &domain_id);
-        self.stalwart.set_accounts(&users.create, &users.update)?;
+        refused.extend(self.stalwart.set_accounts(&users.create, &users.update)?);
+        failures.extend(refused.iter().map(|(key, reason)| format!("account {key}: refused: {reason}")));
 
         for plan in [&groups, &users] {
-            for account in plan.create.values() {
+            for account in plan.create.iter().filter(|(key, _)| !refused.contains_key(*key)).map(|(_, a)| a) {
                 println!("+ {} {}@{}", account.kind.to_lowercase(), account.name, self.config.domain);
             }
-            for (id, fields) in &plan.update {
+            for (id, fields) in plan.update.iter().filter(|(id, _)| !refused.contains_key(*id)) {
                 let changed = serde_json::to_value(fields)?.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>());
                 println!("~ account {id}: {}", changed.unwrap_or_default().join(", "));
             }
@@ -103,6 +108,9 @@ impl Sync {
             eprintln!("! {notice}");
         }
         self.reported = notices;
+        if !failures.is_empty() {
+            return Err(failures.join("; ").into());
+        }
         Ok(())
     }
 }
