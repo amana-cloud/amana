@@ -14,12 +14,18 @@ export const defaultReminders = (allDay: boolean): number[] => (allDay ? [] : [3
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/** A whole day's reminder as a day and a time of it: 900 minutes before its midnight is the day before, at 09:00. */
+function dayAndTime(minutes: number): { daysBefore: number; time: string } {
+  const daysBefore = Math.max(0, Math.ceil(minutes / 1440));
+  const at = daysBefore * 1440 - minutes;
+  return { daysBefore, time: `${pad(Math.floor(at / 60))}:${pad(at % 60)}` };
+}
+
 /** "15 minutes before", "The day before at 09:00". */
 export function reminderLabel(t: Messages, minutes: number, allDay: boolean): string {
   if (allDay) {
-    const daysBefore = Math.max(0, Math.ceil(minutes / 1440));
-    const at = daysBefore * 1440 - minutes;
-    return t.reminderOnDay(daysBefore, `${pad(Math.floor(at / 60))}:${pad(at % 60)}`);
+    const { daysBefore, time } = dayAndTime(minutes);
+    return t.reminderOnDay(daysBefore, time);
   }
   if (minutes <= 0) return t.reminderAtStart;
   if (minutes % 10080 === 0) return t.reminderBefore(minutes / 10080, 'week');
@@ -42,12 +48,24 @@ export interface Due {
   event: CalendarEvent;
 }
 
+/**
+ * When a reminder is due. A whole day's is a time of a day, read on the wall clock: "the day before
+ * at 09:00" stays at 09:00 when the clocks change in between.
+ */
+function dueAt(event: CalendarEvent, minutes: number, zone: string): number {
+  if (!event.allDay) return startOf(event, zone) - minutes * 60_000;
+  const { daysBefore, time } = dayAndTime(minutes);
+  const [y, m, d] = event.start.slice(0, 10).split('-').map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d - daysBefore)).toISOString().slice(0, 10);
+  return instantOf(`${day}T${time}`, zone).getTime();
+}
+
 /** The reminders of events, each at the time it is due. */
 export function dueReminders(events: CalendarEvent[], zone: string): Due[] {
   return events.flatMap((event) =>
     event.reminders.map((minutes) => ({
       key: `${event.accountId}/${event.id}/${event.occurrence ?? ''}/${minutes}`,
-      at: startOf(event, zone) - minutes * 60_000,
+      at: dueAt(event, minutes, zone),
       event,
     })),
   );

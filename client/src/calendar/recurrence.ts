@@ -125,10 +125,13 @@ export function remindersOf(alerts: Record<string, Alert> | null | undefined): n
 /** JSCalendar alerts from reminders in minutes before the start; null for none. */
 export function alertsOf(reminders: number[]): Record<string, Alert> | null {
   if (reminders.length === 0) return null;
+  // Whole days as days (RFC 8984: a day is a calendar day, 23 or 25 hours across a clock change), the rest in time.
   const offset = (before: number) => {
-    const sign = before > 0 ? '-' : '';
     const minutes = Math.abs(before);
-    return `${sign}${minutes % 1440 === 0 && minutes > 0 ? `P${minutes / 1440}D` : durationOf(minutes, false)}`;
+    const days = Math.floor(minutes / 1440);
+    const rest = minutes % 1440;
+    const time = rest || !days ? durationOf(rest, false).slice(1) : '';
+    return `${before > 0 ? '-' : ''}P${days ? `${days}D` : ''}${time}`;
   };
   return Object.fromEntries(
     reminders.map((before, i) => [
