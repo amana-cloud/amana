@@ -62,8 +62,9 @@ function dueAt(event: CalendarEvent, minutes: number, zone: string): number {
 
 /** The reminders of events, each at the time it is due. */
 export function dueReminders(events: CalendarEvent[], zone: string): Due[] {
+  // A cancelled meeting stays in the calendar, marked so: nothing to be reminded of.
   return events.flatMap((event) =>
-    event.reminders.map((minutes) => ({
+    (event.cancelled ? [] : event.reminders).map((minutes) => ({
       key: `${event.accountId}/${event.id}/${event.occurrence ?? ''}/${minutes}`,
       at: dueAt(event, minutes, zone),
       event,
