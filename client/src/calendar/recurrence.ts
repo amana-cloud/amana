@@ -162,6 +162,8 @@ export function patched<T extends Record<string, unknown>>(
       .slice(property.length + 1)
       .split('/')
       .map((k) => k.replaceAll('~1', '/').replaceAll('~0', '~'));
+    // A path from someone else's server: never one that reaches the objects' shared prototype.
+    if (keys.some((key) => key === '__proto__' || key === 'constructor' || key === 'prototype')) continue;
     value ??= {};
     let target = value;
     for (const key of keys.slice(0, -1)) {
