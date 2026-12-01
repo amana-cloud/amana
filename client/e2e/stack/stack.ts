@@ -111,16 +111,7 @@ async function removeFromProvider(
   query: string,
   wanted: (item: { name?: string }) => boolean = () => true,
 ) {
-  const login = await fetch(`${PROVIDER_URL}/realms/master/protocol/openid-connect/token`, {
-    method: 'POST',
-    body: new URLSearchParams({
-      grant_type: 'password',
-      client_id: 'admin-cli',
-      username: 'admin',
-      password: PASSWORD,
-    }),
-  });
-  const headers = { authorization: `Bearer ${((await login.json()) as { access_token: string }).access_token}` };
+  const headers = await providerAdmin();
   const url = `${PROVIDER_URL}/admin/realms/amana/${collection}`;
   const found = (await (await fetch(`${url}?${query}`, { headers })).json()) as { id: string; name?: string }[];
   for (const { id } of found.filter(wanted)) await fetch(`${url}/${id}`, { method: 'DELETE', headers });
@@ -176,9 +167,9 @@ export async function signIn(page: Page, username: string) {
   await page.getByRole('button', { name: 'Se connecter' }).click();
   // The provider's page, in the app's language.
   await page.getByRole('textbox', { name: /Nom d.utilisateur/ }).fill(username);
+  // Submitted as a person would, whatever the provider names its button.
   await page.getByRole('textbox', { name: 'Mot de passe' }).fill(PASSWORD);
-  // "Se connecter" on issuerd's page, "Connexion" on Keycloak's.
-  await page.getByRole('button', { name: /^(Se connecter|Connexion)$/ }).click();
+  await page.getByRole('textbox', { name: 'Mot de passe' }).press('Enter');
   await expect(page.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
 }
 
