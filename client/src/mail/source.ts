@@ -216,6 +216,12 @@ export class ForbiddenError extends Error {
 }
 
 /** The server rejected the credentials (wrong password, or session gone). */
+/**
+ * The mail server refused to send for now: the account sent as many messages as it may in an hour
+ * (an SMTP 452 4.4.5 the server reports in the refused submission).
+ */
+export class SendLimitError extends Error {}
+
 export class AuthError extends Error {
   constructor() {
     super('Authentication failed');

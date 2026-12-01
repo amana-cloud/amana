@@ -489,6 +489,8 @@ export const en: Messages = {
   leaveDemo: 'Leave the demo',
   syncError: 'The change couldn’t be saved on the server',
   sendFailed: 'The message couldn’t be sent: it’s back in the editor',
+  sendLimited:
+    'You’ve sent as many messages as allowed for the hour: try again later, the message is back in the editor',
   downloadFailed: (name: string) => `Couldn’t download ${name}`,
   download: (name: string) => `Download ${name}`,
   signInHint: 'You’ll be taken to your mail server’s sign-in page.',

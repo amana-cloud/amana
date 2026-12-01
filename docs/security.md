@@ -51,6 +51,12 @@ Every message goes through the antivirus before the mail server accepts it: rece
 sent from the web app too, which the mail server passes through the same stage. An infected message
 is refused, and a message sent stays in the drafts.
 
+## Sent mail
+
+Each account sends at most `SEND_LIMIT` messages an hour, 100 by default, counted by the mail server
+for whoever signed in: a compromised account cannot send without bound and get the domain's mail
+refused elsewhere. Past the limit, the web app says so and keeps the message in the editor.
+
 ## The network
 
 In production, only a TLS proxy (the web app, `/api`, `/jmap`), the mail server's SMTP and the
@@ -62,7 +68,4 @@ the reasons.
 
 - **No production guide, no backup, no upgrade path.** Do not trust Amana with an organization's
   mail yet.
-- **No limit on sending per account.** A compromised account could send without bound, and get the
-  domain's mail refused elsewhere. The mail server supports such limits; Amana does not set them
-  yet.
 - **A demoted administrator** keeps the admin role in tokens issued before, for their lifetime.

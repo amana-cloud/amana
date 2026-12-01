@@ -40,7 +40,7 @@ import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
 import { restore } from './mail/diff';
 import { saveFile } from './mail/mbox';
-import { AuthError, type ListQuery, type Mailbox, type MailSource } from './mail/source';
+import { AuthError, type ListQuery, type Mailbox, type MailSource, SendLimitError } from './mail/source';
 import { useList } from './mail/useList';
 import { useMailbox } from './mail/useMailbox';
 import { parseSearch, searchScope } from './search';
@@ -175,7 +175,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           references: email.references,
         },
       });
-      notify(email.folder === 'sent' ? t.sendFailed : t.syncError);
+      notify(email.folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
       return;
     }
     notify(t.syncError);
@@ -592,7 +592,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       if (error instanceof AuthError) return onSignOut(true);
       console.error(error);
       setDraft({ key: Date.now(), value });
-      notify(folder === 'sent' ? t.sendFailed : t.syncError);
+      notify(folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
     } finally {
       draftPending.current = false;
     }

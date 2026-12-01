@@ -58,6 +58,7 @@ import {
   type PageStart,
   type PersonalApi,
   type PushOptions,
+  SendLimitError,
 } from './source';
 
 /** Refusals the backend names (`reason`). */
@@ -381,7 +382,13 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return methodResponses.map(([name, args]) => {
       if (name === 'error') throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
       for (const key of ['notCreated', 'notUpdated', 'notDestroyed']) {
-        if (args[key]) throw new Error(`JMAP ${name} ${key}: ${JSON.stringify(args[key])}`);
+        if (!args[key]) continue;
+        const refusals = Object.values(args[key] as Record<string, { description?: string }>);
+        const Refused =
+          name === 'EmailSubmission/set' && refusals.some((r) => /\b4\.4\.5\b/.test(r.description ?? ''))
+            ? SendLimitError
+            : Error;
+        throw new Refused(`JMAP ${name} ${key}: ${JSON.stringify(args[key])}`);
       }
       return args;
     });

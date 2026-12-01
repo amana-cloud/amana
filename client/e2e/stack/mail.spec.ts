@@ -46,6 +46,40 @@ test('a message sent by one user reaches another, live', async ({ browser }) => 
   await expect(inbox.getByText(subject, { exact: true })).toBeVisible({ timeout: 15_000 });
 });
 
+test('a message over the hour’s sending limit comes back to the editor, saying why', async ({ page }) => {
+  const subject = `${PREFIX} ${Date.now()}`;
+  await signIn(page, 'moi');
+  // The mail server's refusal once an account has sent its messages for the hour (SEND_LIMIT), as
+  // it answers: the draft is saved for real, the sending refused here without anything going out.
+  await page.route('**/jmap/', async (route) => {
+    const body = route.request().postDataJSON() as { methodCalls: [string, unknown, string][] };
+    const submission = body.methodCalls.find(([name]) => name === 'EmailSubmission/set');
+    if (!submission) return route.continue();
+    const calls = body.methodCalls.filter((call) => call !== submission);
+    const response = await route.fetch({ postData: JSON.stringify({ ...body, methodCalls: calls }) });
+    const json = await response.json();
+    const refusal = {
+      type: 'forbiddenMailFrom',
+      description: 'Server rejected MAIL-FROM: 452 4.4.5 Rate limit exceeded, try again later.',
+    };
+    json.methodResponses.push(['EmailSubmission/set', { notCreated: { s: refusal } }, submission[2]]);
+    await route.fulfill({ response, json });
+  });
+
+  await page.getByRole('button', { name: 'Nouveau message' }).click();
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  await composer.getByRole('combobox', { name: 'À' }).fill('moi@amana.test');
+  await composer.getByRole('combobox', { name: 'À' }).press('Enter');
+  await composer.getByLabel('Objet').fill(subject);
+  await composer.getByRole('button', { name: 'Envoyer' }).click();
+
+  await expect(page.getByRole('status').last()).toHaveText(
+    'Vous avez envoyé autant de messages que permis pour l’heure : réessayez plus tard, le message est de retour dans l’éditeur',
+  );
+  await expect(composer).toHaveCount(1);
+  await expect(composer.getByLabel('Objet')).toHaveValue(subject);
+});
+
 test('a member of a group writes as its shared mailbox', async ({ browser }) => {
   const subject = `${PREFIX} direction ${Date.now()}`;
   const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);

@@ -519,6 +519,8 @@ export const fr = {
   leaveDemo: 'Quitter la démo',
   syncError: 'La modification n’a pas pu être enregistrée sur le serveur',
   sendFailed: 'Le message n’a pas pu être envoyé : il est de retour dans l’éditeur',
+  sendLimited:
+    'Vous avez envoyé autant de messages que permis pour l’heure : réessayez plus tard, le message est de retour dans l’éditeur',
   downloadFailed: (name: string) => `Impossible de télécharger ${name}`,
   download: (name: string) => `Télécharger ${name}`,
   signInHint: 'Vous serez redirigé vers la page de connexion de votre serveur mail.',
