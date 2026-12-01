@@ -1,0 +1,235 @@
+/*
+ * Amana's sign-in page on Keycloak, loaded after Keycloak's own styles (theme.properties). The same
+ * page as issuerd's theme (issuerd/themes/amana/login.css), in the web app's values
+ * (client/src/styles): people come from its sign-in screen and go back to it.
+ *
+ * The variables below are the whole palette; the mark is img/logo.svg, the name beside it the
+ * realm's HTML display name.
+ */
+:root {
+    color-scheme: light;
+    --amana-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --amana-logo: url("../img/logo.svg");
+
+    /* The sidebar's green behind, a white card in front. */
+    --amana-bg: #0c3b31;
+    --amana-on-bg: #ffffff;
+    --amana-fg: #1b1e22;
+    --amana-muted: #5d6570;
+    --amana-card-bg: #ffffff;
+    --amana-card-border: transparent;
+    --amana-card-shadow: 0 12px 32px rgb(0 0 0 / 0.24), 0 2px 6px rgb(0 0 0 / 0.12);
+    --amana-accent: #0f7a63;
+    --amana-input-bg: #ffffff;
+    --amana-input-border: #d4d8de;
+    --amana-button-fg: #ffffff;
+    --amana-button-hover: #0c6853;
+    --amana-error: #c0392b;
+}
+
+/* Keycloak marks dark mode with a class on the root, from prefers-color-scheme. */
+:root.pf-v5-theme-dark {
+    color-scheme: dark;
+    --amana-bg: #0a2621;
+    --amana-fg: #e6e8ec;
+    --amana-muted: #a3aab4;
+    --amana-card-bg: #1b1e22;
+    --amana-card-border: #2a2e34;
+    --amana-card-shadow: 0 16px 40px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.3);
+    --amana-accent: #2fb391;
+    --amana-input-bg: #171a1d;
+    --amana-input-border: #383d44;
+    --amana-button-fg: #0a1d18;
+    --amana-button-hover: #43c4a2;
+    --amana-error: #ef6b5d;
+}
+
+/* PatternFly's own tokens, so what is not restyled below follows too. */
+:root,
+:root.pf-v5-theme-dark {
+    --pf-v5-global--FontFamily--text: var(--amana-font);
+    --pf-v5-global--FontFamily--heading: var(--amana-font);
+    --pf-v5-global--primary-color--100: var(--amana-accent);
+    --pf-v5-global--primary-color--200: var(--amana-button-hover);
+    --pf-v5-global--link--Color: var(--amana-accent);
+    --pf-v5-global--link--Color--hover: var(--amana-button-hover);
+    --pf-v5-global--active-color--100: var(--amana-accent);
+    --pf-v5-global--Color--100: var(--amana-fg);
+    --pf-v5-global--Color--200: var(--amana-muted);
+    --pf-v5-global--danger-color--100: var(--amana-error);
+    --keycloak-card-top-color: transparent;
+}
+
+.login-pf body {
+    background: var(--amana-bg);
+    font-family: var(--amana-font);
+}
+
+/* Centered, on a phone as on a desktop. */
+.pf-v5-c-login {
+    min-height: 100vh;
+    min-height: 100dvh;
+    align-items: center;
+}
+.pf-v5-c-login__container {
+    grid-template-columns: minmax(0, 22rem);
+    padding: 24px 20px;
+    row-gap: 0;
+}
+
+/* The mark, then the name. */
+.pf-v5-c-login__header {
+    padding: 0;
+    margin: 0 0 28px;
+}
+#kc-header-wrapper {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--amana-on-bg);
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    text-transform: none;
+    margin: 0;
+}
+#kc-header-wrapper::before {
+    content: "";
+    flex: none;
+    width: 36px;
+    height: 36px;
+    background: var(--amana-logo) center / 100% no-repeat;
+}
+
+.pf-v5-c-login__main {
+    background: var(--amana-card-bg);
+    border: 1px solid var(--amana-card-border);
+    border-radius: 16px;
+    box-shadow: var(--amana-card-shadow);
+    padding: 32px 32px 28px;
+}
+.pf-v5-c-login__main-header {
+    border-top: none;
+    padding: 0;
+    margin-bottom: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+}
+/* The browser's language chooses, as on issuerd's page. */
+.pf-v5-c-login__main-header-utilities {
+    display: none;
+}
+.pf-v5-c-login__main-header .pf-v5-c-title {
+    color: var(--amana-fg);
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    text-align: center;
+}
+.pf-v5-c-login__main-body,
+.pf-v5-c-login__main-footer,
+.pf-v5-c-login__main-footer-band {
+    padding-inline: 0;
+}
+.pf-v5-c-login__main-body {
+    padding-bottom: 0;
+}
+
+.pf-v5-c-form__label,
+.pf-v5-c-form__label-text {
+    color: var(--amana-fg);
+    font-size: 14px;
+    font-weight: 400;
+}
+.pf-v5-c-check {
+    margin-top: 12px;
+}
+.pf-v5-c-check__label {
+    color: var(--amana-muted);
+    font-size: 14px;
+}
+
+/* A plain bordered field, as the web app's. */
+.pf-v5-c-form-control {
+    --pf-v5-c-form-control--BackgroundColor: var(--amana-input-bg);
+    --pf-v5-c-form-control--Color: var(--amana-fg);
+    border-radius: 8px;
+    background: var(--amana-input-bg);
+}
+.pf-v5-c-form-control::before {
+    border: none;
+}
+.pf-v5-c-form-control::after {
+    border: 1px solid var(--amana-input-border);
+    border-radius: inherit;
+}
+.pf-v5-c-form-control:focus-within::after {
+    border-color: var(--amana-accent);
+    box-shadow: 0 0 0 1px var(--amana-accent);
+}
+.pf-v5-c-form-control > input:focus,
+.pf-v5-c-form-control > select:focus {
+    outline: none;
+}
+
+/* The password and the button that shows it, as one field. */
+.pf-v5-c-input-group > .pf-v5-c-input-group__item:not(:last-child) .pf-v5-c-form-control {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+    --pf-v5-c-button--m-control--BackgroundColor: var(--amana-input-bg);
+    --pf-v5-c-button--m-control--Color: var(--amana-muted);
+    --pf-v5-c-button--m-control--hover--Color: var(--amana-fg);
+    height: 100%;
+    border-radius: 0 8px 8px 0;
+}
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::after {
+    border: 1px solid var(--amana-input-border);
+    border-inline-start: none;
+    border-radius: inherit;
+}
+.pf-v5-c-form-control.pf-m-error::after {
+    border-color: var(--amana-error);
+}
+.pf-v5-c-form-control.pf-m-error:focus-within::after {
+    box-shadow: 0 0 0 1px var(--amana-error);
+}
+.pf-v5-c-form-control > input,
+.pf-v5-c-form-control > select {
+    font-size: 16px;
+    min-height: 40px;
+}
+
+.pf-v5-c-button.pf-m-primary {
+    --pf-v5-c-button--m-primary--BackgroundColor: var(--amana-accent);
+    --pf-v5-c-button--m-primary--Color: var(--amana-button-fg);
+    --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--amana-button-hover);
+    --pf-v5-c-button--m-primary--hover--Color: var(--amana-button-fg);
+    --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--amana-button-hover);
+    --pf-v5-c-button--m-primary--focus--Color: var(--amana-button-fg);
+    --pf-v5-c-button--m-primary--active--BackgroundColor: var(--amana-button-hover);
+    --pf-v5-c-button--m-primary--active--Color: var(--amana-button-fg);
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    padding: 11px 12px;
+    transition: background-color 120ms ease;
+}
+.pf-v5-c-button::after {
+    border-radius: 8px;
+}
+.pf-v5-c-button:focus-visible,
+a:focus-visible {
+    outline: 2px solid var(--amana-accent);
+    outline-offset: 2px;
+}
+
+/* Notices ("change your password"), as rounded as the fields. */
+.pf-v5-c-alert {
+    border-radius: 8px;
+}
