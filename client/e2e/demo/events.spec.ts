@@ -158,3 +158,20 @@ test('an event is kept in its own time zone, shown in the calendar’s', async (
   await expect(edit.getByLabel('Heure de début')).toHaveValue('10:00');
   await expect(edit.getByRole('button', { name: /^Fuseau de l’événement/ })).toContainText('Asia/Tokyo');
 });
+
+test('a time cleared in the form refuses the event, without breaking the form', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await newEvent(page).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill('Sans heure');
+  await dialog.getByLabel('Heure de fin').fill('');
+  await expect(dialog.getByRole('button', { name: 'Créer' })).toBeDisabled();
+  await dialog.getByLabel('Heure de début').fill('');
+  await expect(dialog.getByRole('button', { name: 'Créer' })).toBeDisabled();
+  // Typed again: the event can be made.
+  await dialog.getByLabel('Heure de début').fill('10:00');
+  await dialog.getByLabel('Heure de fin').fill('11:00');
+  await expect(dialog.getByRole('button', { name: 'Créer' })).toBeEnabled();
+  expect(errors).toEqual([]);
+});

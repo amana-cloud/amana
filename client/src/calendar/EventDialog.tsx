@@ -178,7 +178,8 @@ export function EventDialog({
   const start = allDay ? startDate : `${startDate}T${startTime}`;
   // Typed as the last day; stored as the day after it.
   const end = allDay ? isoDate(addDays(new Date(`${endDate}T00:00`), 1)) : `${endDate}T${endTime}`;
-  const backwards = !startDate || !endDate || wallMinutes(end) <= wallMinutes(start);
+  // A time cleared reads as no time at all (NaN), which no comparison passes: refused too.
+  const backwards = !startDate || !endDate || !(wallMinutes(end) > wallMinutes(start));
   const calendar = calendars.find((c) => keyOf(c) === calendarKey);
 
   /** Moving the start carries the end along: the event keeps its length. */
@@ -189,7 +190,7 @@ export function EventDialog({
         setEndDate(isoDate(addDays(new Date(`${endDate}T00:00`), shift)));
       } else {
         const length = wallMinutes(`${endDate}T${endTime}`) - wallMinutes(`${startDate}T${startTime}`);
-        if (length > 0) {
+        if (time && length > 0) {
           // Wall-clock minutes read back as UTC: no zone in the arithmetic.
           const moved = new Date((wallMinutes(`${date}T${time}`) + length) * 60_000).toISOString();
           setEndDate(moved.slice(0, 10));
