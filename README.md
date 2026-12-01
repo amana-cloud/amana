@@ -1,7 +1,7 @@
 # Amana
 
 Open-source webmail for an organization that hosts its own mail. People sign in
-with the organization's identity provider; nobody outside reads their messages.
+with the organization's identity provider (issuerd or Keycloak); nobody outside reads their messages.
 
 > **Status: in development, not ready for production.** Amana runs locally on a development
 > stack. Interfaces, configuration and stored data may still change without notice, and there is
@@ -26,8 +26,9 @@ to contribute, [CONTRIBUTING.md](CONTRIBUTING.md).
 | Part | Role |
 | --- | --- |
 | `client/` | The web app. Talks JMAP to the mail server, through the sync service, with the user's access token. See [client/README.md](client/README.md). |
-| `sync/` | Keeps the mail server in step with the identity provider: an account for every user, a shared mailbox for every group. Also configures the mail server (mail domain, OIDC directory, antivirus, a limit on the messages each account sends in an hour) and the claims of the web app's tokens, and serves Amana's backend API (the administration: people, groups, access, temporary passwords, storage, aliases, the domains with the DNS records each needs, delegation and departures). It is also the mail server's only way in over HTTP: it relays `/jmap` as it came, streamed and with the person's own token, reading no message, and refuses passwords there, so the mail server's administration stays out of reach. The mail server is told to ban and rate-limit the address the relay names, the person's, not the relay's (behind a TLS proxy, give its address in `API_TRUSTED_PROXIES`); its HTTP must then be reachable from the sync service only. It also shares a person's folders with their delegates (never their personal ones), blocks signing in on a disabled account, and deletes a departed person's mailbox and account once their retention is over. The identity provider sits behind one Rust trait (`sync/src/directory.rs`), so another one, such as Keycloak, can replace issuerd. |
+| `sync/` | Keeps the mail server in step with the identity provider: an account for every user, a shared mailbox for every group. Also configures the mail server (mail domain, OIDC directory, antivirus, a limit on the messages each account sends in an hour) and the claims of the web app's tokens, and serves Amana's backend API (the administration: people, groups, access, temporary passwords, storage, aliases, the domains with the DNS records each needs, delegation and departures). It is also the mail server's only way in over HTTP: it relays `/jmap` as it came, streamed and with the person's own token, reading no message, and refuses passwords there, so the mail server's administration stays out of reach. The mail server is told to ban and rate-limit the address the relay names, the person's, not the relay's (behind a TLS proxy, give its address in `API_TRUSTED_PROXIES`); its HTTP must then be reachable from the sync service only. It also shares a person's folders with their delegates (never their personal ones), blocks signing in on a disabled account, and deletes a departed person's mailbox and account once their retention is over. The identity provider sits behind one Rust trait (`sync/src/directory.rs`), implemented for issuerd and for Keycloak. |
 | `issuerd/` | Identity provider configuration: realm, web client, `amana-admin` role, development users and groups. |
+| `keycloak/` | The same development realm for Keycloak (`docker-compose.keycloak.yml`). |
 | `clamav/` | Antivirus milter configuration: every message is scanned before it is accepted, received over SMTP or sent from the web app. |
 | `scripts/seed-mail.ts` | Fills the development accounts with a few conversations. |
 
@@ -82,6 +83,17 @@ bun scripts/seed-mail.ts
 cd client && bun run test:e2e:stack   # starts the app with the matching issuer
 ```
 
+To run the stack on Keycloak instead of issuerd, add its compose file, and point the app at it
+(`VITE_OIDC_ISSUER=http://keycloak.localhost:8080/realms/amana`):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
+```
+
+Its admin console is at `http://keycloak.localhost:8080/admin` (`admin` / `amana-dev`), and
+`KEYCLOAK_PORT` plays the part of `ISSUERD_PORT`. The stack tests are written for issuerd's
+sign-in page.
+
 No stack at hand? The sign-in page offers a demo with generated mail that runs
 entirely in the browser.
 
@@ -134,7 +146,7 @@ Everything else stays on the private network:
   relays the web app's JMAP to it. It must not be reachable from anywhere else: the mail server
   trusts the `X-Forwarded-For` the relay writes, and the same JMAP endpoint carries its
   administration.
-- **The sync service's webhook listener** (`WEBHOOK_LISTEN`), which only the identity provider calls.
+- **The sync service's webhook listener** (`WEBHOOK_LISTEN`), which only issuerd calls.
 - **The sync service itself**, apart from what the proxy passes on to it.
 
 The development stack gives the sync service the mail server's recovery administrator
@@ -148,8 +160,9 @@ own signs in with an API key instead:
    holding it.
 3. Put the key in `STALWART_ADMIN`, in place of `user:password`.
 
-Keep these secrets out of the repository, as those of `issuerd/provision.yaml`, which are for
-development only.
+Keep these secrets out of the repository, as those of `issuerd/provision.yaml` and
+`keycloak/amana-realm.json`, which are for development only. With Keycloak, see what its realm
+needs in [the configuration](docs/configuration.md#keycloak).
 
 ## License
 

@@ -9,13 +9,15 @@ Read from the environment when the service starts (`sync/src/config.rs`).
 
 ### Identity provider
 
+issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not both.
+
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `ISSUERD_URL` | yes | Where the sync service reaches the identity provider, on the private network. |
-| `ISSUERD_REALM` | yes | The realm holding the organization's people and groups. |
-| `ISSUERD_SYNC_CLIENT_ID` | yes | The sync service's own client in that realm (client credentials). |
-| `ISSUERD_SYNC_CLIENT_SECRET` | yes | Its secret. |
-| `OIDC_ISSUER` | no | The issuer as people's browsers see it, written in their tokens. Defaults to `ISSUERD_URL/realms/ISSUERD_REALM`; set it when browsers reach the provider at another address. |
+| `ISSUERD_URL` or `KEYCLOAK_URL` | one of them | Where the sync service reaches the identity provider, on the private network. |
+| `ISSUERD_REALM` / `KEYCLOAK_REALM` | yes | The realm holding the organization's people and groups. |
+| `ISSUERD_SYNC_CLIENT_ID` / `KEYCLOAK_SYNC_CLIENT_ID` | yes | The sync service's own client (client credentials): in the master realm for issuerd, in the realm itself for Keycloak (see [Keycloak](#keycloak)). |
+| `ISSUERD_SYNC_CLIENT_SECRET` / `KEYCLOAK_SYNC_CLIENT_SECRET` | yes | Its secret. |
+| `OIDC_ISSUER` | no | The issuer as people's browsers see it, written in their tokens. Defaults to the provider's URL followed by `/realms/` and the realm; set it when browsers reach the provider at another address. |
 | `OIDC_AUDIENCE` | yes | The audience a token must carry to be accepted: the web app's client id. |
 | `OIDC_JWKS_URL` | no | Where the signing keys are read. Defaults to the realm's `protocol/openid-connect/certs`. |
 
@@ -34,7 +36,7 @@ Read from the environment when the service starts (`sync/src/config.rs`).
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `SYNC_INTERVAL` | no | Seconds between two full rounds, besides those the webhooks trigger. Defaults to 30. |
-| `WEBHOOK_LISTEN` | no | `address:port` the identity provider's webhooks are received on. Without it, only the rounds run. |
+| `WEBHOOK_LISTEN` | no | `address:port` issuerd's webhooks are received on. Without it, only the rounds run. Keycloak sends none: leave it unset. |
 | `WEBHOOK_SECRET` | with `WEBHOOK_LISTEN` | The secret the webhooks are signed with. |
 | `WEBHOOK_TLS_CERT`, `WEBHOOK_TLS_KEY` | no, together | A certificate and key to receive the webhooks over HTTPS. |
 
@@ -65,4 +67,31 @@ service on port 8590; in production, the TLS proxy does.
 
 `issuerd/issuerd.toml` and `issuerd/provision.yaml` set up the development realm: the web app's
 client, the sync service's client, the `amana-admin` role, the webhooks and a few people and
-groups. Their secrets and passwords are for development only.
+groups. `keycloak/amana-realm.json` sets up the same realm in Keycloak, for the stack of
+`docker-compose.keycloak.yml`. Their secrets and passwords are for development only.
+
+### Keycloak
+
+Tested with Keycloak 26.8. The realm needs:
+
+- **The web app's client**: public, standard flow with PKCE (`S256`), its address as redirect URI
+  and web origin, and as post-logout redirect URI. Its id is `OIDC_AUDIENCE`.
+- **The sync service's client**: confidential, service accounts on, the standard flow off. Its
+  service account holds these roles of the realm's `realm-management` client: `view-users`,
+  `manage-users`, `view-realm`, `manage-realm`, `view-clients`, `manage-clients`. Recent Keycloak
+  versions also ask the admin API's callers for the `kc-admin-api` client scope: where the realm
+  has it, make it one of the client's default scopes, or the sync is refused (401).
+- **The `amana-admin` realm role**, given to the organization's administrators.
+
+At start, the sync adds what the web app's tokens need to its client: the client itself as
+audience (Keycloak leaves it out of access tokens), the realm roles in userinfo, where the web app
+reads them, and the groups by name. It also declares its two user attributes in the realm's user
+profile, seen and changed by admins only (`amana_delegates`, `amana_departure`): Keycloak drops
+attributes the profile does not declare.
+
+Keycloak requires a first and a last name by default, while Amana leaves both optional: a person
+added without one is asked for it when they first sign in. To spare them, make both optional in
+the realm's user profile, as the development realm does.
+
+Keycloak sends no webhooks: the sync follows changes made in its console at each round
+(`SYNC_INTERVAL`), and those made through Amana at once.

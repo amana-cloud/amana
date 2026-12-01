@@ -9,7 +9,7 @@ provider, the mail server and the antivirus are existing software that Amana con
                │            │ /api (Amana's backend) and /jmap (mail)
                ▼            ▼
       identity provider ◄── sync service (sync/, Rust) ──► mail server ──► antivirus
-          (issuerd)                                         (Stalwart)      (ClamAV)
+     (issuerd or Keycloak)                                  (Stalwart)      (ClamAV)
 ```
 
 ## The parts
@@ -36,9 +36,10 @@ in the browser on generated demo data, with no server at all.
    own. It refuses passwords, so the mail server's administration, which shares the JMAP endpoint,
    cannot be reached from outside.
 
-**Identity provider** (`issuerd/`). Who the people and groups are, who is an administrator (the
-`amana-admin` role), and the sign-in pages. The sync service reaches it through one Rust trait
-(`sync/src/directory.rs`): another provider can replace it by implementing that trait.
+**Identity provider** (issuerd or Keycloak). Who the people and groups are, who is an administrator
+(the `amana-admin` role), and the sign-in pages. The sync service reaches it through one Rust trait
+(`sync/src/directory.rs`), implemented for each (`issuerd.rs`, `keycloak.rs`): another provider can
+be added by implementing that trait.
 
 **Mail server** (Stalwart). Stores the mail and calendars, sends and receives over SMTP,
 serves JMAP, and checks every request's token itself. Amana relies on its management API (JMAP,
