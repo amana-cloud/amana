@@ -48,7 +48,13 @@ export function allZones(): string[] {
  * they would there. Only for showing; never to compute instants with.
  */
 export function wallClock(instant: Date, zone: string): Date {
-  const parts = Object.fromEntries(
+  const parts = wallParts(instant, zone);
+  return new Date(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+}
+
+/** The wall-clock fields in `zone` at `instant`. */
+function wallParts(instant: Date, zone: string): Record<string, number> {
+  return Object.fromEntries(
     new Intl.DateTimeFormat('en-US', {
       timeZone: zone,
       hourCycle: 'h23',
@@ -61,7 +67,6 @@ export function wallClock(instant: Date, zone: string): Date {
       .formatToParts(instant)
       .map((p) => [p.type, Number(p.value)]),
   );
-  return new Date(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
 }
 
 /** "UTC+1", "UTC−3:30", "UTC": the zone's offset at `instant`. */
@@ -75,9 +80,7 @@ export function offsetOf(zone: string, lang: string, instant = new Date()): stri
 
 /** Offset in minutes at `instant`, to sort zones west to east. */
 export function offsetMinutes(zone: string, instant = new Date()): number {
-  const wall = wallClock(instant, zone);
-  const utc = wallClock(instant, 'UTC');
-  return Math.round((wall.getTime() - utc.getTime()) / 60_000);
+  return wallMinutesAt(instant, zone) - Math.floor(instant.getTime() / 60_000);
 }
 
 /** "Europe/Paris" → "Paris", "America/Argentina/Buenos_Aires" → "Buenos Aires". */
@@ -124,6 +127,7 @@ export function instantOf(local: string, zone: string): Date {
 
 /** Minutes since the epoch of the wall-clock time in `zone` at `instant`, as if in UTC: DST-proof arithmetic. */
 export function wallMinutesAt(instant: Date, zone: string): number {
-  const w = wallClock(instant, zone);
-  return Date.UTC(w.getFullYear(), w.getMonth(), w.getDate(), w.getHours(), w.getMinutes()) / 60_000;
+  // From the fields themselves: a local Date would shift a time the device's own clock change skips.
+  const w = wallParts(instant, zone);
+  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute) / 60_000;
 }
