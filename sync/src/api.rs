@@ -47,7 +47,7 @@ use tokio::sync::Mutex;
 
 use crate::auth::{Claims, Rejection, Verifier};
 use crate::departure::DepartureLock;
-use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal};
+use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal, is_date};
 use crate::dns::{Published, Resolver, compare, parse_zone};
 use crate::http::Result;
 use crate::plan::mailbox_name;
@@ -751,17 +751,6 @@ impl Api {
 
 fn delegates_json(delegates: &[Delegation]) -> Value {
     json!(delegates.iter().map(|d| json!({ "id": d.to, "until": d.until })).collect::<Vec<_>>())
-}
-
-/// A day as YYYY-MM-DD.
-fn is_date(text: &str) -> bool {
-    let parts: Vec<&str> = text.split('-').collect();
-    let number = |part: &str, len: usize, max: u32| {
-        part.len() == len
-            && part.chars().all(|c| c.is_ascii_digit())
-            && part.parse::<u32>().is_ok_and(|n| n >= 1 && n <= max)
-    };
-    matches!(parts.as_slice(), [y, m, d] if number(y, 4, 9999) && number(m, 2, 12) && number(d, 2, 31))
 }
 
 fn mail_failed(error: crate::http::Error) -> Reply {
@@ -1522,6 +1511,7 @@ mod tests {
             |id: &str, body: Value| setup.admin(Method::PUT, &format!("/api/admin/users/{id}/departure"), body).0;
         assert_eq!(plan("u2", json!({ "purgeOn": "2099-03-01" })), 409);
         assert_eq!(plan("u1", json!({ "purgeOn": "2020-03-01" })), 422);
+        assert_eq!(plan("u1", json!({ "purgeOn": "2099-02-31" })), 422);
         assert_eq!(plan("u1", json!({ "purgeOn": "2099-03-01", "successor": "u1" })), 422);
         assert_eq!(plan("u1", json!({ "purgeOn": "2099-03-01", "successor": "u9" })), 422);
         assert_eq!(plan("u7", json!({ "purgeOn": "2099-03-01" })), 404);

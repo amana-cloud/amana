@@ -43,7 +43,7 @@ impl Departure {
             Some((date, id)) => (date, Some(id.to_owned()).filter(|id| !id.is_empty())),
             None => (value, None),
         };
-        (purge_on.len() == 10).then(|| Departure { purge_on: purge_on.to_owned(), successor })
+        is_date(purge_on).then(|| Departure { purge_on: purge_on.to_owned(), successor })
     }
 
     /// The retention is over: the day after `purge_on`.
@@ -52,9 +52,55 @@ impl Departure {
     }
 }
 
+/// A day of the calendar as YYYY-MM-DD: dates in that form compare as text, so one that is not a
+/// real day (2026-02-31) would still sort, and be acted on, as if it were.
+pub fn is_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        let part = &text[range];
+        part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse::<u32>().ok()).flatten()
+    };
+    let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else { return false };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year >= 1 && (1..=days).contains(&day)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_is_a_real_day_of_the_calendar() {
+        for valid in ["2026-01-31", "2026-04-30", "2028-02-29", "2000-02-29", "2026-12-31"] {
+            assert!(is_date(valid), "{valid}");
+        }
+        for invalid in [
+            "2026-02-31",
+            "2026-02-29",
+            "2100-02-29",
+            "2026-04-31",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-01-00",
+            "2026-1-01",
+            "2026/01/01",
+            "+026-01-01",
+            "soon",
+            "",
+        ] {
+            assert!(!is_date(invalid), "{invalid}");
+        }
+    }
 
     #[test]
     fn a_departure_is_kept_as_a_date_and_a_successor_and_due_the_day_after() {
@@ -62,6 +108,7 @@ mod tests {
         assert_eq!(Departure::decode(&departure.encode()), Some(departure.clone()));
         assert_eq!(Departure::decode("2026-12-31"), Some(Departure { successor: None, ..departure.clone() }));
         assert_eq!(Departure::decode("soon"), None);
+        assert_eq!(Departure::decode("2026-02-31|u2"), None);
         assert!(!departure.due("2026-12-31"));
         assert!(departure.due("2027-01-01"));
     }
