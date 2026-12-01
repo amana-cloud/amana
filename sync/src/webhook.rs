@@ -8,6 +8,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,6 +26,9 @@ use crate::http::Result;
 const TOLERANCE_SECS: u64 = 300;
 /// issuerd's events are small; anything larger is not one of them.
 const MAX_BODY: usize = 1 << 20;
+/// Deliveries handled at once. issuerd sends a few at a time; beyond this, a connection is closed
+/// at once, so a flood of them cannot exhaust the service's threads and memory.
+const MAX_CONNECTIONS: usize = 8;
 
 /// Starts listening in the background. Each relevant event sends on `wake`.
 pub fn listen(config: WebhookConfig, realm: String, wake: Sender<()>) -> Result<()> {
@@ -38,10 +42,14 @@ pub fn listen(config: WebhookConfig, realm: String, wake: Sender<()>) -> Result<
     println!("sync: webhook deliveries on {scheme}://{}", config.listen);
     let key = Arc::new(hmac::Key::new(hmac::HMAC_SHA256, config.secret.as_bytes()));
     let realm = Arc::new(realm);
+    let active = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            // Refused by closing it: issuerd retries a delivery that failed.
+            let Some(slot) = Slot::take(&active) else { continue };
             let (tls, key, realm, wake) = (tls.clone(), key.clone(), realm.clone(), wake.clone());
             thread::spawn(move || {
+                let _slot = slot;
                 if let Err(error) = serve(stream, tls, &key, &realm, &wake) {
                     eprintln!("webhook: {error}");
                 }
@@ -49,6 +57,23 @@ pub fn listen(config: WebhookConfig, realm: String, wake: Sender<()>) -> Result<
         }
     });
     Ok(())
+}
+
+/// One of the connections handled at once, given back when dropped.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(active: &Arc<AtomicUsize>) -> Option<Self> {
+        // Counted first, so it is given back by the drop even when over the limit.
+        let slot = Slot(active.clone());
+        (active.fetch_add(1, Ordering::AcqRel) < MAX_CONNECTIONS).then_some(slot)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 fn tls_config(cert: &str, key: &str) -> Result<Arc<ServerConfig>> {
@@ -277,6 +302,16 @@ mod tests {
         let mut get = request("", None);
         get.method = "GET".into();
         assert_eq!(handle(&get, &key(), "amana", NOW), (405, false));
+    }
+
+    #[test]
+    fn only_so_many_deliveries_are_handled_at_once() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let slots: Vec<Slot> = (0..MAX_CONNECTIONS).map_while(|_| Slot::take(&active)).collect();
+        assert_eq!(slots.len(), MAX_CONNECTIONS);
+        assert!(Slot::take(&active).is_none());
+        drop(slots);
+        assert!(Slot::take(&active).is_some());
     }
 
     #[test]
