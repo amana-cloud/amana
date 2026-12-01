@@ -117,6 +117,17 @@ production, only these face the internet:
 | The mail server's SMTP (25) | Mail from other servers. Also submission (465) and IMAP (993) if people use a regular mail client. |
 | The identity provider's realm | People sign in on its pages, and the browser calls its OpenID Connect endpoints directly: discovery, token, userinfo, revocation and sign-out (`OIDC_ISSUER` is the address it uses). Its admin console and admin API stay private. |
 
+The web app is static files, built with the identity provider's address baked in:
+
+```sh
+cd client
+VITE_OIDC_ISSUER=https://id.example.org/realms/amana VITE_OIDC_CLIENT_ID=amana-web bun run build
+```
+
+Serve `client/dist/` with a fallback to `index.html` for any path that is not a file, as `/admin`
+and `/calendar` are the app's own routes. `VITE_OIDC_ACCOUNT_URL`, optional, links the provider's
+account page (password, sessions) from the account panel.
+
 Everything else stays on the private network:
 
 - **The mail server's HTTP**, web admin included. The sync service reaches it at `STALWART_URL`, and
