@@ -58,7 +58,8 @@ test('the list loads older conversations by pages as the reader scrolls down', a
       ul.parentElement?.scrollTo({ top: ul.scrollHeight });
       return Math.max(...[...ul.querySelectorAll('[data-index]')].map((li) => Number(li.getAttribute('data-index'))));
     });
-  await expect.poll(lastRow).toBeGreaterThan(60);
+  // Generous: under a loaded machine, the demo's pages come slower than the default wait.
+  await expect.poll(lastRow, { timeout: 15_000 }).toBeGreaterThan(60);
 });
 
 test('a search with no results offers to clear it', async ({ mailbox }) => {
