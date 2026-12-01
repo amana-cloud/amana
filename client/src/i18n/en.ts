@@ -177,7 +177,7 @@ export const en: Messages = {
 
   signInTitle: 'Sign in to your mailbox',
   signInTagline: 'Your organization’s mail, on your own servers.',
-  signInPitch: 'Open-source mail you host yourself: nobody else reads your messages.',
+  signInPitch: 'Open-source mail you host yourself: nobody outside your organization reads your messages.',
   signIn: 'Sign in',
   signingIn: 'Signing in…',
   signInFailed: 'Sign-in failed, please try again',
@@ -393,7 +393,7 @@ export const en: Messages = {
   adminDone: 'Done',
   adminDeparture: 'Departure',
   adminDepartureHint:
-    'When the person leaves the organization: their access is cut, their mail handed to a successor, an automatic reply goes out from their address, then everything is deleted on the date chosen.',
+    'When the person leaves the organization: their access is cut, their mail handed to a successor, an automatic reply can go out from their address, then everything is deleted on the date chosen.',
   adminDepartureWarn: 'Tell the person first: they can file their private mail in Personal and export it.',
   adminPrepareDeparture: 'Prepare the departure',
   adminDepartureTitle: (name) => `${name} leaves`,

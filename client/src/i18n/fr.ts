@@ -194,7 +194,8 @@ export const fr = {
   // Sign-in
   signInTitle: 'Connexion à votre boîte',
   signInTagline: 'Le courrier de votre organisation, chez vous.',
-  signInPitch: 'Une messagerie libre, hébergée sur vos serveurs : vos messages ne sont lus par personne d’autre.',
+  signInPitch:
+    'Une messagerie libre, hébergée sur vos serveurs : personne en dehors de votre organisation ne lit vos messages.',
   signIn: 'Se connecter',
   signingIn: 'Connexion…',
   signInFailed: 'La connexion a échoué, réessayez',
@@ -417,7 +418,7 @@ export const fr = {
   adminDone: 'Terminé',
   adminDeparture: 'Départ',
   adminDepartureHint:
-    'Quand la personne quitte l’organisation : son accès est coupé, son courrier transmis à un successeur, une réponse automatique part de son adresse, puis tout est supprimé à la date choisie.',
+    'Quand la personne quitte l’organisation : son accès est coupé, son courrier transmis à un successeur, une réponse automatique peut partir de son adresse, puis tout est supprimé à la date choisie.',
   adminDepartureWarn: 'Prévenez la personne avant : elle peut ranger son courrier privé dans Personnel et l’exporter.',
   adminPrepareDeparture: 'Préparer le départ',
   adminDepartureTitle: (name: string) => `Départ de ${name}`,
