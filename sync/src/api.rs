@@ -428,6 +428,18 @@ impl Api {
     /// They stay after all: access back, no successor, no automatic reply.
     fn cancel_departure(&mut self, id: &str) -> std::result::Result<Reply, Reply> {
         let _guard = self.departures.lock().map_err(mail_failed)?;
+        let directory = self.directory.directory().map_err(|error| {
+            eprintln!("api: directory: {error}");
+            (502, json!({ "error": "the identity provider did not answer" }))
+        })?;
+        let Some(user) = directory.users.iter().find(|u| u.id == id) else {
+            return Err((404, json!({ "error": "no such user" })));
+        };
+        // Nothing to undo: re-enabling someone an admin disabled for another reason, and dropping
+        // their delegates, is not what cancelling a departure means.
+        if user.departure.is_none() {
+            return Err((404, json!({ "error": "no departure is planned for this person", "reason": "none" })));
+        }
         // Stop the purge first, even if restoring access later fails.
         self.directory.set_departure(id, None).map_err(refused("user"))?;
         self.directory.set_delegates(id, &[]).map_err(refused("user"))?;
@@ -1475,8 +1487,21 @@ mod tests {
         );
         assert_eq!(setup.wakes(), 1);
 
+        // The fake directory does not keep changes: the departure is there as the provider would have it.
+        let mut left = directory();
+        left.users[1].departure = Some(Departure { purge_on: "2099-03-01".into(), successor: Some("u2".into()) });
+        let mut setup = Setup::new(Some(left));
         assert_eq!(setup.admin(Method::DELETE, "/api/admin/users/u1/departure", Value::Null).0, 204);
-        assert_eq!(setup.changes()[4..], ["departure u1 =", "delegates u1 =", "reply u1 =off", "enable u1 =true"]);
+        assert_eq!(setup.changes(), ["departure u1 =", "delegates u1 =", "reply u1 =off", "enable u1 =true"]);
+    }
+
+    #[test]
+    fn cancelling_a_departure_nobody_planned_changes_nothing() {
+        let mut setup = Setup::new(Some(directory()));
+        assert_eq!(setup.admin(Method::DELETE, "/api/admin/users/u1/departure", Value::Null).0, 404);
+        assert_eq!(setup.admin(Method::DELETE, "/api/admin/users/u7/departure", Value::Null).0, 404);
+        assert!(setup.changes().is_empty());
+        assert_eq!(setup.wakes(), 0);
     }
 
     #[test]
