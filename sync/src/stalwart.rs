@@ -117,7 +117,12 @@ pub struct Stalwart {
     authorization: String,
     agent: Agent,
     management_account: Option<String>,
+    /// Method calls the server takes in one request (`maxCallsInRequest`): more are sent in several.
+    max_calls: usize,
 }
+
+/// The JMAP minimum (RFC 8620 §2), until the session says otherwise.
+const DEFAULT_MAX_CALLS: usize = 16;
 
 impl Stalwart {
     pub fn new(config: StalwartConfig) -> Self {
@@ -126,6 +131,7 @@ impl Stalwart {
             url: config.url,
             agent: http::agent(),
             management_account: None,
+            max_calls: DEFAULT_MAX_CALLS,
         }
     }
 
@@ -145,8 +151,15 @@ impl Stalwart {
         struct Session {
             #[serde(rename = "primaryAccounts")]
             primary_accounts: BTreeMap<String, String>,
+            #[serde(default)]
+            capabilities: BTreeMap<String, Value>,
         }
         let session: Session = http::json("Stalwart session", response)?;
+        if let Some(max) =
+            session.capabilities.get("urn:ietf:params:jmap:core").and_then(|c| c["maxCallsInRequest"].as_u64())
+        {
+            self.max_calls = (max as usize).max(1);
+        }
         let id = session
             .primary_accounts
             .get("urn:stalwart:jmap")
@@ -178,7 +191,19 @@ impl Stalwart {
         self.call_using(&["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], calls)
     }
 
+    /// Runs independent method calls, in as many requests as the server's limit on calls needs.
     fn call_using(&self, using: &[&str], calls: Value) -> Result<Vec<Value>> {
+        let Value::Array(calls) = calls else {
+            return Err("Stalwart: method calls must be a list".into());
+        };
+        let mut results = Vec::with_capacity(calls.len());
+        for chunk in calls.chunks(self.max_calls) {
+            results.extend(self.request(using, chunk)?);
+        }
+        Ok(results)
+    }
+
+    fn request(&self, using: &[&str], calls: &[Value]) -> Result<Vec<Value>> {
         let url = format!("{}/jmap/", self.url);
         let body = json!({ "using": using, "methodCalls": calls });
         let response = self
@@ -271,6 +296,8 @@ impl Stalwart {
         if account_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        // Reads the session first: its limit on calls splits the requests.
+        self.account_id()?;
         let calls: Vec<Value> = account_ids
             .iter()
             .map(|id| json!(["Mailbox/get", { "accountId": id, "properties": ["shareWith", "metadata"] }, id]))
@@ -301,7 +328,7 @@ impl Stalwart {
             .collect())
     }
 
-    /// Shares folders as planned, in one request per mailbox.
+    /// Shares folders as planned, with one call per mailbox.
     pub fn set_shares(&mut self, changes: &[ShareChange]) -> Result<()> {
         let mut by_account: BTreeMap<&str, serde_json::Map<String, Value>> = BTreeMap::new();
         for change in changes {
@@ -317,6 +344,7 @@ impl Stalwart {
         if calls.is_empty() {
             return Ok(());
         }
+        self.account_id()?;
         let rejected = |args: &Value| args.get("notUpdated").is_some_and(|v| !v.is_null() && v != &json!({}));
         if let Some(args) = self.mail_call(Value::Array(calls))?.iter().find(|args| rejected(args)) {
             return Err(format!("Stalwart Mailbox/set: sharing refused: {args}").into());
@@ -495,5 +523,91 @@ impl crate::api::MailServer for Stalwart {
             ["x:Domain/set", { "accountId": account_id, "destroy": [id] }, "d"]
         ]))?;
         Ok(DomainRemoval::Done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    /// A mail server taking at most `max` calls in a request, as Stalwart does, refusing the whole
+    /// request beyond. Records the number of calls of each request.
+    fn server(max: usize) -> (String, Arc<Mutex<Vec<usize>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let path = line.split(' ').nth(1).unwrap().to_owned();
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = header.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let (status, reply) = if path == "/jmap/session" {
+                    let core = json!({ "maxCallsInRequest": max });
+                    (
+                        200,
+                        json!({ "primaryAccounts": { "urn:stalwart:jmap": "m" }, "capabilities": { "urn:ietf:params:jmap:core": core } }),
+                    )
+                } else {
+                    let request: Value = serde_json::from_slice(&body).unwrap();
+                    let calls = request["methodCalls"].as_array().unwrap().clone();
+                    log.lock().unwrap().push(calls.len());
+                    if calls.len() > max {
+                        (400, json!({ "type": "urn:ietf:params:jmap:error:limit", "limit": "maxCallsInRequest" }))
+                    } else {
+                        let responses: Vec<Value> = calls
+                            .iter()
+                            .map(|c| {
+                                let account = c[1]["accountId"].as_str().unwrap();
+                                let list = json!([{ "id": format!("inbox-{account}") }]);
+                                json!(["Mailbox/get", { "accountId": account, "list": list }, c[2]])
+                            })
+                            .collect();
+                        (200, json!({ "methodResponses": responses }))
+                    }
+                };
+                let text = reply.to_string();
+                let head =
+                    format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}", text.len());
+                write!(stream, "{head}\r\nconnection: close\r\n\r\n{text}").unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn reads_the_folders_of_more_mailboxes_than_one_request_takes() {
+        let (url, seen) = server(16);
+        let mut stalwart = Stalwart::new(StalwartConfig { url, admin: "admin:secret".into() });
+        let accounts: Vec<String> = (0..40).map(|i| format!("a{i}")).collect();
+
+        let folders = stalwart.folders(&accounts).unwrap();
+
+        assert_eq!(*seen.lock().unwrap(), [16, 16, 8]);
+        assert_eq!(folders.len(), 40);
+        // Each mailbox gets its own answer, across the requests.
+        assert_eq!(folders["a39"][0].id, "inbox-a39");
+        assert_eq!(folders["a0"][0].id, "inbox-a0");
     }
 }
