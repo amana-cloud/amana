@@ -195,7 +195,7 @@ export const fr = {
   signInTitle: 'Connexion à votre boîte',
   signInTagline: 'Le courrier de votre organisation, chez vous.',
   signInPitch:
-    'Une messagerie libre, hébergée sur vos serveurs : personne en dehors de votre organisation ne lit vos messages.',
+    'Une messagerie libre, hébergée sur vos serveurs\u00a0: personne en dehors de votre organisation ne lit vos messages.',
   signIn: 'Se connecter',
   signingIn: 'Connexion…',
   signInFailed: 'La connexion a échoué, réessayez',
