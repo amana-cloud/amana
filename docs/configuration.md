@@ -26,7 +26,7 @@ Read from the environment when the service starts (`sync/src/config.rs`).
 | `STALWART_URL` | yes | The mail server's HTTP, on the private network. |
 | `STALWART_ADMIN` | yes | `user:password` of a mail server administrator, for its management API. |
 | `MAIL_DOMAIN` | yes | The organization's main mail domain: everyone's address is `username@MAIL_DOMAIN`. |
-| `MILTER` | no | `host:port` of the antivirus milter the mail server calls on received mail. |
+| `MILTER` | no | `host:port` of the antivirus milter the mail server calls on every message, received or sent. |
 
 ### Reconciliation
 

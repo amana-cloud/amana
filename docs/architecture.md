@@ -43,7 +43,8 @@ in the browser on generated demo data, with no server at all.
 serves JMAP, and checks every request's token itself. Amana relies on its management API (JMAP,
 `urn:stalwart:jmap`) to set accounts up, so it cannot be swapped for another server today.
 
-**Antivirus** (ClamAV). Called by the mail server as a milter on mail received over SMTP.
+**Antivirus** (ClamAV). Called by the mail server as a milter on every message: received over SMTP,
+or sent from the web app.
 
 ## A request, end to end
 

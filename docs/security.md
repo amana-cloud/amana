@@ -47,7 +47,9 @@ Mail HTML is treated as hostile. Each layer is enough on its own for its threat
 4. **A sandboxed frame without scripts** shows the message; its links (HTML, SVG and image map
    links) open in a new tab, without telling the target where they came from.
 
-Mail received over SMTP goes through the antivirus before the mail server accepts it.
+Every message goes through the antivirus before the mail server accepts it: received over SMTP, and
+sent from the web app too, which the mail server passes through the same stage. An infected message
+is refused, and a message sent stays in the drafts.
 
 ## The network
 
@@ -60,8 +62,6 @@ the reasons.
 
 - **No production guide, no backup, no upgrade path.** Do not trust Amana with an organization's
   mail yet.
-- **Messages sent from the web app** reach the mail server without SMTP: whether the antivirus scans
-  them has not been checked.
 - **No limit on sending per account.** A compromised account could send without bound, and get the
   domain's mail refused elsewhere. The mail server supports such limits; Amana does not set them
   yet.
