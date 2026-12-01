@@ -120,6 +120,22 @@ impl DirectoryProvider for Keycloak {
                 Err(refusal) => failure::<()>(&path, Err(refusal))?,
             }
         }
+        // A client scope of the realm may fill the same claim another way, which this client's
+        // mapper would not override: said, for an admin to settle.
+        #[derive(Deserialize)]
+        struct Scope {
+            id: String,
+            name: String,
+        }
+        for scope in self.get::<Vec<Scope>>(&format!("clients/{client}/default-client-scopes"))? {
+            let mappers: Vec<Value> = self.get(&format!("client-scopes/{}/protocol-mappers/models", scope.id))?;
+            if mappers.iter().any(other_groups) {
+                eprintln!(
+                    "! identity provider: client scope \"{}\" also fills groups in {client_id} tokens: Amana needs the group names alone there",
+                    scope.name
+                );
+            }
+        }
         Ok(added)
     }
 
@@ -371,6 +387,11 @@ fn refusal(path: &str, mut response: Response<ureq::Body>) -> Change<Value> {
     match status {
         200..=299 => Ok(serde_json::from_str(&text).unwrap_or(Value::Null)),
         404 => Err(Refusal::NotFound),
+        // A new person's address may be another's while their username is free: said apart, in
+        // Keycloak's words, rather than as a taken username.
+        409 if provider_message(&text).to_lowercase().contains("email") => {
+            Err(Refusal::Invalid(provider_message(&text)))
+        }
         409 => Err(Refusal::Conflict),
         400 | 422 => Err(Refusal::Invalid(provider_message(&text))),
         _ => Err(Refusal::Failed(format!("keycloak {path}: {status} {text}").into())),
@@ -418,6 +439,14 @@ fn same_mapper(present: &Value, wanted: &Value) -> bool {
         && ["claim.name", "included.client.audience"]
             .iter()
             .all(|key| wanted["config"][key].is_null() || present["config"][key] == wanted["config"][key])
+}
+
+/// A mapper that fills the `groups` claim with something else than the group names alone, which
+/// shared mailboxes are matched on.
+fn other_groups(mapper: &Value) -> bool {
+    let config = &mapper["config"];
+    config["claim.name"] == "groups"
+        && !(mapper["protocolMapper"] == "oidc-group-membership-mapper" && config["full.path"] == "false")
 }
 
 /// Amana's attributes the realm's user profile would drop: Keycloak 24 and later keep only the
@@ -506,6 +535,30 @@ mod tests {
             &by_hand("oidc-group-membership-mapper", json!({ "claim.name": "realm_access.roles" })),
             &roles
         ));
+    }
+
+    #[test]
+    fn a_groups_claim_from_elsewhere_counts_unless_it_gives_the_names_alone() {
+        let groups = |kind: &str, full_path: &str| json!({ "protocolMapper": kind, "config": { "claim.name": "groups", "full.path": full_path } });
+        assert!(!other_groups(&groups("oidc-group-membership-mapper", "false")));
+        assert!(other_groups(&groups("oidc-group-membership-mapper", "true")));
+        assert!(other_groups(&groups("oidc-usermodel-realm-role-mapper", "false")));
+        assert!(!other_groups(
+            &json!({ "protocolMapper": "oidc-group-membership-mapper", "config": { "claim.name": "teams" } })
+        ));
+    }
+
+    #[test]
+    fn a_clash_on_the_address_is_told_apart_from_a_taken_username() {
+        let response = |status: u16, body: &str| {
+            ureq::http::Response::builder().status(status).body(ureq::Body::builder().data(body.to_owned())).unwrap()
+        };
+        let email = r#"{"errorMessage":"User exists with same email"}"#;
+        assert!(
+            matches!(refusal("users", response(409, email)), Err(Refusal::Invalid(m)) if m == "User exists with same email")
+        );
+        let username = r#"{"errorMessage":"User exists with same username"}"#;
+        assert!(matches!(refusal("users", response(409, username)), Err(Refusal::Conflict)));
     }
 
     #[test]
