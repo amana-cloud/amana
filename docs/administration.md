@@ -39,7 +39,8 @@ resolver. A domain is removed only once no address uses it.
 A person, or an administrator for them, chooses colleagues who may open their mailbox, each until a
 day or with no end. The delegates see every folder but the personal ones. The sync service shares
 the folders on the mail server and takes the shares back once the day is past; a share it did not
-plan is taken away.
+plan is taken away. A mailbox kept after its owner is deleted from the identity provider is shared
+with nobody.
 
 Mail written from a delegated mailbox is written in the delegate's own mailbox, from their own
 address.

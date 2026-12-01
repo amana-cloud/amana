@@ -3,7 +3,7 @@
 //! on each folder); the directory says who and until when. The sync owns the sharing of people's
 //! own mailboxes: a share it did not plan is taken away.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -69,6 +69,21 @@ pub fn plan_shares(
             let wanted = if folder.personal { BTreeMap::new() } else { delegates.clone() };
             if granted(&wanted) != granted(&folder.share_with) {
                 changes.push(ShareChange { account: account.clone(), folder: folder.id.clone(), share_with: wanted });
+            }
+        }
+    }
+    // A mailbox kept after its owner left the directory: nobody decides on its delegations any
+    // more, so they end. A departure's handover is not one of these: the person stays in the
+    // directory, disabled, until the purge deletes the mailbox with them.
+    let present: HashSet<&str> = users.iter().map(|u| u.id.as_str()).collect();
+    let mut orphans: Vec<&String> =
+        accounts.iter().filter(|(owner, _)| !present.contains(owner.as_str())).map(|(_, account)| account).collect();
+    orphans.sort();
+    for account in orphans {
+        for folder in folders.get(account).into_iter().flatten() {
+            if !granted(&folder.share_with).is_empty() {
+                let share_with = BTreeMap::new();
+                changes.push(ShareChange { account: account.clone(), folder: folder.id.clone(), share_with });
             }
         }
     }
@@ -177,6 +192,21 @@ mod tests {
         let folders = HashMap::from([("f".to_owned(), vec![folder("a", &["d"])])]);
         let changes = plan_shares(&[user("camille", &[])], &accounts(), &folders, "2026-11-26");
         assert_eq!(changes, [ShareChange { account: "f".into(), folder: "a".into(), share_with: shared(&[]) }]);
+    }
+
+    #[test]
+    fn a_mailbox_kept_after_its_owner_left_the_directory_is_shared_with_nobody() {
+        // hugo (mailbox d) was deleted from the directory; camille still had his folders.
+        let folders = HashMap::from([("d".to_owned(), vec![folder("a", &["f"]), folder("b", &[])])]);
+        let changes = plan_shares(&[user("camille", &[])], &accounts(), &folders, "2026-11-26");
+        assert_eq!(changes, [ShareChange { account: "d".into(), folder: "a".into(), share_with: shared(&[]) }]);
+    }
+
+    #[test]
+    fn a_departed_person_s_mailbox_stays_with_their_successor_until_the_purge() {
+        let hugo = DirectoryUser { enabled: false, ..user("hugo", &[("camille", Some("2026-12-31"))]) };
+        let folders = HashMap::from([("d".to_owned(), vec![folder("a", &["f"])])]);
+        assert!(plan_shares(&[hugo, user("camille", &[])], &accounts(), &folders, "2026-11-26").is_empty());
     }
 
     #[test]
