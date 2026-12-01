@@ -133,7 +133,10 @@ async function send(
 	const sent = (mailboxes.list as { id: string; role: string | null }[]).find(
 		(m) => m.role === "sent",
 	);
-	const identity = (identities.list as { id: string }[])[0];
+	// The person's own identity: group members also get their groups', in no set order.
+	const identity = (identities.list as { id: string; email: string }[]).find(
+		(i) => i.email === `${from}@${DOMAIN}`,
+	);
 	if (!sent || !identity)
 		throw new Error(`No sent mailbox or identity for ${from}`);
 
@@ -176,26 +179,53 @@ async function send(
 	console.log(`> ${from} → ${to.join(", ")} : ${subject}`);
 }
 
+/** Messages in the person's inbox. */
 async function inboxCount(name: string) {
 	const accountId = await session(name);
+	const [[, inbox]] = await jmap(name, MAIL, [
+		["Mailbox/query", { accountId, filter: { role: "inbox" } }, "m"],
+	]);
 	const [[, result]] = await jmap(name, MAIL, [
-		["Email/query", { accountId, calculateTotal: true }, "q"],
+		[
+			"Email/query",
+			{ accountId, filter: { inMailbox: inbox.ids[0] }, calculateTotal: true },
+			"q",
+		],
 	]);
 	return result.total as number;
+}
+
+/** Delivery is asynchronous: waits for `check` to hold, ten seconds at most. */
+async function until<T>(check: () => Promise<T | null | undefined>): Promise<T> {
+	for (let i = 0; i < 40; i++) {
+		const value = await check().catch(() => null);
+		if (value) return value;
+		await Bun.sleep(250);
+	}
+	throw new Error("Timed out waiting for delivery");
 }
 
 async function reset() {
 	for (const a of ACCOUNTS) {
 		const accountId = await session(a.name);
-		const [[, result]] = await jmap(a.name, MAIL, [
-			["Email/query", { accountId }, "q"],
-		]);
-		const ids = result.ids as string[];
-		if (ids.length > 0)
-			await jmap(a.name, MAIL, [
+		let deleted = 0;
+		// By pages, as the server returns them, until none is left.
+		for (;;) {
+			const [[, result]] = await jmap(a.name, MAIL, [
+				["Email/query", { accountId }, "q"],
+			]);
+			const ids = result.ids as string[];
+			if (ids.length === 0) break;
+			const [[, destroyed]] = await jmap(a.name, MAIL, [
 				["Email/set", { accountId, destroy: ids }, "d"],
 			]);
-		console.log(`- ${a.name}: ${ids.length} message(s) deleted`);
+			if (destroyed.notDestroyed)
+				throw new Error(
+					`${a.name}: not deleted: ${JSON.stringify(destroyed.notDestroyed)}`,
+				);
+			deleted += ids.length;
+		}
+		console.log(`- ${a.name}: ${deleted} message(s) deleted`);
 	}
 }
 
@@ -224,9 +254,7 @@ if ((await inboxCount("moi")) === 0) {
 		"Point d’équipe de jeudi",
 		"Hello,\n\nOn se cale jeudi à 10 h ?\n\nHugo",
 	);
-	// Delivery is asynchronous: wait for it before replying.
-	await Bun.sleep(1000);
-	const original = await messageId("moi", "Bienvenue sur Amana");
+	const original = await until(() => messageId("moi", "Bienvenue sur Amana"));
 	await send(
 		"moi",
 		["camille"],
@@ -238,7 +266,7 @@ if ((await inboxCount("moi")) === 0) {
 	console.log("= messages already seeded");
 }
 
-// Delivery is asynchronous: give the queue a moment, then report.
-await Bun.sleep(1500);
+// Delivery is asynchronous: the last message seeded arrived, then report.
+await until(() => messageId("camille", "Re: Bienvenue sur Amana"));
 for (const a of ACCOUNTS)
 	console.log(`${a.name}: ${await inboxCount(a.name)} message(s)`);
