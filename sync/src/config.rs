@@ -57,7 +57,7 @@ pub struct IssuerdConfig {
 #[derive(Clone)]
 pub struct StalwartConfig {
     pub url: String,
-    /// "user:password" of a mail server administrator.
+    /// A mail server administrator: "user:password", or an API key.
     pub admin: String,
 }
 

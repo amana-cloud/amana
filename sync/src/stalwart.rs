@@ -127,7 +127,7 @@ const DEFAULT_MAX_CALLS: usize = 16;
 impl Stalwart {
     pub fn new(config: StalwartConfig) -> Self {
         Self {
-            authorization: format!("Basic {}", STANDARD.encode(&config.admin)),
+            authorization: authorization(&config.admin),
             url: config.url,
             agent: http::agent(),
             management_account: None,
@@ -526,6 +526,11 @@ impl crate::api::MailServer for Stalwart {
     }
 }
 
+/// How the sync signs in to the management API: `user:password` as Basic, or else an API key as a bearer token.
+fn authorization(admin: &str) -> String {
+    if admin.contains(':') { format!("Basic {}", STANDARD.encode(admin)) } else { format!("Bearer {admin}") }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -609,5 +614,11 @@ mod tests {
         // Each mailbox gets its own answer, across the requests.
         assert_eq!(folders["a39"][0].id, "inbox-a39");
         assert_eq!(folders["a0"][0].id, "inbox-a0");
+    }
+
+    #[test]
+    fn signs_in_with_a_password_or_an_api_key() {
+        assert_eq!(authorization("admin:secret"), format!("Basic {}", STANDARD.encode("admin:secret")));
+        assert_eq!(authorization("API_abc"), "Bearer API_abc");
     }
 }

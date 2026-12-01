@@ -127,10 +127,18 @@ Everything else stays on the private network:
 - **The sync service itself**, apart from what the proxy passes on to it.
 
 The development stack gives the sync service the mail server's recovery administrator
-(`STALWART_RECOVERY_ADMIN`, in `STALWART_ADMIN`). An administrator account of its own would be
-better, but since the sync points the mail server's sign-in at the identity provider, whether such
-an account still signs in with a password has not been checked yet. Either way, keep its password
-out of the repository, as the secrets of `issuerd/provision.yaml`, which are for development only.
+(`STALWART_RECOVERY_ADMIN`, in `STALWART_ADMIN`). Once the sync points the mail server's sign-in at
+the identity provider, no other account signs in with a password; an administrator account of its
+own signs in with an API key instead:
+
+1. As the recovery administrator, create an account with the `Admin` role and no password.
+2. Create an API key for it, with `allowedIps` set to the sync service's address: the `/jmap` relay
+   passes bearer tokens on, so a key usable from anywhere would open the administration to anyone
+   holding it.
+3. Put the key in `STALWART_ADMIN`, in place of `user:password`.
+
+Keep these secrets out of the repository, as those of `issuerd/provision.yaml`, which are for
+development only.
 
 ## License
 
