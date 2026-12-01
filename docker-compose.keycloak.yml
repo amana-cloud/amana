@@ -1,11 +1,16 @@
 # The local stack with Keycloak as the identity provider, in place of issuerd:
 #
+#   docker compose stop     # the issuerd stack, if it runs: both use the same ports
 #   docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
 #
+# A project of its own, with its own mailboxes: those of the issuerd stack follow issuerd's ids,
+# which Keycloak's would clash with.
 # The realm, its clients and its people come from keycloak/amana-realm.json, imported at first
 # start. Keycloak sends no webhooks: the sync follows its changes at each round (SYNC_INTERVAL),
 # and at once those made through Amana. Admin console: http://keycloak.localhost:8080/admin
 # (admin / amana-dev). KEYCLOAK_PORT=18080 when 8080 is taken, as ISSUERD_PORT.
+name: amana-keycloak
+
 services:
   # Left out: started only with --profile issuerd.
   issuerd:
