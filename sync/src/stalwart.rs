@@ -413,7 +413,10 @@ impl crate::api::MailServer for Stalwart {
         else {
             return Ok(false);
         };
-        let quotas = limit.map_or_else(|| json!({}), |bytes| json!({ "maxDiskQuota": bytes }));
+        // `quotas` is written whole: the account's other quotas, set on the mail server, are read
+        // first and kept.
+        let current = self.get("Account", Some(&[account.id.as_str()]), Some(&["quotas"]))?;
+        let quotas = with_disk_limit(current.first().map_or(&Value::Null, |a| &a["quotas"]), limit);
         let account_id = self.account_id()?;
         let update = json!({ account.id.clone(): { "quotas": quotas } });
         let responses =
@@ -528,6 +531,16 @@ impl crate::api::MailServer for Stalwart {
         ]))?;
         Ok(DomainRemoval::Done)
     }
+}
+
+/// An account's quotas with the storage limit set, or lifted, the others kept.
+fn with_disk_limit(quotas: &Value, limit: Option<u64>) -> Value {
+    let mut quotas = quotas.as_object().cloned().unwrap_or_default();
+    match limit {
+        Some(bytes) => quotas.insert("maxDiskQuota".into(), json!(bytes)),
+        None => quotas.remove("maxDiskQuota"),
+    };
+    Value::Object(quotas)
 }
 
 /// The changes a `/set` call refused, by creation key or object id, with the server's reason.
@@ -646,6 +659,14 @@ mod tests {
         assert_eq!(refused.keys().collect::<Vec<_>>(), ["c", "user-u2"]);
         assert_eq!(refused["user-u2"]["type"], "primaryKeyViolation");
         assert!(refusals(&[json!({ "created": {}, "notCreated": {} })]).is_empty());
+    }
+
+    #[test]
+    fn a_storage_limit_leaves_the_account_s_other_quotas_alone() {
+        let quotas = json!({ "maxDiskQuota": 5_000, "otherQuota": 3 });
+        assert_eq!(with_disk_limit(&quotas, Some(9_000)), json!({ "maxDiskQuota": 9_000, "otherQuota": 3 }));
+        assert_eq!(with_disk_limit(&quotas, None), json!({ "otherQuota": 3 }));
+        assert_eq!(with_disk_limit(&Value::Null, Some(1)), json!({ "maxDiskQuota": 1 }));
     }
 
     #[test]
