@@ -340,6 +340,17 @@ test.beforeAll(async () => {
   if (response?.status !== 200) {
     throw new Error('Mail server not ready: start the stack and wait for the sync (docker compose logs sync)');
   }
+  // The tests make one account ask far more than a person does: the mail server's limit of 1,000
+  // requests a minute would refuse them (429) part way through the run.
+  const http = await stalwartAdmin([
+    ['x:Http/get', { ids: ['singleton'], properties: ['rateLimitAuthenticated'] }, 'g'],
+  ]);
+  if (http[0][1].list[0]?.rateLimitAuthenticated?.count !== 100_000) {
+    await stalwartAdmin([
+      ['x:Http/set', { update: { singleton: { rateLimitAuthenticated: { count: 100_000, period: 60_000 } } } }, 's'],
+      ['x:Action/set', { create: { r: { '@type': 'ReloadSettings' } } }, 'r'],
+    ]);
+  }
 });
 
 export { expect, test };
