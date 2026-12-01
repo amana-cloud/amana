@@ -2,6 +2,8 @@
 //! and the claims the web app's tokens must carry. issuerd (issuerd.rs) and Keycloak (keycloak.rs)
 //! implement it; the rest of the sync knows only this.
 
+use std::collections::HashMap;
+
 use crate::http::Result;
 
 /// A person of the organization, as Amana needs them.
@@ -103,6 +105,27 @@ mod tests {
     }
 
     #[test]
+    fn an_id_stays_one_path_segment() {
+        assert_eq!(segment("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9").ok(), Some("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9"));
+        for id in ["", "..", "u1/reset-password", "u1?x=1", "u1%2F"] {
+            assert!(matches!(segment(id), Err(Refusal::NotFound)), "{id}");
+        }
+    }
+
+    #[test]
+    fn attributes_decode_to_delegations_and_a_departure() {
+        let attributes: Attributes = [
+            (DELEGATES_ATTRIBUTE.to_owned(), vec!["u2|2026-12-31".to_owned(), String::new()]),
+            (DEPARTURE_ATTRIBUTE.to_owned(), vec!["2026-12-31|u2".to_owned()]),
+        ]
+        .into();
+        let (delegates, departure) = decode_attributes(Some(&attributes));
+        assert_eq!(delegates, [Delegation { to: "u2".into(), until: Some("2026-12-31".into()) }]);
+        assert_eq!(departure, Some(Departure { purge_on: "2026-12-31".into(), successor: Some("u2".into()) }));
+        assert_eq!(decode_attributes(None), (vec![], None));
+    }
+
+    #[test]
     fn a_departure_is_kept_as_a_date_and_a_successor_and_due_the_day_after() {
         let departure = Departure { purge_on: "2026-12-31".into(), successor: Some("u2".into()) };
         assert_eq!(Departure::decode(&departure.encode()), Some(departure.clone()));
@@ -151,6 +174,25 @@ impl Delegation {
 
 /// The user attribute delegations are kept in.
 pub const DELEGATES_ATTRIBUTE: &str = "amana_delegates";
+
+/// A user's attributes, as the identity provider keeps them: each a list of values.
+pub type Attributes = HashMap<String, Vec<String>>;
+
+/// The delegations and departure kept in a user's attributes; a value that does not decode is
+/// left out.
+pub fn decode_attributes(attributes: Option<&Attributes>) -> (Vec<Delegation>, Option<Departure>) {
+    let values = |name: &str| attributes.and_then(|a| a.get(name)).map(Vec::as_slice).unwrap_or_default();
+    let delegates = values(DELEGATES_ATTRIBUTE).iter().filter_map(|v| Delegation::decode(v)).collect();
+    let departure = values(DEPARTURE_ATTRIBUTE).first().and_then(|v| Departure::decode(v));
+    (delegates, departure)
+}
+
+/// An id as one path segment of the provider's admin API: anything that could leave it is refused
+/// before a request is made.
+pub fn segment(id: &str) -> Change<&str> {
+    let valid = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid { Ok(id) } else { Err(Refusal::NotFound) }
+}
 
 #[derive(Debug, Clone)]
 pub struct DirectoryGroup {

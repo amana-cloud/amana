@@ -12,8 +12,8 @@ use ureq::http::Response;
 
 use crate::config::ProviderConfig;
 use crate::directory::{
-    Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin, DirectoryGroup,
-    DirectoryProvider, DirectoryUser, NewUser, Refusal,
+    Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, NewUser, Refusal, decode_attributes, segment,
 };
 use crate::http::{self, Result};
 
@@ -25,7 +25,7 @@ struct RawUser {
     last_name: Option<String>,
     enabled: bool,
     #[serde(default)]
-    attributes: Option<HashMap<String, Vec<String>>>,
+    attributes: Option<Attributes>,
 }
 
 #[derive(Deserialize)]
@@ -76,9 +76,7 @@ impl DirectoryProvider for Issuerd {
             .all::<RawUser>("users")?
             .into_iter()
             .map(|u| {
-                let delegates =
-                    attribute(&u, DELEGATES_ATTRIBUTE).iter().filter_map(|v| Delegation::decode(v)).collect();
-                let departure = attribute(&u, DEPARTURE_ATTRIBUTE).first().and_then(|v| Departure::decode(v));
+                let (delegates, departure) = decode_attributes(u.attributes.as_ref());
                 DirectoryUser {
                     group_ids: membership.remove(&u.id).unwrap_or_default(),
                     id: u.id,
@@ -176,12 +174,6 @@ enum Verb {
     Post,
     Put,
     Delete,
-}
-
-/// An id as one path segment: anything that could leave it is refused before a request is made.
-fn segment(id: &str) -> Change<&str> {
-    let valid = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if valid { Ok(id) } else { Err(Refusal::NotFound) }
 }
 
 /// The provider's explanation from an error body (`errorMessage`), or the body itself.
@@ -353,10 +345,6 @@ fn mapper(name: &str, kind: &str, mut config: Value) -> Value {
     json!({ "name": name, "protocol": "openid-connect", "protocol_mapper": kind, "config": config })
 }
 
-fn attribute(user: &RawUser, name: &str) -> Vec<String> {
-    user.attributes.as_ref().and_then(|a| a.get(name)).cloned().unwrap_or_default()
-}
-
 /// Groups and their subgroups, as one list.
 fn flatten(groups: Vec<RawGroup>, into: &mut Vec<DirectoryGroup>) {
     for group in groups {
@@ -368,14 +356,6 @@ fn flatten(groups: Vec<RawGroup>, into: &mut Vec<DirectoryGroup>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_id_stays_one_path_segment() {
-        assert_eq!(segment("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9").ok(), Some("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9"));
-        for id in ["", "..", "u1/reset-password", "u1?x=1", "u1%2F"] {
-            assert!(matches!(segment(id), Err(Refusal::NotFound)), "{id}");
-        }
-    }
 
     #[test]
     fn the_providers_message_is_kept() {
