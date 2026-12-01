@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Menu, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppSwitcher } from '../components/AppSwitcher';
@@ -53,6 +53,8 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   const [view, setViewState] = useState<View>(savedView);
   /** The day shown: its week, or its month. */
   const [day, setDay] = useState(() => now);
+  /** On small screens, the side panel (the month, the calendars) opens over the page. */
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const setZone = (next: string | null) => {
     saveZone(next);
@@ -242,7 +244,14 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
 
   return (
     <div className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]">
-      <aside className="bg-sidebar text-sidebar-fg flex min-h-0 flex-col p-3 max-lg:hidden">
+      <aside
+        className={cx(
+          'bg-sidebar text-sidebar-fg flex min-h-0 flex-col overflow-y-auto p-3',
+          'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:w-[272px] max-lg:transition-[translate,visibility] max-lg:duration-200 max-lg:ease-[ease]',
+          // Closed on small screens: off screen, and hidden so Tab and screen readers skip it too.
+          menuOpen ? 'max-lg:shadow-lg' : 'max-lg:invisible max-lg:-translate-x-full',
+        )}
+      >
         <div className="mt-1 mb-5 flex items-center justify-between gap-2">
           <Wordmark className="text-sidebar-fg-active h-10 px-2" />
           {switcher}
@@ -251,13 +260,24 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
           <button
             type="button"
             className="btn bg-sidebar-button text-sidebar-button-fg hover:bg-sidebar-button-hover mb-5 h-11 w-full justify-start gap-3 rounded-lg px-4 font-semibold shadow-[0_1px_0_rgb(0_0_0/0.2)]"
-            onClick={openNewEvent}
+            onClick={() => {
+              setMenuOpen(false);
+              openNewEvent();
+            }}
           >
             <Plus size={16} strokeWidth={2} />
             {t.newEvent}
           </button>
         )}
-        <MiniMonth today={today} selected={day} week={view === 'week'} onPick={setDay} />
+        <MiniMonth
+          today={today}
+          selected={day}
+          week={view === 'week'}
+          onPick={(d) => {
+            setDay(d);
+            setMenuOpen(false);
+          }}
+        />
         {api && (
           <CalendarList
             calendars={calendars}
@@ -267,9 +287,24 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
           />
         )}
       </aside>
+      {menuOpen && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={t.closeMenu}
+          className="max-lg:bg-backdrop hidden max-lg:fixed max-lg:inset-0 max-lg:z-25 max-lg:block max-lg:cursor-default"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
 
       <main className="bg-canvas mt-2 flex min-h-0 flex-col overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:rounded-none">
         <header className="border-line flex flex-wrap items-center gap-2 border-b px-4 py-3">
+          <IconButton
+            icon={Menu}
+            label={t.menu}
+            className="hidden max-lg:inline-grid"
+            onClick={() => setMenuOpen(true)}
+          />
           <div className="hidden max-lg:block">{switcher}</div>
           {writable.length > 0 && (
             <IconButton icon={Plus} label={t.newEvent} className="hidden max-lg:inline-grid" onClick={openNewEvent} />

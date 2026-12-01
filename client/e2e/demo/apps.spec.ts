@@ -97,7 +97,6 @@ test('the calendar shows a month, remembered, and a day of it opens its week', a
 });
 
 test('the sidebar month picks a day, its weeks numbered', async ({ mailbox, page, isMobile }) => {
-  test.skip(isMobile, 'no sidebar on small screens');
   await (await mailbox.sidebarButton('Applications')).click();
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
   const picker = page.getByRole('navigation', { name: 'Choisir un jour' });
@@ -105,6 +104,8 @@ test('the sidebar month picks a day, its weeks numbered', async ({ mailbox, page
   // 4 January is always in ISO week 1; 28 December always in the last week of its year.
   const year = new Date().getFullYear() + 1;
   await page.getByRole('main').getByRole('button', { name: 'Mois', exact: true }).click();
+  // On small screens, the side panel opens from the menu, and closes on the day picked.
+  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
   for (let i = 0; i < 13 && !(await picker.getByRole('heading', { name: `janvier ${year}` }).isVisible()); i++) {
     await picker.getByRole('button', { name: 'Mois suivant' }).click();
   }
@@ -118,6 +119,7 @@ test('the sidebar month picks a day, its weeks numbered', async ({ mailbox, page
 
   await picker.getByRole('button', { name: fourth }).click();
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^janvier ${year}$`, 'i') })).toBeVisible();
+  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
   await expect(picker.getByRole('button', { name: fourth })).toHaveAttribute('aria-pressed', 'true');
 });
 

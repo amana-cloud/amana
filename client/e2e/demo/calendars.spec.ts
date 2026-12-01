@@ -1,10 +1,16 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 
-test.skip(({ isMobile }) => isMobile, 'the calendar list sits in the sidebar, not shown on small screens');
+/** The side panel, where the calendars are listed: opened from the menu on small screens. */
+async function openPanel(page: Page, isMobile: boolean) {
+  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  await expect(page.getByRole('region', { name: 'Mes calendriers' })).toBeVisible();
+}
 
-test.beforeEach(async ({ mailbox, page }) => {
+test.beforeEach(async ({ mailbox, page, isMobile }) => {
   await (await mailbox.sidebarButton('Applications')).click();
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+  await openPanel(page, isMobile);
 });
 
 test('the sidebar lists the person’s calendars, then those shared with them', async ({ page }) => {
@@ -17,7 +23,7 @@ test('the sidebar lists the person’s calendars, then those shared with them', 
   await expect(others.getByRole('button', { name: /Modifier/ })).toHaveCount(0);
 });
 
-test('a calendar is hidden and shown again with its box, kept across the visit', async ({ page }) => {
+test('a calendar is hidden and shown again with its box, kept across the visit', async ({ page, isMobile }) => {
   const work = page.getByRole('checkbox', { name: 'Travail' });
   await work.uncheck({ force: true });
   await expect(work).not.toBeChecked();
@@ -25,6 +31,7 @@ test('a calendar is hidden and shown again with its box, kept across the visit',
   // Through the mail and back: the server (the demo's) kept it.
   await page.goBack();
   await page.goForward();
+  await openPanel(page, isMobile);
   await expect(page.getByRole('checkbox', { name: 'Travail' })).not.toBeChecked();
   await page.getByText('Travail', { exact: true }).click();
   await expect(page.getByRole('checkbox', { name: 'Travail' })).toBeChecked();
