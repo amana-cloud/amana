@@ -17,8 +17,11 @@ use crate::http::{self, Result};
 
 /// Clock difference tolerated between the provider and this service.
 const LEEWAY_SECS: u64 = 30;
-/// A token signed with an unknown key fetches the keys again, at most this often.
-const REFRESH_EVERY: Duration = Duration::from_secs(60);
+/// Keys are read again after this long: a key the provider withdrew stops being trusted then.
+const MAX_AGE: Duration = Duration::from_secs(5 * 60);
+/// A token signed with an unknown key (the provider rotated them) reads the keys again, at most
+/// this often: forged key ids cannot make this service hammer the provider.
+const RETRY_EVERY: Duration = Duration::from_secs(10);
 
 /// Who sent a request, as their token says.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,8 +51,17 @@ pub struct Verifier {
     issuer: String,
     audience: String,
     agent: Agent,
-    /// Keys by id, and when they were fetched.
-    keys: Mutex<(HashMap<String, Key>, Option<Instant>)>,
+    keys: Mutex<KeyCache>,
+}
+
+#[derive(Default)]
+struct KeyCache {
+    /// Keys by id.
+    keys: HashMap<String, Key>,
+    /// When they were read.
+    fetched: Option<Instant>,
+    /// When they were last asked for, whether that worked or not.
+    tried: Option<Instant>,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +93,7 @@ struct RealmAccess {
 
 impl Verifier {
     pub fn new(jwks_url: String, issuer: String, audience: String) -> Self {
-        Self { jwks_url, issuer, audience, agent: http::agent(), keys: Mutex::new((HashMap::new(), None)) }
+        Self { jwks_url, issuer, audience, agent: http::agent(), keys: Mutex::default() }
     }
 
     /// The claims of a valid token.
@@ -145,18 +157,26 @@ impl Verifier {
         Ok(())
     }
 
-    /// The key of that id, fetching the provider's keys when it is unknown (they rotate).
+    /// The key of that id, reading the provider's keys again when they are old or it is unknown
+    /// (they rotate).
     fn key(&self, kid: &str) -> std::result::Result<Key, Rejection> {
-        let mut keys = self.keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(key) = keys.0.get(kid) {
-            return Ok(key.clone());
+        let mut cache = self.keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stale = cache.fetched.is_none_or(|fetched| fetched.elapsed() >= MAX_AGE);
+        let may_try = cache.tried.is_none_or(|tried| tried.elapsed() >= RETRY_EVERY);
+        if (stale || !cache.keys.contains_key(kid)) && may_try {
+            cache.tried = Some(Instant::now());
+            match self.fetch_keys() {
+                Ok(keys) => {
+                    cache.keys = keys;
+                    cache.fetched = Some(Instant::now());
+                }
+                Err(error) => return Err(Rejection::Unavailable(error.to_string())),
+            }
+        } else if stale {
+            // Old keys may include a withdrawn one: none is trusted until they are read again.
+            return Err(Rejection::Unavailable("the keys are out of date and were just asked for".into()));
         }
-        if keys.1.is_some_and(|fetched| fetched.elapsed() < REFRESH_EVERY) {
-            return Err(Rejection::Invalid("unknown key"));
-        }
-        let fetched = self.fetch_keys().map_err(|e| Rejection::Unavailable(e.to_string()))?;
-        *keys = (fetched, Some(Instant::now()));
-        keys.0.get(kid).cloned().ok_or(Rejection::Invalid("unknown key"))
+        cache.keys.get(kid).cloned().ok_or(Rejection::Invalid("unknown key"))
     }
 
     fn fetch_keys(&self) -> Result<HashMap<String, Key>> {
@@ -172,7 +192,7 @@ impl Verifier {
     #[cfg(test)]
     fn with_keys(issuer: &str, audience: &str, keys: HashMap<String, Key>) -> Self {
         let verifier = Self::new(String::new(), issuer.into(), audience.into());
-        *verifier.keys.lock().unwrap() = (keys, Some(Instant::now()));
+        *verifier.keys.lock().unwrap() = KeyCache { keys, fetched: Some(Instant::now()), tried: Some(Instant::now()) };
         verifier
     }
 }
@@ -301,6 +321,67 @@ mod tests {
         let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&tampered).unwrap());
         parts[1] = &encoded;
         assert_eq!(verifier(&pair).verify(&parts.join("."), NOW), Err(Rejection::Invalid("bad signature")));
+    }
+
+    /// A provider publishing these keys; counts how often they are read.
+    fn jwks_server(keys: Vec<(&str, &Ed25519KeyPair)>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        let jwks = json!({ "keys": keys.iter().map(|(kid, pair)| json!({
+            "kid": kid, "kty": "OKP", "crv": "Ed25519", "use": "sig",
+            "x": URL_SAFE_NO_PAD.encode(pair.public_key().as_ref()),
+        })).collect::<Vec<_>>() })
+        .to_string();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/certs", listener.local_addr().unwrap());
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = reads.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request);
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let head =
+                    format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}", jwks.len());
+                let _ = write!(stream, "{head}\r\nconnection: close\r\n\r\n{jwks}");
+            }
+        });
+        (url, reads)
+    }
+
+    fn cached(url: String, keys: HashMap<String, Key>, age: Duration) -> Verifier {
+        let verifier = Verifier::new(url, ISSUER.into(), "amana-web".into());
+        let then = Instant::now().checked_sub(age).unwrap();
+        *verifier.keys.lock().unwrap() = KeyCache { keys, fetched: Some(then), tried: Some(then) };
+        verifier
+    }
+
+    #[test]
+    fn a_key_the_provider_withdrew_is_no_longer_trusted_once_the_keys_are_old() {
+        let (old, new) = (key_pair(), key_pair());
+        let (url, reads) = jwks_server(vec![("k2", &new)]);
+        let keys = HashMap::from([("k1".to_owned(), Key::Ed25519(old.public_key().as_ref().to_vec()))]);
+        let verifier = cached(url, keys, MAX_AGE + Duration::from_secs(1));
+
+        assert_eq!(verifier.verify(&token(&old, header(), payload()), NOW), Err(Rejection::Invalid("unknown key")));
+        let header = json!({ "alg": "EdDSA", "kid": "k2" });
+        assert!(verifier.verify(&token(&new, header, payload()), NOW).is_ok());
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_new_key_is_read_at_once_and_unknown_ones_at_most_every_few_seconds() {
+        let (old, new) = (key_pair(), key_pair());
+        let (url, reads) = jwks_server(vec![("k1", &old), ("k2", &new)]);
+        let keys = HashMap::from([("k1".to_owned(), Key::Ed25519(old.public_key().as_ref().to_vec()))]);
+        let verifier = cached(url, keys, RETRY_EVERY + Duration::from_secs(1));
+
+        let rotated = token(&new, json!({ "alg": "EdDSA", "kid": "k2" }), payload());
+        assert!(verifier.verify(&rotated, NOW).is_ok());
+        let unknown = token(&new, json!({ "alg": "EdDSA", "kid": "k9" }), payload());
+        for _ in 0..3 {
+            assert_eq!(verifier.verify(&unknown, NOW), Err(Rejection::Invalid("unknown key")));
+        }
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
