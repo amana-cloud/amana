@@ -144,7 +144,7 @@ test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
   await expect(mailbox.row('Test Playwright')).toBeVisible();
 });
 
-test('replaces a saved draft when its subject changes', async ({ mailbox, page }) => {
+test('replaces a saved draft when its subject changes', async ({ mailbox, page, isMobile }) => {
   await (await mailbox.sidebarButton('Nouveau message')).click();
   const composer = page.getByRole('dialog', { name: 'Nouveau message' });
   const subject = composer.getByLabel('Objet');
@@ -158,6 +158,9 @@ test('replaces a saved draft when its subject changes', async ({ mailbox, page }
   await subject.fill('Brouillon modifié');
   await subject.press('Escape');
 
+  // The conversation open shows the draft as replaced; on small screens, it covers the list.
+  await expect(mailbox.reader.getByRole('heading', { level: 1, name: 'Brouillon modifié' })).toBeVisible();
+  if (isMobile) await mailbox.reader.getByRole('button', { name: 'Retour' }).click();
   await expect(mailbox.row('Brouillon modifié')).toBeVisible();
   await expect(mailbox.row('Brouillon initial')).toHaveCount(0);
 });

@@ -29,7 +29,11 @@ export class Mailbox {
   /** A sidebar button; on small screens, the sidebar opens from the menu first if it is closed. */
   async sidebarButton(name: string | RegExp): Promise<Locator> {
     const sidebar = this.page.getByRole('complementary');
-    if (!(await sidebar.isVisible())) await this.list.getByRole('button', { name: 'Menu' }).click();
+    // On small screens, opened from the menu unless it is open: read from its backdrop, as the
+    // panel still shows for a moment while it slides away.
+    const menu = this.list.getByRole('button', { name: 'Menu' });
+    const open = this.page.getByRole('button', { name: 'Fermer le menu' });
+    if ((await menu.isVisible()) && !(await open.isVisible())) await menu.click();
     return sidebar.getByRole('button', { name });
   }
 
