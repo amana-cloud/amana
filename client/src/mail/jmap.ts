@@ -277,6 +277,13 @@ function toCached({ htmlBody, ...email }: Omit<JmapEmail, 'textBody' | 'bodyValu
 }
 
 /** The text parts of a message, the HTML ones turned into text. */
+/** Bytes as a string of one character each (0 to 255), which any charset survives unchanged. */
+function bytesToText(bytes: Uint8Array): string {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return text;
+}
+
 function textOf({ textBody, bodyValues }: Pick<JmapEmail, 'textBody' | 'bodyValues'>): string {
   return textBody
     .map((part) => {
@@ -916,9 +923,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const messages = [];
     for (const { blobId, receivedAt } of found.list as { blobId: string; receivedAt: string }[]) {
       const raw = await download({ name: 'message.eml', type: 'message/rfc822', size: 0, blobId });
-      messages.push({ raw: await raw.text(), date: new Date(receivedAt) });
+      messages.push({ raw: bytesToText(new Uint8Array(await raw.arrayBuffer())), date: new Date(receivedAt) });
     }
-    return new Blob([toMbox(messages)], { type: 'application/mbox' });
+    // Back to the very bytes: a message in another charset than UTF-8 comes out as it came in.
+    const mbox = toMbox(messages);
+    return new Blob([Uint8Array.from(mbox, (char) => char.charCodeAt(0))], { type: 'application/mbox' });
   }
 
   /** The HTML parts of one message, and object URLs for the inline images it references. */

@@ -700,16 +700,22 @@ test('a person hands their mailbox to a colleague, who opens it from theirs unti
 
 test('mail filed as personal stays out of reach of a delegate', async ({ browser }) => {
   const subject = `${PREFIX} personnel ${Date.now()}`;
+  // In Latin-1, as some senders still write: the export keeps its bytes.
   await deliver(
     'hugo',
-    [
-      'From: Docteur <cabinet@example.com>',
-      'To: hugo@amana.test',
-      `Subject: ${subject}`,
-      `Message-ID: <personnel-${Date.now()}@example.com>`,
-      '',
-      'Votre rendez-vous est confirmé.',
-    ].join('\n'),
+    Buffer.from(
+      [
+        'From: Docteur <cabinet@example.com>',
+        'To: hugo@amana.test',
+        `Subject: ${subject}`,
+        `Message-ID: <personnel-${Date.now()}@example.com>`,
+        'Content-Type: text/plain; charset=iso-8859-1',
+        'Content-Transfer-Encoding: 8bit',
+        '',
+        'Votre rendez-vous est confirmé.',
+      ].join('\r\n'),
+      'latin1',
+    ),
   );
   const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
   const hugo = users.find((u) => u.username === 'hugo');
@@ -734,7 +740,7 @@ test('mail filed as personal stays out of reach of a delegate', async ({ browser
     const download = page.waitForEvent('download');
     await page.getByRole('region', { name: 'Conversations' }).getByRole('button', { name: 'Exporter (.mbox)' }).click();
     const file = await (await download).createReadStream();
-    const mbox = Buffer.concat(await file.toArray()).toString();
+    const mbox = Buffer.concat(await file.toArray()).toString('latin1');
     expect(mbox).toMatch(/^From MAILER-DAEMON /);
     expect(mbox).toContain(`Subject: ${subject}`);
     expect(mbox).toContain('Votre rendez-vous est confirmé.');

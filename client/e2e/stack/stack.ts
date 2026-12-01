@@ -239,7 +239,7 @@ async function asUser(username: string) {
  * Puts a raw message (RFC 5322) straight into a user's inbox, as if it had
  * been received: uploaded, then imported with JMAP (Email/import). Returns its id.
  */
-export async function deliver(username: string, raw: string): Promise<string> {
+export async function deliver(username: string, raw: string | Uint8Array): Promise<string> {
   const [id] = await deliverAll(username, [raw]);
   return id;
 }
@@ -248,7 +248,7 @@ export async function deliver(username: string, raw: string): Promise<string> {
  * Several messages, received a minute apart up to now: the last one is the
  * newest. (Delivered at once, they would share their second of reception.)
  */
-export async function deliverAll(username: string, raws: string[]): Promise<string[]> {
+export async function deliverAll(username: string, raws: (string | Uint8Array)[]): Promise<string[]> {
   const user = await asUser(username);
   const ids: string[] = [];
   for (const [i, raw] of raws.entries()) {
@@ -260,14 +260,14 @@ export async function deliverAll(username: string, raws: string[]): Promise<stri
 
 async function importOne(
   { authorization, accountId, jmap }: Awaited<ReturnType<typeof asUser>>,
-  raw: string,
+  raw: string | Uint8Array,
   receivedAt: Date,
 ) {
   const upload = await fetch(`${JMAP_URL}/upload/${accountId}/`, {
     method: 'POST',
     headers: { authorization, 'content-type': 'message/rfc822' },
-    // Mail lines end with CRLF.
-    body: raw.replaceAll(/\r?\n/g, '\r\n'),
+    // Mail lines end with CRLF. Bytes go as they are: a message in another charset than UTF-8.
+    body: typeof raw === 'string' ? raw.replaceAll(/\r?\n/g, '\r\n') : new Blob([raw as Uint8Array<ArrayBuffer>]),
   });
   if (!upload.ok) throw new Error(`Upload for ${accountId}: ${upload.status}`);
   const { blobId } = await upload.json();
