@@ -1,6 +1,6 @@
 //! HTTP plumbing shared by both clients.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use ureq::http::Response;
@@ -27,6 +27,11 @@ pub fn json<T: DeserializeOwned>(what: &str, mut response: Response<Body>) -> Re
         return Err(format!("{what}: {} {text}", status.as_u16()).into());
     }
     response.body_mut().read_json().map_err(|e| format!("{what}: {e}").into())
+}
+
+/// Seconds since the Unix epoch, as tokens and signatures count time.
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn origin(url: &str) -> &str {

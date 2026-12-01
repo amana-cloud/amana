@@ -33,7 +33,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::extract::{ConnectInfo, Request, State};
@@ -49,7 +48,7 @@ use crate::auth::{Claims, Rejection, Verifier};
 use crate::departure::DepartureLock;
 use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal, is_date};
 use crate::dns::{DnsRecord, Published, Resolver, compare, parse_zone};
-use crate::http::Result;
+use crate::http::{Result, now};
 use crate::plan::mailbox_name;
 use crate::relay::{Relay, relayed};
 
@@ -944,10 +943,6 @@ fn listing(directory: &Directory, domain: &str, mailboxes: &HashMap<String, Mail
             "aliases": aliases(&g.id),
         })).collect::<Vec<_>>(),
     })
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]
