@@ -56,6 +56,9 @@ is refused, and a message sent stays in the drafts.
 Each account sends at most `SEND_LIMIT` messages an hour, 100 by default, counted by the mail server
 for whoever signed in: a compromised account cannot send without bound and get the domain's mail
 refused elsewhere. Past the limit, the web app says so and keeps the message in the editor.
+The mail server's own limits on mail from one domain to one person stay for mail from other
+servers: applied to colleagues, they would silently drop what the whole organization sends a
+busy mailbox past 25 an hour.
 
 ## The network
 

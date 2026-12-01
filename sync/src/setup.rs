@@ -27,6 +27,7 @@ pub fn set_up(
         *reload_pending |= know_people_behind_the_relay(stalwart)?;
     }
     *reload_pending |= limit_sending(stalwart, config.send_limit)?;
+    *reload_pending |= spare_colleagues_from_flood_limits(stalwart)?;
     reload_if_pending(reload_pending, || stalwart.reload_settings())
 }
 
@@ -146,6 +147,36 @@ fn limit_sending(stalwart: &mut Stalwart, limit: Option<u64>) -> Result<bool> {
     Ok(true)
 }
 
+/// The mail server's limits on mail from one domain to one person (25 an hour out of the box) are
+/// meant for other servers flooding someone. Applied to the organization's own domain, they would
+/// cap what all colleagues together send one person, a shared mailbox above all, and mail past the
+/// cap is lost without a word. They are kept for mail from elsewhere only: each account's own
+/// sending is limited by `limit_sending`.
+fn spare_colleagues_from_flood_limits(stalwart: &mut Stalwart) -> Result<bool> {
+    let throttles = stalwart.get("MtaInboundThrottle", None, None)?;
+    let updates: serde_json::Map<String, serde_json::Value> =
+        throttles.iter().filter_map(|t| Some((t["id"].as_str()?.to_owned(), flood_limit_patch(t)?))).collect();
+    if updates.is_empty() {
+        return Ok(false);
+    }
+    let account_id = stalwart.account_id()?;
+    stalwart.call(json!([["x:MtaInboundThrottle/set", { "accountId": account_id, "update": updates }, "t"]]))?;
+    println!("+ mail server: limits on mail from one domain to one person apply to other servers only");
+    Ok(true)
+}
+
+/// What to change for a limit keyed by sender domain and recipient to spare signed-in senders:
+/// nothing for other limits, or one already limited to some condition of its own.
+fn flood_limit_patch(throttle: &serde_json::Value) -> Option<serde_json::Value> {
+    let keys = throttle["key"].as_object()?;
+    let by_domain_and_recipient =
+        keys.get("senderDomain") == Some(&json!(true)) && keys.get("rcpt") == Some(&json!(true));
+    let unconditional = throttle["match"]["else"] == "true"
+        && throttle["match"]["match"].as_object().is_none_or(serde_json::Map::is_empty);
+    (by_domain_and_recipient && unconditional)
+        .then(|| json!({ "match": { "match": {}, "else": "is_empty(authenticated_as)" } }))
+}
+
 /// The `x:MtaInboundThrottle/set` arguments that bring the sync's limit in line, none when it is.
 fn send_limit_change(current: Option<&serde_json::Value>, limit: Option<u64>) -> Option<serde_json::Value> {
     let id = current.and_then(|t| t["id"].as_str());
@@ -186,6 +217,28 @@ mod tests {
         // Nothing waits any more: no reload.
         reload_if_pending(&mut pending, || panic!("reloaded without a change")).unwrap();
         assert_eq!(reloads, 1);
+    }
+
+    #[test]
+    fn colleagues_writing_to_one_person_are_spared_the_flood_limit() {
+        // As the mail server has it out of the box.
+        let flood = json!({
+            "id": "f", "description": "Sender address to recipient throttle",
+            "key": { "senderDomain": true, "rcpt": true },
+            "match": { "match": {}, "else": "true" },
+            "rate": { "count": 25, "period": 3_600_000 },
+        });
+        assert_eq!(
+            flood_limit_patch(&flood),
+            Some(json!({ "match": { "match": {}, "else": "is_empty(authenticated_as)" } }))
+        );
+        // Once changed, or limited to a condition of the operator's: left alone.
+        let mut spared = flood.clone();
+        spared["match"]["else"] = json!("is_empty(authenticated_as)");
+        assert_eq!(flood_limit_patch(&spared), None);
+        // Other limits: left alone.
+        let by_address = json!({ "id": "i", "key": { "remoteIp": true }, "match": { "match": {}, "else": "true" } });
+        assert_eq!(flood_limit_patch(&by_address), None);
     }
 
     #[test]
