@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::http::Result;
 
 pub struct Config {
-    pub issuerd: IssuerdConfig,
+    pub provider: ProviderConfig,
     pub stalwart: StalwartConfig,
     /// Mail domain whose accounts follow the realm.
     pub domain: String,
@@ -44,12 +44,29 @@ pub struct WebhookConfig {
     pub tls_key: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProviderKind {
+    Issuerd,
+    Keycloak,
+}
+
+impl ProviderKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ProviderKind::Issuerd => "issuerd",
+            ProviderKind::Keycloak => "Keycloak",
+        }
+    }
+}
+
 #[derive(Clone)]
-pub struct IssuerdConfig {
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
     /// Base URL of the identity provider, as reachable from this service.
     pub url: String,
     pub realm: String,
-    /// Master realm client whose service account holds the admin roles the sync needs.
+    /// Client whose service account holds the admin roles the sync needs: in the master realm for
+    /// issuerd, in the realm itself for Keycloak.
     pub client_id: String,
     pub client_secret: String,
 }
@@ -113,9 +130,31 @@ fn webhook() -> Result<Option<WebhookConfig>> {
     Ok(Some(WebhookConfig { listen, secret: required("WEBHOOK_SECRET")?, tls_cert, tls_key }))
 }
 
+/// The identity provider: issuerd (`ISSUERD_*`) or Keycloak (`KEYCLOAK_*`), never both.
+fn provider() -> Result<ProviderConfig> {
+    let (kind, prefix) = match (optional("ISSUERD_URL").is_some(), optional("KEYCLOAK_URL").is_some()) {
+        (true, false) => (ProviderKind::Issuerd, "ISSUERD"),
+        (false, true) => (ProviderKind::Keycloak, "KEYCLOAK"),
+        (true, true) => return Err("ISSUERD_URL and KEYCLOAK_URL are both set: name one identity provider".into()),
+        (false, false) => return Err("ISSUERD_URL or KEYCLOAK_URL must be set".into()),
+    };
+    Ok(ProviderConfig {
+        kind,
+        url: required(&format!("{prefix}_URL"))?.trim_end_matches('/').to_owned(),
+        realm: required(&format!("{prefix}_REALM"))?,
+        client_id: required(&format!("{prefix}_SYNC_CLIENT_ID"))?,
+        client_secret: required(&format!("{prefix}_SYNC_CLIENT_SECRET"))?,
+    })
+}
+
 pub fn load() -> Result<Config> {
-    let issuerd_url = required("ISSUERD_URL")?.trim_end_matches('/').to_owned();
-    let realm = required("ISSUERD_REALM")?;
+    let provider = provider()?;
+    let webhook = webhook()?;
+    if webhook.is_some() && provider.kind != ProviderKind::Issuerd {
+        // Keycloak sends no webhooks of its own: the rounds follow its changes.
+        return Err("WEBHOOK_LISTEN: only issuerd sends webhooks; leave it unset with Keycloak".into());
+    }
+    let (url, realm) = (&provider.url, &provider.realm);
     let interval = match optional("SYNC_INTERVAL") {
         Some(v) => v.parse().map_err(|_| format!("SYNC_INTERVAL must be a number of seconds, got \"{v}\""))?,
         None => 30,
@@ -126,17 +165,12 @@ pub fn load() -> Result<Config> {
     };
     Ok(Config {
         oidc: OidcConfig {
-            issuer: optional("OIDC_ISSUER").unwrap_or_else(|| format!("{issuerd_url}/realms/{realm}")),
+            issuer: optional("OIDC_ISSUER").unwrap_or_else(|| format!("{url}/realms/{realm}")),
             audience: required("OIDC_AUDIENCE")?,
             jwks_url: optional("OIDC_JWKS_URL")
-                .unwrap_or_else(|| format!("{issuerd_url}/realms/{realm}/protocol/openid-connect/certs")),
+                .unwrap_or_else(|| format!("{url}/realms/{realm}/protocol/openid-connect/certs")),
         },
-        issuerd: IssuerdConfig {
-            url: issuerd_url,
-            realm,
-            client_id: required("ISSUERD_SYNC_CLIENT_ID")?,
-            client_secret: required("ISSUERD_SYNC_CLIENT_SECRET")?,
-        },
+        provider,
         stalwart: StalwartConfig {
             url: required("STALWART_URL")?.trim_end_matches('/').to_owned(),
             admin: required("STALWART_ADMIN")?,
@@ -145,7 +179,7 @@ pub fn load() -> Result<Config> {
         milter: optional("MILTER").as_deref().map(parse_milter).transpose()?,
         send_limit: (send_limit > 0).then_some(send_limit),
         interval: Duration::from_secs(interval),
-        webhook: webhook()?,
+        webhook,
         api: match optional("API_LISTEN") {
             Some(listen) => Some(ApiConfig { listen, trusted_proxies: addresses("API_TRUSTED_PROXIES")? }),
             None => None,

@@ -19,6 +19,9 @@ pub fn set_up(
     for name in directory.ensure_token_claims(&config.oidc.audience)? {
         println!("+ identity provider: {name} in {} tokens", config.oidc.audience);
     }
+    for name in directory.ensure_user_attributes()? {
+        println!("+ identity provider: user attribute {name}");
+    }
     *reload_pending |= trust_identity_provider(stalwart, config, domain_id)?;
     if let Some(milter) = &config.milter {
         *reload_pending |= scan_with_antivirus(stalwart, milter)?;
@@ -62,7 +65,7 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
         None => {
             let oidc = json!({
                 "@type": "Oidc",
-                "description": format!("issuerd (realm {})", config.issuerd.realm),
+                "description": format!("{} (realm {})", config.provider.kind.name(), config.provider.realm),
                 "issuerUrl": config.oidc.issuer,
                 "claimUsername": "preferred_username",
                 "usernameDomain": config.domain,

@@ -1,4 +1,4 @@
-//! Directory sync: the identity provider (issuerd) is the source of truth for
+//! Directory sync: the identity provider (issuerd or Keycloak) is the source of truth for
 //! people and groups, the mail server (Stalwart) gets an account for each, so
 //! mail is accepted before a user's first sign-in and each group is a shared
 //! mailbox its members can open.
@@ -18,6 +18,7 @@ mod directory;
 mod dns;
 mod http;
 mod issuerd;
+mod keycloak;
 mod plan;
 mod relay;
 mod setup;
@@ -30,14 +31,16 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use config::Config;
+use config::{ProviderConfig, ProviderKind};
 use directory::DirectoryProvider;
 use http::Result;
 use issuerd::Issuerd;
+use keycloak::Keycloak;
 use stalwart::Stalwart;
 
 struct Sync {
     config: Config,
-    /// The identity provider: issuerd today, behind the directory trait.
+    /// The identity provider, behind the directory trait.
     directory: Box<dyn DirectoryProvider>,
     stalwart: Stalwart,
     ready: bool,
@@ -126,7 +129,7 @@ fn main() -> ExitCode {
     let once = std::env::args().any(|a| a == "--once");
     let interval = config.interval;
     let mut sync = Sync {
-        directory: Box::new(Issuerd::new(config.issuerd.clone())),
+        directory: provider(&config.provider),
         stalwart: Stalwart::new(config.stalwart.clone()),
         config,
         ready: false,
@@ -144,11 +147,13 @@ fn main() -> ExitCode {
             }
         };
     }
-    println!("sync: realm {} → {}, every {}s", sync.config.issuerd.realm, sync.config.domain, interval.as_secs());
+    let provider_config = &sync.config.provider;
+    let (name, realm) = (provider_config.kind.name(), &provider_config.realm);
+    println!("sync: {name} realm {realm} → {}, every {}s", sync.config.domain, interval.as_secs());
     // Kept here as well, so waiting never ends early when no webhook listener holds a sender.
     let (wake, woken) = mpsc::channel();
     if let Some(webhook) = sync.config.webhook.clone()
-        && let Err(error) = webhook::listen(webhook, sync.config.issuerd.realm.clone(), wake.clone())
+        && let Err(error) = webhook::listen(webhook, sync.config.provider.realm.clone(), wake.clone())
     {
         eprintln!("sync: {error}");
         return ExitCode::FAILURE;
@@ -157,7 +162,7 @@ fn main() -> ExitCode {
         let oidc = &sync.config.oidc;
         let verifier = auth::Verifier::new(oidc.jwks_url.clone(), oidc.issuer.clone(), oidc.audience.clone());
         // Its own connection to the provider: the API answers while a sync runs.
-        let directory = Box::new(Issuerd::new(sync.config.issuerd.clone()));
+        let directory = provider(&sync.config.provider);
         let mail = Box::new(Stalwart::new(sync.config.stalwart.clone()));
         let domain = sync.config.domain.clone();
         let resolver = Box::new(dns::SystemResolver::new());
@@ -177,6 +182,13 @@ fn main() -> ExitCode {
         if woken.recv_timeout(interval).is_ok() {
             settle(&woken);
         }
+    }
+}
+
+fn provider(config: &ProviderConfig) -> Box<dyn DirectoryProvider> {
+    match config.kind {
+        ProviderKind::Issuerd => Box::new(Issuerd::new(config.clone())),
+        ProviderKind::Keycloak => Box::new(Keycloak::new(config.clone())),
     }
 }
 
