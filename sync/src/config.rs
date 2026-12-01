@@ -28,8 +28,6 @@ pub struct Config {
 pub struct ApiConfig {
     /// Address to listen on, as host:port. Plain HTTP: behind the web app's server or a TLS proxy.
     pub listen: String,
-    /// Realm role that administers the organization.
-    pub admin_role: String,
     /// Proxies in front of this service (the TLS proxy) whose X-Forwarded-For is believed: the
     /// address they add is the person's. Any other caller is known by its own address.
     pub trusted_proxies: Vec<IpAddr>,
@@ -149,11 +147,7 @@ pub fn load() -> Result<Config> {
         interval: Duration::from_secs(interval),
         webhook: webhook()?,
         api: match optional("API_LISTEN") {
-            Some(listen) => Some(ApiConfig {
-                listen,
-                admin_role: optional("ADMIN_ROLE").unwrap_or_else(|| "amana-admin".into()),
-                trusted_proxies: addresses("API_TRUSTED_PROXIES")?,
-            }),
+            Some(listen) => Some(ApiConfig { listen, trusted_proxies: addresses("API_TRUSTED_PROXIES")? }),
             None => None,
         },
     })

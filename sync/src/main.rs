@@ -149,7 +149,7 @@ fn main() -> ExitCode {
         let mail = Box::new(Stalwart::new(sync.config.stalwart.clone()));
         let domain = sync.config.domain.clone();
         let resolver = Box::new(dns::SystemResolver::new());
-        let server = api::Api::new(api, verifier, directory, domain, Some(wake.clone()), mail, resolver);
+        let server = api::Api::new(verifier, directory, domain, Some(wake.clone()), mail, resolver);
         let started = relay::Relay::new(&sync.config.stalwart.url, api.trusted_proxies.clone())
             .and_then(|relay| server.listen(&api.listen, sync.departures.clone(), Some(relay)));
         if let Err(error) = started {

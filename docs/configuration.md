@@ -44,7 +44,6 @@ Read from the environment when the service starts (`sync/src/config.rs`).
 | --- | --- | --- |
 | `API_LISTEN` | no | `address:port` of `/api` and `/jmap`. Without it, the service only reconciles. |
 | `API_TRUSTED_PROXIES` | no | Comma-separated addresses of the proxies in front, whose `X-Forwarded-For` is believed. |
-| `ADMIN_ROLE` | no | The realm role that makes an administrator. Defaults to `amana-admin`; the web app expects that name, so leave it. |
 
 ## Web app
 

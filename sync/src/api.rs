@@ -46,13 +46,16 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::auth::{Claims, Rejection, Verifier};
-use crate::config::ApiConfig;
 use crate::departure::DepartureLock;
 use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal};
 use crate::dns::{Published, Resolver, compare, parse_zone};
 use crate::http::Result;
 use crate::plan::mailbox_name;
 use crate::relay::{Relay, relayed};
+
+/// Realm role that administers the organization. Fixed: the web app checks the same name to show
+/// the administration, so the two cannot be configured apart.
+const ADMIN_ROLE: &str = "amana-admin";
 
 /// Request bodies are small JSON objects.
 const MAX_BODY: usize = 64 * 1024;
@@ -118,8 +121,6 @@ pub struct Api {
     departures: DepartureLock,
     verifier: Verifier,
     directory: Box<dyn DirectoryProvider>,
-    /// Realm role that administers the organization.
-    admin_role: String,
     /// Mail domain: a group's shared mailbox is `name@domain`.
     domain: String,
     /// Wakes the sync after a change.
@@ -211,7 +212,6 @@ struct Password {
 
 impl Api {
     pub fn new(
-        config: &ApiConfig,
         verifier: Verifier,
         directory: Box<dyn DirectoryProvider>,
         domain: String,
@@ -219,16 +219,7 @@ impl Api {
         mail: Box<dyn MailServer>,
         resolver: Box<dyn Resolver>,
     ) -> Self {
-        Self {
-            departures: DepartureLock::default(),
-            verifier,
-            directory,
-            admin_role: config.admin_role.clone(),
-            domain,
-            wake,
-            mail,
-            resolver,
-        }
+        Self { departures: DepartureLock::default(), verifier, directory, domain, wake, mail, resolver }
     }
 
     /// Serves in the background. Connections are handled concurrently; the routes, which call the
@@ -716,8 +707,8 @@ impl Api {
     /// Lets through a valid token carrying the admin role, from someone still enabled.
     fn admin(&mut self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
         let claims = self.signed_in(authorization, now)?;
-        if !claims.roles.iter().any(|role| role == &self.admin_role) {
-            return Err((403, json!({ "error": format!("the {} role is required", self.admin_role) })));
+        if !claims.roles.iter().any(|role| role == ADMIN_ROLE) {
+            return Err((403, json!({ "error": format!("the {ADMIN_ROLE} role is required") })));
         }
         Ok(claims)
     }
@@ -1125,10 +1116,8 @@ mod tests {
             let signer = Signer::new();
             let changes = Arc::new(Mutex::new(Vec::new()));
             let (wake, woken) = mpsc::channel();
-            let config = ApiConfig { listen: String::new(), admin_role: "amana-admin".into(), trusted_proxies: vec![] };
             let fake = Fake { directory, changes: changes.clone() };
             let api = Api::new(
-                &config,
                 signer.verifier(ISSUER, "amana-web"),
                 Box::new(fake),
                 "amana.test".into(),
