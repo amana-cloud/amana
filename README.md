@@ -91,8 +91,12 @@ docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
 ```
 
 Its admin console is at `http://keycloak.localhost:8080/admin` (`admin` / `amana-dev`), and
-`KEYCLOAK_PORT` plays the part of `ISSUERD_PORT`. The stack tests are written for issuerd's
-sign-in page.
+`KEYCLOAK_PORT` plays the part of `ISSUERD_PORT`, for the seed script and the stack tests too:
+
+```sh
+KEYCLOAK_PORT=8080 bun scripts/seed-mail.ts
+cd client && KEYCLOAK_PORT=8080 bun run test:e2e:stack
+```
 
 No stack at hand? The sign-in page offers a demo with generated mail that runs
 entirely in the browser.

@@ -4,10 +4,11 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
 /**
  * The real stack (root docker-compose.yml): accounts from issuerd/provision.yaml,
  * mail seeded by scripts/seed-mail.ts. Every password is "amana-dev".
- * The identity provider listens on ISSUERD_PORT, as in the compose file.
+ * The identity provider listens on ISSUERD_PORT, as in the compose file; on KEYCLOAK_PORT
+ * when the stack runs on Keycloak (docker-compose.keycloak.yml, keycloak/amana-realm.json).
  */
-const ISSUERD_URL = `http://127.0.0.1:${process.env.ISSUERD_PORT ?? 8080}`;
-const TOKEN_URL = `${ISSUERD_URL}/realms/amana/protocol/openid-connect/token`;
+const PROVIDER_URL = `http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8080}`;
+const TOKEN_URL = `${PROVIDER_URL}/realms/amana/protocol/openid-connect/token`;
 const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';
 const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
@@ -64,7 +65,7 @@ export async function removeGroup(name: string) {
 /** Sets a user attribute in the identity provider, as its administrator: for what the API refuses. */
 export async function setAttribute(username: string, name: string, values: string[]) {
   const headers = { ...(await providerAdmin()), 'content-type': 'application/json' };
-  const users = `${ISSUERD_URL}/admin/realms/amana/users`;
+  const users = `${PROVIDER_URL}/admin/realms/amana/users`;
   const [found] = (await (
     await fetch(`${users}?username=${encodeURIComponent(username)}&exact=true`, { headers })
   ).json()) as {
@@ -78,7 +79,7 @@ export async function setAttribute(username: string, name: string, values: strin
 }
 
 async function providerAdmin(): Promise<Record<string, string>> {
-  const login = await fetch(`${ISSUERD_URL}/realms/master/protocol/openid-connect/token`, {
+  const login = await fetch(`${PROVIDER_URL}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
     body: new URLSearchParams({
       grant_type: 'password',
@@ -110,7 +111,7 @@ async function removeFromProvider(
   query: string,
   wanted: (item: { name?: string }) => boolean = () => true,
 ) {
-  const login = await fetch(`${ISSUERD_URL}/realms/master/protocol/openid-connect/token`, {
+  const login = await fetch(`${PROVIDER_URL}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
     body: new URLSearchParams({
       grant_type: 'password',
@@ -120,7 +121,7 @@ async function removeFromProvider(
     }),
   });
   const headers = { authorization: `Bearer ${((await login.json()) as { access_token: string }).access_token}` };
-  const url = `${ISSUERD_URL}/admin/realms/amana/${collection}`;
+  const url = `${PROVIDER_URL}/admin/realms/amana/${collection}`;
   const found = (await (await fetch(`${url}?${query}`, { headers })).json()) as { id: string; name?: string }[];
   for (const { id } of found.filter(wanted)) await fetch(`${url}/${id}`, { method: 'DELETE', headers });
 }
@@ -176,7 +177,8 @@ export async function signIn(page: Page, username: string) {
   // The provider's page, in the app's language.
   await page.getByRole('textbox', { name: /Nom d.utilisateur/ }).fill(username);
   await page.getByRole('textbox', { name: 'Mot de passe' }).fill(PASSWORD);
-  await page.getByRole('button', { name: 'Se connecter' }).click();
+  // "Se connecter" on issuerd's page, "Connexion" on Keycloak's.
+  await page.getByRole('button', { name: /^(Se connecter|Connexion)$/ }).click();
   await expect(page.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
 }
 

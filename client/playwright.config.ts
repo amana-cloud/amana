@@ -13,8 +13,15 @@ import { defineConfig, devices } from '@playwright/test';
  */
 const CI = !!process.env.CI;
 
-/** The stack's identity provider moved off 8080 (ISSUERD_PORT): the app must sign in there. */
+/**
+ * The stack's identity provider moved off 8080 (ISSUERD_PORT), or Keycloak in its place
+ * (KEYCLOAK_PORT, docker-compose.keycloak.yml): the app must sign in there.
+ */
 const ISSUERD_PORT = process.env.ISSUERD_PORT;
+const KEYCLOAK_PORT = process.env.KEYCLOAK_PORT;
+const ISSUER = KEYCLOAK_PORT
+  ? `http://keycloak.localhost:${KEYCLOAK_PORT}/realms/amana`
+  : ISSUERD_PORT && `http://issuerd.localhost:${ISSUERD_PORT}/realms/amana`;
 
 const french = { locale: 'fr-FR', timezoneId: 'Europe/Paris' };
 // The tests compute days and times on the runner: in the browser's zone, wherever they run (CI is UTC).
@@ -59,8 +66,6 @@ export default defineConfig({
     url: 'http://127.0.0.1:5317',
     reuseExistingServer: !CI,
     // Takes precedence over the .env files.
-    env: ISSUERD_PORT
-      ? { VITE_OIDC_ISSUER: `http://issuerd.localhost:${ISSUERD_PORT}/realms/amana`, VITE_OIDC_CLIENT_ID: 'amana-web' }
-      : {},
+    env: ISSUER ? { VITE_OIDC_ISSUER: ISSUER, VITE_OIDC_CLIENT_ID: 'amana-web' } : {},
   },
 });
