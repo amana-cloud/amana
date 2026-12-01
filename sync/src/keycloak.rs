@@ -1,0 +1,551 @@
+//! Keycloak as the directory (directory.rs): its admin REST API reads the users and groups of a
+//! realm, sets up the web app's client and the realm's user profile, and makes the changes an
+//! admin asks for.
+//!
+//! The sync signs in as a client of the realm itself, through its service account, given the
+//! `realm-management` roles it needs: no master realm access.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use ureq::Agent;
+use ureq::http::Response;
+
+use crate::config::ProviderConfig;
+use crate::directory::{
+    Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin, DirectoryGroup,
+    DirectoryProvider, DirectoryUser, NewUser, Refusal,
+};
+use crate::http::{self, Result};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawUser {
+    id: String,
+    username: String,
+    first_name: Option<String>,
+    last_name: Option<String>,
+    enabled: bool,
+    #[serde(default)]
+    attributes: Option<HashMap<String, Vec<String>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawGroup {
+    id: String,
+    name: String,
+    /// Filled by Keycloak before 23 only: later ones give the count, and the children apart.
+    #[serde(default)]
+    sub_groups: Vec<RawGroup>,
+    #[serde(default)]
+    sub_group_count: u64,
+}
+
+#[derive(Deserialize)]
+struct Member {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    expires_in: Option<u64>,
+}
+
+const PAGE: usize = 100;
+
+pub struct Keycloak {
+    config: ProviderConfig,
+    agent: Agent,
+    token: Option<(String, Instant)>,
+}
+
+impl Keycloak {
+    pub fn new(config: ProviderConfig) -> Self {
+        Self { config, agent: http::agent(), token: None }
+    }
+}
+
+impl DirectoryProvider for Keycloak {
+    fn directory(&mut self) -> Result<Directory> {
+        let mut groups = Vec::new();
+        let top = self.all::<RawGroup>("groups")?;
+        self.flatten(top, &mut groups)?;
+        let mut membership: HashMap<String, Vec<String>> = HashMap::new();
+        for group in &groups {
+            for member in self.all::<Member>(&format!("groups/{}/members", group.id))? {
+                membership.entry(member.id).or_default().push(group.id.clone());
+            }
+        }
+        let users = self
+            .all::<RawUser>("users")?
+            .into_iter()
+            .map(|u| {
+                let delegates =
+                    attribute(&u, DELEGATES_ATTRIBUTE).iter().filter_map(|v| Delegation::decode(v)).collect();
+                let departure = attribute(&u, DEPARTURE_ATTRIBUTE).first().and_then(|v| Departure::decode(v));
+                DirectoryUser {
+                    group_ids: membership.remove(&u.id).unwrap_or_default(),
+                    id: u.id,
+                    username: u.username,
+                    first_name: u.first_name,
+                    last_name: u.last_name,
+                    enabled: u.enabled,
+                    delegates,
+                    departure,
+                }
+            })
+            .collect();
+        Ok(Directory { users, groups })
+    }
+
+    fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>> {
+        let client = self.client(client_id)?;
+        let path = format!("clients/{client}/protocol-mappers/models");
+        let present: Vec<Value> = self.get(&path)?;
+        let mut added = Vec::new();
+        for wanted in token_claims(client_id) {
+            if present.iter().any(|mapper| same_mapper(mapper, &wanted)) {
+                continue;
+            }
+            self.post(&path, &wanted)?;
+            added.push(wanted["name"].as_str().unwrap_or_default().to_owned());
+        }
+        Ok(added)
+    }
+
+    fn ensure_user_attributes(&mut self) -> Result<Vec<String>> {
+        let mut profile: Value = self.get("users/profile")?;
+        let missing = missing_attributes(&profile);
+        if missing.is_empty() {
+            return Ok(missing);
+        }
+        let attributes = profile["attributes"].as_array_mut().ok_or("keycloak users/profile: no attributes")?;
+        for name in &missing {
+            attributes.push(declared_attribute(name));
+        }
+        self.change(Verb::Put, "users/profile", Some(&profile)).map_err(|refusal| match refusal {
+            Refusal::Failed(error) => error,
+            other => format!("keycloak users/profile: {other:?}").into(),
+        })?;
+        Ok(missing)
+    }
+}
+
+impl DirectoryAdmin for Keycloak {
+    fn create_user(&mut self, user: &NewUser) -> Change<String> {
+        let body = json!({
+            "username": user.username,
+            "email": user.email,
+            // The address is the mail server's own: nothing to verify.
+            "emailVerified": true,
+            "firstName": user.first_name,
+            "lastName": user.last_name,
+            "enabled": true,
+        });
+        let id = self.create("users", &body)?;
+        if let Err(refusal) = self.reset_password(&id, &user.password) {
+            // No half-made account left behind: one without a password nobody can use.
+            if let Err(error) = self.change(Verb::Delete, &format!("users/{id}"), None) {
+                eprintln!("keycloak: user {id} left without a password: {error:?}");
+            }
+            return Err(refusal);
+        }
+        Ok(id)
+    }
+
+    fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change {
+        // Sent back whole, as read: a partial user could lose what the user profile holds.
+        let path = format!("users/{}", segment(user_id)?);
+        let mut user = self.change(Verb::Get, &path, None)?;
+        user["enabled"] = json!(enabled);
+        self.change(Verb::Put, &path, Some(&user)).map(drop)
+    }
+
+    fn set_delegates(&mut self, user_id: &str, delegates: &[Delegation]) -> Change {
+        let values: Vec<String> = delegates.iter().map(Delegation::encode).collect();
+        self.set_attribute(user_id, DELEGATES_ATTRIBUTE, &values)
+    }
+
+    fn set_departure(&mut self, user_id: &str, departure: Option<&Departure>) -> Change {
+        let values: Vec<String> = departure.map(Departure::encode).into_iter().collect();
+        self.set_attribute(user_id, DEPARTURE_ATTRIBUTE, &values)
+    }
+
+    fn delete_user(&mut self, user_id: &str) -> Change {
+        self.change(Verb::Delete, &format!("users/{}", segment(user_id)?), None).map(drop)
+    }
+
+    fn reset_password(&mut self, user_id: &str, password: &str) -> Change {
+        let body = json!({ "type": "password", "value": password, "temporary": true });
+        self.change(Verb::Put, &format!("users/{}/reset-password", segment(user_id)?), Some(&body)).map(drop)
+    }
+
+    fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change {
+        let path = format!("users/{}/groups/{}", segment(user_id)?, segment(group_id)?);
+        self.change(if member { Verb::Put } else { Verb::Delete }, &path, None).map(drop)
+    }
+
+    fn create_group(&mut self, name: &str) -> Change<String> {
+        self.create("groups", &json!({ "name": name }))
+    }
+
+    fn delete_group(&mut self, group_id: &str) -> Change {
+        self.change(Verb::Delete, &format!("groups/{}", segment(group_id)?), None).map(drop)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Verb {
+    Get,
+    Post,
+    Put,
+    Delete,
+}
+
+/// An id as one path segment: anything that could leave it is refused before a request is made.
+fn segment(id: &str) -> Change<&str> {
+    let valid = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid { Ok(id) } else { Err(Refusal::NotFound) }
+}
+
+/// Keycloak's explanation from an error body: `errorMessage` from most of the admin API,
+/// `error_description` from a password policy; the body itself otherwise.
+fn provider_message(text: &str) -> String {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v["errorMessage"].as_str().or_else(|| v["error_description"].as_str()).map(str::to_owned))
+        .unwrap_or_else(|| text.trim().to_owned())
+}
+
+/// The id Keycloak gives a created user or group: the last segment of the `Location` it answers
+/// with, its body being empty.
+fn created_id(location: Option<&str>) -> Option<String> {
+    let id = location?.trim_end_matches('/').rsplit('/').next()?;
+    segment(id).ok().map(str::to_owned)
+}
+
+impl Keycloak {
+    /// Groups and their subgroups, as one list. Keycloak 23 and later leave the children out of
+    /// the list and count them: they are asked for apart.
+    fn flatten(&mut self, groups: Vec<RawGroup>, into: &mut Vec<DirectoryGroup>) -> Result<()> {
+        for group in groups {
+            let children = if !group.sub_groups.is_empty() {
+                group.sub_groups
+            } else if group.sub_group_count > 0 {
+                self.all(&format!("groups/{}/children", group.id))?
+            } else {
+                Vec::new()
+            };
+            into.push(DirectoryGroup { id: group.id, name: group.name });
+            self.flatten(children, into)?;
+        }
+        Ok(())
+    }
+
+    /// Sets one attribute of a user, removed when empty. The update replaces the whole user, its
+    /// other attributes included: read, change, send back.
+    fn set_attribute(&mut self, user_id: &str, name: &str, values: &[String]) -> Change {
+        let path = format!("users/{}", segment(user_id)?);
+        let mut user = self.change(Verb::Get, &path, None)?;
+        if !user["attributes"].is_object() {
+            user["attributes"] = json!({});
+        }
+        if values.is_empty() {
+            user["attributes"].as_object_mut().map(|a| a.remove(name));
+        } else {
+            user["attributes"][name] = json!(values);
+        }
+        self.change(Verb::Put, &path, Some(&user)).map(drop)
+    }
+
+    /// The internal id of a client, from its client id.
+    fn client(&mut self, client_id: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Client {
+            id: String,
+            client_id: String,
+        }
+        let query: String = client_id.bytes().map(|b| format!("%{b:02X}")).collect();
+        self.get::<Vec<Client>>(&format!("clients?clientId={query}"))?
+            .into_iter()
+            .find(|c| c.client_id == client_id)
+            .map(|c| c.id)
+            .ok_or_else(|| format!("keycloak: no client {client_id} in realm {}", self.config.realm).into())
+    }
+
+    /// Every item of a paginated collection.
+    fn all<T: DeserializeOwned>(&mut self, path: &str) -> Result<Vec<T>> {
+        let mut items = Vec::new();
+        for first in (0..).step_by(PAGE) {
+            let page: Vec<T> = self.get(&format!("{path}?first={first}&max={PAGE}"))?;
+            let last = page.len() < PAGE;
+            items.extend(page);
+            if last {
+                break;
+            }
+        }
+        Ok(items)
+    }
+
+    fn get<T: DeserializeOwned>(&mut self, path: &str) -> Result<T> {
+        let response = self.send(Verb::Get, path, None)?;
+        http::json(&format!("keycloak {path}"), response)
+    }
+
+    fn post(&mut self, path: &str, body: &Value) -> Result<()> {
+        self.change(Verb::Post, path, Some(body)).map(drop).map_err(|refusal| match refusal {
+            Refusal::Failed(error) => error,
+            other => format!("keycloak {path}: {other:?}").into(),
+        })
+    }
+
+    /// Creates a user or a group; returns its id.
+    fn create(&mut self, path: &str, body: &Value) -> Change<String> {
+        let response = self.send(Verb::Post, path, Some(body))?;
+        let location = response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        refusal(path, response)?;
+        created_id(location.as_deref())
+            .ok_or_else(|| Refusal::Failed(format!("keycloak {path}: created, but no id returned").into()))
+    }
+
+    /// A call to the admin API, its refusal told apart from a failure. Returns the response body.
+    fn change(&mut self, verb: Verb, path: &str, body: Option<&Value>) -> Change<Value> {
+        let response = self.send(verb, path, body)?;
+        refusal(path, response)
+    }
+
+    /// A request to the realm's admin API.
+    fn send(&mut self, verb: Verb, path: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
+        let url = format!("{}/admin/realms/{}/{path}", self.config.url, self.config.realm);
+        let mut response = self.fetch(verb, &url, body)?;
+        if response.status() == 401 {
+            // Token revoked or expired early: sign in again once.
+            self.token = None;
+            response = self.fetch(verb, &url, body)?;
+        }
+        Ok(response)
+    }
+
+    fn fetch(&mut self, verb: Verb, url: &str, body: Option<&Value>) -> Result<Response<ureq::Body>> {
+        let authorization = format!("Bearer {}", self.access_token()?);
+        let response = match verb {
+            Verb::Get => self.agent.get(url).header("authorization", authorization).call(),
+            Verb::Delete => self.agent.delete(url).header("authorization", authorization).call(),
+            Verb::Post | Verb::Put => {
+                let request = match verb {
+                    Verb::Post => self.agent.post(url),
+                    _ => self.agent.put(url),
+                }
+                .header("authorization", authorization);
+                match body {
+                    Some(body) => request.send_json(body),
+                    None => request.send_empty(),
+                }
+            }
+        };
+        response.map_err(http::unreachable("keycloak", url))
+    }
+
+    /// The service account's token, from the realm's own token endpoint.
+    fn access_token(&mut self) -> Result<String> {
+        if let Some((token, expires_at)) = &self.token
+            && Instant::now() < *expires_at
+        {
+            return Ok(token.clone());
+        }
+        let url = format!("{}/realms/{}/protocol/openid-connect/token", self.config.url, self.config.realm);
+        let response = self
+            .agent
+            .post(&url)
+            .send_form([
+                ("grant_type", "client_credentials"),
+                ("client_id", &self.config.client_id),
+                ("client_secret", &self.config.client_secret),
+            ])
+            .map_err(http::unreachable("keycloak", &url))?;
+        let token: TokenResponse = http::json("keycloak sign-in", response)?;
+        // Renew a little before expiry.
+        let lifetime = Duration::from_secs(token.expires_in.unwrap_or(60).saturating_sub(15));
+        self.token = Some((token.access_token.clone(), Instant::now() + lifetime));
+        Ok(token.access_token)
+    }
+}
+
+/// The body of a successful response, or the refusal its status means.
+fn refusal(path: &str, mut response: Response<ureq::Body>) -> Change<Value> {
+    let status = response.status().as_u16();
+    let text = response.body_mut().read_to_string().unwrap_or_default();
+    match status {
+        200..=299 => Ok(serde_json::from_str(&text).unwrap_or(Value::Null)),
+        404 => Err(Refusal::NotFound),
+        409 => Err(Refusal::Conflict),
+        400 | 422 => Err(Refusal::Invalid(provider_message(&text))),
+        _ => Err(Refusal::Failed(format!("keycloak {path}: {status} {text}").into())),
+    }
+}
+
+/// The mappers behind the claims Amana's tokens carry on top of the standard ones.
+fn token_claims(client_id: &str) -> [Value; 3] {
+    [
+        // aud: Keycloak leaves the client out of its own access tokens' audience, which the mail
+        // server and the backend check.
+        mapper(
+            "amana audience",
+            "oidc-audience-mapper",
+            json!({ "included.client.audience": client_id, "access.token.claim": "true", "introspection.token.claim": "true" }),
+        ),
+        // realm_access.roles: amana-admin administers the organization. The realm's "roles" scope
+        // puts them in the access token, not in userinfo, where the web app reads them.
+        mapper(
+            "amana realm roles",
+            "oidc-usermodel-realm-role-mapper",
+            claim(json!({ "claim.name": "realm_access.roles", "multivalued": "true", "jsonType.label": "String" })),
+        ),
+        // groups: the user's groups by name, which are also their shared mailboxes.
+        mapper(
+            "amana groups",
+            "oidc-group-membership-mapper",
+            claim(json!({ "claim.name": "groups", "full.path": "false" })),
+        ),
+    ]
+}
+
+/// In every token the web app and the mail server read.
+fn claim(mut config: Value) -> Value {
+    for token in ["access.token.claim", "id.token.claim", "userinfo.token.claim", "introspection.token.claim"] {
+        config[token] = json!("true");
+    }
+    config
+}
+
+fn mapper(name: &str, kind: &str, config: Value) -> Value {
+    json!({ "name": name, "protocol": "openid-connect", "protocolMapper": kind, "config": config })
+}
+
+/// A mapper set up by hand counts when it is of the same type and fills the same claim (or adds
+/// the same audience): its other settings are kept as they are.
+fn same_mapper(present: &Value, wanted: &Value) -> bool {
+    present["protocolMapper"] == wanted["protocolMapper"]
+        && ["claim.name", "included.client.audience"]
+            .iter()
+            .all(|key| wanted["config"][key].is_null() || present["config"][key] == wanted["config"][key])
+}
+
+/// Amana's attributes the realm's user profile would drop: Keycloak 24 and later keep only the
+/// attributes it declares, unless it keeps the others too.
+fn missing_attributes(profile: &Value) -> Vec<String> {
+    let keeps_others = matches!(profile["unmanagedAttributePolicy"].as_str(), Some("ENABLED" | "ADMIN_EDIT"));
+    if keeps_others {
+        return Vec::new();
+    }
+    let declared = |name: &str| {
+        profile["attributes"].as_array().is_some_and(|list| list.iter().any(|a| a["name"].as_str() == Some(name)))
+    };
+    [DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE].into_iter().filter(|name| !declared(name)).map(str::to_owned).collect()
+}
+
+/// Seen and changed by admins only: people do not set who opens their mailbox, nor when they leave.
+fn declared_attribute(name: &str) -> Value {
+    json!({
+        "name": name,
+        "displayName": name,
+        "multivalued": name == DELEGATES_ATTRIBUTE,
+        "permissions": { "view": ["admin"], "edit": ["admin"] },
+    })
+}
+
+fn attribute(user: &RawUser, name: &str) -> Vec<String> {
+    user.attributes.as_ref().and_then(|a| a.get(name)).cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_stays_one_path_segment() {
+        assert_eq!(segment("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9").ok(), Some("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9"));
+        for id in ["", "..", "u1/reset-password", "u1?x=1", "u1%2F"] {
+            assert!(matches!(segment(id), Err(Refusal::NotFound)), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_providers_message_is_kept() {
+        assert_eq!(
+            provider_message(r#"{"errorMessage":"User exists with same username"}"#),
+            "User exists with same username"
+        );
+        assert_eq!(
+            provider_message(
+                r#"{"error":"invalidPasswordMinLengthMessage","error_description":"Invalid password: minimum length 8."}"#
+            ),
+            "Invalid password: minimum length 8."
+        );
+        assert_eq!(provider_message(" plain "), "plain");
+    }
+
+    #[test]
+    fn a_created_id_is_read_from_the_location() {
+        let location = "http://keycloak:8080/admin/realms/amana/users/4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9";
+        assert_eq!(created_id(Some(location)).as_deref(), Some("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9"));
+        assert_eq!(created_id(Some("http://keycloak:8080/x/..")), None);
+        assert_eq!(created_id(None), None);
+    }
+
+    #[test]
+    fn users_and_groups_are_read_as_keycloak_writes_them() {
+        let user: RawUser = serde_json::from_value(json!({
+            "id": "u1", "username": "camille", "firstName": "Camille", "lastName": "Laurent", "enabled": true,
+            "attributes": { "amana_delegates": ["u2|2026-12-31"] }, "createdTimestamp": 1
+        }))
+        .unwrap();
+        assert_eq!((user.first_name.as_deref(), user.last_name.as_deref()), (Some("Camille"), Some("Laurent")));
+        assert_eq!(attribute(&user, DELEGATES_ATTRIBUTE), ["u2|2026-12-31"]);
+        let group: RawGroup =
+            serde_json::from_value(json!({ "id": "g1", "name": "support", "path": "/support", "subGroupCount": 2 }))
+                .unwrap();
+        assert_eq!((group.sub_group_count, group.sub_groups.len()), (2, 0));
+    }
+
+    #[test]
+    fn a_mapper_set_up_by_hand_counts_when_it_fills_the_same_claim() {
+        let [audience, roles, _] = token_claims("amana-web");
+        let by_hand = |kind: &str, config: Value| json!({ "protocolMapper": kind, "config": config });
+        assert!(same_mapper(
+            &by_hand("oidc-audience-mapper", json!({ "included.client.audience": "amana-web" })),
+            &audience
+        ));
+        assert!(!same_mapper(
+            &by_hand("oidc-audience-mapper", json!({ "included.client.audience": "other" })),
+            &audience
+        ));
+        assert!(same_mapper(
+            &by_hand("oidc-usermodel-realm-role-mapper", json!({ "claim.name": "realm_access.roles" })),
+            &roles
+        ));
+        assert!(!same_mapper(&by_hand("oidc-usermodel-realm-role-mapper", json!({ "claim.name": "roles" })), &roles));
+        assert!(!same_mapper(
+            &by_hand("oidc-group-membership-mapper", json!({ "claim.name": "realm_access.roles" })),
+            &roles
+        ));
+    }
+
+    #[test]
+    fn the_user_profile_must_keep_amanas_attributes() {
+        let declared = json!({ "attributes": [{ "name": "username" }, { "name": "amana_departure" }] });
+        assert_eq!(missing_attributes(&declared), ["amana_delegates"]);
+        for policy in ["ENABLED", "ADMIN_EDIT"] {
+            let kept = json!({ "attributes": [{ "name": "username" }], "unmanagedAttributePolicy": policy });
+            assert!(missing_attributes(&kept).is_empty(), "{policy}");
+        }
+        let view_only = json!({ "attributes": [], "unmanagedAttributePolicy": "ADMIN_VIEW" });
+        assert_eq!(missing_attributes(&view_only), ["amana_delegates", "amana_departure"]);
+    }
+}

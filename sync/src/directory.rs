@@ -1,6 +1,6 @@
 //! The identity provider as the rest of Amana sees it: the people and groups of the organization,
-//! and the claims the web app's tokens must carry. issuerd implements it (issuerd.rs); another
-//! provider, such as Keycloak, would implement the same trait and leave the rest unchanged.
+//! and the claims the web app's tokens must carry. issuerd (issuerd.rs) and Keycloak (keycloak.rs)
+//! implement it; the rest of the sync knows only this.
 
 use crate::http::Result;
 
@@ -170,6 +170,12 @@ pub trait DirectoryProvider: DirectoryAdmin + Send {
     /// Makes the tokens issued to `client_id` carry the realm roles (`realm_access.roles`) and the
     /// user's groups by name (`groups`). Returns what it added, nothing when all was there.
     fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>>;
+
+    /// Makes the provider keep Amana's user attributes (delegates, departure), for one that only
+    /// keeps those it is told of. Returns those it was told of now.
+    fn ensure_user_attributes(&mut self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
 
 /// A person to add to the organization.

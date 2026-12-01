@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 use ureq::http::Response;
 
-use crate::config::IssuerdConfig;
+use crate::config::ProviderConfig;
 use crate::directory::{
     Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin, DirectoryGroup,
     DirectoryProvider, DirectoryUser, NewUser, Refusal,
@@ -51,13 +51,13 @@ const PAGE: usize = 100;
 
 /// Signs in as a master realm client's service account: admin roles only take effect in the master realm.
 pub struct Issuerd {
-    config: IssuerdConfig,
+    config: ProviderConfig,
     agent: Agent,
     token: Option<(String, Instant)>,
 }
 
 impl Issuerd {
-    pub fn new(config: IssuerdConfig) -> Self {
+    pub fn new(config: ProviderConfig) -> Self {
         Self { config, agent: http::agent(), token: None }
     }
 }
