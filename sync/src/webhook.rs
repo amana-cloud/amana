@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ring::hmac;
 use rustls::pki_types::pem::PemObject;
@@ -29,6 +29,8 @@ const MAX_BODY: usize = 1 << 20;
 /// Deliveries handled at once. issuerd sends a few at a time; beyond this, a connection is closed
 /// at once, so a flood of them cannot exhaust the service's threads and memory.
 const MAX_CONNECTIONS: usize = 8;
+/// A delivery, TLS handshake included, is read and answered within this.
+const DEADLINE: Duration = Duration::from_secs(10);
 
 /// Starts listening in the background. Each relevant event sends on `wake`.
 pub fn listen(config: WebhookConfig, realm: String, wake: Sender<()>) -> Result<()> {
@@ -95,8 +97,7 @@ fn serve(
     realm: &str,
     wake: &Sender<()>,
 ) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let mut stream = Deadline::new(stream, DEADLINE);
     match tls {
         Some(config) => {
             let mut stream = StreamOwned::new(ServerConnection::new(config)?, stream);
@@ -104,9 +105,49 @@ fn serve(
             stream.conn.send_close_notify();
             stream.flush()?;
         }
-        None => exchange(&mut &stream, key, realm, wake)?,
+        None => exchange(&mut stream, key, realm, wake)?,
     }
     Ok(())
+}
+
+/// A connection that must be done with by a deadline: a timeout on each read alone lets a client
+/// sending a byte now and then hold its connection, and its slot, for as long as it likes.
+struct Deadline {
+    stream: TcpStream,
+    end: Instant,
+}
+
+impl Deadline {
+    fn new(stream: TcpStream, within: Duration) -> Self {
+        Self { stream, end: Instant::now() + within }
+    }
+
+    /// The time left, or an error once there is none.
+    fn left(&self) -> std::io::Result<Duration> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "request deadline passed"));
+        }
+        Ok(left)
+    }
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.left()?))?;
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Deadline {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.left()?))?;
+        self.stream.write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// Reads one request, answers it, and wakes the sync when it carries a relevant event.
@@ -312,6 +353,26 @@ mod tests {
         assert!(Slot::take(&active).is_none());
         drop(slots);
         assert!(Slot::take(&active).is_some());
+    }
+
+    #[test]
+    fn a_client_trickling_its_request_is_cut_off_at_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut client = TcpStream::connect(address).unwrap();
+            // Each byte well within a read timeout, the whole never done.
+            for byte in "POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nbody".bytes() {
+                if client.write_all(&[byte]).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let started = Instant::now();
+        assert!(read_request(Deadline::new(stream, Duration::from_millis(300))).is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
