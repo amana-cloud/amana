@@ -424,13 +424,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   }
 
   /** Every id a query finds, by pages when the server returns fewer than it found. */
-  async function queryAll(method: string, using: string[], args: Args): Promise<string[]> {
+  async function queryAll(method: string, using: string[], args: Args, from = 0): Promise<string[]> {
     const ids: string[] = [];
     for (;;) {
-      const [result] = await request(using, [[method, { ...args, position: ids.length, calculateTotal: true }, 'q']]);
+      const position = from + ids.length;
+      const [result] = await request(using, [[method, { ...args, position, calculateTotal: true }, 'q']]);
       const page = result.ids as string[];
       ids.push(...page);
-      if (page.length === 0 || ids.length >= ((result.total as number | undefined) ?? 0)) return ids;
+      if (page.length === 0 || from + ids.length >= ((result.total as number | undefined) ?? 0)) return ids;
     }
   }
 
@@ -1302,17 +1303,40 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       // Everything starting before the end: a repeating event is served from its first date only,
       // whatever the period; its occurrences are computed here.
       const before = new Date(to.getTime() + 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
-      const load = (calendar: Calendar) =>
-        queryAll('CalendarEvent/query', [CALENDARS], {
-          accountId: calendar.accountId,
-          filter: { inCalendar: calendar.id, before },
-        }).then((ids) =>
-          getMany<JmapEvent>(ids, {}, { method: 'CalendarEvent/get', using: [CALENDARS], account: calendar.accountId }),
-        );
-      const [found, mine] = await Promise.all([
-        Promise.all(shown.map(load)),
+      // Every calendar's query in one go, a further page only for one with more than the server returned.
+      const queries = (calendar: Calendar, position: number): Invocation => [
+        'CalendarEvent/query',
+        { accountId: calendar.accountId, filter: { inCalendar: calendar.id, before }, position, calculateTotal: true },
+        `q${calendar.id}`,
+      ];
+      const firsts = await requestAll(
+        [CALENDARS],
+        shown.map((calendar) => queries(calendar, 0)),
+      );
+      const ids = await Promise.all(
+        shown.map(async (calendar, i) => {
+          const found = [...(firsts[i].ids as string[])];
+          const total = (firsts[i].total as number | undefined) ?? 0;
+          if (found.length > 0 && found.length < total) {
+            found.push(...(await queryAll('CalendarEvent/query', [CALENDARS], queries(calendar, 0)[1], found.length)));
+          }
+          return found;
+        }),
+      );
+      // Then all their events, in as few requests as the server's limits allow.
+      const gets = shown.flatMap((calendar, i) =>
+        chunks(ids[i], session.maxObjectsInGet).map(
+          (chunk): Invocation => ['CalendarEvent/get', { accountId: calendar.accountId, ids: chunk }, String(i)],
+        ),
+      );
+      const [results, mine] = await Promise.all([
+        requestAll([CALENDARS], gets),
         participantIdentities().then((list) => list.map((c) => c.email)),
       ]);
+      const found: JmapEvent[][] = shown.map(() => []);
+      results.forEach((result, n) => {
+        found[Number(gets[n][2])].push(...(result.list as JmapEvent[]));
+      });
       return shown.flatMap((calendar, i) =>
         found[i].flatMap((e) => occurrences(seriesOf(e, calendar, mine), from, to, floatingZone)),
       );
