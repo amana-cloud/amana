@@ -4,7 +4,8 @@
 # issuerd trusts. A local CA signs it; issuerd trusts that CA next to the usual roots.
 set -eu
 cd /certs
-if [ ! -f sync.crt ]; then
+# All three or none: a volume left half-made by an interrupted run is made again.
+if [ ! -f sync.crt ] || [ ! -f sync.key ] || [ ! -f ca.crt ]; then
   apk add --no-cache openssl >/dev/null
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
     -subj "/CN=Amana development CA" -keyout ca.key -out ca.crt 2>/dev/null
