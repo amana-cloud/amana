@@ -354,6 +354,79 @@ Message ${i}.
   }).toPass();
 });
 
+test('a list page asked before the mailbox started over is dropped, even once the new one is asked', async ({
+  page,
+}) => {
+  const stamp = Date.now();
+  const stale = `${PREFIX} ancienne page ${stamp}`;
+  const word = `introuvable${stamp}`;
+  const staleId = await deliver(
+    'moi',
+    `From: Camille <camille@amana.test>
+To: moi@amana.test
+Subject: ${stale}
+Date: ${new Date().toUTCString()}
+Message-ID: <stale-${stamp}@amana.test>
+
+Ne correspond pas à la recherche.
+`,
+  );
+  await signIn(page, 'moi');
+
+  // The search's first page, held. The first one answers with a message that doesn't match, as the
+  // mail server could have before it started over: shown, it would show as a result.
+  type Call = [string, { filter?: unknown; position?: number; calculateTotal?: boolean }, string];
+  const held: (() => Promise<void>)[] = [];
+  let restart = false;
+  await page.route('**/jmap/', async (route) => {
+    const body = route.request().postDataJSON() as { methodCalls: Call[] };
+    const [name, args] = body.methodCalls[0];
+    if (restart && name === 'Email/changes') {
+      // The server can't tell what changed: the mailbox starts over, its lists with it. Once.
+      restart = false;
+      const json = { methodResponses: [['error', { type: 'cannotCalculateChanges' }, body.methodCalls[0][2]]] };
+      return route.fulfill({ json: { ...json, sessionState: '0' } });
+    }
+    const searchPage = name === 'Email/query' && !args.calculateTotal && JSON.stringify(args.filter).includes(word);
+    if (!searchPage) return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    if (held.length === 0) json.methodResponses[0][1].ids = [staleId];
+    held.push(() => route.fulfill({ response, json }));
+  });
+
+  const list = page.getByRole('region', { name: 'Conversations' });
+  await list.getByRole('searchbox').fill(word);
+  await expect.poll(() => held.length).toBe(1);
+
+  // New mail while the page is asked: the reload finds the mailbox started over.
+  restart = true;
+  await deliver(
+    'moi',
+    `From: Camille <camille@amana.test>
+To: moi@amana.test
+Subject: ${PREFIX} relance ${stamp}
+Date: ${new Date().toUTCString()}
+Message-ID: <restart-${stamp}@amana.test>
+
+Une nouvelle.
+`,
+  );
+  await expect.poll(() => held.length, { timeout: 15_000 }).toBe(2);
+
+  // The old page comes back whole (its message last) while the new one is still asked, then the new one.
+  const staleLoaded = page.waitForResponse((response) => {
+    const data = response.request().postData() ?? '';
+    return data.includes('"Email/get"') && data.includes(staleId) && !data.includes('["threadId"]');
+  });
+  await held[0]();
+  await staleLoaded;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  await held[1]();
+  await expect(list).toContainText(`Aucun résultat pour « ${word} »`);
+  await expect(list.getByText(stale, { exact: true })).toHaveCount(0);
+});
+
 /** Opens the account panel of the signed-in user. */
 async function openAccount(page: Page, address: string) {
   await page
