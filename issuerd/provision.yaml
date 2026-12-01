@@ -3,9 +3,17 @@
 # issuerd applies this file once per marker. Bump the marker to apply new
 # objects to an existing database: objects that already exist are skipped,
 # including their group memberships (set those through the admin console).
-marker: amana-5
+marker: amana-6
 
 realms:
+  # issuerd's own administration (admin console, admin API). Its storage is PostgreSQL, which, unlike
+  # SQLite, does not make this realm by itself: the realm, its realm-management roles and the admin
+  # user below are what that bootstrap would have made.
+  - name: master
+    display_name: Master
+    enabled: true
+    ssl_required: none
+
   - name: amana
     display_name: Amana
     enabled: true
@@ -59,6 +67,15 @@ clients:
       admin_api_access: "true"
 
 roles:
+  # Realm management on master: the admin user has them all, the sync service's account some.
+  - { realm: master, name: manage-realm, description: Manage realm settings }
+  - { realm: master, name: view-realm, description: View realm settings }
+  - { realm: master, name: manage-users, description: Manage users }
+  - { realm: master, name: view-users, description: View users }
+  - { realm: master, name: manage-clients, description: Manage clients }
+  - { realm: master, name: view-clients, description: View clients }
+  - { realm: master, name: impersonation, description: Impersonate users }
+
   # Administers the organization in Amana (tokens carry it in realm_access.roles).
   - realm: amana
     name: amana-admin
@@ -72,6 +89,13 @@ groups:
     name: support
 
 users:
+  # issuerd's administrator, for its admin console (/admin/console).
+  - realm: master
+    username: admin
+    enabled: true
+    password: amana-dev
+    realm_roles: [manage-realm, view-realm, manage-users, view-users, manage-clients, view-clients, impersonation]
+
   - realm: amana
     username: moi
     email: moi@amana.test

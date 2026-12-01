@@ -63,11 +63,27 @@ Without them, the demo still works, but signing in cannot reach the identity pro
 The app calls `/api` and `/jmap` on its own origin. In development, Vite passes both on to the sync
 service on port 8590; in production, the TLS proxy does.
 
+## Database
+
+Amana needs a PostgreSQL server (tested with PostgreSQL 18). Each service that stores data has a
+database and a role of its own on it, and reaches no other: issuerd today.
+
+In the development stack (`docker-compose.yml`), `postgres-setup` makes them at every start, from
+`DATABASES`: `name:password`
+pairs, space-separated, each name being both the role and the database it owns. What exists is kept,
+what is missing is created, and each role's password is set to the one given. A service that needs a
+database adds itself there and waits for `postgres-setup` to complete. On a server of your own, make
+the same databases and roles once, by hand or with `postgres/setup.sh` (it reads `DATABASES`, and the
+usual `PGHOST`, `PGUSER` and `PGPASSWORD`).
+
 ## Identity provider
 
 `issuerd/issuerd.toml` and `issuerd/provision.yaml` set up the development realm: the web app's
 client, the sync service's client, the `amana-admin` role, the webhooks and a few people and
-groups. `keycloak/amana-realm.json` sets up the same realm in Keycloak, for the stack of
+groups. issuerd stores them in its PostgreSQL database (`[storage.postgres]`). On PostgreSQL,
+issuerd does not make its `master` realm by itself, as it does on SQLite: the provision file
+defines it, with its realm-management roles and its `admin` user, and the sync service's client
+lives there. `keycloak/amana-realm.json` sets up the same realm in Keycloak, for the stack of
 `docker-compose.keycloak.yml`. Their secrets and passwords are for development only.
 
 ### Keycloak

@@ -1,7 +1,8 @@
 # Architecture
 
-Amana is four parts. Only the web app and the sync service are Amana's own code; the identity
-provider, the mail server and the antivirus are existing software that Amana configures.
+Amana is five parts. Only the web app and the sync service are Amana's own code; the identity
+provider, the mail server, the antivirus and the database are existing software that Amana
+configures.
 
 ```
  browser ──► web app (client/, React)
@@ -10,6 +11,10 @@ provider, the mail server and the antivirus are existing software that Amana con
                ▼            ▼
       identity provider ◄── sync service (sync/, Rust) ──► mail server ──► antivirus
      (issuerd or Keycloak)                                  (Stalwart)      (ClamAV)
+              │
+              ▼
+          database
+        (PostgreSQL)
 ```
 
 ## The parts
@@ -47,6 +52,10 @@ serves JMAP, and checks every request's token itself. Amana relies on its manage
 
 **Antivirus** (ClamAV). Called by the mail server as a milter on every message: received over SMTP,
 or sent from the web app.
+
+**Database** (PostgreSQL). One server, with a database and a role of its own for each service that
+needs one: issuerd today. A service reaches its own database only, and never reads another's
+tables. The mail server keeps its own storage.
 
 ## A request, end to end
 
