@@ -1,0 +1,176 @@
+{
+  "realm": "amana",
+  "displayName": "Amana",
+  "enabled": true,
+  "sslRequired": "none",
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "fr",
+    "en"
+  ],
+  "defaultLocale": "fr",
+  "loginWithEmailAllowed": true,
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "offlineSessionIdleTimeout": 2592000,
+  "roles": {
+    "realm": [
+      {
+        "name": "amana-admin",
+        "description": "Administers the organization in Amana"
+      }
+    ]
+  },
+  "groups": [
+    {
+      "name": "direction",
+      "path": "/direction"
+    },
+    {
+      "name": "support",
+      "path": "/support"
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "amana-web",
+      "name": "Amana",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://127.0.0.1:5317/"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:5317"
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "basic",
+        "profile",
+        "email",
+        "roles"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:5317/",
+        "logoUri": "http://127.0.0.1:5317/amana.svg"
+      }
+    },
+    {
+      "clientId": "amana-sync",
+      "name": "Amana directory sync",
+      "publicClient": false,
+      "secret": "amana-dev-sync-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "kc-admin-api"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-amana-sync",
+      "enabled": true,
+      "serviceAccountClientId": "amana-sync",
+      "clientRoles": {
+        "realm-management": [
+          "view-users",
+          "manage-users",
+          "view-realm",
+          "manage-realm",
+          "view-clients",
+          "manage-clients"
+        ]
+      }
+    },
+    {
+      "username": "moi",
+      "email": "moi@amana.test",
+      "emailVerified": true,
+      "firstName": "Moi",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "amana-dev",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/direction"
+      ],
+      "realmRoles": [
+        "default-roles-amana",
+        "amana-admin"
+      ]
+    },
+    {
+      "username": "camille",
+      "email": "camille@amana.test",
+      "emailVerified": true,
+      "firstName": "Camille",
+      "lastName": "Laurent",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "amana-dev",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/support"
+      ],
+      "realmRoles": [
+        "default-roles-amana"
+      ]
+    },
+    {
+      "username": "hugo",
+      "email": "hugo@amana.test",
+      "emailVerified": true,
+      "firstName": "Hugo",
+      "lastName": "Bernard",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "amana-dev",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/support"
+      ],
+      "realmRoles": [
+        "default-roles-amana"
+      ]
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"up-username-not-idn-homograph\":{},\"username-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  }
+}

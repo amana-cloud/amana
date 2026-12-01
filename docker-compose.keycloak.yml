@@ -1,0 +1,68 @@
+# The local stack with Keycloak as the identity provider, in place of issuerd:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
+#
+# The realm, its clients and its people come from keycloak/amana-realm.json, imported at first
+# start. Keycloak sends no webhooks: the sync follows its changes at each round (SYNC_INTERVAL),
+# and at once those made through Amana. Admin console: http://keycloak.localhost:8080/admin
+# (admin / amana-dev). KEYCLOAK_PORT=18080 when 8080 is taken, as ISSUERD_PORT.
+services:
+  # Left out: started only with --profile issuerd.
+  issuerd:
+    profiles: [issuerd]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # Development-only master realm admin.
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: amana-dev
+      # Same name and port inside and out: the issuer must be the same for the browser and the
+      # mail server alike.
+      KC_HTTP_PORT: ${KEYCLOAK_PORT:-8080}
+      KC_HOSTNAME: http://keycloak.localhost:${KEYCLOAK_PORT:-8080}
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8080}:${KEYCLOAK_PORT:-8080}"
+    volumes:
+      - ./keycloak/amana-realm.json:/opt/keycloak/data/import/amana-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
+    networks:
+      default:
+        # The issuer name, resolvable from the mail server and the sync too.
+        aliases: [keycloak.localhost]
+    healthcheck:
+      # The image has no HTTP client: asked by hand, on the management port.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  sync:
+    environment:
+      ISSUERD_URL: ""
+      KEYCLOAK_URL: http://keycloak.localhost:${KEYCLOAK_PORT:-8080}
+      KEYCLOAK_REALM: amana
+      # Service account of the realm's amana-sync client (keycloak/amana-realm.json).
+      KEYCLOAK_SYNC_CLIENT_ID: amana-sync
+      KEYCLOAK_SYNC_CLIENT_SECRET: amana-dev-sync-secret
+      OIDC_ISSUER: http://keycloak.localhost:${KEYCLOAK_PORT:-8080}/realms/amana
+      # No webhooks from Keycloak: the rounds catch what changes in its console.
+      WEBHOOK_LISTEN: ""
+      SYNC_INTERVAL: "30"
+    depends_on: !override
+      keycloak:
+        condition: service_healthy
+      stalwart:
+        condition: service_started
+
+volumes:
+  keycloak-data:
