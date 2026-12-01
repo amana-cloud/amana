@@ -40,8 +40,11 @@ export function useList(
   const key = keyOf(query);
   const latest = useRef({ query, key });
   latest.current = { query, key };
-  /** Requests running, by list: one at a time each. */
-  const running = useRef(new Set<string>());
+  /**
+   * Requests running, by list: one at a time each. Each its own token: one started before the
+   * source started over is told apart from the one started after, and its page dropped.
+   */
+  const running = useRef(new Map<string, symbol>());
 
   // The source started over: what was loaded is gone.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the generation changes, on purpose.
@@ -53,7 +56,9 @@ export function useList(
   const load = useCallback(
     async (key: string, query: ListQuery, start: PageStart | null) => {
       if (running.current.has(key)) return;
-      running.current.add(key);
+      const token = Symbol(key);
+      running.current.set(key, token);
+      const ours = () => running.current.get(key) === token;
       const update = (patch: Partial<ListWindow>) =>
         setWindows((map) => {
           const current = map.get(key) ?? { hits: new Set(), horizon: null, next: null, loading: false, failed: false };
@@ -62,7 +67,7 @@ export function useList(
       update({ loading: true, failed: false });
       try {
         const page = await source.page(query, start, PAGE_SIZE);
-        if (!running.current.has(key)) return; // Started over meanwhile.
+        if (!ours()) return; // Started over meanwhile.
         merge(page.emails);
         const last = page.hits[page.hits.length - 1];
         setWindows((map) => {
@@ -80,9 +85,9 @@ export function useList(
         });
       } catch (error) {
         console.warn('List page unavailable', error);
-        update({ loading: false, failed: true });
+        if (ours()) update({ loading: false, failed: true });
       } finally {
-        running.current.delete(key);
+        if (ours()) running.current.delete(key);
       }
     },
     [source, merge],
