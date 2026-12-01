@@ -230,6 +230,7 @@ async function asUser(username: string) {
       headers: { authorization, 'content-type': 'application/json' },
       body: JSON.stringify({ using: MAIL, methodCalls }),
     });
+    if (!response.ok) throw new Error(`JMAP for ${username}: ${response.status} ${await response.text()}`);
     return (await response.json()).methodResponses;
   };
   return { authorization, accountId, accountIds, jmap };
