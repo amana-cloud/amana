@@ -14,7 +14,7 @@ import { colorOf } from './colors';
 import { addDays, isoDate, monthOf, sameDay, sameMonth, weekOf, weeksOf } from './dates';
 import { EventChip } from './EventChip';
 import { EventDetails } from './EventDetails';
-import { draftAt, draftOf, EventDialog, type EventDraft } from './EventDialog';
+import { draftAt, draftFrom, draftOf, EventDialog, type EventDraft } from './EventDialog';
 import { allDayOn, eventKey, timedOn } from './events';
 import { MiniMonth } from './MiniMonth';
 import { calendarChanged } from './Reminders';
@@ -179,10 +179,17 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     if (!api || !editor) return;
     const { event, scope } = editor;
     setEditor(null);
-    (event ? api.updateEvent(event, next, scope) : api.createEvent(next)).then(() => {
-      reload();
-      calendarChanged();
-    }, notSaved);
+    (event ? api.updateEvent(event, next, scope) : api.createEvent(next)).then(
+      () => {
+        reload();
+        calendarChanged();
+      },
+      (error) => {
+        // Refused: the form comes back as it was filled in, nothing typed is lost.
+        setEditor({ draft: draftFrom(next), event, scope });
+        notSaved(error);
+      },
+    );
   };
 
   /** Gone from the grid at once (the whole series, or the occurrence); back if the server refuses. */

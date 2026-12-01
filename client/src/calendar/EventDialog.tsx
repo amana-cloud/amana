@@ -50,6 +50,29 @@ export interface EventDraft {
   participants: Contact[];
 }
 
+/** The form as it was filled in, from what it gave: shown again when the server refused it. */
+export function draftFrom(next: NewCalendarEvent): EventDraft {
+  const [startDate, startTime = '09:00'] = next.start.split('T');
+  const [endDay, endTime = '10:00'] = next.end.split('T');
+  return {
+    title: next.title,
+    calendarKey: keyOf(next.calendar),
+    allDay: next.allDay,
+    startDate,
+    startTime,
+    // A whole day's end is the day after it; the form shows the last day.
+    endDate: next.allDay ? isoDate(addDays(new Date(`${endDay}T00:00`), -1)) : endDay,
+    endTime,
+    location: next.location,
+    description: next.description,
+    repeat: next.repeat,
+    rule: next.rule,
+    timeZone: next.timeZone,
+    reminders: next.reminders,
+    participants: next.participants,
+  };
+}
+
 interface Props {
   /** The calendars an event may go in. */
   calendars: Calendar[];

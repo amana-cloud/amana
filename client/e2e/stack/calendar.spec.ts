@@ -107,3 +107,24 @@ test('an invitation reaches who is invited, their answer the organizer; cancelle
   await cancelled.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
   await expect(event(camille)).toBeHidden();
 });
+
+test('an event the mail server refuses comes back in its form, as it was filled in', async ({ page }) => {
+  await signIn(page, 'moi');
+  await openCalendar(page);
+  // The mail server refusing the new event, as it would one over a quota.
+  await page.route('**/jmap/', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (!body.includes('"CalendarEvent/set"')) return route.continue();
+    await route.fulfill({ status: 503, body: 'unavailable' });
+  });
+
+  const title = `${PREFIX} refusé ${Date.now()}`;
+  await page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill(title);
+  await dialog.getByLabel('Lieu').fill('Salle B');
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+
+  await expect(dialog.getByLabel('Titre')).toHaveValue(title);
+  await expect(dialog.getByLabel('Lieu')).toHaveValue('Salle B');
+});
