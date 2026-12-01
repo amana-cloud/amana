@@ -57,6 +57,12 @@ impl ProviderKind {
             ProviderKind::Keycloak => "Keycloak",
         }
     }
+
+    /// Tells the sync of each change through webhooks (webhook.rs); otherwise only the rounds see
+    /// changes made elsewhere than through Amana.
+    pub fn sends_webhooks(self) -> bool {
+        self == ProviderKind::Issuerd
+    }
 }
 
 #[derive(Clone)]
@@ -150,9 +156,9 @@ fn provider() -> Result<ProviderConfig> {
 pub fn load() -> Result<Config> {
     let provider = provider()?;
     let webhook = webhook()?;
-    if webhook.is_some() && provider.kind != ProviderKind::Issuerd {
-        // Keycloak sends no webhooks of its own: the rounds follow its changes.
-        return Err("WEBHOOK_LISTEN: only issuerd sends webhooks; leave it unset with Keycloak".into());
+    if webhook.is_some() && !provider.kind.sends_webhooks() {
+        let name = provider.kind.name();
+        return Err(format!("WEBHOOK_LISTEN: {name} sends no webhooks; leave it unset").into());
     }
     let (url, realm) = (&provider.url, &provider.realm);
     let interval = match optional("SYNC_INTERVAL") {

@@ -16,8 +16,8 @@ use ureq::http::Response;
 
 use crate::config::ProviderConfig;
 use crate::directory::{
-    Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin, DirectoryGroup,
-    DirectoryProvider, DirectoryUser, NewUser, Refusal,
+    Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, NewUser, Refusal, decode_attributes, segment,
 };
 use crate::http::{self, Result};
 
@@ -30,7 +30,7 @@ struct RawUser {
     last_name: Option<String>,
     enabled: bool,
     #[serde(default)]
-    attributes: Option<HashMap<String, Vec<String>>>,
+    attributes: Option<Attributes>,
 }
 
 #[derive(Deserialize)]
@@ -38,9 +38,7 @@ struct RawUser {
 struct RawGroup {
     id: String,
     name: String,
-    /// Filled by Keycloak before 23 only: later ones give the count, and the children apart.
-    #[serde(default)]
-    sub_groups: Vec<RawGroup>,
+    /// The children are counted here, and listed apart.
     #[serde(default)]
     sub_group_count: u64,
 }
@@ -77,7 +75,7 @@ impl DirectoryProvider for Keycloak {
         self.flatten(top, &mut groups)?;
         let mut membership: HashMap<String, Vec<String>> = HashMap::new();
         for group in &groups {
-            for member in self.all::<Member>(&format!("groups/{}/members", group.id))? {
+            for member in self.all::<Member>(&format!("groups/{}/members?briefRepresentation=true", group.id))? {
                 membership.entry(member.id).or_default().push(group.id.clone());
             }
         }
@@ -85,9 +83,7 @@ impl DirectoryProvider for Keycloak {
             .all::<RawUser>("users")?
             .into_iter()
             .map(|u| {
-                let delegates =
-                    attribute(&u, DELEGATES_ATTRIBUTE).iter().filter_map(|v| Delegation::decode(v)).collect();
-                let departure = attribute(&u, DEPARTURE_ATTRIBUTE).first().and_then(|v| Departure::decode(v));
+                let (delegates, departure) = decode_attributes(u.attributes.as_ref());
                 DirectoryUser {
                     group_ids: membership.remove(&u.id).unwrap_or_default(),
                     id: u.id,
@@ -128,10 +124,7 @@ impl DirectoryProvider for Keycloak {
         for name in &missing {
             attributes.push(declared_attribute(name));
         }
-        self.change(Verb::Put, "users/profile", Some(&profile)).map_err(|refusal| match refusal {
-            Refusal::Failed(error) => error,
-            other => format!("keycloak users/profile: {other:?}").into(),
-        })?;
+        failure("users/profile", self.change(Verb::Put, "users/profile", Some(&profile)))?;
         Ok(missing)
     }
 }
@@ -207,12 +200,6 @@ enum Verb {
     Delete,
 }
 
-/// An id as one path segment: anything that could leave it is refused before a request is made.
-fn segment(id: &str) -> Change<&str> {
-    let valid = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if valid { Ok(id) } else { Err(Refusal::NotFound) }
-}
-
 /// Keycloak's explanation from an error body: `errorMessage` from most of the admin API,
 /// `error_description` from a password policy; the body itself otherwise.
 fn provider_message(text: &str) -> String {
@@ -230,13 +217,10 @@ fn created_id(location: Option<&str>) -> Option<String> {
 }
 
 impl Keycloak {
-    /// Groups and their subgroups, as one list. Keycloak 23 and later leave the children out of
-    /// the list and count them: they are asked for apart.
+    /// Groups and their subgroups, as one list.
     fn flatten(&mut self, groups: Vec<RawGroup>, into: &mut Vec<DirectoryGroup>) -> Result<()> {
         for group in groups {
-            let children = if !group.sub_groups.is_empty() {
-                group.sub_groups
-            } else if group.sub_group_count > 0 {
+            let children = if group.sub_group_count > 0 {
                 self.all(&format!("groups/{}/children", group.id))?
             } else {
                 Vec::new()
@@ -283,7 +267,8 @@ impl Keycloak {
     fn all<T: DeserializeOwned>(&mut self, path: &str) -> Result<Vec<T>> {
         let mut items = Vec::new();
         for first in (0..).step_by(PAGE) {
-            let page: Vec<T> = self.get(&format!("{path}?first={first}&max={PAGE}"))?;
+            let separator = if path.contains('?') { '&' } else { '?' };
+            let page: Vec<T> = self.get(&format!("{path}{separator}first={first}&max={PAGE}"))?;
             let last = page.len() < PAGE;
             items.extend(page);
             if last {
@@ -299,10 +284,7 @@ impl Keycloak {
     }
 
     fn post(&mut self, path: &str, body: &Value) -> Result<()> {
-        self.change(Verb::Post, path, Some(body)).map(drop).map_err(|refusal| match refusal {
-            Refusal::Failed(error) => error,
-            other => format!("keycloak {path}: {other:?}").into(),
-        })
+        failure(path, self.change(Verb::Post, path, Some(body))).map(drop)
     }
 
     /// Creates a user or a group; returns its id.
@@ -390,41 +372,37 @@ fn refusal(path: &str, mut response: Response<ureq::Body>) -> Change<Value> {
     }
 }
 
+/// A refusal where none is expected, as an error.
+fn failure<T>(path: &str, change: Change<T>) -> Result<T> {
+    change.map_err(|refusal| match refusal {
+        Refusal::Failed(error) => error,
+        other => format!("keycloak {path}: {other:?}").into(),
+    })
+}
+
 /// The mappers behind the claims Amana's tokens carry on top of the standard ones.
 fn token_claims(client_id: &str) -> [Value; 3] {
     [
         // aud: Keycloak leaves the client out of its own access tokens' audience, which the mail
         // server and the backend check.
-        mapper(
-            "amana audience",
-            "oidc-audience-mapper",
-            json!({ "included.client.audience": client_id, "access.token.claim": "true", "introspection.token.claim": "true" }),
-        ),
+        mapper("amana audience", "oidc-audience-mapper", json!({ "included.client.audience": client_id })),
         // realm_access.roles: amana-admin administers the organization. The realm's "roles" scope
         // puts them in the access token, not in userinfo, where the web app reads them.
         mapper(
             "amana realm roles",
             "oidc-usermodel-realm-role-mapper",
-            claim(json!({ "claim.name": "realm_access.roles", "multivalued": "true", "jsonType.label": "String" })),
+            json!({ "claim.name": "realm_access.roles", "multivalued": "true", "jsonType.label": "String" }),
         ),
         // groups: the user's groups by name, which are also their shared mailboxes.
-        mapper(
-            "amana groups",
-            "oidc-group-membership-mapper",
-            claim(json!({ "claim.name": "groups", "full.path": "false" })),
-        ),
+        mapper("amana groups", "oidc-group-membership-mapper", json!({ "claim.name": "groups", "full.path": "false" })),
     ]
 }
 
 /// In every token the web app and the mail server read.
-fn claim(mut config: Value) -> Value {
+fn mapper(name: &str, kind: &str, mut config: Value) -> Value {
     for token in ["access.token.claim", "id.token.claim", "userinfo.token.claim", "introspection.token.claim"] {
         config[token] = json!("true");
     }
-    config
-}
-
-fn mapper(name: &str, kind: &str, config: Value) -> Value {
     json!({ "name": name, "protocol": "openid-connect", "protocolMapper": kind, "config": config })
 }
 
@@ -460,21 +438,9 @@ fn declared_attribute(name: &str) -> Value {
     })
 }
 
-fn attribute(user: &RawUser, name: &str) -> Vec<String> {
-    user.attributes.as_ref().and_then(|a| a.get(name)).cloned().unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_id_stays_one_path_segment() {
-        assert_eq!(segment("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9").ok(), Some("4a364c53-9eb3-4c83-b7a3-ed2c689ef1a9"));
-        for id in ["", "..", "u1/reset-password", "u1?x=1", "u1%2F"] {
-            assert!(matches!(segment(id), Err(Refusal::NotFound)), "{id}");
-        }
-    }
 
     #[test]
     fn the_providers_message_is_kept() {
@@ -507,11 +473,11 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((user.first_name.as_deref(), user.last_name.as_deref()), (Some("Camille"), Some("Laurent")));
-        assert_eq!(attribute(&user, DELEGATES_ATTRIBUTE), ["u2|2026-12-31"]);
+        assert_eq!(decode_attributes(user.attributes.as_ref()).0[0].to, "u2");
         let group: RawGroup =
             serde_json::from_value(json!({ "id": "g1", "name": "support", "path": "/support", "subGroupCount": 2 }))
                 .unwrap();
-        assert_eq!((group.sub_group_count, group.sub_groups.len()), (2, 0));
+        assert_eq!(group.sub_group_count, 2);
     }
 
     #[test]

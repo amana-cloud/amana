@@ -30,8 +30,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use config::Config;
-use config::{ProviderConfig, ProviderKind};
+use config::{Config, ProviderConfig, ProviderKind};
 use directory::DirectoryProvider;
 use http::Result;
 use issuerd::Issuerd;
@@ -147,9 +146,8 @@ fn main() -> ExitCode {
             }
         };
     }
-    let provider_config = &sync.config.provider;
-    let (name, realm) = (provider_config.kind.name(), &provider_config.realm);
-    println!("sync: {name} realm {realm} → {}, every {}s", sync.config.domain, interval.as_secs());
+    let idp = &sync.config.provider;
+    println!("sync: {} realm {} → {}, every {}s", idp.kind.name(), idp.realm, sync.config.domain, interval.as_secs());
     // Kept here as well, so waiting never ends early when no webhook listener holds a sender.
     let (wake, woken) = mpsc::channel();
     if let Some(webhook) = sync.config.webhook.clone()
