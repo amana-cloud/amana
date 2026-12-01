@@ -14,6 +14,8 @@ pub struct Config {
     pub oidc: OidcConfig,
     /// Antivirus milter the mail server passes every message to, if any.
     pub milter: Option<Milter>,
+    /// Messages an account may send in an hour; none for no limit.
+    pub send_limit: Option<u64>,
     /// Time between two synchronizations.
     pub interval: Duration,
     /// Where the identity provider's webhook deliveries arrive, if anywhere.
@@ -120,6 +122,10 @@ pub fn load() -> Result<Config> {
         Some(v) => v.parse().map_err(|_| format!("SYNC_INTERVAL must be a number of seconds, got \"{v}\""))?,
         None => 30,
     };
+    let send_limit = match optional("SEND_LIMIT") {
+        Some(v) => v.parse().map_err(|_| format!("SEND_LIMIT must be a number of messages, got \"{v}\""))?,
+        None => 100,
+    };
     Ok(Config {
         oidc: OidcConfig {
             issuer: optional("OIDC_ISSUER").unwrap_or_else(|| format!("{issuerd_url}/realms/{realm}")),
@@ -139,6 +145,7 @@ pub fn load() -> Result<Config> {
         },
         domain: required("MAIL_DOMAIN")?,
         milter: optional("MILTER").as_deref().map(parse_milter).transpose()?,
+        send_limit: (send_limit > 0).then_some(send_limit),
         interval: Duration::from_secs(interval),
         webhook: webhook()?,
         api: match optional("API_LISTEN") {

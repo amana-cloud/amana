@@ -26,7 +26,8 @@ in the browser on generated demo data, with no server at all.
    mailbox, every member access to their groups' mailboxes, every delegate access to the folders
    they were given. It runs on start, at each change the identity provider reports (webhooks), and
    every `SYNC_INTERVAL` seconds as a safety net. It also sets up the mail server once: the mail
-   domain, the OpenID Connect directory the mail server checks tokens against, the antivirus milter.
+   domain, the OpenID Connect directory the mail server checks tokens against, the antivirus milter,
+   the limit on the messages each account sends in an hour.
 2. *Backend API* (`/api`). The administration and the person's own delegation settings. Admin
    routes check the person's token and the admin role, then act with the sync service's own rights
    on the identity provider: a person's token never reaches the provider's admin API.

@@ -22,7 +22,8 @@ pub fn set_up(
         None => false,
     };
     let relayed = config.api.is_some() && know_people_behind_the_relay(stalwart)?;
-    if trusted || scanned || relayed {
+    let limited = limit_sending(stalwart, config.send_limit)?;
+    if trusted || scanned || relayed || limited {
         stalwart.reload_settings()?;
         println!("+ mail server: settings reloaded");
     }
@@ -114,9 +115,71 @@ fn scan_with_antivirus(stalwart: &mut Stalwart, milter: &Milter) -> Result<bool>
     Ok(true)
 }
 
+/// Names the sync's own limit among the mail server's, which it leaves alone.
+const SEND_LIMIT: &str = "Amana: messages each account sends in an hour";
+
+/// Limits the messages each account sends: from the web app or a mail client alike, as the mail
+/// server counts them by who signed in. A compromised account cannot then send without bound and
+/// get the domain's mail refused elsewhere. Mail received from other servers is not counted.
+fn limit_sending(stalwart: &mut Stalwart, limit: Option<u64>) -> Result<bool> {
+    let throttles = stalwart.get("MtaInboundThrottle", None, None)?;
+    let ours = throttles.iter().find(|t| t["description"] == SEND_LIMIT);
+    let Some(mut change) = send_limit_change(ours, limit) else { return Ok(false) };
+    change["accountId"] = json!(stalwart.account_id()?);
+    stalwart.call(json!([["x:MtaInboundThrottle/set", change, "t"]]))?;
+    match limit {
+        Some(count) => println!("+ mail server: each account sends at most {count} messages an hour"),
+        None => println!("+ mail server: no limit on the messages accounts send"),
+    }
+    Ok(true)
+}
+
+/// The `x:MtaInboundThrottle/set` arguments that bring the sync's limit in line, none when it is.
+fn send_limit_change(current: Option<&serde_json::Value>, limit: Option<u64>) -> Option<serde_json::Value> {
+    let id = current.and_then(|t| t["id"].as_str());
+    let Some(count) = limit else { return id.map(|id| json!({ "destroy": [id] })) };
+    let wanted = json!({
+        "description": SEND_LIMIT,
+        "enable": true,
+        "key": { "authenticatedAs": true },
+        // Only who signed in: other servers' mail has nobody to count against.
+        "match": { "match": {}, "else": "!is_empty(authenticated_as)" },
+        "rate": { "count": count, "period": 3_600_000 },
+    });
+    match (id, current) {
+        (Some(id), Some(current)) => {
+            let same = wanted.as_object()?.iter().all(|(key, value)| &current[key] == value);
+            (!same).then(|| json!({ "update": { id: wanted } }))
+        }
+        _ => Some(json!({ "create": { "limit": wanted } })),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_account_s_sending_is_limited_as_configured() {
+        let created = send_limit_change(None, Some(100)).unwrap();
+        assert_eq!(created["create"]["limit"]["rate"], json!({ "count": 100, "period": 3_600_000 }));
+        assert_eq!(created["create"]["limit"]["key"], json!({ "authenticatedAs": true }));
+
+        // As the mail server returns it: in line, nothing to do.
+        let mut current = created["create"]["limit"].clone();
+        current["id"] = json!("t1");
+        assert_eq!(send_limit_change(Some(&current), Some(100)), None);
+
+        // Changed, or turned off on the server: set again.
+        let raised = send_limit_change(Some(&current), Some(500)).unwrap();
+        assert_eq!(raised["update"]["t1"]["rate"]["count"], 500);
+        current["enable"] = json!(false);
+        assert!(send_limit_change(Some(&current), Some(100)).unwrap()["update"]["t1"].is_object());
+
+        // No limit wanted: removed, and nothing when there was none.
+        assert_eq!(send_limit_change(Some(&current), None), Some(json!({ "destroy": ["t1"] })));
+        assert_eq!(send_limit_change(None, None), None);
+    }
 
     #[test]
     fn the_mail_server_is_told_once_to_read_the_relay_s_header() {

@@ -27,6 +27,7 @@ Read from the environment when the service starts (`sync/src/config.rs`).
 | `STALWART_ADMIN` | yes | A mail server administrator, for its management API: `user:password`, or an API key (see [Production](../README.md#production)). |
 | `MAIL_DOMAIN` | yes | The organization's main mail domain: everyone's address is `username@MAIL_DOMAIN`. |
 | `MILTER` | no | `host:port` of the antivirus milter the mail server calls on every message, received or sent. |
+| `SEND_LIMIT` | no | Messages each account may send in an hour, from the web app or a mail client. Defaults to 100; `0` lifts the limit. |
 
 ### Reconciliation
 
