@@ -87,8 +87,13 @@ To run the stack on Keycloak instead of issuerd, add its compose file, and point
 (`VITE_OIDC_ISSUER=http://keycloak.localhost:8080/realms/amana`):
 
 ```sh
+docker compose stop    # the issuerd stack, if it runs: both use the same ports
 docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
 ```
+
+It is a compose project of its own (`amana-keycloak`), with its own mailboxes: the issuerd stack's
+follow issuerd's ids, which Keycloak's would clash with. `docker compose start` brings the issuerd
+stack back, once this one is stopped.
 
 Its admin console is at `http://keycloak.localhost:8080/admin` (`admin` / `amana-dev`), and
 `KEYCLOAK_PORT` plays the part of `ISSUERD_PORT`, for the seed script and the stack tests too:

@@ -72,7 +72,8 @@ groups. `keycloak/amana-realm.json` sets up the same realm in Keycloak, for the 
 
 ### Keycloak
 
-Tested with Keycloak 26.8. The realm needs:
+Keycloak 24 or later, for its user profile and the subgroup counts the sync reads (tested with
+26.8). The realm needs:
 
 - **The web app's client**: public, standard flow with PKCE (`S256`), its address as redirect URI
   and web origin, and as post-logout redirect URI. Its id is `OIDC_AUDIENCE`.
@@ -92,6 +93,9 @@ attributes the profile does not declare.
 Keycloak requires a first and a last name by default, while Amana leaves both optional: a person
 added without one is asked for it when they first sign in. To spare them, make both optional in
 the realm's user profile, as the development realm does.
+
+A mapper the sync added and an admin changed afterwards is kept as it is: the sync says so at
+start and goes on.
 
 Keycloak sends no webhooks: the sync follows changes made in its console at each round
 (`SYNC_INTERVAL`), and those made through Amana at once.
