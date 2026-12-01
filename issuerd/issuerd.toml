@@ -1,5 +1,5 @@
 # Identity provider for local development (root docker-compose.yml).
-# Single node, SQLite storage, plain HTTP.
+# Single node, PostgreSQL storage (its own database on the compose's server), plain HTTP.
 
 bind = "0.0.0.0"
 # The compose file sets both from ISSUERD_PORT (default 8080).
@@ -12,8 +12,9 @@ issuer_url = "http://issuerd.localhost:8080"
 # Realm "amana", its users and the web app client; applied once, at first start.
 provision = "/etc/issuerd/provision.yaml"
 
-[storage.sqlite]
-path = "/home/nonroot/issuerd.db"
+[storage.postgres]
+# Made by postgres-setup (docker-compose.yml).
+url = "postgres://issuerd:amana-dev-issuerd@postgres:5432/issuerd"
 
 [cors]
 # The web app calls the token endpoint from its own origin.

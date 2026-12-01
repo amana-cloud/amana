@@ -37,7 +37,7 @@ to contribute, [CONTRIBUTING.md](CONTRIBUTING.md).
 Requirements: Docker with Compose, [Bun](https://bun.sh).
 
 ```sh
-docker compose up -d            # mail server, identity provider, antivirus, sync
+docker compose up -d            # database, mail server, identity provider, antivirus, sync
 docker compose logs -f sync     # wait for the first sync to finish
 bun scripts/seed-mail.ts        # optional: some mail to read (--reset starts over)
 
@@ -49,6 +49,11 @@ bun run dev                     # http://127.0.0.1:5317
 
 The first start of ClamAV downloads its signatures (about 300 MB) and can take a
 few minutes.
+
+issuerd keeps its data in PostgreSQL (the `postgres` service, not published on any port). A stack
+started before that kept it in SQLite: issuerd starts over with new ids for the same people, which
+the existing mailboxes would clash with. Start such a stack over with `docker compose down -v`,
+which also deletes its mail.
 
 Development accounts (all with the password `amana-dev`):
 

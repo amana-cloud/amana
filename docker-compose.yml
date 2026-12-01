@@ -6,6 +6,8 @@
 #   - sync:     sets up the mail server, then gives every issuerd user and group a mail account,
 #               told of each change by issuerd's webhooks; also Amana's backend API on http://localhost:8590
 #   - certs:    makes the certificate the sync service receives webhooks with (issuerd sends over HTTPS only)
+#   - postgres: the database server, one database and role per service that needs one (issuerd),
+#               made by postgres-setup at each start (see docs/configuration.md#database)
 services:
   certs:
     image: alpine:3.22
@@ -13,6 +15,37 @@ services:
     volumes:
       - ./certs/generate.sh:/generate.sh:ro
       - certs:/certs
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      # Development-only superuser, used by postgres-setup alone: each service has its own role.
+      POSTGRES_PASSWORD: amana-dev
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # One database and role per service, created when missing (postgres/setup.sh). A service that
+  # needs a database adds itself to DATABASES and waits for this one.
+  postgres-setup:
+    image: postgres:18-alpine
+    command: ["/setup.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: amana-dev
+      # name:password, space-separated (development-only passwords).
+      DATABASES: issuerd:amana-dev-issuerd
+    volumes:
+      - ./postgres/setup.sh:/setup.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   stalwart:
     image: stalwartlabs/stalwart:v1.1
@@ -55,8 +88,6 @@ services:
     image: issuerd/issuerd:0.2.9
     restart: unless-stopped
     environment:
-      # Development-only master realm admin "admin" (admin console at /admin/console).
-      ISSUERD_BOOTSTRAP_ADMIN_PASSWORD: amana-dev
       # The usual roots plus the development CA that signed the sync service's certificate.
       SSL_CERT_FILE: /certs/ca-bundle.pem
       # Same port inside and out: the issuer URL must work for the browser and the mail server alike.
@@ -69,8 +100,6 @@ services:
       - ./issuerd/provision.yaml:/etc/issuerd/provision.yaml:ro
       - ./issuerd/themes:/etc/issuerd/themes:ro
       - certs:/certs:ro
-      # The image runs as "nonroot": its home directory is writable, a new mount point would not be.
-      - issuerd-data:/home/nonroot
     networks:
       default:
         # The issuer name, resolvable from the mail server too.
@@ -83,6 +112,8 @@ services:
       start_period: 15s
     depends_on:
       certs:
+        condition: service_completed_successfully
+      postgres-setup:
         condition: service_completed_successfully
 
   sync:
@@ -127,8 +158,8 @@ services:
         condition: service_started
 
 volumes:
+  postgres-data:
   certs:
   stalwart-config:
   stalwart-data:
-  issuerd-data:
   clamav-data:
