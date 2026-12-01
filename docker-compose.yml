@@ -103,6 +103,8 @@ services:
       OIDC_ISSUER: http://issuerd.localhost:${ISSUERD_PORT:-8080}/realms/amana
       OIDC_AUDIENCE: amana-web
       MILTER: clamav:7357
+      # The end-to-end tests send much more than a person does: well above the default 100 an hour.
+      SEND_LIMIT: 2000
       # Webhook deliveries from issuerd (see its provision.yaml): changes arrive within seconds,
       # the periodic run only catches what a lost delivery would miss.
       WEBHOOK_LISTEN: 0.0.0.0:8443
