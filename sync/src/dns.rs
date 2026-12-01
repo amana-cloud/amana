@@ -138,9 +138,9 @@ fn dkim_key(text: &str) -> String {
 }
 
 /// Looks records up by name and kind.
-pub trait Resolver: Send {
+pub trait Resolver: Send + Sync {
     /// The values found, as a zone writes them; none when there are none, the name included.
-    fn lookup(&mut self, name: &str, kind: &str) -> Result<Vec<String>>;
+    fn lookup(&self, name: &str, kind: &str) -> Result<Vec<String>>;
 }
 
 /// The system's resolver, from /etc/resolv.conf.
@@ -161,7 +161,7 @@ impl SystemResolver {
 }
 
 impl Resolver for SystemResolver {
-    fn lookup(&mut self, name: &str, kind: &str) -> Result<Vec<String>> {
+    fn lookup(&self, name: &str, kind: &str) -> Result<Vec<String>> {
         let record_type = match kind {
             "MX" => RecordType::MX,
             "TXT" => RecordType::TXT,

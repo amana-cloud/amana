@@ -48,7 +48,7 @@ use tokio::sync::Mutex;
 use crate::auth::{Claims, Rejection, Verifier};
 use crate::departure::DepartureLock;
 use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal, is_date};
-use crate::dns::{Published, Resolver, compare, parse_zone};
+use crate::dns::{DnsRecord, Published, Resolver, compare, parse_zone};
 use crate::http::Result;
 use crate::plan::mailbox_name;
 use crate::relay::{Relay, relayed};
@@ -128,7 +128,7 @@ pub struct Api {
     /// The mail server: addresses, storage, domains.
     mail: Box<dyn MailServer>,
     /// Looks up a domain's published records.
-    resolver: Box<dyn Resolver>,
+    resolver: Arc<dyn Resolver>,
 }
 
 #[derive(Deserialize)]
@@ -219,6 +219,7 @@ impl Api {
         mail: Box<dyn MailServer>,
         resolver: Box<dyn Resolver>,
     ) -> Self {
+        let resolver = Arc::from(resolver);
         Self { departures: DepartureLock::default(), verifier, directory, domain, wake, mail, resolver }
     }
 
@@ -246,6 +247,19 @@ impl Api {
             });
         });
         Ok(())
+    }
+
+    /// Like `respond`, but leaves a domain check's DNS lookups to be made once the API is free for
+    /// other requests: they take seconds, and need nothing of it.
+    fn handle(&mut self, method: &Method, path: &str, authorization: Option<&str>, body: &[u8], now: u64) -> Answer {
+        let segments: Vec<&str> = path.trim_end_matches('/').split('/').skip(1).collect();
+        if let (&Method::GET, ["api", "admin", "domains", id, "check"]) = (method, segments.as_slice()) {
+            return match self.admin(authorization, now) {
+                Ok(_) => self.check_domain(id),
+                Err(denied) => Answer::Done(denied),
+            };
+        }
+        Answer::Done(self.respond(method, path, authorization, body, now))
     }
 
     fn respond(&mut self, method: &Method, path: &str, authorization: Option<&str>, body: &[u8], now: u64) -> Reply {
@@ -324,7 +338,7 @@ impl Api {
                 self.directory.reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
             (Method::GET, [.., "domains"]) => return self.domains(),
-            (Method::GET, [.., id, "check"]) => return self.check_domain(id),
+            (Method::GET, [.., id, "check"]) => return self.check_domain(id).resolve(),
             (Method::POST, [.., "domains"]) => parse(body).and_then(|CreateDomain { name }| self.create_domain(&name)),
             (Method::DELETE, [.., "domains", id]) => self.delete_domain(id),
             (Method::PUT, [.., "aliases", id]) => {
@@ -623,30 +637,16 @@ impl Api {
         (200, json!({ "domains": list }))
     }
 
-    /// Each record of a domain, as the DNS has it now, in the order of the listing.
-    fn check_domain(&mut self, id: &str) -> Reply {
+    /// The records of a domain, to look up.
+    fn check_domain(&mut self, id: &str) -> Answer {
         let domains = match self.mail_domains() {
             Ok(domains) => domains,
-            Err(reply) => return reply,
+            Err(reply) => return Answer::Done(reply),
         };
         let Some(domain) = domains.iter().find(|d| d.id == id) else {
-            return (404, json!({ "error": "no such domain" }));
+            return Answer::Done((404, json!({ "error": "no such domain" })));
         };
-        let records: Vec<Value> = parse_zone(&domain.zone)
-            .iter()
-            .map(|record| match self.resolver.lookup(&record.name, &record.kind) {
-                Ok(found) => match compare(record, &found) {
-                    Published::Yes => json!({ "status": "published" }),
-                    Published::Different(found) => json!({ "status": "different", "found": found }),
-                    Published::No => json!({ "status": "missing" }),
-                },
-                Err(error) => {
-                    eprintln!("api: DNS {} {}: {error}", record.kind, record.name);
-                    json!({ "status": "unknown" })
-                }
-            })
-            .collect();
-        (200, json!({ "records": records }))
+        Answer::Lookup(self.resolver.clone(), parse_zone(&domain.zone))
     }
 
     fn create_domain(&mut self, name: &str) -> std::result::Result<Reply, Reply> {
@@ -749,6 +749,38 @@ impl Api {
     }
 }
 
+/// What a route answers: at once, or once the records of a domain are looked up.
+enum Answer {
+    Done(Reply),
+    Lookup(Arc<dyn Resolver>, Vec<DnsRecord>),
+}
+
+impl Answer {
+    /// The reply, looking the records up if need be: each as the DNS has it now, in the order of
+    /// the listing.
+    fn resolve(self) -> Reply {
+        let (resolver, records) = match self {
+            Answer::Done(reply) => return reply,
+            Answer::Lookup(resolver, records) => (resolver, records),
+        };
+        let records: Vec<Value> = records
+            .iter()
+            .map(|record| match resolver.lookup(&record.name, &record.kind) {
+                Ok(found) => match compare(record, &found) {
+                    Published::Yes => json!({ "status": "published" }),
+                    Published::Different(found) => json!({ "status": "different", "found": found }),
+                    Published::No => json!({ "status": "missing" }),
+                },
+                Err(error) => {
+                    eprintln!("api: DNS {} {}: {error}", record.kind, record.name);
+                    json!({ "status": "unknown" })
+                }
+            })
+            .collect();
+        (200, json!({ "records": records }))
+    }
+}
+
 fn delegates_json(delegates: &[Delegation]) -> Value {
     json!(delegates.iter().map(|d| json!({ "id": d.to, "until": d.until })).collect::<Vec<_>>())
 }
@@ -813,7 +845,10 @@ async fn answer(
             // Waits for its turn here, not on a blocking thread; a route that panics releases it.
             let mut api = api.lock_owned().await;
             let answered = tokio::task::spawn_blocking(move || {
-                api.respond(&method, &path, authorization.as_deref(), &body, now())
+                let answer = api.handle(&method, &path, authorization.as_deref(), &body, now());
+                // Free for the next request before any DNS lookup.
+                drop(api);
+                answer.resolve()
             });
             answered.await.unwrap_or_else(|error| {
                 eprintln!("api: {error}");
@@ -1071,7 +1106,11 @@ mod tests {
     struct Dns;
 
     impl Resolver for Dns {
-        fn lookup(&mut self, name: &str, kind: &str) -> Result<Vec<String>> {
+        fn lookup(&self, name: &str, kind: &str) -> Result<Vec<String>> {
+            if (name, kind) == ("amana.example", "MX") {
+                // As slow as a resolver that does not answer.
+                thread::sleep(std::time::Duration::from_secs(1));
+            }
             Ok(match (name, kind) {
                 ("amana.test", "MX") => vec!["10 mail.amana.test.".into()],
                 ("_jmap._tcp.amana.test", "SRV") => vec!["0 1 443 elsewhere.example.".into()],
@@ -1679,6 +1718,24 @@ mod tests {
         let (status, _, _) = read(served.agent.get(served.url("/api/health")).call().unwrap());
         assert_eq!(status, 200);
         drop(slow);
+    }
+
+    #[test]
+    fn a_domain_check_waiting_on_the_dns_does_not_hold_up_the_others() {
+        let served = Served::start();
+        let admin = served.token(&["amana-admin"]);
+        let checking = {
+            let (url, admin) = (served.url("/api/admin/domains/d2/check"), admin.clone());
+            thread::spawn(move || read(crate::http::agent().get(url).header("authorization", &admin).call().unwrap()))
+        };
+        thread::sleep(std::time::Duration::from_millis(200));
+        let (status, _, _) =
+            read(served.agent.get(served.url("/api/me")).header("authorization", &admin).call().unwrap());
+        assert_eq!(status, 200);
+        assert!(!checking.is_finished(), "answered only once the DNS had");
+        let (status, _, body) = checking.join().unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(body["records"][0]["status"], "unknown");
     }
 
     // The relay, over HTTP, to a stand-in for the mail server.
