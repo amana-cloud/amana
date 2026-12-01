@@ -25,7 +25,8 @@ test('the sidebar lists the person’s calendars, then those shared with them', 
 
 test('a calendar is hidden and shown again with its box, kept across the visit', async ({ page, isMobile }) => {
   const work = page.getByRole('checkbox', { name: 'Travail' });
-  await work.uncheck({ force: true });
+  // Its name, a label: the box itself is drawn over a hidden input.
+  await page.getByRole('complementary').getByText('Travail', { exact: true }).click();
   await expect(work).not.toBeChecked();
 
   // Through the mail and back: the server (the demo's) kept it.
@@ -33,7 +34,7 @@ test('a calendar is hidden and shown again with its box, kept across the visit',
   await page.goForward();
   await openPanel(page, isMobile);
   await expect(page.getByRole('checkbox', { name: 'Travail' })).not.toBeChecked();
-  await page.getByText('Travail', { exact: true }).click();
+  await page.getByRole('complementary').getByText('Travail', { exact: true }).click();
   await expect(page.getByRole('checkbox', { name: 'Travail' })).toBeChecked();
 });
 
