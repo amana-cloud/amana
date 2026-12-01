@@ -402,18 +402,36 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     });
   }
 
-  /** Several Email/get calls per request, as many as the server allows. */
-  async function getMany<T>(ids: string[], args: Args): Promise<T[]> {
+  /** Independent calls, in as many requests as the server's limit on calls needs. */
+  async function requestAll(using: string[], calls: Invocation[]): Promise<Args[]> {
+    const results: Args[] = [];
+    for (const batch of chunks(calls, session.maxCallsInRequest)) results.push(...(await request(using, batch)));
+    return results;
+  }
+
+  /** Objects by id, as many per call and calls per request as the server allows. */
+  async function getMany<T>(
+    ids: string[],
+    args: Args,
+    { method = 'Email/get', using = [MAIL], account = accountId } = {},
+  ): Promise<T[]> {
     const calls: Invocation[] = chunks(ids, session.maxObjectsInGet).map((chunk, i) => [
-      'Email/get',
-      { accountId, ids: chunk, ...args },
+      method,
+      { accountId: account, ids: chunk, ...args },
       `g${i}`,
     ]);
-    const results: T[] = [];
-    for (const batch of chunks(calls, session.maxCallsInRequest)) {
-      for (const result of await request([MAIL], batch)) results.push(...(result.list as T[]));
+    return (await requestAll(using, calls)).flatMap((result) => result.list as T[]);
+  }
+
+  /** Every id a query finds, by pages when the server returns fewer than it found. */
+  async function queryAll(method: string, using: string[], args: Args): Promise<string[]> {
+    const ids: string[] = [];
+    for (;;) {
+      const [result] = await request(using, [[method, { ...args, position: ids.length, calculateTotal: true }, 'q']]);
+      const page = result.ids as string[];
+      ids.push(...page);
+      if (page.length === 0 || ids.length >= ((result.total as number | undefined) ?? 0)) return ids;
     }
-    return results;
   }
 
   const getEmails = async (ids: string[]) =>
@@ -438,7 +456,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   async function loadMailboxes() {
     const others = accounts.filter((a) => a.id !== accountId);
-    const [mailboxResult, identityResult, principalResult, ...otherInboxes] = await request(
+    const [mailboxResult, identityResult, principalResult, ...otherInboxes] = await requestAll(
       [MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : []), ...(hasPrincipals ? [PRINCIPALS] : [])],
       [
         [
@@ -905,23 +923,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   async function exportPersonal(): Promise<Blob> {
     const personal = roleMailbox('personal');
     if (!personal) return new Blob([], { type: 'application/mbox' });
-    const [, found] = await request(
-      [MAIL],
-      [
-        ['Email/query', { accountId, filter: { inMailbox: personal }, sort: [{ property: 'receivedAt' }] }, 'q'],
-        [
-          'Email/get',
-          {
-            accountId,
-            '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-            properties: ['blobId', 'receivedAt'],
-          },
-          'g',
-        ],
-      ],
-    );
+    const ids = await queryAll('Email/query', [MAIL], { accountId, filter: { inMailbox: personal } });
+    const found = await getMany<{ blobId: string; receivedAt: string }>(ids, { properties: ['blobId', 'receivedAt'] });
+    found.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
     const messages = [];
-    for (const { blobId, receivedAt } of found.list as { blobId: string; receivedAt: string }[]) {
+    for (const { blobId, receivedAt } of found) {
       const raw = await download({ name: 'message.eml', type: 'message/rfc822', size: 0, blobId });
       messages.push({ raw: bytesToText(new Uint8Array(await raw.arrayBuffer())), date: new Date(receivedAt) });
     }
@@ -1245,7 +1251,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   const calendars: CalendarApi = {
     async list() {
-      const results = await request(
+      const results = await requestAll(
         [CALENDARS],
         calendarAccounts.map(({ id }, i) => [
           'Calendar/get',
@@ -1296,26 +1302,19 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       // Everything starting before the end: a repeating event is served from its first date only,
       // whatever the period; its occurrences are computed here.
       const before = new Date(to.getTime() + 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
-      const calls: Invocation[] = shown.flatMap((calendar, i) => [
-        [
-          'CalendarEvent/query',
-          { accountId: calendar.accountId, filter: { inCalendar: calendar.id, before } },
-          `q${i}`,
-        ],
-        [
-          'CalendarEvent/get',
-          { accountId: calendar.accountId, '#ids': { resultOf: `q${i}`, name: 'CalendarEvent/query', path: '/ids' } },
-          `g${i}`,
-        ],
-      ]);
-      const [results, mine] = await Promise.all([
-        request([CALENDARS], calls),
+      const load = (calendar: Calendar) =>
+        queryAll('CalendarEvent/query', [CALENDARS], {
+          accountId: calendar.accountId,
+          filter: { inCalendar: calendar.id, before },
+        }).then((ids) =>
+          getMany<JmapEvent>(ids, {}, { method: 'CalendarEvent/get', using: [CALENDARS], account: calendar.accountId }),
+        );
+      const [found, mine] = await Promise.all([
+        Promise.all(shown.map(load)),
         participantIdentities().then((list) => list.map((c) => c.email)),
       ]);
       return shown.flatMap((calendar, i) =>
-        (results[2 * i + 1].list as JmapEvent[]).flatMap((e) =>
-          occurrences(seriesOf(e, calendar, mine), from, to, floatingZone),
-        ),
+        found[i].flatMap((e) => occurrences(seriesOf(e, calendar, mine), from, to, floatingZone)),
       );
     },
     async createEvent(next) {
