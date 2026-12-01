@@ -189,7 +189,7 @@ impl Verifier {
         Ok(jwks.keys.iter().filter_map(parse_key).collect())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     fn with_keys(issuer: &str, audience: &str, keys: HashMap<String, Key>) -> Self {
         let verifier = Self::new(String::new(), issuer.into(), audience.into());
         *verifier.keys.lock().unwrap() = KeyCache { keys, fetched: Some(Instant::now()), tried: Some(Instant::now()) };
@@ -402,8 +402,8 @@ mod tests {
 }
 
 /// Signs tokens with a key of its own, and gives the verifier that trusts it.
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use std::collections::HashMap;
 
     use base64::Engine;
@@ -415,6 +415,12 @@ pub(crate) mod testing {
     use super::{Key, Verifier};
 
     pub struct Signer(Ed25519KeyPair);
+
+    impl Default for Signer {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
 
     impl Signer {
         pub fn new() -> Self {

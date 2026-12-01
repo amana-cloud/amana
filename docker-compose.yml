@@ -117,7 +117,10 @@ services:
         condition: service_completed_successfully
 
   sync:
-    build: ./sync
+    # Built from the Rust workspace at the root: the sync service and the crates it shares.
+    build:
+      context: .
+      dockerfile: sync/Dockerfile
     restart: unless-stopped
     # A small init as PID 1 forwards stop signals to the binary, which would otherwise be PID 1 itself.
     init: true

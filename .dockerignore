@@ -1,0 +1,8 @@
+# Images built from the repository root (sync/Dockerfile) get the Rust workspace only.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+!sync/Cargo.toml
+!sync/src/
+**/target

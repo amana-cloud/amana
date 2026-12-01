@@ -14,12 +14,11 @@ or only the web app on its demo data (`cd client && bun install && bun run dev`,
 The checks CI runs:
 
 ```sh
-cd sync
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo fmt --all --check                # the Rust workspace: sync/ and crates/
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 
-cd ../client
+cd client
 bun run typecheck                     # the app and the tests
 bun run build                         # typecheck, lint, production build
 bunx playwright test --project=chromium
