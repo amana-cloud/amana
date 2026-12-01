@@ -584,6 +584,8 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
   };
   let next = directory.users.length + 1;
   let nextGroup = directory.groups.length + 1;
+  /** The last domain id given: the main domain's, d1, to begin with. */
+  let domainIds = 1;
   let domains: AdminDomain[] = [
     { id: 'd1', name: DEMO_DIRECTORY.domain, primary: true, records: demoRecords(DEMO_DIRECTORY.domain) },
   ];
@@ -659,6 +661,8 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
     },
     cancelDeparture: async (id) => {
       const target = user(id);
+      // As the API: nothing to cancel is a refusal, not a reset of the account.
+      if (!target.departure) throw new AdminError('missing', 'no departure is planned');
       target.departure = null;
       target.enabled = true;
       target.delegates = [];
@@ -677,10 +681,12 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
           }),
         ),
       ];
+      // As the API: one "@" in each, at most 20.
       const valid = (address: string) => {
-        const [local, domain] = address.split('@');
-        return USERNAME.test(local) && domains.some((d) => d.name === domain);
+        const parts = address.split('@');
+        return parts.length === 2 && USERNAME.test(parts[0]) && domains.some((d) => d.name === parts[1]);
       };
+      if (addresses.length > 20) throw new AdminError('invalid', 'at most 20 aliases');
       if (!addresses.every(valid)) throw new AdminError('invalid', 'not an address on the domains');
       const owners = [
         ...directory.users.map((u) => `${u.username}@${primary}`),
@@ -706,7 +712,9 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
         throw new AdminError('invalid', 'not a domain name');
       }
       if (domains.some((d) => d.name === name)) throw new AdminError('taken', 'this domain is there already');
-      domains.push({ id: `d${domains.length + 1}`, name, primary: false, records: demoRecords(name) });
+      // Never an id used before: one deleted would make the next one share it.
+      domainIds += 1;
+      domains.push({ id: `d${domainIds}`, name, primary: false, records: demoRecords(name) });
       directory.domains.push(name);
     },
     deleteDomain: async (id) => {
