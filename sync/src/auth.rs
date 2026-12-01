@@ -68,6 +68,9 @@ struct Payload {
     sub: String,
     preferred_username: Option<String>,
     realm_access: Option<RealmAccess>,
+    /// Keycloak-compatible providers say what the token is for: `Bearer` for an access token,
+    /// `ID` for an ID token.
+    typ: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +129,12 @@ impl Verifier {
         };
         if !audiences.contains(&self.audience.as_str()) {
             return Err(Rejection::Invalid("issued to another client"));
+        }
+        // An ID token is issued to the same client with the same roles, but it proves who signed in
+        // to the web app, not that the web app may call an API: only access tokens are accepted.
+        // Providers that do not say (no `typ`) are trusted on audience and signature alone.
+        if payload.typ.as_deref().is_some_and(|typ| !typ.eq_ignore_ascii_case("Bearer")) {
+            return Err(Rejection::Invalid("not an access token"));
         }
         if payload.exp + LEEWAY_SECS < now {
             return Err(Rejection::Invalid("expired"));
@@ -241,6 +250,14 @@ mod tests {
     }
 
     #[test]
+    fn accepts_an_access_token_that_says_so() {
+        let pair = key_pair();
+        let mut payload = payload();
+        payload["typ"] = json!("Bearer");
+        assert!(verifier(&pair).verify(&token(&pair, header(), payload), NOW).is_ok());
+    }
+
+    #[test]
     fn accepts_an_audience_list() {
         let pair = key_pair();
         let mut payload = payload();
@@ -266,6 +283,7 @@ mod tests {
             (with("nbf", json!(NOW + 3600)), "not valid yet"),
             (token(&pair, json!({ "alg": "none", "kid": "k1" }), payload()), "unsupported algorithm for this key"),
             (token(&pair, json!({ "alg": "EdDSA", "kid": "k2" }), payload()), "unknown key"),
+            (with("typ", json!("ID")), "not an access token"),
             ("a.b".to_owned(), "not a JWT"),
         ];
         for (token, reason) in cases {
