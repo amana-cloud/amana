@@ -203,7 +203,7 @@ interface JmapEmail {
   textBody: JmapPart[];
   /** Part list only: the HTML values are fetched when a message is opened. */
   htmlBody: JmapPart[];
-  bodyValues: Record<string, { value: string }>;
+  bodyValues: Record<string, { value: string; isTruncated?: boolean }>;
   'header:List-Unsubscribe:asRaw': string | null;
   'header:Precedence:asText': string | null;
 }
@@ -681,12 +681,19 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   }
 
   async function texts(ids: string[]): Promise<Record<string, string>> {
-    const list = await getMany<Pick<JmapEmail, 'id' | 'textBody' | 'bodyValues'>>(ids, {
-      properties: ['id', 'textBody', 'bodyValues'],
-      fetchTextBodyValues: true,
-      maxBodyValueBytes: 256_000,
-    });
-    return Object.fromEntries(list.map((email) => [email.id, textOf(email)]));
+    type Text = Pick<JmapEmail, 'id' | 'textBody' | 'bodyValues'>;
+    const properties = ['id', 'textBody', 'bodyValues'];
+    const list = await getMany<Text>(ids, { properties, fetchTextBodyValues: true, maxBodyValueBytes: 256_000 });
+    // The few longer ones in full: a draft resumed, then saved, would lose its end otherwise.
+    const truncated = list.filter((email) => Object.values(email.bodyValues).some((v) => v.isTruncated));
+    const whole =
+      truncated.length > 0
+        ? await getMany<Text>(
+            truncated.map((email) => email.id),
+            { properties, fetchTextBodyValues: true },
+          )
+        : [];
+    return Object.fromEntries([...list, ...whole].map((email) => [email.id, textOf(email)]));
   }
 
   /** A search term as a JMAP filter condition (RFC 8621 §4.4.1); null when nothing can match. */

@@ -283,6 +283,27 @@ Classé deux fois.
   expect(await rolesOf('moi', id)).toEqual(['archive', 'inbox']);
 });
 
+test('a long message shows to its end, past the first 256 KB', async ({ page }) => {
+  const subject = `${PREFIX} long ${Date.now()}`;
+  const line = 'Une ligne de texte pour allonger le message jusqu’au-delà de la limite.';
+  await deliver(
+    'moi',
+    `From: Camille <camille@amana.test>
+To: moi@amana.test
+Subject: ${subject}
+Date: ${new Date().toUTCString()}
+Message-ID: <long-${Date.now()}@amana.test>
+Content-Type: text/plain; charset=utf-8
+
+${Array.from({ length: 4000 }, () => line).join('\n')}
+Fin du long message.
+`,
+  );
+  await signIn(page, 'moi');
+  await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Lecture' })).toContainText('Fin du long message.');
+});
+
 test('the inbox loads older conversations by pages as the reader scrolls down', async ({ page }) => {
   // More than a page (50 conversations) on top of the seeded mail.
   const subjects = Array.from({ length: 55 }, (_, i) => `${PREFIX} page ${Date.now()} ${i}`);
