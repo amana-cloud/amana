@@ -204,8 +204,12 @@ fn read_request(stream: impl Read) -> Result<Request> {
     if length > MAX_BODY {
         return Err("body too large".into());
     }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body)?;
+    // Grows with what arrives: a Content-Length alone does not reserve the memory it announces.
+    let mut body = Vec::new();
+    reader.take(length as u64).read_to_end(&mut body)?;
+    if body.len() < length {
+        return Err("request ends before its body does".into());
+    }
     Ok(Request { method, signature, body })
 }
 
