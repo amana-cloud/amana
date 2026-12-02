@@ -1,5 +1,6 @@
 import { type CardNameField, cardName, nameAfter, namePart, sortCards, withGroupNames } from '../addressbook/cards';
 import { addDays, isoDate } from '../calendar/dates';
+import { serializeIcs } from '../calendar/ics';
 import {
   counterAccepted,
   type DefaultAlerts,
@@ -2156,6 +2157,44 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       // Not in the person's calendars: as the message has it, to be added.
       const stored = event && calendar ? seriesOf(event, calendar, mine) : null;
       return invitationOf(invited, stored, mine, floatingZone);
+    },
+    async importEvents(calendar, file) {
+      // Read by the mail server, whatever type the browser gave the file.
+      const { blobId } = await upload(new File([file], file.name, { type: 'text/calendar' }));
+      const [parsed] = await request(
+        [CALENDARS, CALENDARS_PARSE],
+        [['CalendarEvent/parse', { accountId, blobIds: [blobId] }, 'p']],
+      );
+      const events = ((parsed.parsed as Record<string, JmapEvent[]> | null)?.[blobId] ?? []) as JmapEvent[];
+      let added = 0;
+      let skipped = 0;
+      for (const batch of chunks(events, 50)) {
+        const create = Object.fromEntries(batch.map((e, i) => [`e${i}`, eventToAdd(e, calendar.id)]));
+        // Added, not sent: an import invites no one.
+        const [result] = await request(
+          [CALENDARS],
+          [['CalendarEvent/set', { accountId: calendar.accountId, create }, 's']],
+        );
+        added += Object.keys((result.created as object | null) ?? {}).length;
+        skipped += Object.keys((result.notCreated as object | null) ?? {}).length;
+      }
+      return { added, skipped };
+    },
+    async exportEvents(calendar) {
+      const ids = await queryAll('CalendarEvent/query', [CALENDARS], {
+        accountId: calendar.accountId,
+        filter: { inCalendar: calendar.id },
+      });
+      const events = await getMany<JmapEvent>(
+        ids,
+        {},
+        {
+          method: 'CalendarEvent/get',
+          using: [CALENDARS],
+          account: calendar.accountId,
+        },
+      );
+      return serializeIcs(events, calendar.name);
     },
     async acceptCounter(email) {
       const parsed = await parsedOf(email);

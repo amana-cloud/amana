@@ -311,6 +311,17 @@ export const en: Messages = {
   pickDay: 'Pick a day',
   myCalendars: 'My calendars',
   otherCalendars: 'Other calendars',
+  importEvents: 'Import an .ics file',
+  importInto: 'Into the calendar',
+  importAction: 'Import',
+  exportCalendar: (name: string) => `Export “${name}” (.ics)`,
+  eventsImported: (added: number, skipped: number) =>
+    [
+      added === 1 ? '1 event imported' : `${added} events imported`,
+      ...(skipped ? [skipped === 1 ? '1 already there or refused' : `${skipped} already there or refused`] : []),
+    ].join(', '),
+  eventsNotImported: 'The file could not be imported.',
+  calendarNotExported: 'The calendar could not be exported.',
   newCalendar: 'New calendar',
   editCalendar: (name: string) => `Edit “${name}”`,
   calendarName: 'Name',

@@ -234,6 +234,39 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     );
   };
 
+  /** An iCalendar file's events added to a calendar: how many, and how many it held already. */
+  const importEvents = (calendar: Calendar, file: File) => {
+    api?.importEvents(calendar, file).then(
+      ({ added, skipped }) => {
+        setNotice(t.eventsImported(added, skipped));
+        reload();
+        calendarChanged();
+      },
+      (error) => {
+        console.error(error);
+        setNotice(t.eventsNotImported);
+      },
+    );
+  };
+
+  /** A calendar's events, downloaded as an iCalendar file other apps read. */
+  const exportEvents = (calendar: Calendar) => {
+    api?.exportEvents(calendar).then(
+      (text) => {
+        const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${calendar.name.replace(/[\\/:*?"<>|]+/g, '-') || 'calendar'}.ics`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      },
+      (error) => {
+        console.error(error);
+        setNotice(t.calendarNotExported);
+      },
+    );
+  };
+
   const calendarOf = (event: CalendarEvent) =>
     calendars?.find((c) => c.id === event.calendarId && c.accountId === event.accountId);
 
@@ -296,6 +329,8 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
             failed={failed}
             onCreate={calendars?.some((c) => c.own) || calendars?.length === 0 ? create : null}
             onChange={change}
+            onImport={importEvents}
+            onExport={exportEvents}
           />
         )}
       </aside>

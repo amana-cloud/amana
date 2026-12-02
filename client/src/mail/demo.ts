@@ -1,6 +1,7 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
+import { parseIcs, serializeIcs } from '../calendar/ics';
 import { counterAccepted, invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
 import {
   alertsFor,
@@ -977,6 +978,39 @@ function createDemoCalendars(): CalendarApi {
       const stored = series.find((e) => e.id === parsed.uid) ?? null;
       return invitationOf(parsed, stored, [me.email], floatingZone);
     },
+    importEvents: async (calendar, file) => {
+      const events = parseIcs(await file.text());
+      let added = 0;
+      for (const e of events) {
+        const id = e.uid ?? `imported-${nextEvent++}`;
+        if (series.some((s) => s.id === id && s.calendarId === calendar.id)) continue;
+        series.push(seriesOf({ ...e, id }, calendar, [me.email]));
+        added++;
+      }
+      return { added, skipped: events.length - added };
+    },
+    exportEvents: async (calendar) =>
+      serializeIcs(
+        series
+          .filter((s) => s.calendarId === calendar.id && s.accountId === calendar.accountId)
+          .map((s) => ({
+            id: s.id,
+            uid: s.id,
+            title: s.title,
+            description: s.description,
+            locations: s.locations,
+            start: s.start,
+            timeZone: s.timeZone,
+            showWithoutTime: s.allDay,
+            duration: s.duration,
+            recurrenceRules: s.rules,
+            recurrenceOverrides: s.overrides,
+            alerts: s.alerts,
+            participants: s.participants,
+            status: s.cancelled ? 'cancelled' : null,
+          })),
+        calendar.name,
+      ),
     acceptCounter: async (email) => {
       const parsed = parsedOf(email);
       const found = series.find((e) => e.id === parsed?.uid);

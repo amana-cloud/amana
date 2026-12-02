@@ -341,6 +341,17 @@ export const fr = {
   pickDay: 'Choisir un jour',
   myCalendars: 'Mes calendriers',
   otherCalendars: 'Autres calendriers',
+  importEvents: 'Importer un fichier .ics',
+  importInto: 'Dans le calendrier',
+  importAction: 'Importer',
+  exportCalendar: (name: string) => `Exporter « ${name} » (.ics)`,
+  eventsImported: (added: number, skipped: number) =>
+    [
+      added === 1 ? '1 événement importé' : `${added} événements importés`,
+      ...(skipped ? [skipped === 1 ? '1 déjà présent ou refusé' : `${skipped} déjà présents ou refusés`] : []),
+    ].join(', '),
+  eventsNotImported: 'Le fichier n’a pas pu être importé.',
+  calendarNotExported: 'Le calendrier n’a pas pu être exporté.',
   newCalendar: 'Nouveau calendrier',
   editCalendar: (name: string) => `Modifier « ${name} »`,
   calendarName: 'Nom',

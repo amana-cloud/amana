@@ -231,6 +231,10 @@ export interface CalendarApi {
   fromMessage(email: Email, floatingZone: string): Promise<Invitation | null>;
   /** Adds the event a message carries to the person's first calendar, under its own UID. */
   addFromMessage(email: Email): Promise<void>;
+  /** The events of an iCalendar file added to a calendar, under their own UIDs; those it holds already are skipped. */
+  importEvents(calendar: Calendar, file: File): Promise<{ added: number; skipped: number }>;
+  /** A calendar's events as an iCalendar file. */
+  exportEvents(calendar: Calendar): Promise<string>;
   /** Of an event the person organizes, moves it to the time a message proposes (an iTIP COUNTER). */
   acceptCounter(email: Email): Promise<void>;
 }
