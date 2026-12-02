@@ -45,8 +45,10 @@ export function linkTarget(href: string): LinkTarget {
   if (/^mailto:/i.test(href)) return { kind: 'mail', draft: parseMailto(href) };
   try {
     const url = new URL(href);
-    if (url.protocol === 'https:' || url.protocol === 'http:')
-      return { kind: 'web', url: url.href, host: url.hostname };
+    if (url.protocol === 'https:' || url.protocol === 'http:') {
+      const clean = new URL(stripTracking(url.href));
+      return { kind: 'web', url: clean.href, host: clean.hostname };
+    }
   } catch {
     // Not a URL: nothing to open.
   }
@@ -123,4 +125,62 @@ export function findLinks(text: string): (string | { text: string; href: string 
   }
   if (last < text.length) parts.push(text.slice(last));
   return parts;
+}
+
+/**
+ * Query parameters that only tell a sender, an ad network or an analytics service who clicked:
+ * campaign tags (utm_*), click identifiers (Facebook, Google, Microsoft, TikTok...), mailing
+ * tools' recipient ids (Mailchimp, HubSpot, Marketo...).
+ */
+const TRACKING = new Set([
+  'fbclid',
+  'gclid',
+  'dclid',
+  'gbraid',
+  'wbraid',
+  'msclkid',
+  'yclid',
+  'ttclid',
+  'twclid',
+  'igshid',
+  'li_fat_id',
+  'epik',
+  'mc_cid',
+  'mc_eid',
+  '_hsenc',
+  '_hsmi',
+  '__hssc',
+  '__hstc',
+  '__hsfp',
+  'hsctatracking',
+  'mkt_tok',
+  'oly_anon_id',
+  'oly_enc_id',
+  'vero_id',
+  'vero_conv',
+  'rb_clickid',
+  's_cid',
+  '_openstat',
+  'ml_subscriber',
+  'ml_subscriber_hash',
+  'sc_cid',
+  'wickedid',
+]);
+
+/** A web link without its tracking parameters (TRACKING, utm_*); any other link as it is. */
+export function stripTracking(href: string): string {
+  if (!/^https?:/i.test(href)) return href;
+  try {
+    const url = new URL(href);
+    const names = [...url.searchParams.keys()];
+    const tracking = names.filter((name) => {
+      const lower = name.toLowerCase();
+      return lower.startsWith('utm_') || TRACKING.has(lower);
+    });
+    if (tracking.length === 0) return href;
+    for (const name of tracking) url.searchParams.delete(name);
+    return url.href;
+  } catch {
+    return href;
+  }
 }

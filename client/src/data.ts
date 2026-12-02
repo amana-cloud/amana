@@ -521,7 +521,7 @@ function generatedCount(): number {
 const parcelHtml = `<!doctype html>
 <html><body style="font-family: Helvetica, Arial, sans-serif; color:#28344a;">
   <h1 style="font-size:20px;">Votre colis est en route</h1>
-  <p><a href="https://colis-express.example/suivi/42">Suivre mon colis</a></p>
+  <p><a href="https://colis-express.example/suivi/42?utm_source=email&amp;utm_campaign=livraison&amp;mc_eid=8f2a">Suivre mon colis</a></p>
   <p>Frais de douane à régler : <a href="https://c\u043elis-express.example/payer">www.colis-express.example/payer</a></p>
   <p><a href="mailto:aide@colis-express.example?subject=Mon%20colis%2042&amp;body=Bonjour%2C">Écrire au service client</a></p>
   <p><a href="#bas">Aller en bas</a></p>

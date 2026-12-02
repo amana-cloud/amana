@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import { absoluteHref } from './links';
+import { absoluteHref, stripTracking } from './links';
 
 /**
  * Prepares a received HTML message for display in a sandboxed iframe.
@@ -210,8 +210,9 @@ purify.addHook('afterSanitizeAttributes', (node) => {
   // Links and image map areas (SVG, and its own links, are gone: HTML only).
   let href = node.getAttribute('href');
   if (LINKS.has(node.nodeName.toLowerCase()) && href) {
-    // A relative link would lead into Amana itself.
+    // A relative link would lead into Amana itself; a tracking parameter tells who clicked.
     href = absoluteHref(href);
+    if (href !== null) href = stripTracking(href);
     if (href === null) node.removeAttribute('href');
     else node.setAttribute('href', href);
   }

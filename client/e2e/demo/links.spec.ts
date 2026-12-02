@@ -14,6 +14,9 @@ test('a link shows its real host before it opens, in a new tab', async ({ mailbo
   await frame.getByRole('link', { name: 'Suivre mon colis' }).click();
   const dialog = page.getByRole('dialog', { name: 'Ouvrir ce lien ?' });
   await expect(dialog).toContainText('colis-express.example');
+  // Its campaign and recipient tags are gone.
+  await expect(dialog).toContainText('https://colis-express.example/suivi/42');
+  await expect(dialog).not.toContainText('utm_');
   await expect(dialog.getByRole('alert')).toHaveCount(0);
 
   // Cancelled: nothing opens.

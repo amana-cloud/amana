@@ -163,6 +163,14 @@ test('makes links without a scheme absolute when they name a domain, and drops t
   expect(document).toContain('<a href="#haut">');
 });
 
+test('takes tracking parameters out of links, and keeps the others', async ({ page }) => {
+  const { document } = await prepare(
+    page,
+    '<a href="https://shop.example/p?id=7&amp;utm_source=news&amp;fbclid=xyz&amp;gclid=1&amp;mc_eid=2">Produit</a>',
+  );
+  expect(document).toContain('href="https://shop.example/p?id=7"');
+});
+
 test('opens image map areas in a new tab too', async ({ page }) => {
   const { document } = await prepare(
     page,
