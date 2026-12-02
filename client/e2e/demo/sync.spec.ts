@@ -201,6 +201,26 @@ test('the unread badge moves as soon as a conversation is read, before the serve
   await expect.poll(badge).toBe(before);
 });
 
+test('the unread badge stays as the server counts it while the list loads its pages', async ({ mailbox, page }) => {
+  const inbox = await mailbox.sidebarButton(/^Boîte de réception/);
+  const badge = async () => Number((await inbox.textContent())?.replace(/\D/g, ''));
+  await expect.poll(badge).toBeGreaterThan(0);
+  const before = await badge();
+  // Pages loaded are messages the server counted already: they add nothing.
+  const rows = mailbox.list.getByRole('list');
+  const lastRow = () =>
+    rows.evaluate((ul) => {
+      ul.parentElement?.scrollTo({ top: ul.scrollHeight });
+      return Math.max(...[...ul.querySelectorAll('[data-index]')].map((li) => Number(li.getAttribute('data-index'))));
+    });
+  await expect.poll(lastRow, { timeout: 15_000 }).toBeGreaterThan(60);
+  expect(await badge()).toBe(before);
+  // Counted again: the same.
+  await page.evaluate(() => window.amanaDemo.notify());
+  await page.waitForTimeout(500);
+  expect(await badge()).toBe(before);
+});
+
 test('starring, reading and labelling can be undone, keeping what changed elsewhere', async ({ mailbox, page }) => {
   const onServer = () =>
     page.evaluate(

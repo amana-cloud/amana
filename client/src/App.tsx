@@ -297,6 +297,25 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   // scope, down to its last loaded conversation) and the conversation open.
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
+  /**
+   * The messages as they were when the unread counts were asked, of the answers awaited and the one
+   * kept (adjustCounts). What a list page brings, or a list let go takes away, is as the server
+   * counts it, not a local edit: they follow it, so that the counts do not.
+   */
+  const baselines = useRef(new Set<Map<string, Email>>());
+  /** Messages pages brought that the mailbox shown may not hold yet (merged, not rendered). */
+  const paged = useRef<Email[]>([]);
+  paged.current = [];
+  const mergePage = useCallback(
+    (page: Email[]) => {
+      paged.current.push(...page);
+      for (const baseline of baselines.current) {
+        for (const email of page) if (!baseline.has(email.id)) baseline.set(email.id, email);
+      }
+      merge(page);
+    },
+    [merge],
+  );
   const forgetLists = useCallback<ForgetLists>(
     (threads, kept) => {
       const shows = kept.map(({ query, window }) => {
@@ -306,12 +325,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           (!search || search(email) || window.hits.has(email.id)) &&
           (!window.horizon || email.date >= window.horizon);
       });
-      forget(threads, (email) => row(email) === selectedRef.current || shows.some((show) => show(email)));
+      const gone = forget(threads, (email) => row(email) === selectedRef.current || shows.some((show) => show(email)));
+      for (const baseline of baselines.current) for (const id of gone) baseline.delete(id);
     },
     [forget, row],
   );
   const list = useList(source, listQuery, {
-    merge,
+    merge: mergePage,
     forget: forgetLists,
     generation,
     version,
@@ -421,16 +441,29 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const timer = window.setTimeout(
       () => {
         const baseline = new Map(emailsNow.current.map((e) => [e.id, e]));
+        for (const email of paged.current) if (!baseline.has(email.id)) baseline.set(email.id, email);
+        baselines.current.add(baseline);
         // Edits on their way may or may not be counted: the answer is kept only when there were none.
         // Their acknowledgement brings a new server state, counted again.
         const unsettled = sending();
         source
           .counts(senderRules, settings.categories, listQuery)
           .then((loaded) => {
-            if (!current) return;
-            setCounted((previous) => (unsettled && previous ? previous : { counts: loaded, baseline }));
+            if (!current) {
+              baselines.current.delete(baseline);
+              return;
+            }
+            setCounted((previous) => {
+              const kept = unsettled && previous ? previous : { counts: loaded, baseline };
+              if (kept !== previous && previous) baselines.current.delete(previous.baseline);
+              if (kept.baseline !== baseline) baselines.current.delete(baseline);
+              return kept;
+            });
           })
-          .catch((error) => console.warn('Unread counts unavailable', error));
+          .catch((error) => {
+            baselines.current.delete(baseline);
+            console.warn('Unread counts unavailable', error);
+          });
       },
       listQuery.search ? SEARCH_DELAY : 0,
     );

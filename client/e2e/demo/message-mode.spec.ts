@@ -98,20 +98,8 @@ test('reading one message counts one less unread, its conversation’s other mes
   const mailbox = await byMessage(page);
   const inbox = await mailbox.sidebarButton(/^Boîte de réception/);
   const badge = async () => Number((await inbox.textContent())?.replace(/\D/g, ''));
-  // Counted again by the server, now that the first page is loaded: the badge stays as it is.
-  await page.evaluate(() => window.amanaDemo.notify());
-  let last = -1;
-  await expect
-    .poll(
-      async () => {
-        const [previous, now] = [last, await badge()];
-        last = now;
-        return now > 1 && now === previous;
-      },
-      { intervals: [500] },
-    )
-    .toBe(true);
-  const before = last;
+  await expect.poll(badge).toBeGreaterThan(1);
+  const before = await badge();
 
   const [answer, report] = [mailbox.row(REPORT).first(), mailbox.row(REPORT).last()];
   await answer.hover();
@@ -158,10 +146,11 @@ test('every message of a folder can be selected and moved, those not loaded too'
   await mailbox.list.getByRole('listitem').first().getByRole('checkbox').check();
   await expect(mailbox.list).toContainText('1 sélectionné');
   await mailbox.list.getByRole('checkbox', { name: 'Tout sélectionner' }).click();
-  // The folder's messages, those not loaded too.
-  await mailbox.list.getByRole('button', { name: /^Sélectionner les .+ messages du dossier$/ }).click();
+  // The folder's messages, those not loaded too: as many as the server holds there.
+  const all = new Intl.NumberFormat('fr-FR').format(before);
+  await mailbox.list.getByRole('button', { name: `Sélectionner les ${all} messages du dossier`, exact: true }).click();
   await mailbox.list.getByTitle('Supprimer').first().click();
-  await expect(mailbox.toast).toContainText(/messages déplacés dans la corbeille/);
+  await expect(mailbox.toast).toContainText(`${all} messages déplacés dans la corbeille`);
   await expect.poll(archived).toBe(0);
 
   await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
