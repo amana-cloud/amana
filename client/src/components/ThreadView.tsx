@@ -14,6 +14,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { isCalendarPart } from '../calendar/jscalendar';
 import { cx } from '../cx';
 import { excerpt, sameAddress } from '../format';
 import { useI18n } from '../i18n';
@@ -86,6 +87,8 @@ export interface Invitations {
   zone: string;
   load: (email: Email) => Promise<Invitation | null>;
   respond: (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) => Promise<void>;
+  /** Adds the event the message carries to the person's calendar. */
+  add: (email: Email) => Promise<void>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -490,8 +493,14 @@ function MessageCard({
           <MessageMenu email={email} loadOriginal={loadOriginal} loadHtml={loadHtml} text={text ?? email.preview} />
         </span>
       </div>
-      {invitations && email.attachments?.some((a) => a.type === 'text/calendar') && (
-        <InvitationCard email={email} zone={invitations.zone} load={invitations.load} respond={invitations.respond} />
+      {invitations && email.attachments?.some(isCalendarPart) && (
+        <InvitationCard
+          email={email}
+          zone={invitations.zone}
+          load={invitations.load}
+          respond={invitations.respond}
+          add={invitations.add}
+        />
       )}
 
       {spam && (

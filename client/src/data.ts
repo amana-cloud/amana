@@ -115,6 +115,20 @@ const curated: DemoEmail[] = [
     attachments: [{ name: 'invite.ics', size: 1100, type: 'text/calendar', blobId: 'invitation:committee-moved' }],
   },
   {
+    // An event sent to be added (METHOD:PUBLISH), in no calendar yet.
+    id: 'invitation-concert',
+    folder: 'inbox',
+    from: camille,
+    to: [me],
+    subject: 'Concert du conservatoire samedi',
+    body: 'Salut,\n\nJe te mets le concert de samedi en pièce jointe, si tu veux l’ajouter à ton agenda.\n\nCamille',
+    date: ago(13 * DAY),
+    read: true,
+    starred: false,
+    labels: [],
+    attachments: [{ name: 'concert.ics', size: 700, type: 'application/ics', blobId: 'invitation:concert' }],
+  },
+  {
     id: 'invitation-committee-cancelled',
     folder: 'inbox',
     from: lea,

@@ -395,6 +395,8 @@ export const fr = {
   invitedBy: (name: string) => `Invitation de ${name}`,
   organizedBy: (name: string) => `Organisé par ${name}`,
   oneOccurrenceOnly: 'Cet événement seulement, pas toute la série',
+  addToCalendar: 'Ajouter à l’agenda',
+  eventNotAdded: 'L’événement n’a pas pu être ajouté.',
   reminders: 'Rappels',
   reminderN: (n: number) => `Rappel ${n}`,
   addReminder: 'Ajouter un rappel',

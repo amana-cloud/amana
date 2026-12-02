@@ -225,10 +225,12 @@ export interface CalendarApi {
    */
   respond(event: CalendarEvent, status: ParticipationStatus, scope: EventScope): Promise<void>;
   /**
-   * The event a message is about (its calendar part), as their calendar keeps it; null when it
-   * carries none, or the event is not in their calendars (any more).
+   * The event a message is about (its calendar part), as their calendar keeps it, else as the
+   * message has it; null when it carries none.
    */
   fromMessage(email: Email, floatingZone: string): Promise<Invitation | null>;
+  /** Adds the event a message carries to the person's first calendar, under its own UID. */
+  addFromMessage(email: Email): Promise<void>;
 }
 
 /** Of a repeating event, what a change is for. */

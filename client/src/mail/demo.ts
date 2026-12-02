@@ -1,7 +1,7 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
-import { invitationOf, type JsEvent } from '../calendar/jscalendar';
+import { invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
 import {
   alertsOf,
   answered,
@@ -826,6 +826,17 @@ function createDemoCalendars(): CalendarApi {
       start: `${day(8)}T15:00:00`,
       timeZone: zone,
     }),
+    // A concert sent to be added (METHOD:PUBLISH): in no calendar until the person adds it.
+    'invitation:concert': () => ({
+      id: '',
+      uid: 'concert',
+      method: 'publish',
+      title: 'Concert du conservatoire',
+      start: `${day(5)}T20:00:00`,
+      timeZone: zone,
+      duration: 'PT2H',
+      locations: locationsOf('Auditorium'),
+    }),
     // The one of the week after, called off.
     'invitation:committee-cancelled': () => ({
       id: '',
@@ -836,6 +847,10 @@ function createDemoCalendars(): CalendarApi {
       timeZone: zone,
       status: 'cancelled',
     }),
+  };
+  const parsedOf = (email: Email) => {
+    const part = email.attachments?.find(isCalendarPart);
+    return part?.blobId ? (messages[part.blobId]?.() ?? null) : null;
   };
   // As the server would have it already: the committee moved, from the message that moved it.
   const committee = series.find((e) => e.id === 'committee');
@@ -902,11 +917,15 @@ function createDemoCalendars(): CalendarApi {
       }
     },
     fromMessage: async (email, floatingZone) => {
-      const part = email.attachments?.find((a) => a.type === 'text/calendar');
-      const parsed = part?.blobId ? messages[part.blobId]?.() : undefined;
+      const parsed = parsedOf(email);
       if (!parsed) return null;
       const stored = series.find((e) => e.id === parsed.uid) ?? null;
       return invitationOf(parsed, stored, [me.email], floatingZone);
+    },
+    addFromMessage: async (email) => {
+      const parsed = parsedOf(email);
+      if (!parsed?.uid) throw new Error('Nothing to add');
+      series.push(seriesOf({ ...parsed, id: parsed.uid }, personal, [me.email]));
     },
     deleteEvent: async (event, scope) => {
       const found = find(event);

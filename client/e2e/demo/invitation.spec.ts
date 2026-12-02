@@ -89,6 +89,24 @@ test('an occurrence is answered alone from the calendar, or with its series', as
   expect(await committeeAnswer(page)).toBe('Moi · participe');
 });
 
+test('an event sent to be added is shown as the message has it, then added to the calendar', async ({
+  mailbox,
+  page,
+}) => {
+  await mailbox.list.getByRole('searchbox').fill('concert');
+  await mailbox.openConversation('Concert du conservatoire samedi');
+  const card = mailbox.reader.getByRole('region', { name: 'Concert du conservatoire' });
+  await expect(card.getByText(/samedi.*20:00/i)).toBeVisible();
+  await expect(card.getByText('Auditorium')).toBeVisible();
+  await card.getByRole('button', { name: 'Ajouter à l’agenda' }).click();
+  await expect(card.getByRole('button', { name: 'Ajouter à l’agenda' })).toHaveCount(0);
+
+  await openCalendar(mailbox, page);
+  await expect(page.getByRole('main').getByRole('button', { name: /^Concert du conservatoire/ })).toContainText(
+    '20:00',
+  );
+});
+
 test('a message without an invitation shows none', async ({ mailbox }) => {
   await mailbox.openConversation("Point d'équipe de jeudi");
   await expect(mailbox.reader.getByText('Vous participez ?')).toHaveCount(0);

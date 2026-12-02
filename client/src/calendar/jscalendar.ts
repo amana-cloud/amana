@@ -117,6 +117,20 @@ export function invitationOf(
   return {
     method,
     occurrence,
+    stored: stored !== null,
     event: method === 'cancel' ? { ...event, cancelled: true } : event,
   };
+}
+
+/** A message's calendar part: an invitation, or an event sent to be added (.ics). */
+export const isCalendarPart = (part: { type?: string; name?: string | null }) =>
+  /^(text\/calendar|application\/ics)\b/i.test(part.type ?? '') || /\.ics$/i.test(part.name ?? '');
+
+/**
+ * An event read from a message, as it is created in a calendar: the same UID (the organizer's
+ * later changes find it), without what only the message says (its method, the server's id).
+ */
+export function eventToAdd(parsed: JsEvent, calendarId: string): Record<string, unknown> {
+  const { id: _id, method: _method, calendarIds: _calendars, ...event } = parsed;
+  return { '@type': 'Event', ...event, calendarIds: { [calendarId]: true } };
 }

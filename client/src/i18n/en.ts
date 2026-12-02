@@ -364,6 +364,8 @@ export const en: Messages = {
   invitedBy: (name: string) => `Invited by ${name}`,
   organizedBy: (name: string) => `Organized by ${name}`,
   oneOccurrenceOnly: 'This event only, not the whole series',
+  addToCalendar: 'Add to calendar',
+  eventNotAdded: 'The event could not be added.',
   reminders: 'Reminders',
   reminderN: (n: number) => `Reminder ${n}`,
   addReminder: 'Add a reminder',

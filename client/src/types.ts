@@ -391,6 +391,8 @@ export interface Invitation {
   event: CalendarEvent;
   /** Of a repeating event, the occurrence the message is about alone (answered alone); null for the series. */
   occurrence: string | null;
+  /** In the person's calendar; otherwise shown as the message has it, to be added. */
+  stored: boolean;
 }
 
 /** How an event repeats, among the app's choices; "custom" for rules made elsewhere, kept as they are. */

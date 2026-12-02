@@ -1,6 +1,6 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { addDays, isoDate } from '../calendar/dates';
-import { invitationOf, type JsEvent, seriesOf } from '../calendar/jscalendar';
+import { eventToAdd, invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
 import {
   addressOf,
   alertsOf,
@@ -1834,6 +1834,17 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   };
   const overridesOf = async (event: CalendarEvent) => (await currentEvent(event)).recurrenceOverrides ?? {};
 
+  /** The event a message carries, as the mail server reads it from the message's own mailbox. */
+  const parsedOf = async (email: Email): Promise<JmapEvent | null> => {
+    const part = email.attachments?.find((a) => isCalendarPart(a) && a.blobId);
+    if (!part?.blobId) return null;
+    const [parsed] = await request(
+      [CALENDARS, CALENDARS_PARSE],
+      [['CalendarEvent/parse', { accountId, blobIds: [part.blobId] }, 'p']],
+    );
+    return ((parsed.parsed as Record<string, JmapEvent[]> | null)?.[part.blobId] ?? [])[0] ?? null;
+  };
+
   const calendars: CalendarApi = {
     async list() {
       const results = await getEach(
@@ -1970,15 +1981,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       await setEvent(event.accountId, { destroy: [event.id] });
     },
     async fromMessage(email, floatingZone) {
-      const part = email.attachments?.find((a) => a.type === 'text/calendar' && a.blobId);
-      if (!part?.blobId || !ownCalendarsId) return null;
-      // Read by the mail server, from the message's own mailbox.
-      const [parsed] = await request(
-        [CALENDARS, CALENDARS_PARSE],
-        [['CalendarEvent/parse', { accountId, blobIds: [part.blobId] }, 'p']],
-      );
-      const [invited] = ((parsed.parsed as Record<string, JmapEvent[]> | null)?.[part.blobId] ?? []) as JmapEvent[];
-      if (!invited?.uid) return null;
+      const invited = await parsedOf(email);
+      if (!invited?.uid || !ownCalendarsId) return null;
+      const mine = (await participantIdentities()).map((p) => p.email);
       // The server put the invitation in the person's own calendar: found there by its UID.
       const [, got] = await request(
         [CALENDARS],
@@ -1992,13 +1997,21 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         ],
       );
       const [event] = got.list as JmapEvent[];
-      if (!event) return null;
-      const calendar = (await calendars.list()).find(
-        (c) => c.accountId === ownCalendarsId && event.calendarIds?.[c.id],
+      const calendar =
+        event && (await calendars.list()).find((c) => c.accountId === ownCalendarsId && event.calendarIds?.[c.id]);
+      // Not in the person's calendars: as the message has it, to be added.
+      const stored = event && calendar ? seriesOf(event, calendar, mine) : null;
+      return invitationOf(invited, stored, mine, floatingZone);
+    },
+    async addFromMessage(email) {
+      const parsed = await parsedOf(email);
+      const calendar = (await calendars.list()).find((c) => c.own && c.editable);
+      if (!parsed || !calendar) throw new Error('Nothing to add');
+      // Added, not sent: the organizer hears from the person when they answer.
+      await request(
+        [CALENDARS],
+        [['CalendarEvent/set', { accountId: calendar.accountId, create: { e: eventToAdd(parsed, calendar.id) } }, 's']],
       );
-      if (!calendar) return null;
-      const mine = (await participantIdentities()).map((p) => p.email);
-      return invitationOf(invited, seriesOf(event, calendar, mine), mine, floatingZone);
     },
     async respond(event, status, scope) {
       if (!event.me) return;
