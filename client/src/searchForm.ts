@@ -5,6 +5,7 @@ export const quoteValue = (value: string) =>
   /[\s"(){}\\]/.test(value) || value === 'OR' || value.startsWith('-') ? `"${value.replace(/["\\]/g, '\\$&')}"` : value;
 
 export const periods = [1, 3, 7, 14, 30, 60, 180, 365];
+export const isRelativePeriod = (value: string) => ['7d', '1m', '1y'].includes(value);
 const day = 86_400_000;
 const dayAt = (time: number) => new Date(time).toISOString().slice(0, 10);
 const blank = {
@@ -40,13 +41,17 @@ export function readForm(query: string): SearchForm {
     }
   }
   for (const node of nodes) {
-    if (form.within && (node === after || node === before)) continue;
+    if (form.date && (node === after || node === before)) continue;
     if (node.kind === 'not' && node.child.kind === 'term' && !node.child.term.op) {
       without.push(query.slice(node.child.start, node.child.end));
       continue;
     }
     if (node.kind === 'term') {
       const { op, raw, value } = node.term;
+      if (op === 'newer_than' && !form.within && isRelativePeriod(value)) {
+        form.within = value;
+        continue;
+      }
       if ((op === 'from' || op === 'to' || op === 'subject') && !form[op]) {
         form[op] = raw;
         continue;
@@ -84,7 +89,9 @@ export function formQuery(form: SearchForm): string {
     parts.push(n.kind === 'term' ? `-${raw}` : `-(${raw})`);
   }
   if (form.size.trim()) parts.push(`${form.comparison}:${form.size.trim()}`);
-  if (form.within && form.date) {
+  if (isRelativePeriod(form.within)) {
+    parts.push(`newer_than:${form.within}`);
+  } else if (form.within && form.date) {
     const center = Date.parse(form.date);
     const radius = Number(form.within);
     parts.push(`after:${dayAt(center - radius * day)}`, `before:${dayAt(center + (radius + 1) * day)}`);

@@ -55,6 +55,7 @@ export const fr = {
   searchSize: 'Taille du message',
   largerThan: 'Plus grand que',
   smallerThan: 'Plus petit que',
+  searchPeriod: 'Période',
   dateWithin: 'Intervalle autour de la date',
   lastWeek: 'Les 7 derniers jours',
   lastMonth: 'Le dernier mois',

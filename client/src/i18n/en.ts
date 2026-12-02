@@ -49,6 +49,7 @@ export const en: Messages = {
   searchSize: 'Message size',
   largerThan: 'Larger than',
   smallerThan: 'Smaller than',
+  searchPeriod: 'Period',
   dateWithin: 'Date within',
   lastWeek: 'Past week',
   lastMonth: 'Past month',

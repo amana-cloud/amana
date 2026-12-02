@@ -1,22 +1,21 @@
 import { useState } from 'react';
 import { FOLDERS } from '../folders';
 import { useI18n } from '../i18n';
-import { formQuery, periods, readForm, type SearchForm } from '../searchForm';
-import type { Label } from '../types';
+import { formQuery, isRelativePeriod, periods, readForm, type SearchForm } from '../searchForm';
+import type { Contact, Label } from '../types';
 import { Modal, ModalHeader } from './Modal';
 
-export type AdvancedField = 'from' | 'to' | 'within' | 'words';
 export function AdvancedSearch({
   query,
   labels,
-  focus,
+  contacts,
   onSearch,
   onFilter,
   onClose,
 }: {
   query: string;
   labels: Label[];
-  focus: AdvancedField;
+  contacts: Contact[];
   onSearch: (q: string) => void;
   onFilter?: (q: string) => void;
   onClose: () => void;
@@ -46,12 +45,20 @@ export function AdvancedSearch({
             {{ from: t.from, to: t.to, subject: t.subject, words: t.hasWords, without: t.withoutWords }[key]}
             <input
               className={field}
-              data-autofocus={focus === key || undefined}
+              data-autofocus={key === 'from' || undefined}
+              list={key === 'from' || key === 'to' ? 'search-filter-contacts' : undefined}
               value={form[key]}
               onChange={(e) => set(key, e.target.value)}
             />
           </label>
         ))}
+        <datalist id="search-filter-contacts">
+          {contacts.map((contact) => (
+            <option key={contact.email} value={contact.email}>
+              {contact.name}
+            </option>
+          ))}
+        </datalist>
         <div className="flex gap-2">
           <select
             className={field}
@@ -75,8 +82,7 @@ export function AdvancedSearch({
         <div className="flex gap-2">
           <select
             className={field}
-            aria-label={t.dateWithin}
-            data-autofocus={focus === 'within' || undefined}
+            aria-label={t.searchPeriod}
             value={form.within}
             onChange={(e) => {
               set('within', e.target.value);
@@ -84,21 +90,27 @@ export function AdvancedSearch({
             }}
           >
             <option value="">{t.anyTime}</option>
-            {periods.map((n) => (
-              <option key={n} value={n}>
-                {t.withinDays(n)}
-              </option>
-            ))}
+            <option value="7d">{t.lastWeek}</option>
+            <option value="1m">{t.lastMonth}</option>
+            <option value="1y">{t.lastYear}</option>
+            <optgroup label={t.dateWithin}>
+              {periods.map((n) => (
+                <option key={n} value={n}>
+                  {t.withinDays(n)}
+                </option>
+              ))}
+            </optgroup>
           </select>
-          <input
-            className={field}
-            type="date"
-            aria-label={t.date}
-            disabled={!form.within}
-            required={Boolean(form.within)}
-            value={form.date}
-            onChange={(e) => set('date', e.target.value)}
-          />
+          {form.within && !isRelativePeriod(form.within) && (
+            <input
+              className={field}
+              type="date"
+              aria-label={t.date}
+              required
+              value={form.date}
+              onChange={(e) => set('date', e.target.value)}
+            />
+          )}
         </div>
         <label className="flex items-center gap-2 text-sm">
           {t.searchIn}

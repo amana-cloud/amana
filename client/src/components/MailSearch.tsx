@@ -1,14 +1,13 @@
-import { ChevronDown, History, Mail, SlidersHorizontal, X } from 'lucide-react';
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { History, Mail, SlidersHorizontal, X } from 'lucide-react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { hasToken, normalize, OPERATORS, QUICK_FILTERS, toggleToken } from '../search';
 import { quoteValue } from '../searchForm';
 import { useRecentSearches } from '../settings';
 import type { Conversation } from '../threads';
 import type { Contact, Label } from '../types';
-import { type AdvancedField, AdvancedSearch } from './AdvancedSearch';
+import { AdvancedSearch } from './AdvancedSearch';
 import { IconButton } from './IconButton';
-import { type ChipField, SearchChipPicker } from './SearchChipPicker';
 import { SearchField } from './SearchField';
 
 interface Props {
@@ -39,9 +38,7 @@ export function MailSearch({
 }: Props) {
   const { t } = useI18n();
   const [show, setShow] = useState(false);
-  const [picker, setPicker] = useState<ChipField | null>(null);
-  const closePicker = useCallback(() => setPicker(null), []);
-  const [advanced, setAdvanced] = useState<AdvancedField | null>(null);
+  const [advanced, setAdvanced] = useState(false);
   const { recent, remember, remove } = useRecentSearches(account);
   const root = useRef<HTMLElement>(null);
   const pointerOutside = useRef(false);
@@ -125,108 +122,90 @@ export function MailSearch({
   };
   const chip =
     'border-line text-fg-muted hover:bg-hover inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-3 text-xs aria-pressed:bg-accent-muted aria-pressed:text-fg-accent';
-  const openPanel = (focus: AdvancedField) => {
-    setShow(false);
-    closePicker();
-    setAdvanced(focus);
-  };
   return (
     <search
       ref={root}
       className="border-line relative z-10 shrink-0 border-b px-4 py-2"
-      onKeyDown={(e) => {
-        if (picker && e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          root.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
-          closePicker();
-        }
-      }}
       onBlur={(e) => {
         if (!pointerOutside.current && !e.currentTarget.contains(e.relatedTarget)) {
           setShow(false);
-          closePicker();
           if (show) finish(query);
         }
       }}
     >
-      <SearchField
-        label={t.searchPlaceholder}
-        query={query}
-        onChange={(q) => {
-          onQuery(q);
-          setShow(true);
-        }}
-        inputRef={inputRef}
-        onFocus={() => {
-          onFocus();
-          closePicker();
-          setShow(true);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            submit(query);
-            inputRef.current?.blur();
-          }
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            setShow(false);
-          }
-          if (e.key === 'ArrowDown' && options.length) {
-            e.preventDefault();
-            panel.current?.querySelector('button')?.focus();
-          }
-        }}
-      >
-        <IconButton icon={SlidersHorizontal} label={t.advancedSearch} onClick={() => openPanel('words')} />
-      </SearchField>
-      {show && options.length > 0 && (
-        <fieldset
-          ref={panel}
-          className="border-line bg-canvas max-h-[32dvh] max-w-3xl overflow-auto rounded-md border p-1 shadow-sm"
-          aria-label={query.trim() ? t.searchSuggestions : t.recentSearches}
+      <div className="max-w-sm">
+        <SearchField
+          label={t.searchPlaceholder}
+          query={query}
+          onChange={(q) => {
+            onQuery(q);
+            setShow(true);
+          }}
+          inputRef={inputRef}
+          onFocus={() => {
+            onFocus();
+            setShow(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submit(query);
+              inputRef.current?.blur();
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setShow(false);
+            }
+            if (e.key === 'ArrowDown' && options.length) {
+              e.preventDefault();
+              panel.current?.querySelector('button')?.focus();
+            }
+          }}
         >
-          {options.map((option) => (
-            <div key={option.id ?? option.text} className="flex items-center">
-              <button
-                type="button"
-                className="hover:bg-hover flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-sm"
-                onClick={option.run}
-              >
-                {option.recent && <History size={14} />} {option.message && <Mail size={14} />}
-                <span className="truncate">{option.text}</span>
-              </button>
-              {option.recent && (
-                <IconButton
-                  icon={X}
-                  className="size-7"
-                  label={t.removeValue(option.text)}
-                  onClick={() => remove(option.text)}
-                />
-              )}
-            </div>
-          ))}
-        </fieldset>
-      )}
-      <fieldset className="mt-2 flex min-w-0 gap-1 overflow-x-auto" aria-label={t.filters}>
-        {(['from', 'to', 'within'] as const).map((field) => (
           <button
-            key={field}
             type="button"
-            className={chip}
-            aria-controls="search-chip-picker"
-            aria-expanded={picker === field}
+            className="text-fg-muted hover:bg-hover hover:text-fg -mr-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium"
+            aria-haspopup="dialog"
             onClick={() => {
               onFocus();
               setShow(false);
-              setPicker(picker === field ? null : field);
+              setAdvanced(true);
             }}
           >
-            {{ from: t.from, to: t.to, within: t.anyTime }[field]}
-            <ChevronDown size={12} />
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            {t.sectionFilters}
           </button>
-        ))}
+        </SearchField>
+        {show && options.length > 0 && (
+          <fieldset
+            ref={panel}
+            className="border-line bg-canvas max-h-[32dvh] min-w-0 overflow-auto rounded-md border p-1 shadow-sm"
+            aria-label={query.trim() ? t.searchSuggestions : t.recentSearches}
+          >
+            {options.map((option) => (
+              <div key={option.id ?? option.text} className="flex items-center">
+                <button
+                  type="button"
+                  className="hover:bg-hover flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-sm"
+                  onClick={option.run}
+                >
+                  {option.recent && <History size={14} />} {option.message && <Mail size={14} />}
+                  <span className="truncate">{option.text}</span>
+                </button>
+                {option.recent && (
+                  <IconButton
+                    icon={X}
+                    className="size-7"
+                    label={t.removeValue(option.text)}
+                    onClick={() => remove(option.text)}
+                  />
+                )}
+              </div>
+            ))}
+          </fieldset>
+        )}
+      </div>
+      <fieldset className="mt-2 flex min-w-0 gap-1 overflow-x-auto" aria-label={t.filters}>
         {QUICK_FILTERS.map((token) => (
           <button
             key={token}
@@ -239,43 +218,21 @@ export function MailSearch({
             {quickLabels[token]}
           </button>
         ))}
-        <button type="button" className={chip} onClick={() => openPanel('words')}>
-          {t.advancedSearch}
-        </button>
-        {query.trim() && onFilter && (
-          <button type="button" className={chip} onClick={() => onFilter(query)}>
-            {t.filterFromSearch}
-          </button>
-        )}
       </fieldset>
-      {picker && (
-        <SearchChipPicker
-          key={picker}
-          query={query}
-          field={picker}
-          contacts={contacts}
-          onClose={closePicker}
-          onCustom={() => openPanel('within')}
-          onApply={(q) => {
-            closePicker();
-            submit(q);
-          }}
-        />
-      )}
       {advanced && (
         <AdvancedSearch
-          focus={advanced}
+          contacts={contacts}
           query={query}
           labels={labels}
-          onClose={() => setAdvanced(null)}
+          onClose={() => setAdvanced(false)}
           onSearch={(q) => {
-            setAdvanced(null);
+            setAdvanced(false);
             submit(q);
           }}
           onFilter={
             onFilter &&
             ((q) => {
-              setAdvanced(null);
+              setAdvanced(false);
               onFilter(q);
             })
           }

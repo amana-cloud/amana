@@ -31,7 +31,7 @@ export function SearchField({
         ref={ref}
         aria-label={label}
         placeholder={label}
-        className="text-fg min-w-0 flex-1 bg-transparent outline-0 [&::-webkit-search-cancel-button]:appearance-none"
+        className="text-fg placeholder:text-fg-muted min-w-0 flex-1 bg-transparent outline-0 [&::-webkit-search-cancel-button]:appearance-none"
         value={query}
         onChange={(e) => onChange(e.target.value)}
         onFocus={onFocus}
