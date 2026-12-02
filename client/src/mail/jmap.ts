@@ -1,4 +1,4 @@
-import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
+import { type CardNameField, cardName, nameAfter, namePart, sortCards, withGroupNames } from '../addressbook/cards';
 import { addDays, isoDate } from '../calendar/dates';
 import {
   counterAccepted,
@@ -150,7 +150,7 @@ interface JmapSession {
 /** JSContact card (RFC 9553) as JMAP for Contacts (RFC 9610) serves it: the fields the app reads. */
 interface JmapCard {
   id: string;
-  name?: { full?: string; components?: { kind: string; value: string }[] } | null;
+  name?: CardNameField | null;
   emails?: Record<string, { address: string }> | null;
   phones?: Record<string, { number: string }> | null;
   organizations?: Record<string, { name?: string }> | null;
@@ -160,19 +160,13 @@ interface JmapCard {
 
 /** A card as the app shows it. */
 function cardOf(raw: JmapCard): ContactCard {
-  const components = raw.name?.components ?? [];
-  const part = (kind: string) =>
-    components
-      .filter((c) => c.kind === kind)
-      .map((c) => c.value)
-      .join(' ');
   // Written by another app with a full name only: shown, and changed, as the given name.
-  const givenName = components.length ? part('given') : (raw.name?.full ?? '');
+  const givenName = raw.name?.components?.length ? namePart(raw.name, 'given') : (raw.name?.full ?? '');
   const values = <T>(map: Record<string, T> | null | undefined) => Object.values(map ?? {});
   const card = {
     id: raw.id,
     givenName,
-    surname: part('surname'),
+    surname: namePart(raw.name, 'surname'),
     emails: values(raw.emails).map((e) => e.address),
     phones: values(raw.phones).map((p) => p.number),
     organization: values(raw.organizations)[0]?.name ?? '',
@@ -221,12 +215,8 @@ function jmapCardOf(next: NewContactCard, previous: JmapCard | null = null): Omi
     if (trimmed) out[first?.[0] ?? key] = entryOf(trimmed, first?.[1]);
     return Object.keys(out).length ? (out as Record<string, T>) : null;
   };
-  const components = [
-    ...(next.givenName.trim() ? [{ kind: 'given', value: next.givenName.trim() }] : []),
-    ...(next.surname.trim() ? [{ kind: 'surname', value: next.surname.trim() }] : []),
-  ];
   return {
-    name: components.length ? { components, full: components.map((c) => c.value).join(' ') } : null,
+    name: nameAfter(previous?.name, next.givenName, next.surname),
     emails: list(
       next.emails,
       previous?.emails,

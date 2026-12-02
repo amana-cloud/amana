@@ -31,6 +31,63 @@ export function cardName(card: Pick<ContactCard, 'givenName' | 'surname' | 'emai
   );
 }
 
+/** RFC 9553 §2.2.1: a name, in parts (title, given, given2, surname, surname2, generation, credential…). */
+export interface CardNameField {
+  full?: string;
+  components?: { kind: string; value: string; [other: string]: unknown }[];
+  [other: string]: unknown;
+}
+
+/** The parts of a name of this kind, as one. */
+export const namePart = (name: CardNameField | null | undefined, kind: string) =>
+  (name?.components ?? [])
+    .filter((c) => c.kind === kind)
+    .map((c) => c.value)
+    .join(' ');
+
+/**
+ * A card's name once the form changed its given name and surname: only those parts are rewritten,
+ * where they were; the others (a title, a second given name, a generation…) are kept, and so is the
+ * name whole when neither changed.
+ */
+export function nameAfter(
+  before: CardNameField | null | undefined,
+  givenName: string,
+  surname: string,
+): CardNameField | null {
+  const given = givenName.trim();
+  const family = surname.trim();
+  const components = before?.components ?? [];
+  // A name of another app with a full name only is shown, and changed, as the given name.
+  const shown = components.length ? namePart(before, 'given') : (before?.full ?? '');
+  if (before && shown === given && namePart(before, 'surname') === family) return before;
+  const out: NonNullable<CardNameField['components']> = [];
+  const placed = new Set<string>();
+  for (const component of components) {
+    const value = component.kind === 'given' ? given : component.kind === 'surname' ? family : null;
+    if (value === null) out.push(component);
+    else if (!placed.has(component.kind)) {
+      placed.add(component.kind);
+      if (value) out.push({ ...component, value });
+    }
+  }
+  // New parts: the given name after a title, the surname before a generation or a credential.
+  if (!placed.has('given') && given) {
+    const at = out.findIndex((c) => c.kind !== 'title');
+    out.splice(at < 0 ? out.length : at, 0, { kind: 'given', value: given });
+  }
+  if (!placed.has('surname') && family) {
+    const at = out.findIndex((c) => c.kind === 'generation' || c.kind === 'credential');
+    out.splice(at < 0 ? out.length : at, 0, { kind: 'surname', value: family });
+  }
+  if (!out.some((c) => c.kind !== 'separator')) return null;
+  const full = out
+    .filter((c) => c.kind !== 'separator')
+    .map((c) => c.value)
+    .join(' ');
+  return { ...before, components: out, full };
+}
+
 /** A group's shared mailbox, named as the mail names it: "direction" → "Direction". */
 export function withGroupNames(directory: OrganizationDirectory): OrganizationDirectory {
   return {
