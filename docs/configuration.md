@@ -111,6 +111,12 @@ Keycloak requires a first and a last name by default, while Amana leaves both op
 added without one is asked for it when they first sign in. To spare them, make both optional in
 the realm's user profile, as the development realm does.
 
+Amana's sign-in page is `keycloak/themes/amana`, a login theme over Keycloak's own: copy the
+directory into Keycloak's `themes/`, and make `amana` the realm's login theme. The name beside the
+mark is the realm's HTML display name. To make the page the organization's own, replace
+`login/resources/img/logo.svg` (the mark, also the tab's icon) and change the colors at the top of
+`login/resources/css/amana.css`.
+
 A mapper the sync added and an admin changed afterwards is kept as it is: the sync says so at
 start and goes on.
 

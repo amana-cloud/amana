@@ -1,7 +1,9 @@
 {
   "realm": "amana",
   "displayName": "Amana",
+  "displayNameHtml": "amana",
   "enabled": true,
+  "loginTheme": "amana",
   "sslRequired": "none",
   "internationalizationEnabled": true,
   "supportedLocales": [
