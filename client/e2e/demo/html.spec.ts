@@ -8,6 +8,7 @@ import { expect, type Page, test } from '@playwright/test';
 interface Options {
   remoteImages: boolean;
   inline?: Record<string, string>;
+  showQuote?: boolean;
 }
 
 async function prepare(page: Page, html: string, options: Options = { remoteImages: false }) {
@@ -16,7 +17,7 @@ async function prepare(page: Page, html: string, options: Options = { remoteImag
       // A variable path: resolved by the dev server in the page, not by the test's TypeScript.
       const path = '/src/html.ts';
       const { prepareHtml } = await import(/* @vite-ignore */ path);
-      return prepareHtml(html, options) as { document: string; blockedImages: number };
+      return prepareHtml(html, options) as { document: string; blockedImages: number; hasQuote: boolean };
     },
     [html, options] as const,
   );
@@ -162,6 +163,36 @@ test('keeps positioned and viewport-sized elements inside the message, escapes a
   expect(document).toContain('.hero { min-height: auto }');
   expect(document).toContain('style="position: relative"');
   expect(document).toContain('style="height: auto; color: red"');
+});
+
+test('hides the quote a reply ends with, from each mail client, until asked', async ({ page }) => {
+  const quotes = [
+    '<blockquote type="cite"><p>Cité</p></blockquote>',
+    '<div class="gmail_quote"><blockquote><p>Cité</p></blockquote></div>',
+    '<div class="yahoo_quoted"><p>Cité</p></div>',
+    '<div class="protonmail_quote"><p>Cité</p></div>',
+    // Outlook: a header, then the quoted message as siblings.
+    '<div id="divRplyFwdMsg"><b>De :</b> Camille</div><div><p>Cité</p></div>',
+    '<hr id="appendonsend"><div><p>Cité</p></div>',
+  ];
+  for (const quote of quotes) {
+    const html = `<p>Réponse</p>${quote}`;
+    const hidden = await prepare(page, html);
+    expect(hidden.hasQuote, quote).toBe(true);
+    expect(hidden.document).toContain('Réponse');
+    expect(hidden.document, quote).not.toContain('Cité');
+    const shown = await prepare(page, html, { remoteImages: false, showQuote: true });
+    expect(shown.document).toContain('Cité');
+  }
+});
+
+test('keeps a quote that the reply answers in between, or that is the whole message', async ({ page }) => {
+  const inline = await prepare(page, '<blockquote type="cite">Question</blockquote><p>Réponse</p>');
+  expect(inline.hasQuote).toBe(false);
+  expect(inline.document).toContain('Question');
+  const forward = await prepare(page, '<div class="gmail_quote">Message transféré</div>');
+  expect(forward.hasQuote).toBe(false);
+  expect(forward.document).toContain('Message transféré');
 });
 
 test('keeps the message styles', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { ImageOff, ShieldAlert } from 'lucide-react';
+import { ImageOff, MoreHorizontal, ShieldAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { prepareHtml } from '../html';
@@ -81,6 +81,7 @@ export function MessageHtmlView({ email, load, fallback, className, untrusted = 
   const [content, setContent] = useState<MessageHtml | null>(null);
   const [failed, setFailed] = useState(false);
   const [remoteImages, setRemoteImages] = useState(false);
+  const [showQuote, setShowQuote] = useState(false);
   const [height, setHeight] = useState(0);
   const observer = useRef<ResizeObserver | null>(null);
   const openLink = useRef<OpenLink | null>(null);
@@ -113,8 +114,8 @@ export function MessageHtmlView({ email, load, fallback, className, untrusted = 
   useEffect(() => () => observer.current?.disconnect(), []);
 
   const prepared = useMemo(
-    () => content && prepareHtml(content.html, { remoteImages, inline: content.inline }),
-    [content, remoteImages],
+    () => content && prepareHtml(content.html, { remoteImages, inline: content.inline, showQuote }),
+    [content, remoteImages, showQuote],
   );
 
   // A sender that failed authentication is as untrustworthy as spam.
@@ -162,6 +163,19 @@ export function MessageHtmlView({ email, load, fallback, className, untrusted = 
             fit();
           }}
         />
+      )}
+      {prepared?.hasQuote && (
+        // As for a plain text message (ThreadView): the quoted message hides behind "…".
+        <button
+          type="button"
+          className="border-line bg-canvas-muted text-fg-muted hover:bg-hover hover:text-fg mt-3 grid h-[18px] w-8 place-items-center rounded-sm border"
+          aria-expanded={showQuote}
+          aria-label={showQuote ? t.hideQuote : t.showQuote}
+          title={showQuote ? t.hideQuote : t.showQuote}
+          onClick={() => setShowQuote((v) => !v)}
+        >
+          <MoreHorizontal size={16} />
+        </button>
       )}
     </div>
   );

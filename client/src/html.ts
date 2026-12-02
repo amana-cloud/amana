@@ -21,6 +21,8 @@ export interface PrepareOptions {
   remoteImages: boolean;
   /** Inline images (`cid:` references) and the URLs serving their content. */
   inline?: Record<string, string>;
+  /** Keep the quoted message a reply ends with (see `hasQuote`); left out otherwise. */
+  showQuote?: boolean;
 }
 
 export interface PreparedHtml {
@@ -28,6 +30,40 @@ export interface PreparedHtml {
   document: string;
   /** Remote images left out: when more than zero, the reader offers to load them. */
   blockedImages: number;
+  /** The message ends with the one it replies to, which the reader may show or hide. */
+  hasQuote: boolean;
+}
+
+/**
+ * Where mail clients put the message a reply quotes: Apple Mail and Thunderbird, Gmail, Yahoo,
+ * Proton, and Outlook, whose quote is its header and everything after it.
+ */
+const QUOTES = 'blockquote[type="cite"], .gmail_quote, .yahoo_quoted, .protonmail_quote';
+const OUTLOOK_QUOTES = '#divRplyFwdMsg, #appendonsend';
+
+/**
+ * The quote a reply ends with, as a range: the first quote nothing but blank space follows, from
+ * the start of an Outlook header to the end. None when the reply is only a quote (a forward):
+ * hiding it would leave nothing.
+ */
+function findQuote(body: HTMLElement): Range | null {
+  const range = body.ownerDocument.createRange();
+  for (const element of body.querySelectorAll(`${QUOTES}, ${OUTLOOK_QUOTES}`)) {
+    range.setStartBefore(element);
+    if (element.matches(OUTLOOK_QUOTES)) range.setEndAfter(body.lastChild ?? element);
+    else range.setEndAfter(element);
+    const after = body.ownerDocument.createRange();
+    after.setStartAfter(element);
+    after.setEndAfter(body.lastChild ?? element);
+    if (!element.matches(OUTLOOK_QUOTES) && after.toString().trim()) continue;
+    const before = body.ownerDocument.createRange();
+    before.setStartBefore(body.firstChild ?? element);
+    before.setEndBefore(element);
+    const fragment = before.cloneContents();
+    if (!fragment.textContent?.trim() && !fragment.querySelector('img')) return null;
+    return range;
+  }
+  return null;
 }
 
 /** Image sources served by the message itself or the app; anything else is fetched from elsewhere. */
@@ -175,8 +211,11 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
       return neutralizeCss(style.textContent ?? '');
     });
     for (const css of styles) if (REMOTE_CSS_URL.test(css) && !options.remoteImages) current.blocked++;
+    const element = root.querySelector('body') ?? root;
+    const quote = findQuote(element);
+    if (quote && !options.showQuote) quote.deleteContents();
     // The whole body element: senders often set the background and spacing on it.
-    const body = root.querySelector('body')?.outerHTML ?? `<body>${root.innerHTML}</body>`;
+    const body = element === root ? `<body>${root.innerHTML}</body>` : element.outerHTML;
 
     const images = options.remoteImages ? ' https: http:' : '';
     const policy = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:${images}`;
@@ -188,7 +227,7 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
       ...styles.map((css) => `<style>${css.replaceAll('<', '\\3C ')}</style>`),
       `</head>${body}</html>`,
     ].join('');
-    return { document, blockedImages: current.blocked };
+    return { document, blockedImages: current.blocked, hasQuote: quote !== null };
   } finally {
     current = null;
   }

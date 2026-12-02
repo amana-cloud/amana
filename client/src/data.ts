@@ -370,6 +370,19 @@ const curated: DemoEmail[] = [
     labels: [],
   },
   {
+    id: 'm-quote',
+    folder: 'archive',
+    from: lea,
+    to: [me],
+    subject: 'Re: Devis pour le site',
+    hasHtml: true,
+    body: 'Parfait, je lance la maquette lundi.\n\nLéa',
+    date: ago(55),
+    read: true,
+    starred: false,
+    labels: [],
+  },
+  {
     id: 'm15',
     folder: 'spam',
     from: { name: 'Super Gagnant', email: 'win@promo-incroyable.example' },
@@ -515,6 +528,18 @@ const parcelHtml = `<!doctype html>
   <p id="bas">Colis Express</p>
 </body></html>`;
 
+/** A reply as Gmail writes it: the answer, then the message it answers. */
+const replyHtml = `<!doctype html>
+<html><body>
+  <div dir="ltr"><p>Parfait, je lance la maquette lundi.</p><p>Léa</p></div>
+  <div class="gmail_quote">
+    <div dir="ltr" class="gmail_attr">Le mar. 3 nov., Moi &lt;moi@amana.test&gt; a écrit :</div>
+    <blockquote class="gmail_quote" style="margin:0 0 0 .8ex; border-left:1px #ccc solid; padding-left:1ex">
+      <p>Bonjour Léa, le devis nous convient. Quand peux-tu commencer ?</p>
+    </blockquote>
+  </div>
+</body></html>`;
+
 /** Spam, as it comes: a link to follow and a remote image. */
 const prizeHtml = `<!doctype html>
 <html><body style="font-family: Arial, sans-serif;">
@@ -546,6 +571,7 @@ export const demoUnverified = new Set(['m-unverified']);
 export function demoHtml(id: string): string | null {
   if (id === 'm-parcel') return parcelHtml;
   if (id === 'm15') return prizeHtml;
+  if (id === 'm-quote') return replyHtml;
   if (id === 'm-unverified') return phishingHtml;
   if (id !== 'm2') return null;
   const asset = `${location.origin}/demo/banque-horizon.svg`;
