@@ -9,6 +9,7 @@ import {
   meOf,
   type Override,
   occurrences,
+  occurrencesOfAll,
   organizedElsewhere,
   overrideOf,
   overridesAfter,
@@ -18,6 +19,7 @@ import {
   rulesFor,
   timingOf,
 } from '../calendar/recurrence';
+import { type CustomZone, zoneOfDefinition } from '../calendar/zone';
 import {
   CATEGORIES,
   CATEGORY_KEYWORDS,
@@ -280,6 +282,7 @@ interface JmapEvent {
   showWithoutTime?: boolean;
   start: string;
   timeZone?: string | null;
+  timeZones?: Record<string, CustomZone> | null;
   duration?: string;
   description?: string | null;
   locations?: Record<string, { name?: string | null }> | null;
@@ -1824,7 +1827,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       description: e.description ?? '',
       allDay: e.showWithoutTime ?? false,
       start: e.start,
-      timeZone: e.timeZone ?? null,
+      // A zone the event defines itself (iCalendar's VTIMEZONE, Outlook's own names): read from it.
+      timeZone:
+        (e.timeZone && e.timeZones?.[e.timeZone] && zoneOfDefinition(e.timeZones[e.timeZone])) || e.timeZone || null,
       duration: e.duration ?? 'PT0S',
       rules: e.recurrenceRules ?? [],
       overrides: e.recurrenceOverrides ?? {},
@@ -1967,7 +1972,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         found[Number(gets[n][2])].push(...(result.list as JmapEvent[]));
       });
       return shown.flatMap((calendar, i) =>
-        found[i].flatMap((e) => occurrences(seriesOf(e, calendar, mine), from, to, floatingZone)),
+        occurrencesOfAll(
+          found[i].map((e) => seriesOf(e, calendar, mine)),
+          from,
+          to,
+          floatingZone,
+        ),
       );
     },
     async createEvent(next) {

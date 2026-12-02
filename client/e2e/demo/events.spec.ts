@@ -27,6 +27,15 @@ test('the week shows the events of the calendars ticked', async ({ page, isMobil
   await expect(grid.getByText('Revue de la maquette avec Léa')).toBeVisible();
 });
 
+test('events kept in zones under other apps’ names are shown, at their time', async ({ page }) => {
+  const grid = page.getByRole('main');
+  // "Eastern Standard Time", as Outlook names New York's zone: 09:00 there, 15:00 in Paris.
+  await expect(grid.getByRole('button', { name: /^Appel avec Montréal/ })).toContainText('15:00');
+  // A zone no app knows: in the calendar's zone, and the other events still there.
+  await expect(grid.getByRole('button', { name: /^Rendez-vous importé/ })).toContainText('11:00');
+  await expect(grid.getByText('Point d’équipe')).toBeVisible();
+});
+
 test('the month shows them too, by day', async ({ page }) => {
   await page.getByRole('main').getByRole('button', { name: 'Mois', exact: true }).click();
   await expect(page.getByRole('main').getByText('Déjeuner avec Camille')).toBeVisible();

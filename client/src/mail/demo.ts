@@ -6,6 +6,7 @@ import {
   type EventSeries,
   locationsOf,
   occurrences,
+  occurrencesOfAll,
   overrideOf,
   overridesAfter,
   participantList,
@@ -775,6 +776,10 @@ function createDemoCalendars(): CalendarApi {
       organizer: lea.email,
       organizedElsewhere: true,
     }),
+    // Made in Outlook, its zone under Windows' name: 09:00 in New York.
+    timed('montreal', work, 'Appel avec Montréal', 0, '09:00', 'PT30M', { timeZone: 'Eastern Standard Time' }),
+    // Imported with a zone no app knows: shown in the calendar's zone, not left out with the others.
+    timed('import', personal, 'Rendez-vous importé', 0, '11:00', 'PT30M', { timeZone: '/Customized Time Zone' }),
     {
       ...timed('fair', work, 'Salon du numérique', 3, '00:00', 'P2D', {
         locations: locationsOf('Parc des expositions'),
@@ -817,9 +822,12 @@ function createDemoCalendars(): CalendarApi {
   return {
     list: async () => store.map((c) => ({ ...c })),
     events: async (shown, from, to, floatingZone) =>
-      series
-        .filter((e) => shown.some((c) => c.id === e.calendarId && c.accountId === e.accountId))
-        .flatMap((e) => occurrences(e, from, to, floatingZone)),
+      occurrencesOfAll(
+        series.filter((e) => shown.some((c) => c.id === e.calendarId && c.accountId === e.accountId)),
+        from,
+        to,
+        floatingZone,
+      ),
     createEvent: async (form) => {
       series.push(fromForm(`event-${nextEvent++}`, form));
     },

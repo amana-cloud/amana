@@ -1,5 +1,5 @@
 import type { CalendarEvent, Contact, EventParticipant, NewCalendarEvent, ParticipationStatus, Repeat } from '../types';
-import { instantOf, wallClock, wallMinutes, wallMinutesAt } from './zone';
+import { ianaZone, instantOf, wallClock, wallMinutes, wallMinutesAt } from './zone';
 
 /**
  * Events as JSCalendar (RFC 8984) keeps them: a start in wall-clock time, a zone, a duration,
@@ -463,7 +463,8 @@ export function overridesAfter(
  * `floatingZone`; whole days are kept as dates.
  */
 export function occurrences(series: EventSeries, from: Date, to: Date, floatingZone: string): CalendarEvent[] {
-  const zone = series.timeZone ?? floatingZone;
+  // A zone no browser knows (an app's own name for it) is shown in the calendar's.
+  const zone = (series.timeZone && ianaZone(series.timeZone)) || floatingZone;
   const base = wall(series.start);
   // The period in the event's wall-clock time, a day wider: zones and whole days sort themselves out below.
   const end = addDays(new Date(to.getTime() + 14 * 3600_000), 1);
@@ -525,7 +526,7 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
       reminders: remindersOf(override ? patched(series.alerts, override, 'alerts') : series.alerts),
       repeat,
       rule: series.rules.length > 0 ? customOf(series.rules, base) : null,
-      seriesZone: series.timeZone,
+      seriesZone: series.timeZone && zone,
       series: first,
       ...times(wall(override?.start ?? id), override?.duration ?? series.duration),
     };
@@ -535,6 +536,21 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
     if (startAt < to.getTime() && endAt > from.getTime()) list.push(event);
   }
   return list;
+}
+
+/**
+ * The occurrences of several events overlapping [from, to): one that cannot be read (a rule or a
+ * date no app could make sense of) is left out, never the others with it.
+ */
+export function occurrencesOfAll(list: EventSeries[], from: Date, to: Date, floatingZone: string): CalendarEvent[] {
+  return list.flatMap((series) => {
+    try {
+      return occurrences(series, from, to, floatingZone);
+    } catch (error) {
+      console.warn('Event left out', series.id, error);
+      return [];
+    }
+  });
 }
 
 /** The app's repeat choices, as rules; null for none. */
