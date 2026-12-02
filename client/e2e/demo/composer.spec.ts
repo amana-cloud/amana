@@ -144,6 +144,22 @@ test('a forward carries the whole message under where it comes from', async ({ m
   await expect(body).toHaveValue(/\n> Merci pour le devis\./);
 });
 
+test('a reply quotes its sender by name and address, one’s own message too', async ({ mailbox, page }) => {
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  const body = composerOf(page).getByPlaceholder('Votre message…');
+  await expect(body).toHaveValue(/, Camille Laurent <camille\.laurent@example\.org> a écrit :\n> Salut,/);
+  await composerOf(page).getByRole('button', { name: 'Supprimer le brouillon' }).click();
+
+  // One's own message: the person's name and address, as the others read it.
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  await mailbox.goTo('Envoyés');
+  await mailbox.openConversation('Maquettes v2');
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  await expect(body).toHaveValue(/, Moi <moi@amana\.test> a écrit :\n> Merci Camille/);
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
