@@ -194,3 +194,42 @@ test('an event repeated every day for years still shows this week', async ({ pag
       .first(),
   ).toBeVisible();
 });
+
+test('the series moved to another time takes its renamed occurrence along, shown once', async ({ page }) => {
+  await runs(page).first().click();
+  await page.getByRole('dialog', { name: 'Course à pied' }).getByRole('button', { name: 'Modifier' }).click();
+  await page.getByRole('button', { name: 'Cet événement' }).click();
+  let edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Titre').fill('Course au parc');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+
+  await runs(page).first().click();
+  await page.getByRole('dialog', { name: 'Course à pied' }).getByRole('button', { name: 'Modifier' }).click();
+  await page.getByRole('button', { name: 'Toute la série' }).click();
+  edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Heure de début').fill('08:00');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+
+  const renamed = grid(page).getByRole('button', { name: /^Course au parc/ });
+  await expect(renamed).toHaveCount(1);
+  await expect(renamed).toContainText('08:00');
+  await expect(runs(page)).toHaveCount(2);
+  await expect(runs(page).first()).toContainText('08:00');
+});
+
+test('the series moved to another time keeps its deleted occurrence deleted', async ({ page }) => {
+  await runs(page).first().click();
+  const details = page.getByRole('dialog', { name: 'Course à pied' });
+  await details.getByRole('button', { name: 'Supprimer' }).click();
+  await details.getByRole('button', { name: 'Cet événement' }).click();
+  await expect(runs(page)).toHaveCount(2);
+
+  await runs(page).first().click();
+  await page.getByRole('dialog', { name: 'Course à pied' }).getByRole('button', { name: 'Modifier' }).click();
+  await page.getByRole('button', { name: 'Toute la série' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Heure de début').fill('08:00');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(runs(page).first()).toContainText('08:00');
+  await expect(runs(page)).toHaveCount(2);
+});

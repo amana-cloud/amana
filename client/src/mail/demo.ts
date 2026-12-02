@@ -7,6 +7,7 @@ import {
   locationsOf,
   occurrences,
   overrideOf,
+  overridesAfter,
   participantList,
   participantsFor,
   rulesFor,
@@ -771,7 +772,12 @@ function createDemoCalendars(): CalendarApi {
     description: next.description,
     ...timingOf(next),
     rules: rulesFor(next) ?? previous?.rules ?? [],
-    overrides: previous?.overrides ?? {},
+    overrides: previous
+      ? overridesAfter(previous.overrides, previous, {
+          ...timingOf(next),
+          rules: rulesFor(next) ?? previous.rules,
+        })
+      : {},
     alerts: alertsOf(next.reminders) ?? {},
     ...(() => {
       const before = previous ? participantList(previous.participants, previous.organizer) : [];

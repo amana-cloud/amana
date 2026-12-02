@@ -292,6 +292,59 @@ function* starts(rule: RecurrenceRule, base: Date, end: Date, from?: Date): Gene
 }
 
 /**
+ * An occurrence added to a series, as iCalendar's RDATE becomes in JSCalendar: an override saying
+ * at most when, and for how long. One the app changed says more (its title…): that of a rule date.
+ */
+const added = (override: Override) =>
+  !override.excluded && Object.keys(override).every((key) => key === 'start' || key === 'duration');
+
+/** Whether one of the rules gives this wall-clock start (the series' own start always counts). */
+function isRuleDate(rules: RecurrenceRule[], base: Date, id: string): boolean {
+  const at = wall(id);
+  if (at.getTime() === base.getTime()) return true;
+  const end = new Date(at.getTime() + 1000);
+  return rules.some((rule) => {
+    for (const start of starts(rule, base, end, at)) if (start.getTime() === at.getTime()) return true;
+    return false;
+  });
+}
+
+/** When a series is and how it repeats: what its overrides are keyed by. */
+export interface SeriesTiming {
+  start: string;
+  duration: string;
+  rules: RecurrenceRule[];
+}
+
+/**
+ * A series' overrides once its timing changed. Moved, they move along (the 10:00 meeting moved to
+ * 11:00: an occurrence renamed or removed is the 11:00 one); those of dates the rules no longer give
+ * are dropped, never left to show beside the occurrences that replace them.
+ */
+export function overridesAfter(
+  overrides: Record<string, Override>,
+  before: SeriesTiming,
+  after: SeriesTiming,
+): Record<string, Override> {
+  if (after.rules.length === 0) return {};
+  const shift = wall(after.start).getTime() - wall(before.start).getTime();
+  const sameRules = JSON.stringify(before.rules) === JSON.stringify(after.rules);
+  if (shift === 0 && sameRules && before.duration === after.duration) return overrides;
+  const base = wall(after.start);
+  const moved = (at: string) => local(new Date(wall(at).getTime() + shift));
+  const kept: Record<string, Override> = {};
+  for (const [id, override] of Object.entries(overrides)) {
+    const key = moved(id);
+    const next: Override = { ...override };
+    if (override.start) next.start = moved(override.start);
+    // The length the series had is the series' own: it follows the new one.
+    if (override.duration === before.duration) delete next.duration;
+    if (added(next) || isRuleDate(after.rules, base, key)) kept[key] = next;
+  }
+  return kept;
+}
+
+/**
  * The occurrences of an event overlapping [from, to) (instants). A floating event is placed in
  * `floatingZone`; whole days are kept as dates.
  */
@@ -305,9 +358,13 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
   if (series.rules.length === 0) ids.add(local(base));
   const since = new Date(wallMinutesAt(from, zone) * 60_000);
   for (const rule of series.rules) for (const start of starts(rule, base, end, since)) ids.add(local(start));
-  // Occurrences added by hand (overrides of no rule's date), and those moved: by where they are now.
-  for (const [id, override] of Object.entries(series.overrides))
-    if (wall(id) < end || (override.start && wall(override.start) < end)) ids.add(id);
+  const ruleDates = new Set(ids);
+  // Those moved, by where they are now; and those added (RFC 8984 §4.3.5: an override of no rule's
+  // date). An override left behind by a change of the series is neither: it is not shown twice.
+  for (const [id, override] of Object.entries(series.overrides)) {
+    if (ruleDates.has(id) || !(wall(id) < end || (override.start && wall(override.start) < end))) continue;
+    if (added(override) || isRuleDate(series.rules, base, id)) ids.add(id);
+  }
 
   const repeat = repeatOf(series.rules, base);
   /** Start and end as the app keeps them: dates for whole days, instants otherwise. */

@@ -10,6 +10,7 @@ import {
   type Override,
   occurrences,
   overrideOf,
+  overridesAfter,
   type Participant,
   participantsFor,
   type RecurrenceRule,
@@ -1861,16 +1862,20 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     await request([CALENDARS], [['CalendarEvent/set', { accountId, sendSchedulingMessages: true, ...change }, 's']]);
   };
 
-  /** A repeating event's overrides as the server has them now: they are replaced whole (Stalwart patches none). */
-  const overridesOf = async (event: CalendarEvent) => {
+  /**
+   * An event as the server has it now, whole: a change keeps what the app does not show, and its
+   * overrides are replaced whole (Stalwart patches none).
+   */
+  const currentEvent = async (event: CalendarEvent) => {
     const [result] = await request(
       [CALENDARS],
       [['CalendarEvent/get', { accountId: event.accountId, ids: [event.id] }, 'g']],
     );
     const [found] = result.list as JmapEvent[];
     if (!found) throw new Error('The event is gone');
-    return found.recurrenceOverrides ?? {};
+    return found;
   };
+  const overridesOf = async (event: CalendarEvent) => (await currentEvent(event)).recurrenceOverrides ?? {};
 
   const calendars: CalendarApi = {
     async list() {
@@ -1978,10 +1983,17 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
         return;
       }
-      const patch = {
-        calendarIds: { [next.calendar.id]: true },
-        ...jmapEventOf(next, await organizer(), event.participants),
-      };
+      const [current, own] = await Promise.all([currentEvent(event), organizer()]);
+      const patch: Args = { calendarIds: { [next.calendar.id]: true }, ...jmapEventOf(next, own, event.participants) };
+      const rules = (patch.recurrenceRules as RecurrenceRule[] | undefined) ?? current.recurrenceRules ?? [];
+      if (current.recurrenceOverrides) {
+        const overrides = overridesAfter(
+          current.recurrenceOverrides,
+          { start: current.start, duration: current.duration ?? 'PT0S', rules: current.recurrenceRules ?? [] },
+          { start: patch.start as string, duration: patch.duration as string, rules },
+        );
+        patch.recurrenceOverrides = Object.keys(overrides).length ? overrides : null;
+      }
       await setEvent(event.accountId, { update: { [event.id]: patch } });
     },
     async deleteEvent(event, scope) {
