@@ -25,6 +25,7 @@ import { ConversationActions, type ConversationHandlers } from './ConversationAc
 import { IconButton } from './IconButton';
 import { InvitationCard } from './InvitationCard';
 import { LabelChips } from './LabelChips';
+import { LinkedText } from './LinkedText';
 import { LinkGuard } from './LinkGuard';
 import { Distrust, MessageHtmlView } from './MessageHtml';
 import { Recipients } from './Recipients';
@@ -348,7 +349,9 @@ function MessageCard({
       {textFailed && <p className="text-fg-muted text-sm">{t.textUnavailable}</p>}
       {main.split(/\n{2,}/).map((paragraph, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs of an immutable body never reorder.
-        <p key={i}>{paragraph}</p>
+        <p key={i}>
+          <LinkedText text={paragraph} blocked={spam} />
+        </p>
       ))}
       {quote && (
         <>
@@ -364,7 +367,7 @@ function MessageCard({
           </button>
           {showQuote && (
             <blockquote className="border-line-emphasis text-fg-muted mb-4 border-l-[3px] pl-3 text-base whitespace-pre-line">
-              {quote}
+              <LinkedText text={quote} blocked={spam} />
             </blockquote>
           )}
         </>

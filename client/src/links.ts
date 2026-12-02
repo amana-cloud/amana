@@ -95,3 +95,32 @@ export function absoluteHref(href: string): string | null {
   const host = value.split(/[/?#]/)[0];
   return DOMAIN.test(host) ? `https://${value}` : null;
 }
+
+/** Addresses in plain text: web links (with a scheme, or starting with www.) and email addresses. */
+const IN_TEXT = /\b(?:https?:\/\/|www\.)[^\s<>"]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
+/** Punctuation that ends a sentence rather than the link before it. */
+const TRAILING = /[.,;:!?'"»)\]]+$/;
+
+/** A plain text, cut into text and links: what a reader would click, with where it leads. */
+export function findLinks(text: string): (string | { text: string; href: string })[] {
+  const parts: (string | { text: string; href: string })[] = [];
+  let last = 0;
+  for (const match of text.matchAll(IN_TEXT)) {
+    let found = match[0];
+    // A closing parenthesis belongs to the link only when it opens one too (Wikipedia's URLs).
+    const trailing = found.match(TRAILING)?.[0] ?? '';
+    const keep = trailing.startsWith(')') && found.includes('(') ? 1 : 0;
+    found = found.slice(0, found.length - trailing.length + keep);
+    const start = match.index;
+    if (start > last) parts.push(text.slice(last, start));
+    const href = /^https?:/i.test(found)
+      ? found
+      : found.includes('@') && !found.startsWith('www.')
+        ? `mailto:${found}`
+        : `https://${found}`;
+    parts.push({ text: found, href });
+    last = start + found.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
