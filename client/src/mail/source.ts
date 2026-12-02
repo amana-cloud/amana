@@ -114,6 +114,11 @@ export interface MailSource {
   texts(ids: string[]): Promise<Record<string, string>>;
   /** HTML body of a message whose `hasHtml` is set. */
   html(email: Email): Promise<MessageHtml>;
+  /**
+   * A remote image of a message, fetched by Amana's server so that the sender never sees the
+   * reader's browser: only raster images come back.
+   */
+  image(url: string): Promise<Blob>;
   /** The Personnel folder as one mbox file, for the person to keep (before they leave). */
   exportPersonal(): Promise<Blob>;
   /** Content of an attachment; absent when attachments have none (demo). */

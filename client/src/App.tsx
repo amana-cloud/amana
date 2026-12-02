@@ -1033,6 +1033,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             onEditDraft={openAccount?.delegated ? undefined : editDraft}
             onDownload={download}
             loadHtml={source.html}
+            loadImage={source.image}
             loadTexts={texts}
             onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
             isContact={isContact}

@@ -14,6 +14,7 @@ mod config;
 mod delegation;
 mod departure;
 mod dns;
+mod outbound;
 mod plan;
 mod relay;
 mod setup;

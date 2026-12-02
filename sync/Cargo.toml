@@ -12,12 +12,14 @@ base64 = "0.22"
 hickory-proto = { version = "0.26.4", default-features = false, features = ["std"] }
 http-body = "1"
 http-body-util = "0.1.5"
+hyper = "1"
 hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "ring", "webpki-roots", "tls12"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tower-service = "0.3"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "time"] }
 ureq = { version = "3.5", features = ["json"] }
 

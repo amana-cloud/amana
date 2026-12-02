@@ -574,7 +574,7 @@ export function demoHtml(id: string): string | null {
   if (id === 'm-quote') return replyHtml;
   if (id === 'm-unverified') return phishingHtml;
   if (id !== 'm2') return null;
-  const asset = `${location.origin}/demo/banque-horizon.svg`;
+  const asset = `${location.origin}/demo/banque-horizon.png`;
   return `<!doctype html>
 <html><head><style>
   .card { max-width: 560px; margin: 0 auto; border: 1px solid #e3e7ef; border-radius: 8px; }

@@ -113,7 +113,8 @@ test('an HTML message shows in a frame without scripts, its images hidden until 
   expect(imageRequests).toEqual([]);
 
   await mailbox.reader.getByRole('button', { name: 'Afficher les images' }).click();
-  await expect(logo).toHaveAttribute('src', /\/demo\/banque-horizon\.svg$/);
+  // Fetched by the app (by Amana's server for real mail), shown from memory: never from the sender.
+  await expect(logo).toHaveAttribute('src', /^blob:/);
   await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await expect(mailbox.reader.getByRole('button', { name: 'Afficher les images' })).toHaveCount(0);
 });

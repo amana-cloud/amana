@@ -10,15 +10,19 @@ import { absoluteHref } from './links';
  *      SVG and MathML, and the head elements that act on the page (meta
  *      refresh, base, link).
  *   2. Remote images are taken out unless the reader asked for them: loading
- *      one tells the sender the message was opened, and from where.
+ *      one tells the sender the message was opened, and from where. Once
+ *      asked, they come through Amana's server (outbound.rs in sync/), as
+ *      object URLs: the sender still never sees the reader's address.
  *   3. A Content-Security-Policy in the document blocks any other request
- *      (remote CSS, fonts, background images) the same way.
+ *      (remote CSS, fonts, images that would slip through) the same way.
  *   4. The iframe itself is sandboxed without scripts (see MessageHtml).
  */
 
 export interface PrepareOptions {
-  /** Load images from other servers (the reader clicked "Show images"). */
+  /** Show images from other servers (the reader clicked "Show images"), from `images`. */
   remoteImages: boolean;
+  /** Remote images as fetched for the reader: object URLs by their URL. Any other is left out. */
+  images?: Record<string, string>;
   /** Inline images (`cid:` references) and the URLs serving their content. */
   inline?: Record<string, string>;
   /** Keep the quoted message a reply ends with (see `hasQuote`); left out otherwise. */
@@ -30,6 +34,8 @@ export interface PreparedHtml {
   document: string;
   /** Remote images left out: when more than zero, the reader offers to load them. */
   blockedImages: number;
+  /** The URLs of the message's remote images, to fetch for the reader (at most MAX_IMAGES). */
+  remoteImages: string[];
   /** The message ends with the one it replies to, which the reader may show or hide. */
   hasQuote: boolean;
 }
@@ -68,7 +74,17 @@ function findQuote(body: HTMLElement): Range | null {
 
 /** Image sources served by the message itself or the app; anything else is fetched from elsewhere. */
 const LOCAL = /^(data|blob|cid):/i;
-const REMOTE_CSS_URL = /url\(\s*['"]?\s*(https?:)?\/\//i;
+/** CSS images: url(…), quoted or not (escapes are undone before, see neutralizeCss). */
+const CSS_URL = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
+/** More images than a message reasonably shows: past it, they are left out. */
+const MAX_IMAGES = 100;
+
+/** An image source as an absolute http(s) URL, or null when it has none (relative, another scheme). */
+function remoteUrl(source: string): string | null {
+  const value = source.trim();
+  const absolute = value.startsWith('//') ? `https:${value}` : value;
+  return /^https?:\/\//i.test(absolute) ? absolute : null;
+}
 /** Elements that navigate when clicked: left alone, they would load the target inside the message frame. */
 const LINKS = new Set(['a', 'area']);
 
@@ -131,7 +147,61 @@ export function neutralizeCss(css: string): string {
 const purify = DOMPurify(window);
 
 /** State of the current `prepareHtml` call, read by the hooks (sanitizing is synchronous). */
-let current: { options: PrepareOptions; blocked: number } | null = null;
+let current: { options: PrepareOptions; blocked: number; urls: Set<string> } | null = null;
+
+/**
+ * A remote image source, as the reader's choice has it: its object URL once fetched, or null when it
+ * stays out (not asked for, not fetched, relative). Its URL is noted for fetching either way.
+ */
+function swapImage(source: string): string | null {
+  if (!current) return null;
+  const url = remoteUrl(source);
+  if (url && current.urls.size < MAX_IMAGES) current.urls.add(url);
+  return (current.options.remoteImages && url && current.options.images?.[url]) || null;
+}
+
+/** An attribute holding one image source, swapped (see swapImage); true when one was taken out. */
+function swapAttribute(node: Element, name: string): boolean {
+  const value = node.getAttribute(name);
+  if (!value || LOCAL.test(value)) return false;
+  const swapped = swapImage(value);
+  if (swapped) node.setAttribute(name, swapped);
+  else node.removeAttribute(name);
+  return !swapped;
+}
+
+/** A srcset: each candidate swapped, the ones left out dropped; true when one was taken out. */
+function swapSrcset(node: Element): boolean {
+  const value = node.getAttribute('srcset');
+  if (!value) return false;
+  let dropped = false;
+  const candidates = value
+    .split(/,\s+/)
+    .map((candidate) => {
+      const [source, ...descriptor] = candidate.trim().split(/\s+/);
+      if (LOCAL.test(source)) return candidate.trim();
+      const swapped = swapImage(source);
+      if (!swapped) dropped = true;
+      return swapped && [swapped, ...descriptor].join(' ');
+    })
+    .filter(Boolean);
+  if (candidates.length > 0) node.setAttribute('srcset', candidates.join(', '));
+  else node.removeAttribute('srcset');
+  return dropped;
+}
+
+/** CSS with its remote images swapped, or "none" in their place; whether one was taken out. */
+function swapCss(css: string): { css: string; dropped: boolean } {
+  let dropped = false;
+  const swapped = css.replace(CSS_URL, (whole, _quote: string, source: string) => {
+    if (LOCAL.test(source.trim())) return whole;
+    const url = swapImage(source);
+    if (url) return `url("${url}")`;
+    dropped = true;
+    return 'none';
+  });
+  return { css: swapped, dropped };
+}
 
 purify.addHook('afterSanitizeAttributes', (node) => {
   if (!current || !(node instanceof Element)) return;
@@ -151,50 +221,36 @@ purify.addHook('afterSanitizeAttributes', (node) => {
     node.setAttribute('rel', 'noopener noreferrer');
   }
 
-  if (node.tagName === 'IMG') {
+  // Remote images, relative ones included (they would resolve against the app's own server):
+  // left out until the reader asks, then swapped for what Amana fetched for them.
+  let dropped = 0;
+  const name = node.nodeName.toLowerCase();
+  if (name === 'img') {
     const src = node.getAttribute('src') ?? '';
     if (src.toLowerCase().startsWith('cid:')) {
       const url = options.inline?.[src.slice(4)];
       if (url) node.setAttribute('src', url);
       else node.removeAttribute('src');
-    } else if (src && !LOCAL.test(src) && !options.remoteImages) {
-      // Relative sources included: they would resolve against the app's own server.
-      node.removeAttribute('src');
-      current.blocked++;
-    }
-    // Candidates of a responsive image are remote too: the src above is enough.
-    node.removeAttribute('srcset');
+    } else if (swapAttribute(node, 'src')) dropped++;
+    // Its other candidates: the src above is counted already.
+    swapSrcset(node);
   }
+  // A video's still, the candidates of a <picture>, old-school table backgrounds.
+  if (name === 'video' && swapAttribute(node, 'poster')) dropped++;
+  if (name === 'source' && swapSrcset(node)) dropped++;
+  if (swapAttribute(node, 'background')) dropped++;
 
-  // Other images: a video's still, the candidates of a <picture>.
-  const remote = (url: string | null) => !!url && !LOCAL.test(url) && !options.remoteImages;
-  const name = node.nodeName.toLowerCase();
-  if (name === 'video' && remote(node.getAttribute('poster'))) {
-    node.removeAttribute('poster');
-    current.blocked++;
-  }
-  if (name === 'source' && node.hasAttribute('srcset')) {
-    // The <img> inside the <picture> is enough, as for srcset above.
-    if (remote(node.getAttribute('srcset'))) current.blocked++;
-    node.removeAttribute('srcset');
-  }
-
-  // Table backgrounds from old-school newsletters.
-  const background = node.getAttribute('background');
-  if (background && !LOCAL.test(background) && !options.remoteImages) {
-    node.removeAttribute('background');
-    current.blocked++;
-  }
-
-  // CSS backgrounds stay, the policy blocks them: count them for the reader.
   const original = node.getAttribute('style');
-  const style = original && neutralizeCss(original);
-  if (style !== null && style !== original) node.setAttribute('style', style);
-  if (style && REMOTE_CSS_URL.test(style) && !options.remoteImages) current.blocked++;
+  if (original !== null) {
+    const style = swapCss(neutralizeCss(original));
+    if (style.dropped) dropped++;
+    if (style.css !== original) node.setAttribute('style', style.css);
+  }
+  if (!options.remoteImages) current.blocked += dropped;
 });
 
 export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml {
-  current = { options, blocked: 0 };
+  current = { options, blocked: 0, urls: new Set() };
   try {
     const root = purify.sanitize(html, {
       WHOLE_DOCUMENT: true,
@@ -208,17 +264,18 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
 
     const styles = [...root.querySelectorAll('style')].map((style) => {
       style.remove();
-      return neutralizeCss(style.textContent ?? '');
+      const swapped = swapCss(neutralizeCss(style.textContent ?? ''));
+      if (swapped.dropped && current && !options.remoteImages) current.blocked++;
+      return swapped.css;
     });
-    for (const css of styles) if (REMOTE_CSS_URL.test(css) && !options.remoteImages) current.blocked++;
     const element = root.querySelector('body') ?? root;
     const quote = findQuote(element);
     if (quote && !options.showQuote) quote.deleteContents();
     // The whole body element: senders often set the background and spacing on it.
     const body = element === root ? `<body>${root.innerHTML}</body>` : element.outerHTML;
 
-    const images = options.remoteImages ? ' https: http:' : '';
-    const policy = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:${images}`;
+    // Remote images come as object URLs: never straight from another server.
+    const policy = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:";
     const document = [
       '<!doctype html><html><head><meta charset="utf-8">',
       `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
@@ -227,7 +284,7 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
       ...styles.map((css) => `<style>${css.replaceAll('<', '\\3C ')}</style>`),
       `</head>${body}</html>`,
     ].join('');
-    return { document, blockedImages: current.blocked, hasQuote: quote !== null };
+    return { document, blockedImages: current.blocked, remoteImages: [...current.urls], hasQuote: quote !== null };
   } finally {
     current = null;
   }

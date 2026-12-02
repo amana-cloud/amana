@@ -30,7 +30,8 @@ function contentSecurityPolicy(issuer: string | undefined): Plugin {
           // The dev server adds an inline script (React's refresh preamble) and talks over a WebSocket.
           `script-src 'self'${dev ? " 'unsafe-inline'" : ''}`,
           "style-src 'self' 'unsafe-inline'",
-          "img-src 'self' data: blob: https: http:",
+          // Remote images of a message come through the API, as object URLs (MessageHtml).
+          "img-src 'self' data: blob:",
           "font-src 'self' data:",
           `connect-src 'self'${provider}${dev ? ' ws: wss:' : ''}`,
           "object-src 'none'",

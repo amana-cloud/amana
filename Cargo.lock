@@ -29,6 +29,7 @@ dependencies = [
  "hickory-proto",
  "http-body",
  "http-body-util",
+ "hyper",
  "hyper-rustls",
  "hyper-util",
  "ring",
@@ -36,6 +37,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tower-service",
  "ureq",
 ]
 

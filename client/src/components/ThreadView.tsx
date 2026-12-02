@@ -54,6 +54,8 @@ interface Props extends ConversationHandlers {
   onDownload?: (attachment: Attachment) => void;
   /** HTML body of a message that has one. */
   loadHtml: (email: Email) => Promise<MessageHtml>;
+  /** A remote image of an HTML message, fetched by Amana's server. */
+  loadImage: (url: string) => Promise<Blob>;
   /** Whole texts of messages, by id (lists only carry previews). */
   loadTexts: (emails: Email[]) => Promise<Record<string, string>>;
   /** Adds a sender to the person's address book; absent when the server keeps none. */
@@ -121,6 +123,7 @@ function Thread({
   onEditDraft,
   onDownload,
   loadHtml,
+  loadImage,
   loadTexts,
   onAddContact,
   isContact,
@@ -181,6 +184,7 @@ function Thread({
       }
       invitations={invitations}
       loadHtml={loadHtml}
+      loadImage={loadImage}
       text={texts === 'failed' ? undefined : texts?.[m.id]}
       textFailed={texts === 'failed'}
     />
@@ -314,6 +318,7 @@ interface CardProps {
   onAddContact?: () => void;
   invitations?: Invitations;
   loadHtml: (email: Email) => Promise<MessageHtml>;
+  loadImage: (url: string) => Promise<Blob>;
   /** Whole text, once loaded: until then, the preview stands in. */
   text: string | undefined;
   textFailed: boolean;
@@ -330,6 +335,7 @@ function MessageCard({
   onAddContact,
   invitations,
   loadHtml,
+  loadImage,
   text,
   textFailed,
 }: CardProps) {
@@ -467,6 +473,7 @@ function MessageCard({
         <MessageHtmlView
           email={email}
           load={loadHtml}
+          loadImage={loadImage}
           fallback={textBody}
           untrusted={spam}
           className="pt-5 pb-4 pl-[52px] @max-[560px]/reader:pl-0"

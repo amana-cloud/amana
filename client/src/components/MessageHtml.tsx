@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { prepareHtml } from '../html';
 import { useI18n } from '../i18n';
+import { rasterImage } from '../images';
 import type { MessageHtml } from '../mail/source';
 import type { Email } from '../types';
 import { type OpenLink, useOpenLink } from './LinkGuard';
@@ -10,6 +11,8 @@ import { type OpenLink, useOpenLink } from './LinkGuard';
 interface Props {
   email: Email;
   load: (email: Email) => Promise<MessageHtml>;
+  /** A remote image of the message, fetched for the reader by Amana's server. */
+  loadImage: (url: string) => Promise<Blob>;
   /** The plain text version, laid out on its own, shown if the HTML can't be loaded. */
   fallback: ReactNode;
   /** Spacing around the HTML content (the fallback has its own). */
@@ -21,6 +24,28 @@ interface Props {
 const revoke = (content: MessageHtml) => {
   for (const url of Object.values(content.inline)) URL.revokeObjectURL(url);
 };
+
+/** Remote images fetched at once: enough to be quick, few enough to spare the server. */
+const PARALLEL = 6;
+
+/** The raster images among these URLs, as object URLs by URL; the others are left out. */
+async function fetchImages(urls: string[], load: (url: string) => Promise<Blob>): Promise<Record<string, string>> {
+  const loaded: Record<string, string> = {};
+  const queue = [...urls];
+  const worker = async () => {
+    for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
+      try {
+        const blob = await load(url);
+        const image = rasterImage(blob, blob.type);
+        if (image) loaded[url] = URL.createObjectURL(image);
+      } catch (error) {
+        console.warn(`Image ${url} unavailable`, error);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
+  return loaded;
+}
 
 /** The tallest a message's frame gets: past it, the message scrolls inside its frame. */
 const MAX_HEIGHT = 50_000;
@@ -76,11 +101,15 @@ function guardLinks(doc: Document, open: { current: OpenLink | null }, blocked: 
  * allow-same-origin only lets the app measure the content to size the frame;
  * without scripts inside, nothing in the message can use it.
  */
-export function MessageHtmlView({ email, load, fallback, className, untrusted = false }: Props) {
+export function MessageHtmlView({ email, load, loadImage, fallback, className, untrusted = false }: Props) {
   const { t } = useI18n();
   const [content, setContent] = useState<MessageHtml | null>(null);
   const [failed, setFailed] = useState(false);
-  const [remoteImages, setRemoteImages] = useState(false);
+  // Remote images, once the reader asked: fetched by Amana's server, as object URLs by URL.
+  const [images, setImages] = useState<Record<string, string> | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const remoteImages = images !== null;
+  const mounted = useRef(true);
   const [showQuote, setShowQuote] = useState(false);
   const [height, setHeight] = useState(0);
   const observer = useRef<ResizeObserver | null>(null);
@@ -111,12 +140,34 @@ export function MessageHtmlView({ email, load, fallback, className, untrusted = 
     };
   }, [id]);
 
-  useEffect(() => () => observer.current?.disconnect(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      observer.current?.disconnect();
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      for (const url of Object.values(images ?? {})) URL.revokeObjectURL(url);
+    },
+    [images],
+  );
 
   const prepared = useMemo(
-    () => content && prepareHtml(content.html, { remoteImages, inline: content.inline, showQuote }),
-    [content, remoteImages, showQuote],
+    () =>
+      content &&
+      prepareHtml(content.html, { remoteImages, images: images ?? undefined, inline: content.inline, showQuote }),
+    [content, remoteImages, images, showQuote],
   );
+
+  const showImages = async () => {
+    if (!prepared) return;
+    setFetching(true);
+    const loaded = await fetchImages(prepared.remoteImages, loadImage);
+    if (mounted.current) setImages(loaded);
+    else for (const url of Object.values(loaded)) URL.revokeObjectURL(url);
+  };
 
   // A sender that failed authentication is as untrustworthy as spam.
   const distrusted = untrusted || !!content?.unverified;
@@ -137,7 +188,7 @@ export function MessageHtmlView({ email, load, fallback, className, untrusted = 
         <div className="border-line bg-canvas-muted text-fg-muted mb-4 flex items-center gap-3 rounded-md border py-2 pr-2 pl-3 text-sm max-sm:flex-wrap">
           <ImageOff size={16} className="flex-none" />
           <span className="min-w-0 flex-1">{t.imagesBlocked}</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRemoteImages(true)}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={fetching} onClick={showImages}>
             {t.showImages}
           </button>
         </div>

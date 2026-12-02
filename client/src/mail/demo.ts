@@ -270,6 +270,13 @@ function createMailbox(
       subscribers.add(onChange);
       return () => subscribers.delete(onChange);
     },
+    // Demo images are the app's own files: fetched as they are, there is no server to go through.
+    image: async (url) => {
+      if (new URL(url).origin !== location.origin) throw new Error(`No demo image at ${url}`);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Image: ${res.status}`);
+      return res.blob();
+    },
     html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {}, unverified: demoUnverified.has(email.id) }),
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({

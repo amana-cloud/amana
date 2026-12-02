@@ -58,11 +58,35 @@ Mail HTML is treated as hostile. Each layer is enough on its own for its threat
 1. **Sanitizing** (DOMPurify, HTML only): scripts, event handlers, `javascript:` links, forms, SVG
    and MathML, and the head elements that act on a page are removed.
 2. **Remote images** are taken out until the reader asks for them: loading one tells the sender the
-   message was opened, and from where.
+   message was opened, and from where. Once asked, they come through Amana's server (below), never
+   straight from the sender's.
 3. **A Content-Security-Policy** in the message's document blocks every other request (remote CSS,
-   fonts, backgrounds).
+   fonts, any image that is not already in the browser's memory).
 4. **A sandboxed frame without scripts** shows the message; its links (and image map areas) open in
    a new tab, without telling the target where they came from.
+
+### Remote images, through Amana's server
+
+When the reader shows a message's images, the web app asks the sync service for each one
+(`GET /api/image?url=…`, `sync/src/outbound.rs`) and shows what comes back from memory, as an object
+URL. The sender sees the sync service's address and a generic User-Agent, never the reader's
+address, browser, cookies or referrer.
+
+- **The token stays in a header.** The app fetches each image with its bearer token and turns the
+  answer into an object URL, rather than putting a token or a signed URL in the image's address,
+  where it would end up in logs and history. The route checks the token only, not the directory:
+  it reads nothing of the person's, and is called once per image.
+- **Only raster images** (PNG, JPEG, GIF, WebP, BMP, AVIF) are served, at most 5 MB each and within
+  10 seconds, with `nosniff` and a sandboxing policy. The app keeps them typed as images, so an object
+  URL opened on its own can never run as a page of the app's origin. SVG is refused for that reason.
+- **Only the public internet** is reached: http(s) on the default ports, and every address a name
+  resolves to is checked before connecting (loopback, private, link-local, unique-local, multicast,
+  shared and reserved ranges are refused, which covers the services' Docker network). The check
+  runs on the very addresses the connection uses, so a name cannot pass it with one address and
+  connect to another; each redirect (three at most) is checked again.
+
+The same rule applies to a message's inline (`cid:`) images and attachments: only raster images
+become object URLs, and an attachment is saved as plain bytes (`application/octet-stream`).
 
 Every message goes through the antivirus before the mail server accepts it: received over SMTP, and
 sent from the web app too, which the mail server passes through the same stage. An infected message

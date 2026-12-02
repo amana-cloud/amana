@@ -25,6 +25,7 @@
 //!   GET    /api/me                                   the person's colleagues and delegates
 //!   GET    /api/directory                            the organization's people and shared mailboxes, with their address
 //!   PUT    /api/me/delegates                         who may open their own mailbox
+//!   GET    /api/image?url=…                          a remote image of a message, fetched here (outbound.rs)
 //!
 //! The /api/me and /api/directory routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
@@ -50,6 +51,7 @@ use crate::departure::DepartureLock;
 use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal, is_date};
 use crate::dns::{DnsRecord, Published, Resolver, compare, parse_zone};
 use crate::http::{Result, now};
+use crate::outbound::{Outbound, Refused};
 use crate::plan::mailbox_name;
 use crate::relay::{Relay, relayed};
 
@@ -129,6 +131,8 @@ pub struct Api {
     mail: Box<dyn MailServer>,
     /// Looks up a domain's published records.
     resolver: Arc<dyn Resolver>,
+    /// Makes the requests to other servers a person asks for (outbound.rs).
+    outbound: Outbound,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +224,8 @@ impl Api {
         resolver: Box<dyn Resolver>,
     ) -> Self {
         let resolver = Arc::from(resolver);
-        Self { departures: DepartureLock::default(), verifier, directory, domain, wake, mail, resolver }
+        let outbound = Outbound::new();
+        Self { departures: DepartureLock::default(), verifier, directory, domain, wake, mail, resolver, outbound }
     }
 
     /// Serves in the background. Connections are handled concurrently; the routes, which call the
@@ -744,6 +749,17 @@ impl Api {
     /// Lets through a valid token, from someone the directory still has and has not disabled: a
     /// token outlives a departure by its lifetime, and must not carry on acting for its holder.
     fn signed_in(&mut self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
+        let claims = self.token(authorization, now)?;
+        let directory = self.directory.directory().map_err(provider_failed)?;
+        if !directory.users.iter().any(|u| u.id == claims.subject && u.enabled) {
+            return Err((403, json!({ "error": "this account is disabled", "reason": "disabled" })));
+        }
+        Ok(claims)
+    }
+
+    /// A valid token, without asking the directory whether its holder is still enabled: for the
+    /// routes that read nothing of the person's, called many times a page (a message's images).
+    fn token(&self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
         let token = authorization
             .and_then(|value| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")))
             .ok_or((401, json!({ "error": "a bearer token is required" })))?;
@@ -754,10 +770,6 @@ impl Api {
                 (503, json!({ "error": "the identity provider's keys could not be read" }))
             }
         })?;
-        let directory = self.directory.directory().map_err(provider_failed)?;
-        if !directory.users.iter().any(|u| u.id == claims.subject && u.enabled) {
-            return Err((403, json!({ "error": "this account is disabled", "reason": "disabled" })));
-        }
         Ok(claims)
     }
 }
@@ -823,7 +835,8 @@ fn is_domain_name(name: &str) -> bool {
 /// Serves the API on a bound listener until it fails.
 async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) -> Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
-    let app = Router::new().fallback(answer).with_state(Shared { api: Arc::new(Mutex::new(api)), relay });
+    let outbound = api.outbound.clone();
+    let app = Router::new().fallback(answer).with_state(Shared { api: Arc::new(Mutex::new(api)), relay, outbound });
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
@@ -833,6 +846,7 @@ async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) 
 struct Shared {
     api: Arc<Mutex<Api>>,
     relay: Option<Relay>,
+    outbound: Outbound,
 }
 
 async fn answer(
@@ -842,6 +856,9 @@ async fn answer(
 ) -> Response {
     if let Some(relay) = shared.relay.as_ref().filter(|_| relayed(request.uri().path())) {
         return relay.forward(request, peer).await;
+    }
+    if let Some(allowed) = crate::outbound::route(request.uri().path()) {
+        return outbound(shared, allowed, request).await;
     }
     let api = shared.api;
     let (parts, body) = request.into_parts();
@@ -875,6 +892,39 @@ async fn answer(
         }
     };
     response(reply)
+}
+
+/// A request to another server, made for a signed-in person: answered without holding the API,
+/// which only checks the token.
+async fn outbound(shared: Shared, allowed: Method, request: Request) -> Response {
+    let (parts, _) = request.into_parts();
+    if parts.method != allowed {
+        return response(not_allowed(&[allowed]));
+    }
+    let authorization = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let api = shared.api.lock_owned().await;
+    // Signing keys may have to be fetched: on a blocking thread.
+    let checked = tokio::task::spawn_blocking(move || api.token(authorization.as_deref(), now()).map(|_| ())).await;
+    match checked {
+        Ok(Ok(())) => {}
+        Ok(Err(denied)) => return response(denied),
+        Err(error) => {
+            eprintln!("api: {error}");
+            return response((500, json!({ "error": "the request could not be answered" })));
+        }
+    }
+    let Some(url) = crate::outbound::query_param(parts.uri.query(), "url") else {
+        return response(invalid("a url parameter is required"));
+    };
+    match shared.outbound.image(&url).await {
+        Ok((kind, content)) => crate::outbound::image_response(kind, content),
+        Err(refused) => response(refusal(&refused)),
+    }
+}
+
+fn refusal(refused: &Refused) -> Reply {
+    let (status, message) = refused.reply();
+    (status, json!({ "error": message }))
 }
 
 /// The health check: no token, no state.
@@ -1642,7 +1692,9 @@ mod tests {
 
         /// Relaying /jmap to the mail server at this base URL, if any.
         fn relaying(mail_server: Option<&str>) -> Self {
-            let Setup { api, signer, changes, woken } = Setup::new(Some(directory()));
+            let Setup { mut api, signer, changes, woken } = Setup::new(Some(directory()));
+            // Remote servers are stand-ins on the loopback.
+            api.outbound = Outbound::unguarded();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             api.start(listener, mail_server.map(|url| Relay::new(url, vec![]).unwrap())).unwrap();
@@ -1777,6 +1829,37 @@ mod tests {
         let (status, _, body) = checking.join().unwrap();
         assert_eq!(status, 200);
         assert_eq!(body["records"][0]["status"], "unknown");
+    }
+
+    // Requests to other servers, made for the person.
+
+    #[test]
+    fn a_remote_image_is_fetched_for_a_signed_in_person_only_and_served_as_an_inert_image() {
+        let remote = crate::outbound::FakeRemote::start();
+        let served = Served::start();
+        let path = format!("/api/image?url={}", remote.url("/logo.png").replace(':', "%3A").replace('/', "%2F"));
+
+        let (status, _, _) = read(served.agent.get(served.url(&path)).call().unwrap());
+        assert_eq!(status, 401);
+        assert!(remote.seen.lock().unwrap().is_empty());
+
+        let member = served.token(&[]);
+        let mut answer = served.agent.get(served.url(&path)).header("authorization", &member).call().unwrap();
+        assert_eq!(answer.status().as_u16(), 200);
+        let header = |name: &str| answer.headers().get(name).unwrap().to_str().unwrap().to_owned();
+        assert_eq!(header("content-type"), "image/png");
+        assert_eq!(header("x-content-type-options"), "nosniff");
+        assert_eq!(header("content-security-policy"), "default-src 'none'; sandbox");
+        assert_eq!(answer.body_mut().read_to_vec().unwrap(), crate::outbound::FakeRemote::PNG);
+        // The person's token stays here.
+        assert!(!remote.seen.lock().unwrap()[0].contains("authorization"));
+
+        let page = format!("/api/image?url={}", remote.url("/page"));
+        let (status, _, _) = read(served.agent.get(served.url(&page)).header("authorization", &member).call().unwrap());
+        assert_eq!(status, 415);
+        let (status, _, _) =
+            read(served.agent.post(served.url(&path)).header("authorization", &member).send("").unwrap());
+        assert_eq!(status, 405);
     }
 
     // The relay, over HTTP, to a stand-in for the mail server.

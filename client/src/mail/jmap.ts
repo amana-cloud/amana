@@ -1152,6 +1152,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return { html: content, inline, unverified: failedAuthentication(message[AUTHENTICATION_RESULTS]) };
   }
 
+  async function image(url: string): Promise<Blob> {
+    const res = await authFetch(`/api/image?url=${encodeURIComponent(url)}`);
+    if (!res.ok) throw new Error(`Image: ${res.status}`);
+    return res.blob();
+  }
+
   function mailboxIdsOf(email: Email): Record<string, boolean> {
     const folder = roleMailbox(email.folder);
     if (!folder) throw new Error(`No mailbox for ${email.folder}`);
@@ -1817,6 +1823,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     openAccount: (id) => connectJmap(auth, id),
     texts,
     html,
+    image,
     download,
     account,
     signOut: auth.signOut,

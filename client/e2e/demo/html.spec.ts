@@ -7,6 +7,7 @@ import { expect, type Page, test } from '@playwright/test';
 
 interface Options {
   remoteImages: boolean;
+  images?: Record<string, string>;
   inline?: Record<string, string>;
   showQuote?: boolean;
 }
@@ -17,7 +18,12 @@ async function prepare(page: Page, html: string, options: Options = { remoteImag
       // A variable path: resolved by the dev server in the page, not by the test's TypeScript.
       const path = '/src/html.ts';
       const { prepareHtml } = await import(/* @vite-ignore */ path);
-      return prepareHtml(html, options) as { document: string; blockedImages: number; hasQuote: boolean };
+      return prepareHtml(html, options) as {
+        document: string;
+        blockedImages: number;
+        remoteImages: string[];
+        hasQuote: boolean;
+      };
     },
     [html, options] as const,
   );
@@ -79,13 +85,46 @@ test('hides and counts the other remote images: a video still, a picture source'
   expect(document).not.toContain('tracker.example');
 });
 
-test('loads remote images once the reader asks', async ({ page }) => {
-  const { document, blockedImages } = await prepare(page, '<img src="https://cdn.example/logo.png">', {
-    remoteImages: true,
-  });
+test('lists the remote images to fetch, from every place a message puts them', async ({ page }) => {
+  const { remoteImages } = await prepare(
+    page,
+    `<img src="https://cdn.example/a.png" srcset="https://cdn.example/a2.png 2x">
+     <img src="//cdn.example/b.png"><img src="relative.png">
+     <table><tr><td background="http://cdn.example/c.png">x</td></tr></table>
+     <video poster="https://cdn.example/d.png"></video>
+     <div style="background: url('https://cdn.example/e.png')">y</div>
+     <style>.f { background-image: url(https://cdn.example/f.png) }</style>`,
+  );
+  expect(remoteImages.sort()).toEqual(
+    [
+      'https://cdn.example/a.png',
+      'https://cdn.example/a2.png',
+      'https://cdn.example/b.png',
+      'http://cdn.example/c.png',
+      'https://cdn.example/d.png',
+      'https://cdn.example/e.png',
+      'https://cdn.example/f.png',
+    ].sort(),
+  );
+});
+
+test('shows remote images as fetched for the reader, never from their server', async ({ page }) => {
+  const fetched = 'blob:http://127.0.0.1/1';
+  const { document, blockedImages } = await prepare(
+    page,
+    `<img src="https://cdn.example/logo.png" srcset="https://cdn.example/logo2.png 2x, https://cdn.example/logo.png 1x">
+     <img src="https://cdn.example/failed.png" alt="échec">
+     <div style="background: url('https://cdn.example/logo.png')">y</div>
+     <div style="background: url(https://cdn.example/failed.png) no-repeat">z</div>`,
+    { remoteImages: true, images: { 'https://cdn.example/logo.png': fetched } },
+  );
   expect(blockedImages).toBe(0);
-  expect(document).toContain('src="https://cdn.example/logo.png"');
-  expect(document).toContain('img-src data: blob: https: http:');
+  expect(document).toContain(`src="${fetched}" srcset="${fetched} 1x"`);
+  expect(document).toContain(`background: url(&quot;${fetched}&quot;)`);
+  expect(document).toContain('background: none no-repeat');
+  expect(document).not.toContain('cdn.example');
+  // Images come from memory only: the frame allows no other server.
+  expect(document).toContain(`img-src data: blob:"`);
 });
 
 test('always sets a policy that allows no scripts, connections or frames', async ({ page }) => {
