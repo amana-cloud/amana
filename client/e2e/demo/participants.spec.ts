@@ -69,6 +69,41 @@ test('an invitation is answered, not changed', async ({ page }) => {
   );
 });
 
+test('those invited keep their answer when the event is renamed, and are asked again when it moves', async ({
+  page,
+}) => {
+  const main = page.getByRole('main');
+  const review = 'Revue de la maquette avec Léa';
+  const lea = () =>
+    page
+      .getByRole('dialog', { name: /^Revue de la maquette/ })
+      .getByRole('list', { name: 'Participants' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Léa Martin' });
+  const edit = async (field: string, value: string) => {
+    await main.getByRole('button', { name: /^Revue de la maquette/ }).click();
+    await page
+      .getByRole('dialog', { name: /^Revue de la maquette/ })
+      .getByRole('button', { name: 'Modifier' })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'Modifier' });
+    await dialog.getByLabel(field).fill(value);
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(dialog).toBeHidden();
+    await main.getByRole('button', { name: /^Revue de la maquette/ }).click();
+  };
+
+  await edit('Titre', `${review} (v2)`);
+  await expect(lea()).toHaveText('Léa Martin · participe');
+  await page
+    .getByRole('dialog', { name: /^Revue de la maquette/ })
+    .getByRole('button', { name: 'Fermer' })
+    .click();
+
+  await edit('Heure de début', '15:00');
+  await expect(lea()).toHaveText('Léa Martin · en attente');
+});
+
 test('an event someone else organizes, the person not invited, is not theirs to change', async ({ page }) => {
   await page
     .getByRole('main')

@@ -12,6 +12,7 @@ import {
   overridesAfter,
   participantList,
   participantsFor,
+  rescheduled,
   rulesFor,
   rulesOf,
   timingOf,
@@ -873,7 +874,8 @@ function createDemoCalendars(): CalendarApi {
     alerts: alertsOf(next.reminders) ?? {},
     ...(() => {
       const before = previous ? participantList(previous.participants, previous.organizer) : [];
-      const { participants } = participantsFor(next.participants, me, before);
+      const moved = !!previous && rescheduled(previous, { ...timingOf(next), rules: rulesFor(next) ?? previous.rules });
+      const { participants } = participantsFor(next.participants, me, before, moved);
       return {
         participants,
         organizer: participants ? me.email : null,

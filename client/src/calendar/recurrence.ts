@@ -430,6 +430,45 @@ export interface SeriesTiming {
   rules: RecurrenceRule[];
 }
 
+/** A rule as compared: without the values a server may add or drop that change nothing (RFC 8984 defaults). */
+function ruleKey(rule: RecurrenceRule): string {
+  const defaults: Record<string, unknown> = { interval: 1, rscale: 'gregorian', skip: 'omit', firstDayOfWeek: 'mo' };
+  const kept = Object.entries(rule)
+    .filter(([key, value]) => key !== '@type' && value !== undefined && defaults[key] !== value)
+    .map(([key, value]) =>
+      key === 'byDay' && Array.isArray(value)
+        ? [key, value.map(({ day, nthOfPeriod }: { day: string; nthOfPeriod?: number }) => ({ day, nthOfPeriod }))]
+        : [key, value],
+    )
+    .sort(([a], [b]) => String(a).localeCompare(String(b)));
+  return JSON.stringify(kept);
+}
+
+const sameRules = (a: RecurrenceRule[], b: RecurrenceRule[]) =>
+  a.length === b.length && a.every((rule, i) => ruleKey(rule) === ruleKey(b[i]));
+
+const minutesOf = (duration: string) => {
+  const { days, minutes } = parseDuration(duration);
+  return days * 1440 + minutes;
+};
+
+/**
+ * Whether a change moves an event (its start, length, zone or rules): those invited are asked
+ * again, as a new time needs a new answer (RFC 5546 §2.1.4).
+ */
+export function rescheduled(
+  before: SeriesTiming & { timeZone?: string | null },
+  after: SeriesTiming & { timeZone?: string | null },
+): boolean {
+  const zone = (name: string | null | undefined) => (name ? (ianaZone(name) ?? name) : null);
+  return (
+    wall(before.start).getTime() !== wall(after.start).getTime() ||
+    minutesOf(before.duration) !== minutesOf(after.duration) ||
+    zone(before.timeZone) !== zone(after.timeZone) ||
+    !sameRules(before.rules, after.rules)
+  );
+}
+
 /**
  * A series' overrides once its timing changed. Moved, they move along (the 10:00 meeting moved to
  * 11:00: an occurrence renamed or removed is the 11:00 one); those of dates the rules no longer give
@@ -442,8 +481,7 @@ export function overridesAfter(
 ): Record<string, Override> {
   if (after.rules.length === 0) return {};
   const shift = wall(after.start).getTime() - wall(before.start).getTime();
-  const sameRules = JSON.stringify(before.rules) === JSON.stringify(after.rules);
-  if (shift === 0 && sameRules && before.duration === after.duration) return overrides;
+  if (shift === 0 && sameRules(before.rules, after.rules) && before.duration === after.duration) return overrides;
   const base = wall(after.start);
   const moved = (at: string) => local(new Date(wall(at).getTime() + shift));
   const kept: Record<string, Override> = {};
@@ -818,6 +856,8 @@ export function participantsFor(
   invited: Contact[],
   organizer: Contact,
   previous: EventParticipant[],
+  /** The event moved: their answers were for another time, they are asked again. */
+  moved = false,
 ): { participants: Record<string, Participant> | null; replyTo: { imip: string } | null } {
   if (invited.length === 0) return { participants: null, replyTo: null };
   const address = (email: string) => `mailto:${email}`;
@@ -848,7 +888,7 @@ export function participantsFor(
       calendarAddress: address(email),
       sendTo: { imip: address(email) },
       roles: { attendee: true },
-      participationStatus: before?.status ?? 'needs-action',
+      participationStatus: (!moved && before?.status) || 'needs-action',
       expectReply: true,
     };
   }

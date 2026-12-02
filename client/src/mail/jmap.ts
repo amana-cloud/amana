@@ -10,7 +10,7 @@ import {
   overrideOf,
   overridesAfter,
   participantsFor,
-  type RecurrenceRule,
+  rescheduled,
   rulesFor,
   timingOf,
 } from '../calendar/recurrence';
@@ -272,7 +272,12 @@ interface JmapCalendar {
 type JmapEvent = JsEvent;
 
 /** What the app writes of an event: what it is, when, where, and how it repeats ("custom" rules kept). */
-function jmapEventOf(next: NewCalendarEvent, organizer: Contact, previous: EventParticipant[] = []): Args {
+function jmapEventOf(
+  next: NewCalendarEvent,
+  organizer: Contact,
+  previous: EventParticipant[] = [],
+  moved = false,
+): Args {
   const { allDay, start, duration, timeZone } = timingOf(next);
   const rules = rulesFor(next);
   return {
@@ -287,7 +292,7 @@ function jmapEventOf(next: NewCalendarEvent, organizer: Contact, previous: Event
     timeZone,
     showWithoutTime: allDay,
     ...(rules ? { recurrenceRules: rules } : {}),
-    ...participantsFor(next.participants, organizer, previous),
+    ...participantsFor(next.participants, organizer, previous, moved),
   };
 }
 
@@ -1959,14 +1964,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         return;
       }
       const [current, own] = await Promise.all([currentEvent(event), organizer()]);
-      const patch: Args = { calendarIds: { [next.calendar.id]: true }, ...jmapEventOf(next, own, event.participants) };
-      const rules = (patch.recurrenceRules as RecurrenceRule[] | undefined) ?? current.recurrenceRules ?? [];
+      const before = {
+        start: current.start,
+        duration: current.duration ?? 'PT0S',
+        rules: current.recurrenceRules ?? [],
+        timeZone: current.timeZone,
+      };
+      const timing = timingOf(next);
+      const rules = rulesFor(next) ?? before.rules;
+      const moved = rescheduled(before, { ...timing, rules });
+      const patch: Args = {
+        calendarIds: { [next.calendar.id]: true },
+        ...jmapEventOf(next, own, event.participants, moved),
+      };
+      // A new version for those invited (RFC 5546 §2.1.4), whether or not the server counts it itself.
+      if (moved && patch.participants) patch.sequence = (current.sequence ?? 0) + 1;
       if (current.recurrenceOverrides) {
-        const overrides = overridesAfter(
-          current.recurrenceOverrides,
-          { start: current.start, duration: current.duration ?? 'PT0S', rules: current.recurrenceRules ?? [] },
-          { start: patch.start as string, duration: patch.duration as string, rules },
-        );
+        const overrides = overridesAfter(current.recurrenceOverrides, before, { ...timing, rules });
         patch.recurrenceOverrides = Object.keys(overrides).length ? overrides : null;
       }
       await setEvent(event.accountId, { update: { [event.id]: patch } });
