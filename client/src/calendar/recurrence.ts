@@ -8,14 +8,21 @@ import { instantOf, wallClock, wallMinutes, wallMinutesAt } from './zone';
  * whole, from their first date only.
  */
 
-/** RFC 8984 §4.3.3, the parts the app reads; others make the rule "custom", kept as it is. */
+/** RFC 8984 §4.3.3; those the form cannot say make the rule "custom", kept as it is. */
 export interface RecurrenceRule {
   '@type'?: 'RecurrenceRule';
   frequency: 'yearly' | 'monthly' | 'weekly' | 'daily' | 'hourly' | 'minutely' | 'secondly';
   interval?: number;
+  firstDayOfWeek?: Weekday;
   byDay?: { '@type'?: 'NDay'; day: Weekday; nthOfPeriod?: number }[];
   byMonthDay?: number[];
   byMonth?: string[];
+  byYearDay?: number[];
+  byWeekNo?: number[];
+  byHour?: number[];
+  byMinute?: number[];
+  bySecond?: number[];
+  bySetPosition?: number[];
   count?: number;
   /** Wall-clock time in the event's zone. */
   until?: string;
@@ -184,112 +191,217 @@ function addDuration(start: Date, duration: string): Date {
   return new Date(addDays(start, days).getTime() + minutes * 60_000);
 }
 
-/** The days of a period a rule picks: a month's (or a year's month) from byDay and byMonthDay. */
-function daysOfMonth(year: number, month: number, rule: RecurrenceRule, base: Date): Date[] {
-  const last = daysInMonth(year, month);
-  if (rule.byDay?.length) {
-    const days: Date[] = [];
-    for (const { day, nthOfPeriod } of rule.byDay) {
-      const matching: Date[] = [];
-      for (let d = 1; d <= last; d++) {
-        const date = new Date(Date.UTC(year, month, d));
-        if (WEEKDAYS[date.getUTCDay()] === day) matching.push(date);
-      }
-      if (!nthOfPeriod) days.push(...matching);
-      else {
-        const pick = nthOfPeriod > 0 ? matching[nthOfPeriod - 1] : matching[matching.length + nthOfPeriod];
-        if (pick) days.push(pick);
-      }
-    }
-    return days;
-  }
-  const monthDays = rule.byMonthDay?.length ? rule.byMonthDay : [base.getUTCDate()];
-  return monthDays
-    .map((d) => (d < 0 ? last + d + 1 : d))
-    .filter((d) => d >= 1 && d <= last)
-    .map((d) => new Date(Date.UTC(year, month, d)));
+const isLeap = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+const daysInYear = (year: number) => (isLeap(year) ? 366 : 365);
+/** 1 for 1 January. */
+const dayOfYear = (d: Date) => Math.round((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5) + 1;
+/** A day's midnight. */
+const dayOf = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+
+/** RFC 5545 §3.3.10: week 1 is the first with at least four days of the year, weeks starting on `weekStart`. */
+function firstWeek(year: number, weekStart: number): Date {
+  const january1 = new Date(Date.UTC(year, 0, 1));
+  const into = (january1.getUTCDay() - weekStart + 7) % 7;
+  return addDays(january1, into <= 3 ? -into : 7 - into);
 }
+
+/** A day's week number, and how many weeks its year has. */
+function weekOfYear(day: Date, weekStart: number): { week: number; weeks: number } {
+  let year = day.getUTCFullYear();
+  if (day < firstWeek(year, weekStart)) year--;
+  else if (day >= firstWeek(year + 1, weekStart)) year++;
+  const start = firstWeek(year, weekStart);
+  const weeks = Math.round((firstWeek(year + 1, weekStart).getTime() - start.getTime()) / (7 * 864e5));
+  return { week: Math.floor((day.getTime() - start.getTime()) / (7 * 864e5)) + 1, weeks };
+}
+
+/** Whether `n` (from the start when positive, from the end when negative) names `index` (1-based) of `size`. */
+const names = (n: number, index: number, size: number) => (n > 0 ? n === index : size + 1 + n === index);
+
+/** A rule's periods (RFC 5545 §3.3.10, FREQ): a year, a month, a week… and how long each is, at most. */
+const SPAN: Record<RecurrenceRule['frequency'], number> = {
+  yearly: 366 * 864e5,
+  monthly: 31 * 864e5,
+  weekly: 7 * 864e5,
+  daily: 864e5,
+  hourly: 3600_000,
+  minutely: 60_000,
+  secondly: 1000,
+};
 
 /**
  * The first period worth going through for occurrences from `from` on: a rule without a count
  * needs none of its earlier ones, so a daily series begun years ago is not cut short by
- * MAX_OCCURRENCES before reaching the days shown. A year early, for events that last long.
+ * MAX_OCCURRENCES before reaching the days shown. A year early, for events that last long (two
+ * days for a rule of hours or minutes, whose occurrences are short).
  */
 function firstPeriod(rule: RecurrenceRule, base: Date, from: Date | undefined, interval: number): number {
   if (!from || rule.count !== undefined) return 0;
-  const since = addDays(from, -400);
+  const finer = SPAN[rule.frequency] < 864e5;
+  const since = addDays(from, finer ? -2 : -400);
   if (since <= base) return 0;
-  const days = Math.floor((since.getTime() - base.getTime()) / 864e5);
+  const elapsed = since.getTime() - base.getTime();
+  const days = Math.floor(elapsed / 864e5);
   const months = (since.getUTCFullYear() - base.getUTCFullYear()) * 12 + since.getUTCMonth() - base.getUTCMonth() - 1;
   const periods = {
-    daily: days,
-    weekly: Math.floor(days / 7) - 1,
-    monthly: months,
     yearly: Math.floor(months / 12),
-  }[rule.frequency as 'daily' | 'weekly' | 'monthly' | 'yearly'];
+    monthly: months,
+    weekly: Math.floor(days / 7) - 1,
+    daily: days,
+    hourly: Math.floor(elapsed / 3600_000) - 1,
+    minutely: Math.floor(elapsed / 60_000) - 1,
+    secondly: Math.floor(elapsed / 1000) - 1,
+  }[rule.frequency];
   return periods > 0 ? Math.floor(periods / interval) * interval : 0;
 }
 
-/** The wall-clock starts a rule gives, from the series' start (or about `from`), until `end` (exclusive). */
+/**
+ * The wall-clock starts a rule gives, from the series' start (or about `from`), until `end`
+ * (exclusive): RFC 5545 §3.3.10, as RFC 8984 §4.3.3 takes it. The series' start is always the first
+ * occurrence, counted in `count`, even when the rule would not give it.
+ *
+ * Each period of the frequency gives its candidates: the BY parts finer than the frequency expand
+ * it (the days of a month, the hours of a day), those as coarse or coarser limit it (the months of a
+ * year); bySetPosition then picks among a period's candidates.
+ */
 function* starts(rule: RecurrenceRule, base: Date, end: Date, from?: Date): Generator<Date> {
+  const { frequency } = rule;
   const interval = Math.max(1, rule.interval ?? 1);
   const until = rule.until ? wall(rule.until) : null;
-  const time = base.getTime() - Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate());
-  const at = (day: Date) => new Date(day.getTime() + time);
-  const months = rule.byMonth?.map((m) => Number.parseInt(m, 10) - 1);
-  let count = 0;
+  const weekStart = WEEKDAYS.indexOf(rule.firstDayOfWeek ?? 'mo');
+  const list = <T>(values: T[] | undefined) => (values?.length ? values : undefined);
+  const byYearDay = list(rule.byYearDay);
+  const byWeekNo = frequency === 'yearly' ? list(rule.byWeekNo) : undefined;
+  let months = list(rule.byMonth)?.map((m) => Number.parseInt(m, 10));
+  let monthDays = list(rule.byMonthDay);
+  // An nth weekday (the 2nd Tuesday) only means one in a month or a year; elsewhere, every one.
+  const nths = frequency === 'monthly' || frequency === 'yearly';
+  let weekdays = rule.byDay?.filter((d) => !(nths && d.nthOfPeriod)).map((d) => d.day) ?? [];
+  const nthDays = nths ? (rule.byDay?.filter((d) => d.nthOfPeriod) ?? []) : [];
+  // Without a day named, the series' own: its date (of its month), its weekday.
+  if (!rule.byDay?.length && !monthDays && !byYearDay && !byWeekNo) {
+    if (frequency === 'yearly') {
+      months ??= [base.getUTCMonth() + 1];
+      monthDays = [base.getUTCDate()];
+    } else if (frequency === 'monthly') monthDays = [base.getUTCDate()];
+    else if (frequency === 'weekly') weekdays = [WEEKDAYS[base.getUTCDay()]];
+  }
+  // The nth weekday of the month when months are named, of the year otherwise.
+  const ofMonth = frequency === 'monthly' || !!months;
 
-  for (let period = firstPeriod(rule, base, from, interval); count < MAX_OCCURRENCES; period += interval) {
-    let candidates: Date[];
-    if (rule.frequency === 'daily') {
-      candidates = [addDays(base, period)];
-    } else if (rule.frequency === 'weekly') {
-      // Weeks start on Monday (the rule's firstDayOfWeek is not read).
-      // The week's Monday at midnight: each day picked gets the series' time once.
-      const day0 = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate()));
-      const monday = addDays(day0, -((base.getUTCDay() + 6) % 7) + 7 * period);
-      const days = rule.byDay?.length ? rule.byDay.map((d) => d.day) : [WEEKDAYS[base.getUTCDay()]];
-      candidates = Array.from({ length: 7 }, (_, i) => addDays(monday, i))
-        .filter((d) => days.includes(WEEKDAYS[d.getUTCDay()]))
-        .map(at);
-    } else if (rule.frequency === 'monthly') {
-      const first = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + period, 1));
-      candidates = daysOfMonth(first.getUTCFullYear(), first.getUTCMonth(), rule, base).map(at);
-    } else if (rule.frequency === 'yearly') {
-      const year = base.getUTCFullYear() + period;
-      candidates = (months ?? [base.getUTCMonth()]).flatMap((month) =>
-        rule.byDay?.length || rule.byMonthDay?.length || months
-          ? daysOfMonth(year, month, rule, base).map(at)
-          : // The base day; a 29 February skips the years without one.
-            base.getUTCDate() <= daysInMonth(year, month)
-            ? [new Date(Date.UTC(year, month, base.getUTCDate()) + time)]
-            : [],
+  const dayPicked = (d: Date) => {
+    const date = d.getUTCDate();
+    const month = d.getUTCMonth();
+    const year = d.getUTCFullYear();
+    if (months && !months.includes(month + 1)) return false;
+    if (byWeekNo) {
+      const { week, weeks } = weekOfYear(d, weekStart);
+      if (!byWeekNo.some((n) => names(n, week, weeks))) return false;
+    }
+    if (byYearDay && !byYearDay.some((n) => names(n, dayOfYear(d), daysInYear(year)))) return false;
+    if (monthDays && !monthDays.some((n) => names(n, date, daysInMonth(year, month)))) return false;
+    if (weekdays.length || nthDays.length) {
+      const weekday = WEEKDAYS[d.getUTCDay()];
+      if (weekdays.includes(weekday)) return true;
+      const [index, size] = ofMonth ? [date - 1, daysInMonth(year, month)] : [dayOfYear(d) - 1, daysInYear(year)];
+      const first = Math.floor(index / 7) + 1;
+      const last = -(Math.floor((size - 1 - index) / 7) + 1);
+      return nthDays.some((n) => n.day === weekday && (n.nthOfPeriod === first || n.nthOfPeriod === last));
+    }
+    return true;
+  };
+
+  const hours = list(rule.byHour);
+  const minutes = list(rule.byMinute);
+  const seconds = list(rule.bySecond);
+  const product = (h: number[], m: number[], s: number[]) =>
+    h.flatMap((hour) => m.flatMap((minute) => s.map((second) => ((hour * 60 + minute) * 60 + second) * 1000)));
+  const [bh, bm, bs] = [base.getUTCHours(), base.getUTCMinutes(), base.getUTCSeconds()];
+  // The times of a day, for a period of a day or longer.
+  const times = product(hours ?? [bh], minutes ?? [bm], seconds ?? [bs]).sort((a, b) => a - b);
+
+  const day0 = dayOf(base);
+  const periodStart = (period: number): Date => {
+    const [y, m] = [base.getUTCFullYear(), base.getUTCMonth()];
+    switch (frequency) {
+      case 'yearly':
+        return new Date(Date.UTC(y + period, 0, 1));
+      case 'monthly':
+        return new Date(Date.UTC(y, m + period, 1));
+      case 'weekly':
+        return addDays(day0, -((base.getUTCDay() - weekStart + 7) % 7) + 7 * period);
+      case 'daily':
+        return addDays(day0, period);
+      case 'hourly':
+        return new Date(Date.UTC(y, m, base.getUTCDate(), bh) + period * 3600_000);
+      case 'minutely':
+        return new Date(Date.UTC(y, m, base.getUTCDate(), bh, bm) + period * 60_000);
+      default:
+        return new Date(Date.UTC(y, m, base.getUTCDate(), bh, bm, bs) + period * 1000);
+    }
+  };
+
+  /** A period's candidates, in order. */
+  const candidates = (start: Date): Date[] => {
+    if (SPAN[frequency] < 864e5) {
+      if (!dayPicked(dayOf(start))) return [];
+      const hour = start.getUTCHours();
+      const minute = start.getUTCMinutes();
+      if (hours && !hours.includes(hour)) return [];
+      if (frequency === 'hourly')
+        return product([0], minutes ?? [bm], seconds ?? [bs])
+          .sort((a, b) => a - b)
+          .map((t) => new Date(start.getTime() + t));
+      if (minutes && !minutes.includes(minute)) return [];
+      if (frequency === 'minutely')
+        return (seconds ?? [bs])
+          .slice()
+          .sort((a, b) => a - b)
+          .map((s) => new Date(start.getTime() + s * 1000));
+      return seconds && !seconds.includes(start.getUTCSeconds()) ? [] : [start];
+    }
+    let days: Date[];
+    if (frequency === 'daily') days = [start];
+    else if (frequency === 'weekly') days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+    else {
+      const year = start.getUTCFullYear();
+      // The months a year is limited to, unless days are numbered in the year or by week.
+      const spanned =
+        frequency === 'monthly'
+          ? [start.getUTCMonth()]
+          : months && !byYearDay && !byWeekNo
+            ? months.map((m) => m - 1).filter((m) => m >= 0 && m < 12)
+            : Array.from({ length: 12 }, (_, i) => i);
+      days = spanned.flatMap((month) =>
+        Array.from({ length: daysInMonth(year, month) }, (_, i) => new Date(Date.UTC(year, month, i + 1))),
       );
-    } else {
-      // Hourly and finer: the first occurrence only.
-      yield base;
-      return;
     }
+    return days.filter(dayPicked).flatMap((day) => times.map((t) => new Date(day.getTime() + t)));
+  };
 
-    // A rule that gives nothing for a while (30 February…) still ends with the period.
-    const step = { daily: 1, weekly: 7, monthly: 28, yearly: 365 }[rule.frequency];
-    if (candidates.length === 0 && addDays(base, period * step) >= end) return;
-    candidates.sort((a, b) => a.getTime() - b.getTime());
-    for (const start of candidates) {
-      if (start < base) continue;
-      if (rule.frequency === 'daily' && months && !months.includes(start.getUTCMonth())) continue;
-      if (
-        rule.frequency === 'daily' &&
-        rule.byDay?.length &&
-        !rule.byDay.some((d) => d.day === WEEKDAYS[start.getUTCDay()])
-      )
-        continue;
-      if ((until && start > until) || (rule.count !== undefined && count >= rule.count)) return;
+  /** RFC 5545 BYSETPOS: of a period's candidates, those at these positions (from the end when negative). */
+  const positions = list(rule.bySetPosition);
+  const picked = (all: Date[]) =>
+    positions
+      ? [...new Set(positions.map((p) => all[p > 0 ? p - 1 : all.length + p]).filter((d): d is Date => !!d))].sort(
+          (a, b) => a.getTime() - b.getTime(),
+        )
+      : all;
+
+  if (base >= end) return;
+  yield base;
+  let count = 1;
+  for (let period = firstPeriod(rule, base, from, interval); count < MAX_OCCURRENCES; period += interval) {
+    const start = periodStart(period);
+    // A rule that gives nothing for a while (30 February…) still ends with the periods.
+    if (start >= end || (until && start > until)) return;
+    for (const occurrence of picked(candidates(start))) {
+      if (occurrence <= base) continue;
+      if ((until && occurrence > until) || (rule.count !== undefined && count >= rule.count)) return;
+      if (occurrence >= end) return;
       count++;
-      if (start >= end) return;
-      yield start;
+      yield occurrence;
     }
-    if (candidates.length > 0 && candidates[0] >= end) return;
   }
 }
 
