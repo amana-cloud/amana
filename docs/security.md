@@ -33,6 +33,23 @@ the code as they are, including what is not covered yet. To report a vulnerabili
 - The mail server checks the same token on its own, and the sync service blocks sign-in on a
   disabled person's mail account.
 
+## The web app's own policy
+
+The web app's page carries a Content-Security-Policy (a meta element added when it is built, see
+`client/vite.config.ts`), so that a flaw letting markup into the page cannot run code or send the
+person's tokens away:
+
+- **Scripts** come only from the app's own files: no inline script, no `eval`, no plugin
+  (`object-src 'none'`), no `<base>` to redirect its relative URLs.
+- **Requests** go only to the app's origin (`/api`, `/jmap`) and the identity provider
+  (`VITE_OIDC_ISSUER`'s origin, for the token endpoint).
+- **Inline styles and `data:`/`blob:` images** stay allowed: a message's frame inherits this policy
+  on top of its own, and a message is made of them.
+
+A meta element cannot forbid framing (`frame-ancestors`): the TLS proxy in front of the app should
+send `Content-Security-Policy: frame-ancestors 'none'` as a header. The development server allows
+the inline script React's refresh needs and its WebSocket; the built app does not.
+
 ## Received mail
 
 Mail HTML is treated as hostile. Each layer is enough on its own for its threat
