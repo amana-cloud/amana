@@ -29,6 +29,7 @@ import { LinkedText } from './LinkedText';
 import { LinkGuard } from './LinkGuard';
 import { Distrust, MessageHtmlView } from './MessageHtml';
 import { Recipients } from './Recipients';
+import { UnsubscribeButton, type Unsubscribing } from './UnsubscribeButton';
 
 interface Props extends ConversationHandlers {
   conversation: Conversation | null;
@@ -56,6 +57,8 @@ interface Props extends ConversationHandlers {
   loadHtml: (email: Email) => Promise<MessageHtml>;
   /** A remote image of an HTML message, fetched by Amana's server. */
   loadImage: (url: string) => Promise<Blob>;
+  /** Leaving the mailing list a message came from. */
+  unsubscribing: Unsubscribing;
   /** Whole texts of messages, by id (lists only carry previews). */
   loadTexts: (emails: Email[]) => Promise<Record<string, string>>;
   /** Adds a sender to the person's address book; absent when the server keeps none. */
@@ -124,6 +127,7 @@ function Thread({
   onDownload,
   loadHtml,
   loadImage,
+  unsubscribing,
   loadTexts,
   onAddContact,
   isContact,
@@ -185,6 +189,7 @@ function Thread({
       invitations={invitations}
       loadHtml={loadHtml}
       loadImage={loadImage}
+      unsubscribing={unsubscribing}
       text={texts === 'failed' ? undefined : texts?.[m.id]}
       textFailed={texts === 'failed'}
     />
@@ -319,6 +324,7 @@ interface CardProps {
   invitations?: Invitations;
   loadHtml: (email: Email) => Promise<MessageHtml>;
   loadImage: (url: string) => Promise<Blob>;
+  unsubscribing: Unsubscribing;
   /** Whole text, once loaded: until then, the preview stands in. */
   text: string | undefined;
   textFailed: boolean;
@@ -336,6 +342,7 @@ function MessageCard({
   invitations,
   loadHtml,
   loadImage,
+  unsubscribing,
   text,
   textFailed,
 }: CardProps) {
@@ -458,6 +465,10 @@ function MessageCard({
             <UserPlus size={14} aria-hidden="true" />
             {t.addToContacts}
           </button>
+        )}
+        {/* Not from spam: unsubscribing would tell its sender the address is read. */}
+        {email.headers?.listUnsubscribe && !spam && !sameAddress(email.from, me) && (
+          <UnsubscribeButton email={email} sender={senderName} {...unsubscribing} />
         )}
       </div>
       {invitations && email.attachments?.some((a) => a.type === 'text/calendar') && (

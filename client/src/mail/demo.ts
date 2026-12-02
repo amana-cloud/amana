@@ -19,6 +19,7 @@ import {
   absent,
   absentEmails,
   demoHtml,
+  demoUnsubscribe,
   demoUnverified,
   identities,
   initialEmails,
@@ -277,6 +278,8 @@ function createMailbox(
       if (!res.ok) throw new Error(`Image: ${res.status}`);
       return res.blob();
     },
+    unsubscribeOptions: async (email) => demoUnsubscribe[email.id] ?? null,
+    unsubscribe: async () => {},
     html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {}, unverified: demoUnverified.has(email.id) }),
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({

@@ -287,6 +287,14 @@ export const fr = {
   linkBlocked:
     'Les liens d’un spam, ou d’un message dont l’expéditeur n’a pas pu être vérifié, sont désactivés pour vous protéger de l’hameçonnage. Pour vous rendre sur le site, tapez vous-même son adresse.',
   understood: 'Compris',
+  unsubscribe: 'Se désabonner',
+  unsubscribeTitle: 'Se désabonner ?',
+  unsubscribeOneClick: (sender: string) =>
+    `Vous ne recevrez plus les envois de ${sender}. Amana prévient l’expéditeur pour vous, sans lui révéler votre adresse IP.`,
+  unsubscribeByMail: (sender: string) =>
+    `Pour se désabonner, ${sender} demande un message. Amana le prépare : il ne vous reste qu’à l’envoyer.`,
+  unsubscribed: 'Désabonnement demandé',
+  unsubscribeFailed: 'Le désabonnement n’a pas abouti. Réessayez plus tard, ou utilisez le lien prévu dans le message.',
   textUnavailable: 'Le texte complet de ce message n’a pas pu être chargé. En voici le début.',
   messageUnavailable: 'Le message n’a pas pu être chargé. Réessayez dans un instant.',
   searchFailed: 'La recherche sur le serveur n’a pas abouti : résultats limités aux messages déjà chargés.',

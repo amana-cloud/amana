@@ -26,6 +26,7 @@
 //!   GET    /api/directory                            the organization's people and shared mailboxes, with their address
 //!   PUT    /api/me/delegates                         who may open their own mailbox
 //!   GET    /api/image?url=…                          a remote image of a message, fetched here (outbound.rs)
+//!   POST   /api/unsubscribe                          one-click unsubscribing (RFC 8058), made here { url }
 //!
 //! The /api/me and /api/directory routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
@@ -897,7 +898,7 @@ async fn answer(
 /// A request to another server, made for a signed-in person: answered without holding the API,
 /// which only checks the token.
 async fn outbound(shared: Shared, allowed: Method, request: Request) -> Response {
-    let (parts, _) = request.into_parts();
+    let (parts, body) = request.into_parts();
     if parts.method != allowed {
         return response(not_allowed(&[allowed]));
     }
@@ -912,6 +913,25 @@ async fn outbound(shared: Shared, allowed: Method, request: Request) -> Response
             eprintln!("api: {error}");
             return response((500, json!({ "error": "the request could not be answered" })));
         }
+    }
+    if parts.method == Method::POST {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Unsubscribe {
+            url: String,
+        }
+        let body = match Limited::new(body, MAX_BODY).collect().await {
+            Ok(body) => body.to_bytes(),
+            Err(_) => return response((400, json!({ "error": "the request body could not be read" }))),
+        };
+        let Unsubscribe { url } = match parse(&body) {
+            Ok(request) => request,
+            Err(denied) => return response(denied),
+        };
+        return response(match shared.outbound.unsubscribe(&url).await {
+            Ok(status) => (200, json!({ "status": status })),
+            Err(refused) => refusal(&refused),
+        });
     }
     let Some(url) = crate::outbound::query_param(parts.uri.query(), "url") else {
         return response(invalid("a url parameter is required"));
@@ -1860,6 +1880,24 @@ mod tests {
         let (status, _, _) =
             read(served.agent.post(served.url(&path)).header("authorization", &member).send("").unwrap());
         assert_eq!(status, 405);
+    }
+
+    #[test]
+    fn one_click_unsubscribing_is_made_here_for_a_signed_in_person() {
+        let remote = crate::outbound::FakeRemote::start();
+        let served = Served::start();
+        let body = json!({ "url": remote.url("/unsubscribe") }).to_string();
+        let post = || served.agent.post(served.url("/api/unsubscribe")).header("content-type", "application/json");
+
+        assert_eq!(read(post().send(&body).unwrap()).0, 401);
+        assert!(remote.seen.lock().unwrap().is_empty());
+
+        let member = served.token(&[]);
+        let (status, _, answer) = read(post().header("authorization", &member).send(&body).unwrap());
+        assert_eq!((status, answer), (200, json!({ "status": 200 })));
+        assert!(remote.seen.lock().unwrap()[0].ends_with("List-Unsubscribe=One-Click"));
+        let (status, _, _) = read(post().header("authorization", &member).send("{}").unwrap());
+        assert_eq!(status, 400);
     }
 
     // The relay, over HTTP, to a stand-in for the mail server.

@@ -73,6 +73,7 @@ import {
   SendLimitError,
   type VacationApi,
 } from './source';
+import { type Unsubscribe, unsubscribeFrom } from './unsubscribe';
 
 /** Refusals the backend names (`reason`). */
 const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use'];
@@ -1158,6 +1159,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return res.blob();
   }
 
+  async function unsubscribeOptions(email: Email): Promise<Unsubscribe | null> {
+    const urls = 'header:List-Unsubscribe:asURLs';
+    const post = 'header:List-Unsubscribe-Post:asText';
+    type Found = { [urls]: string[] | null; [post]: string | null };
+    const [found] = await getMany<Found>([email.id], { properties: [urls, post] });
+    return found ? unsubscribeFrom(found[urls], found[post]) : null;
+  }
+
+  async function unsubscribe(url: string): Promise<void> {
+    const res = await authFetch('/api/unsubscribe', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    if (!res.ok) throw new Error(`Unsubscribe: ${res.status}`);
+  }
+
   function mailboxIdsOf(email: Email): Record<string, boolean> {
     const folder = roleMailbox(email.folder);
     if (!folder) throw new Error(`No mailbox for ${email.folder}`);
@@ -1824,6 +1842,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     texts,
     html,
     image,
+    unsubscribeOptions,
+    unsubscribe,
     download,
     account,
     signOut: auth.signOut,

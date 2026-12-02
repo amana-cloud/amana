@@ -1034,6 +1034,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             onDownload={download}
             loadHtml={source.html}
             loadImage={source.image}
+            unsubscribing={{ options: source.unsubscribeOptions, oneClick: source.unsubscribe }}
             loadTexts={texts}
             onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
             isContact={isContact}

@@ -264,6 +264,14 @@ export const en: Messages = {
   linkBlocked:
     'Links in spam, or in a message whose sender could not be verified, are disabled to protect you from phishing. To visit the site, type its address yourself.',
   understood: 'Got it',
+  unsubscribe: 'Unsubscribe',
+  unsubscribeTitle: 'Unsubscribe?',
+  unsubscribeOneClick: (sender: string) =>
+    `You will no longer receive mailings from ${sender}. Amana tells the sender for you, without revealing your IP address.`,
+  unsubscribeByMail: (sender: string) =>
+    `To unsubscribe, ${sender} asks for a message. Amana prepares it: you only have to send it.`,
+  unsubscribed: 'Unsubscribe requested',
+  unsubscribeFailed: 'Unsubscribing did not work. Try again later, or use the link in the message.',
   textUnavailable: 'The full text of this message could not be loaded. Here is its beginning.',
   messageUnavailable: 'The message could not be loaded. Try again in a moment.',
   searchFailed: 'Searching on the server failed: results only cover the messages already loaded.',

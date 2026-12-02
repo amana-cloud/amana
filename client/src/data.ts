@@ -1,5 +1,6 @@
 import { stripAccents } from './format';
 import { generateEmails } from './generate';
+import type { Unsubscribe } from './mail/unsubscribe';
 import type { Contact, DemoEmail, Label } from './types';
 
 export const me: Contact = { name: 'Moi', email: 'moi@amana.test' };
@@ -193,6 +194,7 @@ const curated: DemoEmail[] = [
     read: false,
     starred: false,
     labels: [],
+    headers: { listUnsubscribe: true },
   },
   {
     id: 'm18',
@@ -559,6 +561,16 @@ const phishingHtml = `<!doctype html>
   <p>Votre compte sera suspendu sous 24 heures si vous ne confirmez pas vos coordonnées.</p>
   <p><a href="https://banque-horizon.example.invalid/connexion">Confirmer mes coordonnées</a></p>
 </body></html>`;
+
+/** How the demo's mailing lists say to leave them: in one click, by a message, on a page. */
+export const demoUnsubscribe: Record<string, Unsubscribe> = {
+  m21: {
+    oneClick: 'https://petit-echo.example/desabonnement?u=42',
+    web: 'https://petit-echo.example/desabonnement?u=42',
+  },
+  m19: { mail: 'mailto:desabonnement@boutique-mode.example?subject=D%C3%A9sabonnement' },
+  m17: { web: 'https://reseau-pro.example/preferences' },
+};
 
 /** Demo messages whose sender failed authentication, as the receiving server would have found. */
 export const demoUnverified = new Set(['m-unverified']);

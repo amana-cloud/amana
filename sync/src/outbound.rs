@@ -1,6 +1,7 @@
 //! Requests made to other servers on a person's behalf, so that their browser never makes them: the
-//! remote images of a message they chose to show (GET /api/image). The sender sees this service, not
-//! the person's address, browser or cookies.
+//! remote images of a message they chose to show (GET /api/image), and one-click unsubscribing from
+//! a mailing list (POST /api/unsubscribe, RFC 8058). The sender sees this service, not the person's
+//! address, browser or cookies.
 //!
 //! A sender chooses these URLs, so they are kept to the public internet: only http(s) on the default
 //! ports, and every address a name resolves to is checked before connecting (loopback, private,
@@ -70,9 +71,11 @@ impl Refused {
 struct Rules {
     private_addresses: bool,
     any_port: bool,
+    /// Unsubscribing over plain http: RFC 8058 requires https.
+    plain_http: bool,
 }
 
-const STRICT: Rules = Rules { private_addresses: false, any_port: false };
+const STRICT: Rules = Rules { private_addresses: false, any_port: false, plain_http: false };
 
 #[derive(Clone)]
 pub struct Outbound {
@@ -88,7 +91,7 @@ impl Outbound {
     /// Reaches any address and port: for tests, whose servers listen on the loopback.
     #[cfg(test)]
     pub fn unguarded() -> Self {
-        Self::with(Rules { private_addresses: true, any_port: true })
+        Self::with(Rules { private_addresses: true, any_port: true, plain_http: true })
     }
 
     fn with(rules: Rules) -> Self {
@@ -142,6 +145,25 @@ impl Outbound {
             return Ok((kind, body.to_bytes()));
         }
         Err(Refused::Failed("too many redirects".into()))
+    }
+
+    /// Unsubscribes with a List-Unsubscribe-Post one-click URL: the status the list's server answered.
+    /// No redirect is followed: RFC 8058 has the server answer the POST itself.
+    pub async fn unsubscribe(&self, url: &str) -> Result<u16, Refused> {
+        let uri = self.checked(url)?;
+        if uri.scheme_str() != Some("https") && !self.rules.plain_http {
+            return Err(Refused::InvalidUrl);
+        }
+        let request = Request::post(&uri)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Full::new(Bytes::from_static(b"List-Unsubscribe=One-Click")))
+            .map_err(|_| Refused::InvalidUrl)?;
+        let send = async {
+            let answer = self.send(request).await?;
+            let status = answer.status();
+            if status.is_success() { Ok(status.as_u16()) } else { Err(Refused::Failed(format!("status {status}"))) }
+        };
+        tokio::time::timeout(WITHIN, send).await.unwrap_or(Err(Refused::TimedOut))
     }
 
     async fn send(
@@ -340,6 +362,7 @@ pub fn image_response(kind: &'static str, content: Bytes) -> axum::response::Res
 pub fn route(path: &str) -> Option<Method> {
     match path.trim_end_matches('/') {
         "/api/image" => Some(Method::GET),
+        "/api/unsubscribe" => Some(Method::POST),
         _ => None,
     }
 }
@@ -489,6 +512,23 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let outbound = Outbound::new();
         assert_eq!(runtime.block_on(outbound.image("http://localhost/logo.png")), Err(Refused::Forbidden));
+    }
+
+    #[test]
+    fn unsubscribing_posts_the_one_click_body_and_needs_https() {
+        let remote = FakeRemote::start();
+        let runtime = runtime();
+        assert_eq!(runtime.block_on(Outbound::unguarded().unsubscribe(&remote.url("/unsubscribe"))), Ok(200));
+        let seen = remote.seen.lock().unwrap().clone();
+        assert!(seen[0].starts_with("post /unsubscribe "));
+        assert!(seen[0].contains("content-type: application/x-www-form-urlencoded"));
+        assert!(seen[0].ends_with("\r\n\r\nList-Unsubscribe=One-Click"));
+        // A redirect is the list server's mistake: not followed.
+        assert!(runtime.block_on(Outbound::unguarded().unsubscribe(&remote.url("/moved"))).is_err());
+        assert_eq!(
+            runtime.block_on(Outbound::new().unsubscribe("http://list.example/unsubscribe")),
+            Err(Refused::InvalidUrl)
+        );
     }
 
     #[test]

@@ -85,6 +85,12 @@ address, browser, cookies or referrer.
   runs on the very addresses the connection uses, so a name cannot pass it with one address and
   connect to another; each redirect (three at most) is checked again.
 
+One-click unsubscribing (`List-Unsubscribe-Post`, RFC 8058) goes the same way
+(`POST /api/unsubscribe`): the sync service makes the POST, to an https URL on the public internet,
+under the same checks, and follows no redirect. A list that only gives an address gets a message
+prepared in the editor; one that only gives a page has it opened behind the usual link confirmation.
+Spam offers no unsubscribing: it would tell the sender the address is read.
+
 The same rule applies to a message's inline (`cid:`) images and attachments: only raster images
 become object URLs, and an attachment is saved as plain bytes (`application/octet-stream`).
 

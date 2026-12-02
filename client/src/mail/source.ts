@@ -25,6 +25,7 @@ import type {
   PersonalSettings,
   Vacation,
 } from '../types';
+import type { Unsubscribe } from './unsubscribe';
 
 /** What the app knows, as loaded from a source. */
 export interface Mailbox {
@@ -119,6 +120,10 @@ export interface MailSource {
    * reader's browser: only raster images come back.
    */
   image(url: string): Promise<Blob>;
+  /** How to leave the mailing list a message came from; null when it names none. */
+  unsubscribeOptions(email: Email): Promise<Unsubscribe | null>;
+  /** One-click unsubscribing (RFC 8058), made by Amana's server so the reader's address stays hidden. */
+  unsubscribe(url: string): Promise<void>;
   /** The Personnel folder as one mbox file, for the person to keep (before they leave). */
   exportPersonal(): Promise<Blob>;
   /** Content of an attachment; absent when attachments have none (demo). */
