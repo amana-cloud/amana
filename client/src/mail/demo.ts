@@ -7,8 +7,8 @@ import {
   answered,
   type EventSeries,
   locationsOf,
+  occurrenceChanged,
   occurrencesOfAll,
-  overrideOf,
   overridesAfter,
   participantList,
   participantsFor,
@@ -759,6 +759,12 @@ function createDemoCalendars(): CalendarApi {
       me: 'me',
       organizedElsewhere: true,
     }),
+    // Every Thursday with Léa, the person's: she cannot come this week.
+    timed('weekly-lea', work, 'Point hebdo avec Léa', -4, '09:00', 'PT30M', {
+      ...invites([lea], ['accepted']),
+      rules: rulesOf('weekly'),
+      overrides: { [`${day(3)}T09:00:00`]: { 'participants/p1/participationStatus': 'declined' } },
+    }),
     // Every Tuesday, Léa's: one of the next ones moved, another called off, each by its own message.
     timed('committee', personal, 'Comité de lecture', -6, '11:00', 'PT1H', {
       rules: rulesOf('weekly'),
@@ -903,7 +909,7 @@ function createDemoCalendars(): CalendarApi {
       const found = find(event);
       if (!found) return;
       if (event.occurrence && scope === 'occurrence') {
-        found.overrides[event.occurrence] = overrideOf(form, found.timeZone);
+        found.overrides[event.occurrence] = occurrenceChanged(found.overrides[event.occurrence], form, found.timeZone);
         return;
       }
       series.splice(series.indexOf(found), 1, fromForm(found.id, form, found));

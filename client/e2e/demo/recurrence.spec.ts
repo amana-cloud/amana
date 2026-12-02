@@ -217,6 +217,30 @@ test('the series moved to another time takes its renamed occurrence along, shown
   await expect(runs(page).first()).toContainText('08:00');
 });
 
+test('one occurrence renamed keeps the answers given for it', async ({ page }) => {
+  // This week's, which Léa declined; the series she accepted.
+  const meeting = grid(page).getByRole('button', { name: /^Point hebdo avec Léa/ });
+  const lea = (name: string) =>
+    page
+      .getByRole('dialog', { name })
+      .getByRole('list', { name: 'Participants' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Léa Martin' });
+  await meeting.click();
+  await expect(lea('Point hebdo avec Léa')).toHaveText('Léa Martin · ne participe pas');
+  await page.getByRole('dialog', { name: 'Point hebdo avec Léa' }).getByRole('button', { name: 'Modifier' }).click();
+  await page.getByRole('button', { name: 'Cet événement' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Titre').fill('Point hebdo sans Léa');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(edit).toBeHidden();
+
+  await grid(page)
+    .getByRole('button', { name: /^Point hebdo sans Léa/ })
+    .click();
+  await expect(lea('Point hebdo sans Léa')).toHaveText('Léa Martin · ne participe pas');
+});
+
 test('the series moved to another time keeps its deleted occurrence deleted', async ({ page }) => {
   await runs(page).first().click();
   const details = page.getByRole('dialog', { name: 'Course à pied' });

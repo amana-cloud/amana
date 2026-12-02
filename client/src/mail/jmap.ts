@@ -6,8 +6,8 @@ import {
   alertsOf,
   answered,
   locationsOf,
+  occurrenceChanged,
   occurrencesOfAll,
-  overrideOf,
   overridesAfter,
   participantsFor,
   rescheduled,
@@ -1959,7 +1959,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       if (event.organizedElsewhere) throw new Error('The event is organized by someone else');
       if (event.occurrence && scope === 'occurrence') {
         const overrides = await overridesOf(event);
-        overrides[event.occurrence] = overrideOf(next, event.seriesZone);
+        overrides[event.occurrence] = occurrenceChanged(overrides[event.occurrence], next, event.seriesZone);
         await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
         return;
       }

@@ -699,6 +699,21 @@ export function answered(override: Override, me: string, status: ParticipationSt
   return next;
 }
 
+/**
+ * An occurrence changed from the form, over what its override says already: what the form shows
+ * is replaced (whole, its paths with it), the rest kept (answers given for it, its being called off).
+ */
+export function occurrenceChanged(
+  existing: Override | undefined,
+  next: NewCalendarEvent,
+  seriesZone: string | null,
+): Override {
+  const changed = overrideOf(next, seriesZone);
+  const replaced = (key: string) => key in changed || Object.keys(changed).some((p) => key.startsWith(`${p}/`));
+  const kept = Object.entries(existing ?? {}).filter(([key]) => key !== 'excluded' && !replaced(key));
+  return { ...Object.fromEntries(kept), ...changed };
+}
+
 /** A rule the form edits: every N days, weeks (on some days), months (on a date or a weekday), or years; until when. */
 export interface CustomRule {
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
