@@ -120,7 +120,7 @@ test('a search page read before a star does not take it back', async ({ mailbox,
     window.amanaDemo.hold('load');
   });
   // Found at once among what is loaded, while the server's answer waits.
-  await mailbox.list.getByRole('searchbox').fill('jeudi');
+  await mailbox.search.fill('jeudi');
   await expect.poll(() => page.evaluate(() => window.amanaDemo.held('page'))).toBe(1);
   await mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Ajouter aux favoris' }).click();
   await expect.poll(() => page.evaluate(() => window.amanaDemo.pushes())).toBe(1);
@@ -266,7 +266,7 @@ test('lists not shown for a while are let go, with their messages, and load agai
     await mailbox.goTo(folder);
   }
   expect(await loaded()).toBe(true);
-  await mailbox.list.getByRole('searchbox').fill('introuvable');
+  await mailbox.search.fill('introuvable');
   await expect(mailbox.list).toContainText('Aucun résultat');
   await expect.poll(loaded).toBe(false);
 

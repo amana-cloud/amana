@@ -214,6 +214,8 @@ export interface Attachment {
 
 export interface Email {
   id: string;
+  /** Whole message in bytes (JMAP Email.size). */
+  size?: number;
   /** Messages sharing a thread id form one conversation (defaults to the id). */
   threadId?: string;
   folder: StorageFolder;
@@ -253,6 +255,7 @@ export interface Email {
   category?: Category;
   /** Subset of the mail headers used for inbox categorisation. */
   headers?: {
+    listId?: string;
     listUnsubscribe?: boolean;
     precedence?: 'bulk' | 'list';
     /** Where the server delivered it (Delivered-To, X-Original-To): which address it came through. */

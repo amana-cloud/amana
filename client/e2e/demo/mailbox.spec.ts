@@ -9,18 +9,18 @@ test('opens a conversation from the list', async ({ mailbox }) => {
 });
 
 test('search narrows the list, and its clear button brings it back', async ({ mailbox }) => {
-  await mailbox.list.getByRole('searchbox').fill('budget');
-  await expect(mailbox.row(BUDGET)).toBeVisible();
+  await mailbox.search.fill('budget');
+  await expect(mailbox.row(BUDGET).first()).toBeVisible();
   await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
 
-  await mailbox.list.getByRole('button', { name: 'Effacer la recherche' }).click();
-  await expect(mailbox.list.getByRole('searchbox')).toHaveValue('');
-  await expect(mailbox.list.getByRole('searchbox')).toBeFocused();
+  await mailbox.page.getByRole('button', { name: 'Effacer la recherche' }).click();
+  await expect(mailbox.search).toHaveValue('');
+  await expect(mailbox.search).toBeFocused();
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
 });
 
 test('search marks the searched words in the list, ignoring accents', async ({ mailbox }) => {
-  await mailbox.list.getByRole('searchbox').fill('previsionnel');
+  await mailbox.search.fill('previsionnel');
   await expect(mailbox.row(BUDGET).locator('mark').first()).toHaveText('prévisionnel');
 });
 
@@ -28,7 +28,7 @@ const REPORT = 'Compte rendu du comité de pilotage du 17 novembre';
 
 test('search finds words deep in a message, past what the list holds', async ({ mailbox }) => {
   // "renfort" is far into the report: not in its subject nor in its preview.
-  await mailbox.list.getByRole('searchbox').fill('renfort');
+  await mailbox.search.fill('renfort');
   await expect(mailbox.list.getByRole('listitem').filter({ hasText: REPORT })).toBeVisible();
   await expect(mailbox.list.getByRole('listitem')).toHaveCount(1);
 });
@@ -42,7 +42,7 @@ test('an opened message shows its whole text, past its preview', async ({ mailbo
 
 test('a reply quotes the whole message, past its preview', async ({ mailbox, page }) => {
   // Further down the inbox than the list draws: found by searching.
-  await mailbox.list.getByRole('searchbox').fill('optionnelle');
+  await mailbox.search.fill('optionnelle');
   await mailbox.openConversation('Proposition de devis');
   await mailbox.reader.getByRole('button', { name: /^Répondre à Léa/ }).click();
   // Léa's signature is past the 256 characters of the preview.
@@ -63,12 +63,12 @@ test('the list loads older conversations by pages as the reader scrolls down', a
 });
 
 test('a search with no results offers to clear it', async ({ mailbox }) => {
-  await mailbox.list.getByRole('searchbox').fill('introuvable');
+  await mailbox.search.fill('introuvable');
   await expect(mailbox.list).toContainText('Aucun résultat pour « introuvable »');
 
   // The labelled button under the message (the field's own clear button is an icon).
   await mailbox.list.getByText('Effacer la recherche').click();
-  await expect(mailbox.list.getByRole('searchbox')).toHaveValue('');
+  await expect(mailbox.search).toHaveValue('');
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
 });
 
@@ -268,7 +268,7 @@ test('opens the team mailbox and comes back to their own, each with its mail', a
   await expect(mailbox.row('Budget prévisionnel')).toHaveCount(0);
 
   await (await mailbox.sidebarButton('Ma boîte')).click();
-  await expect(mailbox.row('Budget prévisionnel')).toBeVisible();
+  await expect(mailbox.row('Budget prévisionnel').first()).toBeVisible();
   await expect(mailbox.row('Demande de devis pour la refonte du site')).toHaveCount(0);
 });
 
@@ -719,7 +719,7 @@ test('a search with in:personal finds what was filed as personal', async ({ mail
   await page.getByRole('menuitem', { name: 'Personnel' }).click();
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
   if (await back.isVisible()) await back.click();
-  await mailbox.list.getByRole('searchbox').fill('in:personal');
+  await mailbox.search.fill('in:personal');
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
 });
 

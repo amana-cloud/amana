@@ -124,7 +124,11 @@ export async function startSignIn(lang: string): Promise<void> {
   const verifier = randomString();
   const state = randomString();
   // Back where the person was, such as the administration, once signed in.
-  write(sessionStorage, PENDING_KEY, { verifier, state, returnTo: location.pathname });
+  write(sessionStorage, PENDING_KEY, {
+    verifier,
+    state,
+    returnTo: location.pathname + location.search + location.hash,
+  });
 
   const url = new URL(authorization_endpoint);
   url.search = new URLSearchParams({

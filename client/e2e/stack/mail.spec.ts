@@ -263,7 +263,7 @@ Thomas
 
   await signIn(page, 'moi');
   const list = page.getByRole('region', { name: 'Conversations' });
-  await list.getByRole('searchbox').fill('quokkadrome');
+  await page.getByRole('searchbox').fill('quokkadrome');
   await expect(list.getByText(subject, { exact: true })).toBeVisible();
   await expect(list.getByRole('listitem')).toHaveCount(1);
 
@@ -463,7 +463,7 @@ Ne correspond pas à la recherche.
   });
 
   const list = page.getByRole('region', { name: 'Conversations' });
-  await list.getByRole('searchbox').fill(word);
+  await page.getByRole('searchbox').fill(word);
   await expect.poll(() => held.length).toBe(1);
 
   // New mail while the page is asked: the reload finds the mailbox started over.

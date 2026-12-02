@@ -387,6 +387,13 @@ async function importOne(
   return result.created.m.id as string;
 }
 
+/** Removes only the message imported for this test. */
+export async function removeMessage(username: string, id: string) {
+  const { accountId, jmap } = await asUser(username);
+  const [[, result]] = await jmap([['Email/set', { accountId, destroy: [id] }, 'd']]);
+  if (!result.destroyed?.includes(id)) throw new Error('Test message could not be removed');
+}
+
 /** Keywords of a message on the server. */
 export async function keywordsOf(username: string, id: string): Promise<Record<string, boolean>> {
   const { accountId, jmap } = await asUser(username);

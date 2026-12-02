@@ -133,7 +133,7 @@ test('a message sent later waits in Sent, marked with its time, until its sendin
 
 test('a forward carries the whole message under where it comes from', async ({ mailbox, page }) => {
   // Further down the inbox than the list draws: found by searching.
-  await mailbox.list.getByRole('searchbox').fill('optionnelle');
+  await mailbox.search.fill('optionnelle');
   await mailbox.openConversation('Proposition de devis');
   await mailbox.reader.getByRole('button', { name: 'Transférer' }).first().click();
   const body = composerOf(page).getByPlaceholder('Votre message…');
@@ -408,7 +408,7 @@ test('a reply to mail that came through one of one’s addresses, not named in i
   mailbox,
   page,
 }) => {
-  await mailbox.list.getByRole('searchbox').fill('printemps');
+  await mailbox.search.fill('printemps');
   await mailbox.openConversation('Inscriptions au salon de printemps');
   await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
   await expect(composerOf(page).getByRole('combobox', { name: 'De' })).toHaveValue('equipe@amana.test');

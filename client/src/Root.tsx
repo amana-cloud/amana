@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App';
 import { Logo, Wordmark } from './components/Logo';
 import { useI18n } from './i18n';
+import { writeSearchQuery } from './location';
 import { connectJmap } from './mail/jmap';
 import { completeSignIn, resumeSession, type Session, startSignIn } from './mail/oauth';
 import { AuthError, type Mailbox, type MailSource } from './mail/source';
@@ -96,6 +97,7 @@ export function Root() {
       try {
         const source = await previous.source.openAccount(id);
         const mailbox = await source.load();
+        writeSearchQuery('', true);
         setState({ phase: 'ready', source, mailbox, key: Date.now(), draft });
       } catch (error) {
         console.error(error);
@@ -109,7 +111,7 @@ export function Root() {
   if (state.phase === 'ready') {
     return (
       <App
-        key={state.key}
+        key={`${state.mailbox.accountId}:${state.key}`}
         source={state.source}
         initial={state.mailbox}
         onOpenAccount={openAccount}

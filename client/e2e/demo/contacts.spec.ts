@@ -323,7 +323,7 @@ test('a sender is added to the contacts from their message, once', async ({ mail
   // A sender already in the address book is offered nothing. (On small screens, back to the list first.)
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
   if (await back.isVisible()) await back.click();
-  await mailbox.list.getByRole('searchbox').fill('optionnelle');
+  await mailbox.search.fill('optionnelle');
   await mailbox.openConversation('Proposition de devis');
   await expect(mailbox.reader.getByRole('button', { name: /^Ajouter Léa Martin/ })).toHaveCount(0);
 });

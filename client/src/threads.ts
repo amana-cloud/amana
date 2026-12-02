@@ -4,7 +4,8 @@ import type { Matcher } from './search';
 import type { Contact, Email, View } from './types';
 
 /** What a list shows: a folder or label, or (when searching) all mail but spam and trash. */
-export type Scope = View | 'all';
+export type SearchScope = 'all' | 'anywhere' | 'allExceptSpam' | 'allExceptTrash' | 'spam' | 'trash';
+export type Scope = View | SearchScope;
 
 export const threadOf = (email: Email): string => email.threadId ?? email.id;
 
@@ -40,6 +41,9 @@ export function labelOf(view: Scope): string | null {
 }
 
 export function inView(email: Email, view: Scope): boolean {
+  if (view === 'anywhere') return true;
+  if (view === 'allExceptSpam') return email.folder !== 'spam';
+  if (view === 'allExceptTrash') return email.folder !== 'trash';
   if (view === 'all') return !isHidden(email);
   if (view === 'starred') return email.starred && !isHidden(email);
   const label = labelOf(view);
@@ -64,6 +68,8 @@ export function groupThreads(emails: Email[], row: RowOf = threadOf): Map<string
 
 /** Trash and spam are shown on their own; everywhere else they are left out. */
 function displayable(messages: Email[], view: Scope): Email[] {
+  if (view === 'anywhere') return messages;
+  if (view === 'allExceptSpam' || view === 'allExceptTrash') return messages.filter((email) => inView(email, view));
   if (view === 'trash' || view === 'spam') return messages.filter((m) => m.folder === view);
   return messages.filter((m) => !isHidden(m));
 }
@@ -107,12 +113,11 @@ export function buildConversations(
 ): Conversation[] {
   const result: Conversation[] = [];
   for (const [id, all] of threads) {
-    const matching = all.filter((m) => inView(m, view));
+    const matching = all.filter((m) => inView(m, view) && (!match || match(m)));
     if (matching.length === 0) continue;
 
     const messages = displayable(all, view);
     const shown = messages.length > 0 ? messages : matching;
-    if (match && !shown.some(match)) continue;
 
     const latest = matching[matching.length - 1];
     if (category && categoryOf(latest, rules) !== category) continue;

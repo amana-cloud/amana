@@ -31,6 +31,7 @@ import {
   QuickActions,
 } from './components/ConversationActions';
 import { LabelDialog } from './components/LabelDialog';
+import { MailSearch } from './components/MailSearch';
 import { MessageList } from './components/MessageList';
 import { SettingsDialog } from './components/SettingsDialog';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
@@ -44,6 +45,7 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { I18nOverride, LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
+import { useSearchQuery, writeSearchQuery } from './location';
 import { adjustCounts } from './mail/counts';
 import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
 import { saveFile } from './mail/mbox';
@@ -147,7 +149,20 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const [view, setView] = useState<View>('inbox');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
-  const [query, setQuery] = useState('');
+  const query = useSearchQuery();
+  const editingQuery = useRef(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [filterQuery, setFilterQuery] = useState<string | undefined>();
+  useEffect(() => {
+    const restore = () => {
+      editingQuery.current = false;
+      setSelectedId(null);
+      setChecked(new Set());
+      setEveryIn(null);
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [dialog, setDialog] = useState<DialogId | null>(null);
   /** The organization's administration, open over the mail (admins only), and where in it. */
@@ -270,8 +285,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   // Typing stays responsive: filtering 10k messages runs on the deferred value.
   const deferredQuery = useDeferredValue(query.trim());
   // Like Gmail, a search looks through all mail (minus spam and trash), not only the open folder.
-  // From spam or trash, it stays there.
-  const scope: Scope = !deferredQuery || view === 'spam' || view === 'trash' ? view : searchScope(deferredQuery);
+  const scope: Scope = deferredQuery ? searchScope(deferredQuery) : view;
 
   const label = labelOf(view);
   const title = deferredQuery
@@ -288,6 +302,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       scope,
       category: tabsActive ? { id: category, rules: senderRules } : null,
       search: deferredQuery,
+      rules: deferredQuery ? senderRules : undefined,
+      now: /(?:older|newer)_than:/i.test(deferredQuery) ? Date.now() : undefined,
       conversations: settings.conversations,
     }),
     [scope, tabsActive, category, senderRules, deferredQuery, settings.conversations],
@@ -319,16 +335,16 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const forgetLists = useCallback<ForgetLists>(
     (threads, kept) => {
       const shows = kept.map(({ query, window }) => {
-        const search = parseSearch(query.search);
+        const search = parseSearch(query.search, { ...query, labels });
         return (email: Email) =>
           inView(email, query.scope) &&
-          (!search || search(email) || window.hits.has(email.id)) &&
+          (!search || search(email, window.hits.has(email.id))) &&
           (!window.horizon || email.date >= window.horizon);
       });
       const gone = forget(threads, (email) => row(email) === selectedRef.current || shows.some((show) => show(email)));
       for (const baseline of baselines.current) for (const id of gone) baseline.delete(id);
     },
-    [forget, row],
+    [forget, row, labels],
   );
   const list = useList(source, listQuery, {
     merge: mergePage,
@@ -340,10 +356,10 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   // A search matches twice: right away on the loaded messages (accents ignored),
   // and on the server through the whole texts. A message found by either is a result.
-  const localMatch = useMemo(() => parseSearch(deferredQuery), [deferredQuery]);
+  const localMatch = useMemo(() => parseSearch(listQuery.search, { ...listQuery, labels }), [listQuery, labels]);
   const hits = list.window?.hits;
   const match = useMemo(
-    () => localMatch && ((email: Email) => localMatch(email) || Boolean(hits?.has(email.id))),
+    () => localMatch && ((email: Email) => localMatch(email, hits?.has(email.id))),
     [localMatch, hits],
   );
   const searchFailed = Boolean(deferredQuery && list.window?.failed);
@@ -366,7 +382,19 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   }, [threads, scope, match, tabsActive, category, senderRules, list.window, deferredQuery]);
   const listLoading = Boolean(list.window?.loading || !list.window);
 
-  const selected = useMemo(() => conversations.find((c) => c.id === selectedId) ?? null, [conversations, selectedId]);
+  const selected = useMemo(() => {
+    const listed = conversations.find((c) => c.id === selectedId);
+    if (listed || !deferredQuery || !selectedId) return listed ?? null;
+    // Opening an unread search hit marks it read. Keep its reader open until the next navigation.
+    const messages = threads.get(selectedId);
+    return messages
+      ? (buildConversations(new Map([[selectedId, messages]]), scope, {
+          match: null,
+          category: null,
+          rules: senderRules,
+        })[0] ?? null)
+      : null;
+  }, [conversations, selectedId, deferredQuery, threads, scope, senderRules]);
   /** Rows of messages: the conversation of the one open, as loaded, which it can show whole. */
   const whole = useMemo(() => {
     if (settings.conversations || !selected) return undefined;
@@ -374,10 +402,20 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return messages.length > 1 ? messages : undefined;
   }, [settings.conversations, selected, emails, scope]);
 
+  const [everyIn, setEveryIn] = useState<string | null>(null);
+  const listKey = JSON.stringify(listQuery);
+  // Search results can span folders. Resolve their remaining pages before enabling actions so
+  // each conversation uses its actual messages, permissions and original folder for undo.
+  const everySearch = Boolean(deferredQuery && everyIn === listKey);
+  const resolvingSearch = everySearch && Boolean(list.window?.next || list.window?.loading || list.window?.failed);
+  useEffect(() => {
+    if (everySearch) list.loadMore();
+  }, [everySearch, list.loadMore]);
+
   // Checked ids can outlive their conversation (archived, filtered out): only visible ones count.
   const checkedConversations = useMemo(
-    () => (checked.size > 0 ? conversations.filter((c) => checked.has(c.id)) : []),
-    [conversations, checked],
+    () => (everySearch ? conversations : checked.size > 0 ? conversations.filter((c) => checked.has(c.id)) : []),
+    [conversations, checked, everySearch],
   );
   const visibleChecked = useMemo(() => new Set(checkedConversations.map((c) => c.id)), [checkedConversations]);
 
@@ -403,7 +441,10 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   // Who to suggest while writing a message or an invitation: the address book, the organization,
   // then whoever the mailbox wrote with.
   // Read while writing (suggestions) and while reading (a sender already kept needs no button).
-  const { cards, directory } = useAddressBook(source.contacts, composing || calendarOpen || selected !== null);
+  const { cards, directory } = useAddressBook(
+    source.contacts,
+    searchFocused || composing || calendarOpen || selected !== null,
+  );
   const isContact = (address: string) =>
     cards.some((card) => card.emails.some((e) => e.toLowerCase() === address.toLowerCase()));
   /** The card being made for a sender, from a message. */
@@ -424,15 +465,17 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     );
   };
   const contacts = useMemo(() => {
-    if (!composing && !calendarOpen) return [];
+    if (!searchFocused && !composing && !calendarOpen) return [];
     // Whoever they come from, the people written with most (and lately) come first.
     const collected = collectContacts(emails, me);
     return byUse(suggestable(cards, directory, collected, me), collected);
-  }, [composing, calendarOpen, cards, directory, emails, me]);
+  }, [searchFocused, composing, calendarOpen, cards, directory, emails, me]);
 
   // Unread badges, counted by the server: again whenever its state is read again. Kept with the
   // messages as they were when asked, so that local edits move them at once (adjustCounts).
-  const [counted, setCounted] = useState<{ counts: Counts; baseline: Map<string, Email> } | null>(null);
+  const [counted, setCounted] = useState<{ query: ListQuery; counts: Counts; baseline: Map<string, Email> } | null>(
+    null,
+  );
   const emailsNow = useRef(emails);
   emailsNow.current = emails;
   useEffect(() => {
@@ -455,7 +498,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               return;
             }
             setCounted((previous) => {
-              const kept = unsettled && previous ? previous : { counts: loaded, baseline };
+              const kept =
+                unsettled && previous?.query === listQuery ? previous : { query: listQuery, counts: loaded, baseline };
               if (kept !== previous && previous) baselines.current.delete(previous.baseline);
               if (kept.baseline !== baseline) baselines.current.delete(baseline);
               return kept;
@@ -558,6 +602,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     change: (conversation: Conversation) => (email: Email) => Email | null,
   ): Edit[] => {
     if (targets.length === 0) return [];
+    setEveryIn(null);
     const ids = new Set(targets.map((c) => c.id));
     if (selectedId && ids.has(selectedId)) openNeighbour(ids);
     setChecked(new Set());
@@ -599,6 +644,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   /** A change that keeps conversations in the list, with "Undo" (only what it changed is taken back). */
   const undoable = (targets: Conversation[], text: Forms, edits: Edit[]): Edit[] => {
+    setEveryIn(null);
     if (edits.length > 0) {
       notifyUndo(plural(targets.length, text), () => setEmails((list) => revert(list, edits)));
     }
@@ -686,17 +732,15 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   // ---------- Every conversation of a folder ----------
 
-  /** The list in which every conversation was selected ("Select all N"), those not loaded too. */
-  const [everyIn, setEveryIn] = useState<string | null>(null);
-  const listKey = JSON.stringify(listQuery);
-  const listTotal = unread?.list?.total ?? 0;
+  const listCounts = counted?.query === listQuery ? unread?.list : null;
+  const listTotal = listCounts?.total ?? 0;
   const allChecked = checkedConversations.length === conversations.length;
-  // Offered in a folder, where the server can move every message from it in one go; not in a
-  // search or a label, which mix folders.
+  // In a single folder the same folder patch can be applied directly on the server.
   const folderScope = (['inbox', 'archive', 'personal', 'spam', 'trash', 'sent'] as StorageFolder[]).find(
     (f) => f === scope,
   );
-  const canSelectEvery = Boolean(folderScope) && !deferredQuery && listTotal > conversations.length;
+  const canSelectEvery =
+    everySearch || ((Boolean(folderScope) || Boolean(deferredQuery)) && listTotal > conversations.length);
   const selectingEvery = canSelectEvery && allChecked && everyIn === listKey;
 
   /**
@@ -751,15 +795,17 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     },
   };
 
-  const check = (ids: string[], value: boolean) =>
+  const check = (ids: string[], value: boolean) => {
+    setEveryIn(null);
     setChecked((previous) => {
-      const next = new Set(previous);
+      const next = new Set(everySearch ? visibleChecked : previous);
       for (const id of ids) {
         if (value) next.add(id);
         else next.delete(id);
       }
       return next;
     });
+  };
 
   // ---------- Composing ----------
 
@@ -921,9 +967,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   const changeView = (next: View) => {
     setView(next);
+    setEveryIn(null);
     setSelectedId(null);
     setChecked(new Set());
-    setQuery('');
+    editingQuery.current = false;
+    writeSearchQuery('', false);
     setCategory('primary');
     setSidebarOpen(false);
   };
@@ -950,10 +998,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     setChecked(new Set());
   };
 
-  const changeQuery = (next: string) => {
-    setQuery(next);
+  const changeQuery = useCallback((next: string) => {
+    writeSearchQuery(next, editingQuery.current && Boolean(next));
+    editingQuery.current = Boolean(next);
+    setSelectedId(null);
     setChecked(new Set());
-  };
+    setEveryIn(null);
+  }, []);
 
   const changeSettings = (patch: Partial<Settings>) => {
     updateSettings(patch);
@@ -992,7 +1043,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       case 'z':
         return toast?.undo;
       case 'Escape':
-        if (checked.size > 0) return () => setChecked(new Set());
+        if (checked.size > 0)
+          return () => {
+            setEveryIn(null);
+            setChecked(new Set());
+          };
         if (sidebarOpen) return () => setSidebarOpen(false);
         return () => setSelectedId(null);
     }
@@ -1001,7 +1056,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     if (tabsActive && tab) return () => changeCategory(tab.id);
 
     // These act on the checked conversations, or the open one.
-    if (targets.length > 0) {
+    if (targets.length > 0 && !resolvingSearch) {
       switch (key) {
         case 'e':
           return () => move(targets, archiveTarget(scope, targets));
@@ -1043,7 +1098,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         return;
       }
       // Dialogs handle their own keys (Escape closes them natively).
-      if (dialog) return;
+      if (dialog || document.querySelector('dialog[open]')) return;
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('input, textarea, [contenteditable="true"]')) {
         if (e.key === 'Escape' && target === searchRef.current) searchRef.current.blur();
@@ -1062,11 +1117,18 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const closeDialog = useCallback(() => setDialog(null), []);
-  const searchFromPalette = useCallback((text: string) => {
-    setQuery(text);
-    setChecked(new Set());
+  const closeDialog = useCallback(() => {
+    setDialog(null);
+    setFilterQuery(undefined);
   }, []);
+  const searchFromPalette = useCallback(
+    (text: string) => {
+      editingQuery.current = false;
+      changeQuery(text);
+      editingQuery.current = false;
+    },
+    [changeQuery],
+  );
 
   const commands = (): Command[] => {
     const otherLang = lang === 'fr' ? 'en' : 'fr';
@@ -1204,117 +1266,151 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           />
         )}
 
-        <main
-          className={cx(
-            'mt-2 grid min-h-0 overflow-hidden rounded-tl-xl bg-canvas max-lg:m-0 max-lg:rounded-none',
-            // Reading pane off (and on small screens): the list takes the whole panel, a conversation
-            // replaces it. Both stay laid out in the same cell (visibility, not display: none) so the
-            // virtualized list keeps its row measurements and scroll position.
-            settings.readingPane === 'off'
-              ? cx('grid-cols-[minmax(0,1fr)] *:[grid-area:1/1]', selected ? '*:first:invisible' : '*:last:invisible')
-              : cx(
-                  'grid-cols-[minmax(320px,400px)_minmax(0,1fr)] max-xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:*:[grid-area:1/1]',
-                  selected ? 'max-md:*:first:invisible' : 'max-md:*:last:invisible',
-                ),
-          )}
-        >
-          <MessageList
-            title={title}
-            notice={
-              openAccount?.delegated
-                ? t.delegatedNotice(openAccount.name)
-                : scope === 'personal'
-                  ? t.personalHint
-                  : undefined
-            }
-            noticeAction={
-              scope === 'personal' ? { label: t.exportPersonal, onClick: () => exportPersonal() } : undefined
-            }
-            conversations={conversations}
-            selectedId={selected?.id ?? null}
-            checked={visibleChecked}
-            labelsById={labelsById}
-            showRecipient={scope === 'sent' || scope === 'drafts'}
-            density={settings.density}
-            resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}|${settings.conversations}`}
-            loading={listLoading}
-            totals={unread?.list ?? null}
-            onEndReached={list.loadMore}
-            failed={Boolean(list.window?.failed)}
-            onRetry={list.retry}
+        <main className="bg-canvas mt-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:rounded-none">
+          <MailSearch
+            account={JSON.stringify([me.email, accountId])}
             query={query}
-            toolbar={
-              checkedConversations.length > 0 ? (
-                <BulkBar
-                  count={checkedConversations.length}
-                  total={conversations.length}
-                  onToggleAll={() => {
-                    setEveryIn(null);
-                    setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)));
-                  }}
-                  every={
-                    canSelectEvery
-                      ? { total: listTotal, selected: selectingEvery, onSelect: () => setEveryIn(listKey) }
-                      : undefined
-                  }
-                >
-                  <ConversationActions
-                    conversations={checkedConversations}
-                    view={scope}
-                    labels={labels}
-                    {...(selectingEvery ? everyHandlers : handlers)}
-                  />
-                </BulkBar>
-              ) : undefined
-            }
-            tabs={tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />}
-            empty={{
-              icon: label ? Tag : FOLDER_ICONS[view as FolderId],
-              ...(tabsActive ? t.emptyTab : label ? t.emptyLabel : t.empty[view as FolderId]),
-            }}
-            me={me}
-            searchRef={searchRef}
             onQuery={changeQuery}
-            onSelect={open}
-            onCheck={check}
-            onToggleStar={(c) => toggleStar([c])}
-            onOpenMenu={() => setSidebarOpen(true)}
-            rowActions={(c) => <QuickActions conversation={c} view={scope} {...handlers} />}
-            swipe={{
-              ...primaryAction(scope, archiveTarget(scope, []), t),
-              run: (c) => handlers.onMove([c], archiveTarget(scope, [c])),
+            onCommit={() => {
+              editingQuery.current = false;
             }}
-          />
-          <ThreadView
-            conversation={selected}
-            whole={whole}
-            view={scope}
-            me={me}
+            onFocus={() => setSearchFocused(true)}
+            inputRef={searchRef}
+            contacts={contacts}
             labels={labels}
-            labelsById={labelsById}
-            canMoveToPrimary={tabsActive && category !== 'primary'}
-            showBack={settings.readingPane === 'off'}
-            onBack={() => setSelectedId(null)}
-            onToggleStar={(c) => toggleStar([c])}
-            onMoveToPrimary={moveToPrimary}
-            onReply={reply}
-            onReplyAll={replyAll}
-            onForward={forward}
-            onCompose={(value) => compose({ ...emptyDraft, ...value })}
-            // A colleague's draft cannot move to one's own mailbox: it would be written and sent from there.
-            onEditDraft={openAccount?.delegated ? undefined : editDraft}
-            onCancelSchedule={source.scheduling && cancelSchedule}
-            onDownload={download}
-            loadHtml={source.html}
-            loadImage={source.image}
-            unsubscribing={{ options: source.unsubscribeOptions, oneClick: source.unsubscribe }}
-            loadOriginal={source.original}
-            loadTexts={texts}
-            onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
-            isContact={isContact}
-            invitations={invitations}
-            {...handlers}
+            matches={query.trim() === deferredQuery ? conversations : []}
+            onOpen={open}
+            onFilter={
+              source.filters &&
+              ((q) => {
+                setFilterQuery(q);
+                setDialog('settings');
+              })
+            }
           />
+          <div
+            className={cx(
+              'grid min-h-0 flex-1 overflow-hidden',
+              // Reading pane off (and on small screens): the list takes the whole panel, a conversation
+              // replaces it. Both stay laid out in the same cell (visibility, not display: none) so the
+              // virtualized list keeps its row measurements and scroll position.
+              settings.readingPane === 'off'
+                ? cx('grid-cols-[minmax(0,1fr)] *:[grid-area:1/1]', selected ? '*:first:invisible' : '*:last:invisible')
+                : cx(
+                    'grid-cols-[minmax(320px,400px)_minmax(0,1fr)] max-xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:*:[grid-area:1/1]',
+                    selected ? 'max-md:*:first:invisible' : 'max-md:*:last:invisible',
+                  ),
+            )}
+          >
+            <MessageList
+              title={title}
+              notice={
+                openAccount?.delegated
+                  ? t.delegatedNotice(openAccount.name)
+                  : scope === 'personal'
+                    ? t.personalHint
+                    : undefined
+              }
+              noticeAction={
+                scope === 'personal' ? { label: t.exportPersonal, onClick: () => exportPersonal() } : undefined
+              }
+              conversations={conversations}
+              selectedId={selected?.id ?? null}
+              checked={visibleChecked}
+              labelsById={labelsById}
+              showRecipient={scope === 'sent' || scope === 'drafts'}
+              density={settings.density}
+              resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}|${settings.conversations}`}
+              loading={listLoading}
+              totals={listCounts ?? null}
+              onEndReached={list.loadMore}
+              failed={Boolean(list.window?.failed)}
+              onRetry={list.retry}
+              query={query}
+              toolbar={
+                checkedConversations.length > 0 ? (
+                  <BulkBar
+                    loadingPage={Boolean(
+                      deferredQuery && (!list.window || (list.window.loading && !list.window.hits.size)),
+                    )}
+                    count={checkedConversations.length}
+                    total={conversations.length}
+                    onToggleAll={() => {
+                      setEveryIn(null);
+                      setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)));
+                    }}
+                    every={
+                      canSelectEvery
+                        ? {
+                            loading: resolvingSearch,
+                            retry: everySearch && list.window?.failed ? list.retry : undefined,
+                            search: Boolean(deferredQuery),
+                            total: Math.max(listTotal, conversations.length),
+                            selected: selectingEvery,
+                            onSelect: () => setEveryIn(listKey),
+                          }
+                        : undefined
+                    }
+                  >
+                    <fieldset disabled={resolvingSearch} className="flex items-center disabled:opacity-50">
+                      <ConversationActions
+                        conversations={checkedConversations}
+                        view={scope}
+                        labels={labels}
+                        {...(selectingEvery && !everySearch ? everyHandlers : handlers)}
+                      />
+                    </fieldset>
+                  </BulkBar>
+                ) : undefined
+              }
+              tabs={tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />}
+              empty={{
+                icon: label ? Tag : FOLDER_ICONS[view as FolderId],
+                ...(tabsActive ? t.emptyTab : label ? t.emptyLabel : t.empty[view as FolderId]),
+              }}
+              me={me}
+              onQuery={changeQuery}
+              onSelect={open}
+              onCheck={check}
+              onToggleStar={(c) => toggleStar([c])}
+              onOpenMenu={() => setSidebarOpen(true)}
+              rowActions={(c) => <QuickActions conversation={c} view={scope} {...handlers} />}
+              swipe={{
+                ...primaryAction(scope, archiveTarget(scope, []), t),
+                run: (c) => handlers.onMove([c], archiveTarget(scope, [c])),
+              }}
+            />
+            <ThreadView
+              conversation={selected}
+              whole={whole}
+              view={scope}
+              me={me}
+              labels={labels}
+              labelsById={labelsById}
+              canMoveToPrimary={tabsActive && category !== 'primary'}
+              showBack={settings.readingPane === 'off'}
+              onBack={() => setSelectedId(null)}
+              onToggleStar={(c) => toggleStar([c])}
+              onMoveToPrimary={moveToPrimary}
+              onReply={reply}
+              onReplyAll={replyAll}
+              onForward={forward}
+              onCompose={(value) => compose({ ...emptyDraft, ...value })}
+              // A colleague's draft cannot move to one's own mailbox: it would be written and sent from there.
+              onEditDraft={openAccount?.delegated ? undefined : editDraft}
+              onCancelSchedule={source.scheduling && cancelSchedule}
+              onDownload={download}
+              loadHtml={source.html}
+              loadImage={source.image}
+              unsubscribing={{ options: source.unsubscribeOptions, oneClick: source.unsubscribe }}
+              loadOriginal={source.original}
+              loadTexts={texts}
+              onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
+              isContact={isContact}
+              invitations={invitations}
+              {...handlers}
+            />
+          </div>
         </main>
 
         {/* Small screens: writing is one tap away, not behind the menu. */}
@@ -1365,6 +1461,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               setIdentities((list) => list.map((i) => (sameAddress(i, identity) ? { ...i, signature } : i)));
             }}
             vacation={source.vacation}
+            filterQuery={filterQuery}
             filters={source.filters}
             labels={labels}
             onClose={closeDialog}

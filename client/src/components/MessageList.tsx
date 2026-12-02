@@ -1,33 +1,11 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LucideIcon } from 'lucide-react';
-import {
-  Check,
-  Clock,
-  CloudOff,
-  Forward,
-  LoaderCircle,
-  Menu,
-  Paperclip,
-  Reply,
-  Search,
-  SearchX,
-  Star,
-  X,
-} from 'lucide-react';
-import {
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Clock, CloudOff, Forward, LoaderCircle, Menu, Paperclip, Reply, SearchX, Star } from 'lucide-react';
+import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { excerpt } from '../format';
 import { useI18n } from '../i18n';
-import { findTerms, hasToken, highlightTerms, QUICK_FILTERS, toggleToken } from '../search';
+import { findTerms, highlightTerms } from '../search';
 import type { Density } from '../settings';
 import { type Conversation, splitQuote } from '../threads';
 import type { Contact, Label } from '../types';
@@ -68,7 +46,6 @@ interface Props {
   /** Shown when the folder (not a search) has no conversations. */
   empty: { icon: LucideIcon; title: string; hint: string };
   me: Contact;
-  searchRef: RefObject<HTMLInputElement | null>;
   onQuery: (query: string) => void;
   onSelect: (id: string) => void;
   onCheck: (ids: string[], checked: boolean) => void;
@@ -116,7 +93,6 @@ export function MessageList({
   failed,
   onRetry,
   me,
-  searchRef,
   onQuery,
   onSelect,
   onCheck,
@@ -234,12 +210,6 @@ export function MessageList({
     );
   };
 
-  const filterLabels: Record<(typeof QUICK_FILTERS)[number], string> = {
-    'is:unread': t.filterUnread,
-    'is:starred': t.filterStarred,
-    'has:attachment': t.filterAttachments,
-  };
-
   return (
     <section
       className="border-line @container/messages flex min-h-0 min-w-0 flex-col border-r max-lg:border-r-0"
@@ -272,55 +242,6 @@ export function MessageList({
             )}
           </div>
         )}
-        <label className="bg-canvas-inset text-fg-muted focus-within:border-accent-emphasis focus-within:bg-canvas focus-within:outline-focus flex h-10 items-center gap-2.5 rounded-lg border border-transparent px-3 transition-[border-color,background] focus-within:outline-2 focus-within:-outline-offset-2">
-          <Search size={16} strokeWidth={2} />
-          <input
-            ref={searchRef}
-            type="search"
-            // The browser's own clear button differs between engines: ours follows the design.
-            className="text-fg min-w-0 flex-1 border-0 bg-transparent outline-0 [&::-webkit-search-cancel-button]:appearance-none"
-            placeholder={t.searchPlaceholder}
-            value={query}
-            onChange={(e) => onQuery(e.target.value)}
-          />
-          {query ? (
-            <IconButton
-              icon={X}
-              label={t.clearSearch}
-              className="-mr-2 size-8"
-              onClick={() => {
-                onQuery('');
-                searchRef.current?.focus();
-              }}
-            />
-          ) : (
-            <kbd>/</kbd>
-          )}
-        </label>
-        {/* Quick filters write search operators, so they combine with typed text. */}
-        <fieldset className="-mt-1 flex min-w-0 flex-wrap gap-1" aria-label={t.filters}>
-          {QUICK_FILTERS.map((token) => {
-            const active = hasToken(query, token);
-            return (
-              <button
-                key={token}
-                type="button"
-                className={cx(
-                  'inline-flex h-[26px] items-center gap-1 rounded-full border px-3 font-medium text-xs transition-[background,border-color] hover:bg-hover hover:text-fg',
-                  active
-                    ? 'border-accent-emphasis bg-accent-muted text-fg-accent'
-                    : 'border-line bg-transparent text-fg-muted',
-                )}
-                aria-pressed={active}
-                title={token}
-                onClick={() => onQuery(toggleToken(query, token))}
-              >
-                {active && <Check size={13} strokeWidth={2.5} />}
-                {filterLabels[token]}
-              </button>
-            );
-          })}
-        </fieldset>
         {tabs}
       </header>
 

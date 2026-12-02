@@ -104,3 +104,27 @@ export function useSenderRules(account: string): [SenderRules, Dispatch<SetState
 
   return [rules, setRules];
 }
+
+export function useRecentSearches(account: string) {
+  const key = `amana-recent-searches:${account}`;
+  const [recent, setRecent] = useState<string[]>(() => {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+      return Array.isArray(stored) ? stored.filter((q): q is string => typeof q === 'string').slice(0, 10) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(recent));
+    } catch {
+      /* Storage is optional. */
+    }
+  }, [key, recent]);
+  const remember = (query: string) => {
+    const q = query.trim();
+    if (q) setRecent((items) => (items[0] === q ? items : [q, ...items.filter((item) => item !== q)].slice(0, 10)));
+  };
+  return { recent, remember, remove: (q: string) => setRecent((items) => items.filter((item) => item !== q)) };
+}
