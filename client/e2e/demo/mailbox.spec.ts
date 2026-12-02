@@ -138,12 +138,13 @@ test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
   await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill('Test Playwright');
   await composer.getByPlaceholder('Votre message…').fill('Envoyé par un test.');
-  await composer.getByRole('button', { name: 'Envoyer' }).click();
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
 
   await expect(composer).toBeHidden();
   await expect(mailbox.toast).toContainText('Message envoyé');
   await mailbox.goTo('Envoyés');
-  await expect(mailbox.row('Test Playwright')).toBeVisible();
+  // It leaves once the few seconds its "Undo" lasts are over.
+  await expect(mailbox.row('Test Playwright')).toBeVisible({ timeout: 15_000 });
 });
 
 test('replaces a saved draft when its subject changes', async ({ mailbox, page, isMobile }) => {

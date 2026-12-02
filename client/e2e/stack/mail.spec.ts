@@ -42,7 +42,7 @@ test('a message sent by one user reaches another, live', async ({ browser }) => 
   await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill(subject);
   await composer.getByPlaceholder('Votre message…').fill('Envoyé par un test de bout en bout.');
-  await composer.getByRole('button', { name: 'Envoyer' }).click();
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
 
   // No reload: the push from the mail server brings it in.
   const inbox = camille.getByRole('region', { name: 'Conversations' });
@@ -74,7 +74,7 @@ test('a message over the hour’s sending limit comes back to the editor, saying
   await composer.getByRole('combobox', { name: 'À' }).fill('moi@amana.test');
   await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill(subject);
-  await composer.getByRole('button', { name: 'Envoyer' }).click();
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
 
   await expect(page.getByRole('status').last()).toHaveText(
     'Vous avez envoyé autant de messages que permis pour l’heure : réessayez plus tard, le message est de retour dans l’éditeur',
@@ -97,7 +97,7 @@ test('a member of a group writes as its shared mailbox', async ({ browser }) => 
   await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill(subject);
   await composer.getByPlaceholder('Votre message…').fill('Envoyé au nom de la direction.');
-  await composer.getByRole('button', { name: 'Envoyer' }).click();
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
 
   const inbox = camille.getByRole('region', { name: 'Conversations' });
   await inbox.getByText(subject, { exact: true }).click({ timeout: 15_000 });
@@ -160,7 +160,7 @@ test('a member opens the shared mailbox, reads what it received and answers as i
   await outgoing.getByRole('combobox', { name: 'À' }).press('Enter');
   await outgoing.getByLabel('Objet').fill(subject);
   await outgoing.getByPlaceholder('Votre message…').fill('Une question pour la direction.');
-  await outgoing.getByRole('button', { name: 'Envoyer' }).click();
+  await outgoing.getByRole('button', { name: 'Envoyer', exact: true }).click();
 
   const mailboxes = moi.getByRole('navigation', { name: 'Boîtes' });
   await mailboxes.getByRole('button', { name: 'Direction' }).click();
@@ -172,7 +172,7 @@ test('a member opens the shared mailbox, reads what it received and answers as i
   await moi.getByRole('button', { name: /^Répondre à Camille/ }).click();
   const reply = moi.getByRole('dialog', { name: 'Nouveau message' });
   await expect(reply.getByRole('combobox', { name: 'De' })).toHaveCount(0);
-  await reply.getByRole('button', { name: 'Envoyer' }).click();
+  await reply.getByRole('button', { name: 'Envoyer', exact: true }).click();
   await moi.getByRole('button', { name: 'Envoyés' }).click();
   // Listed by conversation, under its first subject, with both messages.
   await expect(list.getByRole('button', { name: subject })).toContainText('À : Camille Laurent');

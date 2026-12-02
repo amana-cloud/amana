@@ -258,6 +258,11 @@ export const PREFIX = '[e2e]';
 
 /** Signs in through the identity provider's page, back to the inbox. */
 export async function signIn(page: Page, username: string) {
+  // Messages leave at once, without the few seconds "Undo" waits for: the tests follow them across accounts.
+  await page.addInitScript(() => {
+    const settings = JSON.parse(localStorage.getItem('amana-settings') ?? '{}');
+    if (!('undoSend' in settings)) localStorage.setItem('amana-settings', JSON.stringify({ ...settings, undoSend: 0 }));
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Se connecter' }).click();
   // The provider's page, in the app's language.
