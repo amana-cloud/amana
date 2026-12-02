@@ -7,7 +7,8 @@ import { absoluteHref } from './links';
  * Mail HTML is hostile by default: scripts, tracking pixels, forms posing as
  * sign-in pages. Several layers, each enough on its own for its threat:
  *   1. DOMPurify removes scripts, event handlers, `javascript:` links, forms,
- *      and the head elements that act on the page (meta refresh, base, link).
+ *      SVG and MathML, and the head elements that act on the page (meta
+ *      refresh, base, link).
  *   2. Remote images are taken out unless the reader asked for them: loading
  *      one tells the sender the message was opened, and from where.
  *   3. A Content-Security-Policy in the document blocks any other request
@@ -100,14 +101,13 @@ purify.addHook('afterSanitizeAttributes', (node) => {
   if (!current || !(node instanceof Element)) return;
   const { options } = current;
 
-  // HTML and SVG links (an SVG `a` has a lowercase tag name, and may use xlink:href), and image map areas.
-  const attribute = node.hasAttribute('href') ? 'href' : 'xlink:href';
-  let href = node.getAttribute(attribute);
+  // Links and image map areas (SVG, and its own links, are gone: HTML only).
+  let href = node.getAttribute('href');
   if (LINKS.has(node.nodeName.toLowerCase()) && href) {
     // A relative link would lead into Amana itself.
     href = absoluteHref(href);
-    if (href === null) node.removeAttribute(attribute);
-    else node.setAttribute(attribute, href);
+    if (href === null) node.removeAttribute('href');
+    else node.setAttribute('href', href);
   }
   if (LINKS.has(node.nodeName.toLowerCase()) && href && !href.startsWith('#')) {
     // Links open outside the app, without telling the target where they came from.
@@ -130,20 +130,12 @@ purify.addHook('afterSanitizeAttributes', (node) => {
     node.removeAttribute('srcset');
   }
 
-  // Other images: a video's still, an SVG image, the candidates of a <picture>.
+  // Other images: a video's still, the candidates of a <picture>.
   const remote = (url: string | null) => !!url && !LOCAL.test(url) && !options.remoteImages;
   const name = node.nodeName.toLowerCase();
   if (name === 'video' && remote(node.getAttribute('poster'))) {
     node.removeAttribute('poster');
     current.blocked++;
-  }
-  if (name === 'image') {
-    for (const attribute of ['href', 'xlink:href']) {
-      if (remote(node.getAttribute(attribute))) {
-        node.removeAttribute(attribute);
-        current.blocked++;
-      }
-    }
   }
   if (name === 'source' && node.hasAttribute('srcset')) {
     // The <img> inside the <picture> is enough, as for srcset above.
@@ -171,6 +163,8 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
     const root = purify.sanitize(html, {
       WHOLE_DOCUMENT: true,
       RETURN_DOM: true,
+      // HTML only: SVG and MathML bring their own links, images and parsing quirks, and mail needs neither.
+      USE_PROFILES: { html: true },
       FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'option', 'meta', 'base', 'link', 'title'],
       // Forms are gone; these would still act on submit or navigate.
       FORBID_ATTR: ['action', 'formaction', 'http-equiv'],

@@ -68,14 +68,13 @@ test('hides remote images, relative ones included, and counts them', async ({ pa
   expect(document).toContain(`img-src data: blob:"`);
 });
 
-test('hides and counts the other remote images: a video still, an SVG image, a picture source', async ({ page }) => {
+test('hides and counts the other remote images: a video still, a picture source', async ({ page }) => {
   const { document, blockedImages } = await prepare(
     page,
     `<video poster="https://tracker.example/still.png"></video>
-     <svg><image href="https://tracker.example/svg.png"></image></svg>
      <picture><source srcset="https://tracker.example/wide.png 2x"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></picture>`,
   );
-  expect(blockedImages).toBe(3);
+  expect(blockedImages).toBe(2);
   expect(document).not.toContain('tracker.example');
 });
 
@@ -124,20 +123,24 @@ test('makes links without a scheme absolute when they name a domain, and drops t
   expect(document).toContain('<a href="#haut">');
 });
 
-test('opens SVG links and image map areas in a new tab too', async ({ page }) => {
+test('opens image map areas in a new tab too', async ({ page }) => {
   const { document } = await prepare(
     page,
-    `<svg><a href="https://link.example/svg"><text y="20">SVG</text></a></svg>
-     <svg><a xlink:href="https://link.example/xlink"><text y="20">XLink</text></a></svg>
-     <img usemap="#m" alt="map"><map name="m"><area shape="rect" coords="0,0,10,10" href="https://link.example/area"></map>`,
+    '<img usemap="#m" alt="map"><map name="m"><area shape="rect" coords="0,0,10,10" href="https://link.example/area"></map>',
   );
-  for (const target of ['svg', 'xlink', 'area']) {
-    expect(document).toMatch(
-      new RegExp(
-        `href="https://link\\.example/${target}"[^>]*target="_blank"|target="_blank"[^>]*href="https://link\\.example/${target}"`,
-      ),
-    );
-  }
+  expect(document).toMatch(/href="https:\/\/link\.example\/area"[^>]*target="_blank"/);
+});
+
+test('removes SVG and MathML, with their links and images', async ({ page }) => {
+  const { document, blockedImages } = await prepare(
+    page,
+    `<p>Texte</p>
+     <svg><a xlink:href="https://link.example/xlink"><text y="20">XLink</text></a><image href="https://tracker.example/svg.png"></image></svg>
+     <math><mi>x</mi></math>`,
+  );
+  expect(document).toContain('Texte');
+  expect(document).not.toMatch(/<svg|<math|xlink|link\.example|tracker\.example/);
+  expect(blockedImages).toBe(0);
 });
 
 test('keeps positioned and viewport-sized elements inside the message, escapes and comments included', async ({

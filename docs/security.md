@@ -55,14 +55,14 @@ the inline script React's refresh needs and its WebSocket; the built app does no
 Mail HTML is treated as hostile. Each layer is enough on its own for its threat
 (`client/src/html.ts`):
 
-1. **Sanitizing** (DOMPurify): scripts, event handlers, `javascript:` links, forms and the head
-   elements that act on a page are removed.
+1. **Sanitizing** (DOMPurify, HTML only): scripts, event handlers, `javascript:` links, forms, SVG
+   and MathML, and the head elements that act on a page are removed.
 2. **Remote images** are taken out until the reader asks for them: loading one tells the sender the
    message was opened, and from where.
 3. **A Content-Security-Policy** in the message's document blocks every other request (remote CSS,
    fonts, backgrounds).
-4. **A sandboxed frame without scripts** shows the message; its links (HTML, SVG and image map
-   links) open in a new tab, without telling the target where they came from.
+4. **A sandboxed frame without scripts** shows the message; its links (and image map areas) open in
+   a new tab, without telling the target where they came from.
 
 Every message goes through the antivirus before the mail server accepts it: received over SMTP, and
 sent from the web app too, which the mail server passes through the same stage. An infected message
