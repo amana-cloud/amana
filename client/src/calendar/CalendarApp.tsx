@@ -11,7 +11,7 @@ import type { CalendarApi, CalendarPatch, EventScope } from '../mail/source';
 import type { AccountDetails, Calendar, CalendarEvent, Contact, NewCalendarEvent, ParticipationStatus } from '../types';
 import { CalendarList } from './CalendarList';
 import { colorOf } from './colors';
-import { addDays, isoDate, monthOf, sameDay, sameMonth, weekOf, weeksOf } from './dates';
+import { addDays, daysOfWeek, isoDate, monthOf, sameDay, sameMonth, weekOf, weeksOf } from './dates';
 import { EventChip } from './EventChip';
 import { EventDetails } from './EventDetails';
 import { draftAt, draftFrom, draftOf, EventDialog, type EventDraft } from './EventDialog';
@@ -32,12 +32,13 @@ interface Props {
   contacts: Contact[];
 }
 
-type View = 'week' | 'month';
+type View = 'day' | 'week' | 'month';
 const VIEW_KEY = 'amana:calendar-view';
 
 function savedView(): View {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'month' ? 'month' : 'week';
+    const saved = localStorage.getItem(VIEW_KEY);
+    return saved === 'day' || saved === 'month' ? saved : 'week';
   } catch {
     return 'week';
   }
@@ -119,8 +120,8 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     );
 
   // The events of the period shown, from the calendars ticked; fetched again when either changes.
-  const firstDay = view === 'week' ? weekOf(day) : weeksOf(day)[0][0];
-  const dayCount = view === 'week' ? 7 : weeksOf(day).length * 7;
+  const firstDay = view === 'day' ? day : view === 'week' ? weekOf(day) : weeksOf(day)[0][0];
+  const dayCount = view === 'day' ? 1 : view === 'week' ? 7 : weeksOf(day).length * 7;
   const from = instantOf(isoDate(firstDay), zone).getTime();
   const to = instantOf(isoDate(addDays(firstDay, dayCount)), zone).getTime();
   const shown = useMemo(() => calendars?.filter((c) => c.visible) ?? [], [calendars]);
@@ -237,13 +238,17 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     calendars?.find((c) => c.id === event.calendarId && c.accountId === event.accountId);
 
   const step = (direction: 1 | -1) =>
-    setDay((d) => (view === 'week' ? addDays(d, 7 * direction) : monthOf(d, direction)));
+    setDay((d) =>
+      view === 'day' ? addDays(d, direction) : view === 'week' ? addDays(d, 7 * direction) : monthOf(d, direction),
+    );
 
   const monday = weekOf(day);
   const title =
-    view === 'week'
-      ? new Intl.DateTimeFormat(lang, { month: 'short', year: 'numeric' }).formatRange(monday, addDays(monday, 6))
-      : new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric' }).format(day);
+    view === 'day'
+      ? new Intl.DateTimeFormat(lang, { dateStyle: 'full' }).format(day)
+      : view === 'week'
+        ? new Intl.DateTimeFormat(lang, { month: 'short', year: 'numeric' }).formatRange(monday, addDays(monday, 6))
+        : new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric' }).format(day);
 
   const switcher = (
     <AppSwitcher current="calendar" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
@@ -321,15 +326,19 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
           </button>
           <IconButton
             icon={ChevronLeft}
-            label={view === 'week' ? t.previousWeek : t.previousMonth}
+            label={{ day: t.previousDay, week: t.previousWeek, month: t.previousMonth }[view]}
             onClick={() => step(-1)}
           />
-          <IconButton icon={ChevronRight} label={view === 'week' ? t.nextWeek : t.nextMonth} onClick={() => step(1)} />
+          <IconButton
+            icon={ChevronRight}
+            label={{ day: t.nextDay, week: t.nextWeek, month: t.nextMonth }[view]}
+            onClick={() => step(1)}
+          />
           <h1 className="mr-auto text-xl font-semibold tracking-[-0.01em] first-letter:uppercase">{title}</h1>
           <ZonePicker zone={zone} onChange={setZone} />
           <fieldset className="ring-line flex rounded-md p-0.5 ring-1">
             <legend className="sr-only">{t.calendarViews}</legend>
-            {(['week', 'month'] as const).map((v) => (
+            {(['day', 'week', 'month'] as const).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -340,16 +349,16 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
                   view === v ? 'bg-canvas-inset text-fg font-medium' : 'text-fg-muted hover:text-fg',
                 )}
               >
-                {v === 'week' ? t.weekView : t.monthView}
+                {{ day: t.dayView, week: t.weekView, month: t.monthView }[v]}
               </button>
             ))}
           </fieldset>
         </header>
 
-        {view === 'week' ? (
+        {view !== 'month' ? (
           <WeekView
-            key={isoDate(weekOf(day))}
-            day={day}
+            key={view === 'day' ? isoDate(day) : isoDate(weekOf(day))}
+            days={view === 'day' ? [day] : daysOfWeek(day)}
             now={now}
             zone={zone}
             events={visibleEvents}
@@ -367,7 +376,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
             onOpen={setOpened}
             onOpenDay={(d) => {
               setDay(d);
-              setView('week');
+              setView('day');
             }}
           />
         )}

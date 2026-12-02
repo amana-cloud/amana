@@ -76,7 +76,7 @@ test('the calendar shows a week, hour by hour, today marked', async ({ mailbox, 
   await expect(page.getByRole('heading', { level: 1, name: weekTitle() })).toBeVisible();
 });
 
-test('the calendar shows a month, remembered, and a day of it opens its week', async ({ mailbox, page }) => {
+test('the calendar shows a month, remembered, and a day of it opens on its own', async ({ mailbox, page }) => {
   await (await mailbox.sidebarButton('Applications')).click();
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
   const main = page.getByRole('main');
@@ -92,8 +92,28 @@ test('the calendar shows a month, remembered, and a day of it opens its week', a
   await expect(page.getByRole('heading', { level: 1, name: monthTitle() })).toBeVisible();
 
   await main.getByRole('cell', { name: today }).getByRole('button', { name: today }).click();
-  await expect(page.getByRole('heading', { level: 1, name: weekTitle() })).toBeVisible();
-  await expect(main.getByRole('button', { name: 'Semaine', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^${today}$`, 'i') })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Jour', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the day view shows one day, hour by hour, and steps a day at a time', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+  const main = page.getByRole('main');
+  await main.getByRole('button', { name: 'Jour', exact: true }).click();
+  const full = (offset: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    return new RegExp(`^${new Intl.DateTimeFormat('fr', { dateStyle: 'full' }).format(d)}$`, 'i');
+  };
+  await expect(page.getByRole('heading', { level: 1, name: full(0) })).toBeVisible();
+  // One column: the day's own heading, nothing of the rest of the week.
+  await expect(main.getByRole('heading', { level: 2 })).toHaveCount(1);
+  await main.getByRole('button', { name: 'Jour suivant' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: full(1) })).toBeVisible();
+  // Remembered, like the other views.
+  await page.reload();
+  await expect(main.getByRole('button', { name: 'Jour', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the sidebar month picks a day, its weeks numbered', async ({ mailbox, page, isMobile }) => {
