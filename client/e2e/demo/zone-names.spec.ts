@@ -31,6 +31,18 @@ test('Windows, prefixed and path-like zone names are known zones', async ({ page
   ]);
 });
 
+test('a time the clocks go through twice is the first, one they skip is read before the change', async ({ page }) => {
+  const instants = await page.evaluate(async () => {
+    const path = '/src/calendar/zone.ts';
+    const { instantOf } = await import(/* @vite-ignore */ path);
+    return ['2026-10-25T02:30', '2026-03-29T02:30', '2026-07-01T12:00'].map((local) =>
+      (instantOf(local, 'Europe/Paris') as Date).toISOString(),
+    );
+  });
+  // 02:30 summer time, not winter; 03:30 summer time for the skipped 02:30; an ordinary noon.
+  expect(instants).toEqual(['2026-10-25T00:30:00.000Z', '2026-03-29T01:30:00.000Z', '2026-07-01T10:00:00.000Z']);
+});
+
 test('a zone an event defines is read from its name, else its offset', async ({ page }) => {
   const zones = await page.evaluate(async () => {
     const path = '/src/calendar/zone.ts';

@@ -254,14 +254,22 @@ export function wallMinutes(local: string): number {
   return Date.UTC(y, m - 1, d, h, min) / 60_000;
 }
 
-/** The instant a wall-clock time ("YYYY-MM-DDTHH:mm") names in `zone`. */
+/**
+ * The instant a wall-clock time ("YYYY-MM-DDTHH:mm") names in `zone`. Across a clock change, as
+ * RFC 5545 §3.3.5 reads it: a time the clocks go through twice is the first, one they skip is
+ * read with the offset before the change (02:30 on a night the clocks go from 02:00 to 03:00 is 03:30).
+ */
 export function instantOf(local: string, zone: string): Date {
-  const guess = wallMinutes(local) * 60_000;
-  const offset = offsetMinutes(zone, new Date(guess));
-  const instant = guess - offset * 60_000;
-  // Near a DST change the offset at the instant itself is the right one.
-  const corrected = offsetMinutes(zone, new Date(instant));
-  return new Date(corrected === offset ? instant : guess - corrected * 60_000);
+  const wall = wallMinutes(local);
+  const guess = wall * 60_000;
+  // The offsets a day either side: the same but on the night of a change.
+  const before = offsetMinutes(zone, new Date(guess - 864e5));
+  const after = offsetMinutes(zone, new Date(guess + 864e5));
+  const instants = [...new Set([before, after])]
+    .map((offset) => guess - offset * 60_000)
+    .filter((instant) => wallMinutesAt(new Date(instant), zone) === wall)
+    .sort((a, b) => a - b);
+  return new Date(instants[0] ?? guess - before * 60_000);
 }
 
 /** Minutes since the epoch of the wall-clock time in `zone` at `instant`, as if in UTC: DST-proof arithmetic. */
