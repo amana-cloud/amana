@@ -530,6 +530,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   const hasMetadata = METADATA in raw.capabilities;
   const hasPrincipals = PRINCIPALS in raw.capabilities;
   const hasQuota = QUOTA in raw.capabilities;
+  /** How far ahead the server holds a message back (FUTURERELEASE), in seconds; 0 when it does not. */
+  const maxDelayedSend: number =
+    raw.accounts[openAccountId ?? raw.primaryAccounts[MAIL]]?.accountCapabilities?.[SUBMISSION]?.maxDelayedSend ?? 0;
   const ownId: string = raw.primaryAccounts[MAIL];
   // Accounts with mail in the session: the user's own, and the shared mailboxes of their groups.
   const mailAccounts = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
@@ -1032,6 +1035,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       messageId: e.messageId?.[0],
       references: e.references ?? undefined,
       headers: headersOf(e),
+      scheduled: held.get(e.id)?.sendAt,
     };
   }
 
@@ -1100,6 +1104,39 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     emailState = current.state as string;
   }
 
+  /** The messages held back for later, by email id: their submission, and when it goes. */
+  let held = new Map<string, { submission: string; sendAt: string }>();
+
+  async function loadHeld() {
+    if (!maxDelayedSend) return;
+    try {
+      const [, found] = await request(
+        [MAIL, SUBMISSION],
+        [
+          ['EmailSubmission/query', { accountId, filter: { undoStatus: 'pending' } }, 'q'],
+          [
+            'EmailSubmission/get',
+            {
+              accountId,
+              '#ids': { resultOf: 'q', name: 'EmailSubmission/query', path: '/ids' },
+              properties: ['id', 'emailId', 'sendAt'],
+            },
+            'g',
+          ],
+        ],
+      );
+      const now = new Date().toISOString();
+      held = new Map(
+        (found.list as { id: string; emailId: string; sendAt: string }[])
+          // A message sent right away is pending for a moment too.
+          .filter((s) => s.sendAt > now)
+          .map((s) => [s.emailId, { submission: s.id, sendAt: s.sendAt }]),
+      );
+    } catch (error) {
+      console.warn('Scheduled messages unavailable', error);
+    }
+  }
+
   /**
    * One load at a time: they share the cache and the state changes are asked from. One asked while
    * another runs waits for it, then runs once for all those asked meanwhile (the one running may
@@ -1124,7 +1161,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   }
 
   async function loadOnce(): Promise<Mailbox> {
-    if (mailboxState === null) await loadMailboxes();
+    await Promise.all([mailboxState === null ? loadMailboxes() : undefined, loadHeld()]);
     if (emailState === null) await startOver();
     else if (!(await loadChanges())) {
       await startOver();
@@ -1601,7 +1638,19 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         create[key] = await toJmap(change.email);
         if (change.email.folder === 'sent') {
           // Sent from the drafts mailbox, then moved to "sent" once accepted by the server.
-          submissions[`send${i}`] = { emailId: `#${key}`, identityId: identityOf(change.email.from)?.id ?? '' };
+          const { email } = change;
+          const identity = identityOf(email.from);
+          submissions[`send${i}`] = {
+            emailId: `#${key}`,
+            identityId: identity?.id ?? '',
+            // Held back until then (RFC 4865 FUTURERELEASE): an envelope given names every recipient.
+            ...(email.scheduled && {
+              envelope: {
+                mailFrom: { email: identity?.email ?? me.email, parameters: { HOLDUNTIL: email.scheduled } },
+                rcptTo: [...email.to, ...(email.cc ?? []), ...(email.bcc ?? [])].map((c) => ({ email: c.email })),
+              },
+            }),
+          };
           afterSend[`#send${i}`] = {
             [`mailboxIds/${roleMailbox('drafts')}`]: null,
             [`mailboxIds/${roleMailbox('sent')}`]: true,
@@ -1648,6 +1697,33 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     );
     if (refused.size > 0) console.warn(`${refused.size} messages refused the change`);
     return ids.filter((id) => !refused.has(id));
+  }
+
+  /** Stops a message held back, and puts it back in Drafts. */
+  async function cancelHeld(email: Email) {
+    const submission = held.get(email.id)?.submission;
+    if (!submission) throw new Error(`${email.id} is not held back`);
+    await request(
+      [MAIL, SUBMISSION],
+      [
+        [
+          'EmailSubmission/set',
+          {
+            accountId,
+            update: { [submission]: { undoStatus: 'canceled' } },
+            onSuccessUpdateEmail: {
+              [submission]: {
+                [`mailboxIds/${roleMailbox('sent')}`]: null,
+                [`mailboxIds/${roleMailbox('drafts')}`]: true,
+                'keywords/$draft': true,
+              },
+            },
+          },
+          's',
+        ],
+      ],
+    );
+    held.delete(email.id);
   }
 
   async function createLabel(name: string, hue: number): Promise<Label> {
@@ -2508,6 +2584,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     personal,
     calendars: calendarAccounts.length > 0 ? calendars : undefined,
     contacts: ownContactsId ? contacts(ownContactsId) : undefined,
+    scheduling: maxDelayedSend > 0 && !delegated ? { maxDelay: maxDelayedSend, cancel: cancelHeld } : undefined,
     load,
     push,
     bulk,

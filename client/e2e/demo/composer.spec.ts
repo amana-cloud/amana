@@ -98,6 +98,38 @@ test('a message sent waits a few seconds, during which "Undo" brings it back', a
   await expect(mailbox.row('Repris à temps')).toHaveCount(0);
 });
 
+test('a message sent later waits in Sent, marked with its time, until its sending is cancelled', async ({
+  mailbox,
+}) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+  await composer.getByLabel('Objet').fill('Pour demain matin');
+  await composer.getByRole('button', { name: 'Envoyer plus tard' }).click();
+  const when = composer.getByLabel('Envoyer le');
+  // Tomorrow at 8:00 to begin with; a time gone is refused.
+  await expect(when).toHaveValue(/T08:00$/);
+  await when.fill('2020-01-01T08:00');
+  await expect(composer.getByRole('button', { name: 'Programmer l’envoi' })).toBeDisabled();
+  await expect(composer).toContainText('Choisissez un moment à venir');
+  const tomorrow = new Date(Date.now() + 86_400_000);
+  const day = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+  await when.fill(`${day}T09:30`);
+  await composer.getByRole('button', { name: 'Programmer l’envoi' }).click();
+  await expect(composer).toBeHidden();
+  await expect(mailbox.toast).toContainText('Envoi programmé le');
+
+  await mailbox.goTo('Envoyés');
+  await expect(mailbox.row('Pour demain matin')).toContainText('Programmé');
+  await mailbox.openConversation('Pour demain matin');
+  await expect(mailbox.reader).toContainText('à 09:30');
+  await mailbox.reader.getByRole('button', { name: 'Annuler l’envoi' }).click();
+  await expect(mailbox.toast).toContainText('Envoi annulé');
+  // Out of Sent, the conversation closes; on small screens the list shows again.
+  await expect(mailbox.row('Pour demain matin')).toHaveCount(0);
+  await mailbox.goTo('Brouillons');
+  await expect(mailbox.row('Pour demain matin')).toBeVisible();
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

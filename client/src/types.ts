@@ -239,6 +239,8 @@ export interface Email {
   starred: boolean;
   labels: string[];
   attachments?: Attachment[];
+  /** Of a message held by the server until a time the person chose: that time (ISO 8601). */
+  scheduled?: string;
   /** Message-ID header, and the ones it replies to: replies use them to stay in the thread. */
   messageId?: string;
   references?: string[];

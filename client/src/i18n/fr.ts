@@ -247,6 +247,14 @@ export const fr = {
   fixInvalidAddresses: 'Corrigez les adresses en rouge',
   discardDraft: 'Supprimer le brouillon',
   noSubject: '(Sans objet)',
+  sendLater: 'Envoyer plus tard',
+  sendAt: 'Envoyer le',
+  schedule: 'Programmer l’envoi',
+  scheduleRange: (latest: string) => `Choisissez un moment à venir, au plus tard le ${latest}.`,
+  scheduledFor: (date: string) => `Envoi programmé le ${date}`,
+  scheduledShort: (date: string) => `Programmé : ${date}`,
+  cancelSchedule: 'Annuler l’envoi',
+  scheduleCancelled: 'Envoi annulé : le message est dans les brouillons',
   quoteHeader: (date: string, name: string) => `Le ${date}, ${name} a écrit :`,
 
   // Toasts

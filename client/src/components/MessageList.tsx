@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LucideIcon } from 'lucide-react';
-import { Check, CloudOff, LoaderCircle, Menu, Paperclip, Search, SearchX, Star, X } from 'lucide-react';
+import { Check, Clock, CloudOff, LoaderCircle, Menu, Paperclip, Search, SearchX, Star, X } from 'lucide-react';
 import {
   type MouseEvent,
   type PointerEvent,
@@ -431,6 +431,12 @@ export function MessageList({
                         >
                           <Highlight text={conversation.subject} terms={terms} />
                         </span>
+                        {latest.scheduled && (
+                          <span className="text-fg-accent flex flex-none items-center gap-1 text-xs font-medium">
+                            <Clock size={13} aria-hidden="true" />
+                            {t.scheduledShort(formatShort(latest.scheduled))}
+                          </span>
+                        )}
                         {conversation.hasAttachments ? (
                           <Paperclip size={14} className="text-fg-muted flex-none" />
                         ) : null}

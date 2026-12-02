@@ -1,5 +1,5 @@
-import { FileText, Maximize2, Minus, Paperclip, Send, Trash2, X } from 'lucide-react';
-import { type DragEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { Clock, FileText, Maximize2, Minus, Paperclip, Send, Trash2, X } from 'lucide-react';
+import { type DragEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { isValidEmail, parseAddresses } from '../contacts';
 import { cx } from '../cx';
@@ -24,6 +24,8 @@ interface Props {
   /** What the message holds, on every change (addresses being typed included). */
   onChange: (draft: Draft) => void;
   onSend: (draft: Draft) => void;
+  /** Sending at a time chosen (ISO 8601), no further ahead than `maxDelay` seconds; absent when the server cannot. */
+  schedule?: { maxDelay: number; send: (draft: Draft, at: string) => void };
   onClose: (draft: Draft) => void;
   onDiscard: (draft: Draft) => void;
 }
@@ -32,7 +34,79 @@ type RecipientKind = 'to' | 'cc' | 'bcc';
 
 const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
 
-export function Composer({ initial, fresh, identities, contacts, onChange, onSend, onClose, onDiscard }: Props) {
+/** Tomorrow at 8:00, where the person is: the first time "Send later" offers. */
+function tomorrowMorning(): Date {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(8, 0, 0, 0);
+  return date;
+}
+
+/** A time as a datetime-local field shows it (local, to the minute). */
+const localInput = (date: Date) =>
+  new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
+/** When a message is held back until: a time ahead, within what the server allows. */
+function SendLater({
+  value,
+  maxDelay,
+  onChange,
+  onSchedule,
+}: {
+  value: string;
+  maxDelay: number;
+  onChange: (value: string) => void;
+  onSchedule: (at: string) => void;
+}) {
+  const { t, formatFull } = useI18n();
+  const id = useId();
+  const at = new Date(value);
+  const latest = new Date(Date.now() + maxDelay * 1000);
+  const valid = !Number.isNaN(at.getTime()) && at.getTime() > Date.now() + 60_000 && at <= latest;
+  return (
+    <div className="border-line bg-canvas-muted flex flex-wrap items-center gap-3 border-t px-4 py-3">
+      <label htmlFor={id} className="text-sm font-medium">
+        {t.sendAt}
+      </label>
+      <input
+        id={id}
+        type="datetime-local"
+        className="border-line-emphasis bg-canvas text-fg h-8 rounded-md border px-2"
+        value={value}
+        min={localInput(new Date())}
+        max={localInput(latest)}
+        aria-invalid={!valid}
+        aria-describedby={valid ? undefined : `${id}-error`}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <button
+        type="button"
+        className="btn btn-primary btn-sm"
+        disabled={!valid}
+        onClick={() => onSchedule(at.toISOString())}
+      >
+        {t.schedule}
+      </button>
+      {!valid && (
+        <p id={`${id}-error`} className="text-fg-danger m-0 w-full text-sm">
+          {t.scheduleRange(formatFull(latest.toISOString()))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function Composer({
+  initial,
+  fresh,
+  identities,
+  contacts,
+  onChange,
+  onSend,
+  schedule,
+  onClose,
+  onDiscard,
+}: Props) {
   const { t, formatSize } = useI18n();
   /** The signature of the address a draft is sent from (the person's own when it names none). */
   const signatureOf = (from: Contact | undefined) =>
@@ -46,6 +120,8 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
   /** Cc and Bcc show once asked for, or when the draft has some. */
   const [shownFields, setShownFields] = useState({ cc: initial.cc.length > 0, bcc: initial.bcc.length > 0 });
   const [dragging, setDragging] = useState(false);
+  /** "Send later" open: the time picked, as a datetime-local value. */
+  const [later, setLater] = useState<string | null>(null);
   const toRef = useRef<HTMLInputElement>(null);
   const refs = {
     to: toRef,
@@ -256,6 +332,14 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
             </ul>
           )}
 
+          {schedule && later !== null && (
+            <SendLater
+              value={later}
+              maxDelay={schedule.maxDelay}
+              onChange={setLater}
+              onSchedule={(at) => schedule.send(complete, at)}
+            />
+          )}
           <footer className="border-line flex items-center gap-3 border-t px-4 py-3">
             <button
               type="button"
@@ -267,6 +351,15 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
               <Send size={16} />
               {t.send}
             </button>
+            {schedule && (
+              <IconButton
+                icon={Clock}
+                label={t.sendLater}
+                disabled={!canSend}
+                aria-expanded={later !== null}
+                onClick={() => setLater((open) => (open === null ? localInput(tomorrowMorning()) : null))}
+              />
+            )}
             <span className="text-fg-muted flex items-center gap-1 text-xs max-md:hidden">
               <kbd>Ctrl</kbd> + <kbd>{t.enterKey}</kbd>
             </span>

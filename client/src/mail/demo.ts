@@ -334,6 +334,17 @@ function createMailbox(
       for (const subscriber of subscribers) subscriber();
     });
   stores.set(accountId, { emails, known, notify });
+  /** A message held back goes at its time (while the page stays open, timers allowing). */
+  const release = (id: string, at: string) =>
+    window.setTimeout(
+      () => {
+        const email = emails.get(id);
+        if (!email?.scheduled) return;
+        emails.set(id, { ...email, scheduled: undefined, date: new Date().toISOString() });
+        notify();
+      },
+      Math.min(Date.parse(at) - Date.now(), 2 ** 31 - 1),
+    );
 
   return {
     kind: 'demo',
@@ -412,6 +423,7 @@ function createMailbox(
         const body = change.email.body ?? emails.get(change.email.id)?.body ?? '';
         emails.set(change.email.id, withPreview({ ...change.email, body }));
         known.add(change.email.id);
+        if (change.type === 'create' && change.email.scheduled) release(change.email.id, change.email.scheduled);
         if (change.type === 'create') created[change.email.id] = change.email.id;
       }
       notify();
@@ -486,6 +498,15 @@ function createMailbox(
     openAccount,
     calendars,
     contacts,
+    scheduling: {
+      maxDelay: 30 * 86_400,
+      cancel: async (email) => {
+        const held = emails.get(email.id);
+        if (!held?.scheduled) throw new Error(`${email.id} is not held back`);
+        emails.set(email.id, { ...held, folder: 'drafts', scheduled: undefined });
+        notify();
+      },
+    },
     setSignature: async (identity, signature) => {
       signatures.set(identity.email.toLowerCase(), signature);
     },

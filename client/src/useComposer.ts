@@ -16,14 +16,15 @@ export type PersistDraft = (
 
 interface Options {
   persist: PersistDraft;
-  storeAs: (draft: Draft, folder: 'drafts' | 'sent') => Email;
+  /** `scheduled`: the time a message sent is held back until. */
+  storeAs: (draft: Draft, folder: 'drafts' | 'sent', scheduled?: string) => Email;
   /** Shows a toast; resolves with its id. */
   notify: (text: string, undo?: () => void) => number;
   /** The toast's "Undo" no longer applies (it is too late). */
   expire: (toast: number) => void;
   /** A save or a send the server refused (or the session ended). */
   onError: (error: unknown, folder: 'drafts' | 'sent') => void;
-  texts: { draftSaved: string; draftDeleted: string; sent: string };
+  texts: { draftSaved: string; draftDeleted: string; sent: string; scheduledFor: (at: string) => string };
 }
 
 /** The composer on screen: what it holds as last reported, and its version on the server. */
@@ -190,11 +191,11 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   };
 
   /** Sends the message, in place of its draft; it comes back to the composer if the server refuses it. */
-  const submit = async (entry: Open, announce: boolean) => {
+  const submit = async (entry: Open, announce: boolean, scheduled?: string) => {
     const { persist, storeAs, notify, onError, texts } = current.current;
     try {
-      const { complete } = await persist(entry.id, storeAs(entry.value, 'sent'));
-      if (complete && announce) notify(texts.sent);
+      const { complete } = await persist(entry.id, storeAs(entry.value, 'sent', scheduled));
+      if (complete && announce) notify(scheduled ? texts.scheduledFor(scheduled) : texts.sent);
     } catch (error) {
       onError(error, 'sent');
       entry.saved = '';
@@ -239,6 +240,15 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     });
   };
 
+  /** Hands the message to the server, which sends it at `at` (ISO 8601). */
+  const sendLater = (draft: Draft, at: string) => {
+    report(draft);
+    return enqueue(async () => {
+      const entry = take();
+      if (entry) await submit(entry, true, at);
+    });
+  };
+
   const discard = (draft: Draft) => {
     report(draft);
     return enqueue(async () => {
@@ -255,5 +265,5 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     });
   };
 
-  return { shown, report, compose, leave, close, send, discard };
+  return { shown, report, compose, leave, close, send, sendLater, discard };
 }

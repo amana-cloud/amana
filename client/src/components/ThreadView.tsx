@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  Clock,
   Download,
   FileText,
   Forward,
@@ -62,6 +63,8 @@ interface Props extends ConversationHandlers {
   onCompose: (draft: Partial<Draft>) => void;
   /** Resumes a draft; absent in a colleague's delegated mailbox, whose drafts stay theirs. */
   onEditDraft?: (email: Email) => void;
+  /** Stops a message held back until a time (it goes back to Drafts). */
+  onCancelSchedule?: (email: Email) => void;
   /** Saves an attachment; absent when attachments have no content (demo data). */
   onDownload?: (attachment: Attachment) => void;
   /** HTML body of a message that has one. */
@@ -140,6 +143,7 @@ function Thread({
   onForward,
   onCompose: _onCompose,
   onEditDraft,
+  onCancelSchedule,
   onDownload,
   loadHtml,
   loadImage,
@@ -198,6 +202,7 @@ function Thread({
       collapsible={messages.length > 1}
       onToggle={() => toggle(m)}
       onEditDraft={onEditDraft}
+      onCancelSchedule={onCancelSchedule}
       onDownload={onDownload}
       // One's own messages, and senders already kept, need no card.
       onAddContact={
@@ -336,6 +341,7 @@ interface CardProps {
   onToggle: () => void;
   /** Resumes a draft; absent in a colleague's delegated mailbox, whose drafts stay theirs. */
   onEditDraft?: (email: Email) => void;
+  onCancelSchedule?: (email: Email) => void;
   onDownload?: (attachment: Attachment) => void;
   /** Adds its sender to the person's address book; absent when there is no need. */
   onAddContact?: () => void;
@@ -356,6 +362,7 @@ function MessageCard({
   collapsible,
   onToggle,
   onEditDraft,
+  onCancelSchedule,
   onDownload,
   onAddContact,
   invitations,
@@ -566,6 +573,19 @@ function MessageCard({
         </div>
       ) : null}
 
+      {email.scheduled && (
+        <div className="flex flex-wrap items-center gap-3 pb-4 pl-[52px] @max-[560px]/reader:pl-0">
+          <span className="text-fg-accent inline-flex items-center gap-1.5 text-sm font-medium">
+            <Clock size={15} aria-hidden="true" />
+            {t.scheduledFor(formatFull(email.scheduled))}
+          </span>
+          {onCancelSchedule && (
+            <button type="button" className="btn btn-sm" onClick={() => onCancelSchedule(email)}>
+              {t.cancelSchedule}
+            </button>
+          )}
+        </div>
+      )}
       {isDraft && onEditDraft && (
         <div className="pb-4 pl-[52px] @max-[560px]/reader:pl-0">
           <button type="button" className="btn btn-primary btn-sm" onClick={() => onEditDraft(email)}>

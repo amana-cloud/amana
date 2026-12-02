@@ -208,7 +208,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   /** The message being written, kept in Drafts as it goes. */
   const composer = useComposer(initialDraft, {
     persist: persistDraft,
-    storeAs: (value, folder) => storeAs(value, folder),
+    storeAs: (value, folder, scheduled) => storeAs(value, folder, scheduled),
     notify: (text, undo) =>
       notify(
         text,
@@ -224,7 +224,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       console.error(error);
       notify(folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
     },
-    texts: t,
+    texts: { ...t, scheduledFor: (at) => t.scheduledFor(formatFull(at)) },
   });
   const draft = composer.shown;
   /** The mailbox open, and the person's own (where mail from a delegated one is written). */
@@ -790,7 +790,23 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       }),
     );
 
-  const storeAs = (value: Draft, folder: StorageFolder): Email => {
+  /** A message held back stays unsent: it goes back to Drafts. */
+  const cancelSchedule = (email: Email) =>
+    source.scheduling?.cancel(email).then(
+      () => {
+        notify(t.scheduleCancelled);
+        setEmails((list) =>
+          list.map((e) => (e.id === email.id ? { ...e, folder: 'drafts', scheduled: undefined } : e)),
+        );
+      },
+      (error) => {
+        if (error instanceof AuthError) return onSignOut(true);
+        console.error(error);
+        notify(t.syncError);
+      },
+    );
+
+  const storeAs = (value: Draft, folder: StorageFolder, scheduled?: string): Email => {
     const id = crypto.randomUUID();
     return {
       id,
@@ -809,6 +825,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       labels: [],
       attachments: value.attachments.length > 0 ? value.attachments : undefined,
       references: value.references,
+      scheduled,
     };
   };
 
@@ -1189,6 +1206,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             onCompose={(value) => compose({ ...emptyDraft, ...value })}
             // A colleague's draft cannot move to one's own mailbox: it would be written and sent from there.
             onEditDraft={openAccount?.delegated ? undefined : editDraft}
+            onCancelSchedule={source.scheduling && cancelSchedule}
             onDownload={download}
             loadHtml={source.html}
             loadImage={source.image}
@@ -1223,6 +1241,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             contacts={contacts}
             onChange={composer.report}
             onSend={(value) => composer.send(value, settings.undoSend * 1000)}
+            schedule={
+              source.scheduling && {
+                maxDelay: source.scheduling.maxDelay,
+                send: composer.sendLater,
+              }
+            }
             onClose={composer.close}
             onDiscard={composer.discard}
           />

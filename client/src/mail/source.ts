@@ -158,6 +158,8 @@ export interface MailSource {
   vacation?: VacationApi;
   /** The filters of the person's own mailbox; absent in another mailbox, or when the server runs none. */
   filters?: FiltersApi;
+  /** Sending at a later time; absent when the server cannot hold messages back. */
+  scheduling?: SchedulingApi;
   /** Their calendars; absent when the server keeps none. */
   calendars?: CalendarApi;
   /** Their address book, and the organization's directory; absent when the server keeps no contacts. */
@@ -257,6 +259,14 @@ export interface ContactsApi {
   remove(card: ContactCard): Promise<void>;
   /** The organization's people and shared mailboxes, through Amana's backend. */
   directory(): Promise<OrganizationDirectory>;
+}
+
+/** Messages the server holds back until a time (Email.scheduled), sent from "Sent". */
+export interface SchedulingApi {
+  /** How far ahead a message can be held, in seconds. */
+  maxDelay: number;
+  /** The message stays unsent, back in Drafts. */
+  cancel(email: Email): Promise<void>;
 }
 
 export interface FiltersApi {
