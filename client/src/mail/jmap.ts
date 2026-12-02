@@ -374,6 +374,8 @@ interface JmapEmail {
   bodyValues: Record<string, { value: string; isTruncated?: boolean }>;
   'header:List-Unsubscribe:asRaw': string | null;
   'header:Precedence:asText': string | null;
+  'header:Delivered-To:asAddresses:all'?: JmapAddress[][] | null;
+  'header:X-Original-To:asAddresses:all'?: JmapAddress[][] | null;
 }
 
 /** RFC 9425 quota, the fields the app reads. */
@@ -414,6 +416,9 @@ const EMAIL_PROPERTIES = [
   'htmlBody',
   'header:List-Unsubscribe:asRaw',
   'header:Precedence:asText',
+  // Which of the person's addresses a message came through, to answer from it.
+  'header:Delivered-To:asAddresses:all',
+  'header:X-Original-To:asAddresses:all',
 ];
 
 /** JMAP mailbox roles (RFC 8621) behind the app's folders. */
@@ -478,11 +483,26 @@ function categoryIn(keywords: Record<string, boolean>): Category | undefined {
 const SORT_BATCH = 500;
 
 /** The headers sorting reads. */
-function headersOf(e: Pick<JmapEmail, 'header:List-Unsubscribe:asRaw' | 'header:Precedence:asText'>): Email['headers'] {
+function headersOf(
+  e: Pick<
+    JmapEmail,
+    | 'header:List-Unsubscribe:asRaw'
+    | 'header:Precedence:asText'
+    | 'header:Delivered-To:asAddresses:all'
+    | 'header:X-Original-To:asAddresses:all'
+  >,
+): Email['headers'] {
   const precedence = e['header:Precedence:asText']?.trim().toLowerCase();
+  const deliveredTo = [
+    ...(e['header:Delivered-To:asAddresses:all'] ?? []),
+    ...(e['header:X-Original-To:asAddresses:all'] ?? []),
+  ]
+    .flat()
+    .map((a) => a.email);
   return {
     listUnsubscribe: Boolean(e['header:List-Unsubscribe:asRaw']),
     precedence: precedence === 'bulk' || precedence === 'list' ? precedence : undefined,
+    deliveredTo: deliveredTo.length > 0 ? deliveredTo : undefined,
   };
 }
 

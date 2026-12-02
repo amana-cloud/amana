@@ -585,6 +585,20 @@ const curated: DemoEmail[] = [
     starred: false,
     labels: ['travail'],
   },
+  {
+    id: 'm30',
+    folder: 'inbox',
+    from: { name: 'Salon des métiers', email: 'annonces@salon-metiers.example' },
+    to: [{ name: 'Exposants', email: 'exposants@salon-metiers.example' }],
+    subject: 'Inscriptions au salon de printemps',
+    body: 'Bonjour,\n\nLes inscriptions des exposants au salon de printemps sont ouvertes jusqu’au 15 janvier.\n\nL’équipe du salon',
+    date: ago(20 * DAY),
+    read: true,
+    starred: false,
+    labels: [],
+    // Sent to a list: it came through the team's address, which the reply goes out as.
+    headers: { deliveredTo: ['equipe@amana.test'] },
+  },
 ];
 
 /** Generated volume, adjustable with `?emails=N` in the URL (0 to disable). */

@@ -404,6 +404,16 @@ test('the composer saves with Ctrl+S and attaches with Ctrl+Shift+A; out of it, 
   await expect(shortcuts).toContainText('Enregistrer le brouillon');
 });
 
+test('a reply to mail that came through one of one’s addresses, not named in it, goes out from that address', async ({
+  mailbox,
+  page,
+}) => {
+  await mailbox.list.getByRole('searchbox').fill('printemps');
+  await mailbox.openConversation('Inscriptions au salon de printemps');
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  await expect(composerOf(page).getByRole('combobox', { name: 'De' })).toHaveValue('equipe@amana.test');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

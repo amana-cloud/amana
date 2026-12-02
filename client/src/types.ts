@@ -253,6 +253,8 @@ export interface Email {
   headers?: {
     listUnsubscribe?: boolean;
     precedence?: 'bulk' | 'list';
+    /** Where the server delivered it (Delivered-To, X-Original-To): which address it came through. */
+    deliveredTo?: string[];
   };
 }
 

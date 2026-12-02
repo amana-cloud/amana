@@ -744,13 +744,19 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   /**
    * Replying to my own message goes to its recipients; "all" adds everyone else (minus me) in Cc.
-   * The reply is sent as the address the message was sent as, or to: a shared mailbox answers as itself.
+   * The reply is sent as the address the message was sent as, or to, or came through: a shared
+   * mailbox answers as itself.
    */
   const replyDraft = (email: Email, body: string, all: boolean): Draft => {
     const fromMe = isMine(email.from);
     const recipients = [...email.to, ...(email.cc ?? [])];
     const others = recipients.filter((c) => !isMine(c) && !sameAddress(c, email.from));
-    const as = fromMe ? email.from : identities.find((i) => recipients.some((c) => sameAddress(c, i)));
+    // Not among them (a list, a Bcc, an alias): the address the server delivered it to.
+    const delivered = email.headers?.deliveredTo ?? [];
+    const as = fromMe
+      ? email.from
+      : (identities.find((i) => recipients.some((c) => sameAddress(c, i))) ??
+        identities.find((i) => delivered.some((address) => address.toLowerCase() === i.email.toLowerCase())));
     return {
       threadId: threadOf(email),
       from: as && identities.find((i) => sameAddress(i, as)),
