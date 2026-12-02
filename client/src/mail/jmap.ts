@@ -148,6 +148,8 @@ interface JmapSession {
   maxObjectsInGet: number;
   maxObjectsInSet: number;
   maxCallsInRequest: number;
+  /** Requests the server takes at once from one person: more are refused, not queued. */
+  maxConcurrentRequests: number;
 }
 
 /** JSContact card (RFC 9553) as JMAP for Contacts (RFC 9610) serves it: the fields the app reads. */
@@ -546,6 +548,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     maxObjectsInGet: raw.capabilities[CORE]?.maxObjectsInGet ?? 500,
     maxObjectsInSet: raw.capabilities[CORE]?.maxObjectsInSet ?? 500,
     maxCallsInRequest: raw.capabilities[CORE]?.maxCallsInRequest ?? 16,
+    maxConcurrentRequests: Math.max(1, raw.capabilities[CORE]?.maxConcurrentRequests ?? 4),
   };
   const { accountId } = session;
   const hasMetadata = METADATA in raw.capabilities;
@@ -580,8 +583,31 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** Mailboxes named after the people and groups they belong to, once principals are read. */
   let accounts: MailAccount[] = mailAccounts.map((a) => ({ ...a, name: a.email.split('@')[0] }));
 
+  /**
+   * Requests waiting for one of the server's places (maxConcurrentRequests): lists, counts, changes
+   * and pushes are asked together, and the server refuses those past its limit rather than queue them.
+   */
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  async function withPlace<T>(run: () => Promise<T>): Promise<T> {
+    if (running >= session.maxConcurrentRequests) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running++;
+    try {
+      return await run();
+    } finally {
+      // The place goes straight to the next one waiting, if any.
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  }
+
   /** One request; UnavailableError when the server can't be reached or can't take it now. */
-  async function postOnce(using: string[], calls: Invocation[], init: RequestInit): Promise<Invocation[]> {
+  function postOnce(using: string[], calls: Invocation[], init: RequestInit): Promise<Invocation[]> {
+    return withPlace(() => postNow(using, calls, init));
+  }
+
+  async function postNow(using: string[], calls: Invocation[], init: RequestInit): Promise<Invocation[]> {
     let res: Response;
     try {
       res = await authFetch(session.apiUrl, {
@@ -598,7 +624,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     if (res.status === 429 || res.status >= 500) {
       throw new UnavailableError(`JMAP ${res.status}`, retryAfterOf(res));
     }
-    if (!res.ok) throw new Error(`JMAP ${res.status}: ${await res.text()}`);
+    if (!res.ok) {
+      const text = await res.text();
+      // Another tab of the person's took the server's places meanwhile: a moment later, there is room.
+      if (/"limit"\s*:\s*"maxConcurrentRequests"/.test(text)) throw new UnavailableError(`JMAP ${res.status}`, 250);
+      throw new Error(`JMAP ${res.status}: ${text}`);
+    }
     return ((await res.json()) as { methodResponses: Invocation[] }).methodResponses;
   }
 
