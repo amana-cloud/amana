@@ -24,6 +24,47 @@ export interface Contact {
   email: string;
 }
 
+/** An address the person sends as, with the signature added to what they write from it. */
+export interface Identity extends Contact {
+  /** Plain text, without the "-- " line that sets it apart; empty for none. */
+  signature: string;
+}
+
+/** What a filter looks for in an arriving message: the field contains the value (case aside). */
+export interface FilterCondition {
+  /** "to" covers Cc too. */
+  field: 'from' | 'to' | 'subject';
+  value: string;
+}
+
+/** A rule applied by the mail server to each message arriving in the person's own mailbox. */
+export interface FilterRule {
+  id: string;
+  conditions: FilterCondition[];
+  /** Every condition, or any one of them. */
+  match: 'all' | 'any';
+  markRead: boolean;
+  star: boolean;
+  /** A label added (a label's id); the message stays where it goes. */
+  label: string | null;
+  /** A folder the message goes to instead of the inbox. */
+  moveTo: 'archive' | 'spam' | 'trash' | null;
+  /** The filters after this one leave the message alone. */
+  stop: boolean;
+}
+
+/**
+ * The automatic reply sent from the person's own mailbox while they are away. Days are YYYY-MM-DD,
+ * both included; without them it is on until turned off.
+ */
+export interface Vacation {
+  enabled: boolean;
+  from: string | null;
+  until: string | null;
+  subject: string;
+  text: string;
+}
+
 /** A person of the organization, as the admin console lists them. */
 export interface AdminUser {
   id: string;

@@ -192,6 +192,21 @@ impl Stalwart {
     }
 
     /// Runs independent method calls, in as many requests as the server's limit on calls needs.
+    /// Makes the account's Sieve script of that name the one that runs, when it has one.
+    fn reactivate_script(&self, account_id: &str, name: &str) -> Result<()> {
+        const SIEVE: [&str; 2] = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:sieve"];
+        let calls = json!([["SieveScript/get", { "accountId": account_id, "properties": ["name", "isActive"] }, "g"]]);
+        let results = self.call_using(&SIEVE, calls)?;
+        let scripts = results.first().and_then(|r| r["list"].as_array()).cloned().unwrap_or_default();
+        let Some(script) = scripts.iter().find(|s| s["name"] == name && s["isActive"] != true) else {
+            return Ok(());
+        };
+        let calls =
+            json!([["SieveScript/set", { "accountId": account_id, "onSuccessActivateScript": script["id"] }, "a"]]);
+        self.call_using(&SIEVE, calls)?;
+        Ok(())
+    }
+
     fn call_using(&self, using: &[&str], calls: Value) -> Result<Vec<Value>> {
         let Value::Array(calls) = calls else {
             return Err("Stalwart: method calls must be a list".into());
@@ -501,6 +516,11 @@ impl crate::api::MailServer for Stalwart {
                 Value::from(refused.clone())
             )
             .into());
+        }
+        // The mail server runs one Sieve script at a time, and its automatic reply was the one: the
+        // person's own, where the web app keeps their filters and reply, runs again.
+        if text.is_none() {
+            self.reactivate_script(&account.id, "amana")?;
         }
         Ok(true)
     }

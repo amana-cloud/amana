@@ -1,4 +1,5 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
+import { addDays, isoDate } from '../calendar/dates';
 import {
   type Alert,
   addressOf,
@@ -37,15 +38,18 @@ import type {
   ContactCard,
   Email,
   EventParticipant,
+  Identity,
   Label,
   MailAccount,
   NewCalendarEvent,
   NewContactCard,
   StorageFolder,
+  Vacation,
 } from '../types';
 import { samePlace } from './diff';
 import { toMbox } from './mbox';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
+import { buildScript, NO_VACATION, readScript, SCRIPT_NAME, type SieveState, zoneOffset } from './sieve';
 import {
   type AdminApi,
   AdminError,
@@ -54,6 +58,7 @@ import {
   type CalendarApi,
   type Change,
   type ContactsApi,
+  type FiltersApi,
   ForbiddenError,
   type ListQuery,
   type Mailbox,
@@ -64,6 +69,7 @@ import {
   type PersonalApi,
   type PushOptions,
   SendLimitError,
+  type VacationApi,
 } from './source';
 
 /** Refusals the backend names (`reason`). */
@@ -83,6 +89,9 @@ const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use
 const CORE = 'urn:ietf:params:jmap:core';
 const MAIL = 'urn:ietf:params:jmap:mail';
 const SUBMISSION = 'urn:ietf:params:jmap:submission';
+const VACATION = 'urn:ietf:params:jmap:vacationresponse';
+const SIEVE = 'urn:ietf:params:jmap:sieve';
+const BLOB = 'urn:ietf:params:jmap:blob';
 const METADATA = 'urn:ietf:params:jmap:metadata';
 const PRINCIPALS = 'urn:ietf:params:jmap:principals';
 const QUOTA = 'urn:ietf:params:jmap:quota';
@@ -572,7 +581,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   // Mailboxes, refreshed on every load. Role mailboxes are folders, the others are labels.
   let mailboxes: JmapMailbox[] = [];
   /** The user's own identity first, then those of the shared mailboxes they belong to. */
-  let identities: (Contact & { id: string })[] = [];
+  let identities: (Identity & { id: string })[] = [];
   let me: Contact = { name: raw.username, email: raw.username };
   /** The identity a message is sent as: the one of its sender, the user's own otherwise. */
   const identityOf = (from: Contact) => identities.find((i) => sameAddress(i, from)) ?? identities[0];
@@ -637,11 +646,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     mailboxes = mailboxResult.list as JmapMailbox[];
     // A member of groups also gets their shared addresses as identities, in no set order: the
     // user's own is the one named like the session.
-    const listed = (identityResult.list as { id: string; name: string; email: string }[]).map((i) => ({
+    const listed = (
+      identityResult.list as { id: string; name: string; email: string; textSignature?: string | null }[]
+    ).map((i) => ({
       id: i.id,
       // Stalwart names a shared mailbox's identity after the member: it is the group writing.
       name: groups.get(i.email.toLowerCase()) ?? (i.name || i.email.split('@')[0]),
       email: i.email,
+      signature: i.textSignature ?? '',
     }));
     const own = listed.find((i) => i.email === raw.username) ?? listed[0];
     identities = own ? [own, ...listed.filter((i) => i !== own)] : [];
@@ -834,8 +846,16 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         return { id: m.id, name: m.name, hue: Number.isFinite(hue) ? hue : hueOf(m.name) };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-    const contacts = identities.map((i) => ({ name: i.name, email: i.email }));
-    return { emails, labels, me, identities: contacts.length > 0 ? contacts : [me], accounts, accountId, generation };
+    const sendAs = identities.map((i) => ({ name: i.name, email: i.email, signature: i.signature }));
+    return {
+      emails,
+      labels,
+      me,
+      identities: sendAs.length > 0 ? sendAs : [{ ...me, signature: '' }],
+      accounts,
+      accountId,
+      generation,
+    };
   }
 
   async function texts(ids: string[]): Promise<Record<string, string>> {
@@ -1575,6 +1595,155 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     directory: async () => withGroupNames(await (await backend('GET', '/directory')).json()),
   });
 
+  const setSignature = async (identity: Contact, signature: string) => {
+    const found = identities.find((i) => sameAddress(i, identity));
+    if (!found) throw new Error(`No identity ${identity.email}`);
+    // A delegated mailbox's identities are the person's own (loadMailboxes).
+    const account = delegated ? ownId : accountId;
+    await request(
+      [MAIL, SUBMISSION],
+      [['Identity/set', { accountId: account, update: { [found.id]: { textSignature: signature } } }, 's']],
+    );
+    found.signature = signature;
+  };
+
+  // The automatic reply of the person's own mailbox, and their filters. The mail server runs one
+  // Sieve script per account: both live in Amana's (sieve.ts). Its own automatic reply
+  // (VacationResponse) is only read, when something else turned it on (a departure, another app).
+  const ownCapabilities = (raw.accounts[ownId]?.accountCapabilities as object | undefined) ?? {};
+  const hasVacation = VACATION in ownCapabilities;
+  const hasSieve = SIEVE in ownCapabilities;
+
+  /** Amana's script on the server: its id, whether it runs, and what it holds. */
+  async function readSieve(): Promise<{ id: string | null; active: boolean; state: SieveState | null }> {
+    const [result] = await request([SIEVE], [['SieveScript/get', { accountId: ownId }, 'g']]);
+    const script = (result.list as { id: string; name: string; blobId: string; isActive: boolean }[]).find(
+      (s) => s.name === SCRIPT_NAME,
+    );
+    if (!script) return { id: null, active: false, state: null };
+    const url = session.downloadUrl
+      .replace('{accountId}', encodeURIComponent(ownId))
+      .replace('{blobId}', encodeURIComponent(script.blobId))
+      .replace('{name}', SCRIPT_NAME)
+      .replace('{type}', encodeURIComponent('text/plain'));
+    const res = await authFetch(url);
+    if (!res.ok) throw new Error(`Sieve script: ${res.status}`);
+    return { id: script.id, active: script.isActive, state: readScript(await res.text()) };
+  }
+
+  /** The server's own automatic reply, as the form shows one. */
+  async function serverVacation(): Promise<Vacation | null> {
+    if (!hasVacation) return null;
+    const [result] = await request([VACATION], [['VacationResponse/get', { accountId: ownId }, 'v']]);
+    const v = (result.list as Args[])[0] ?? {};
+    const day = (instant: unknown) => (typeof instant === 'string' ? isoDate(new Date(instant)) : null);
+    return {
+      enabled: v.isEnabled === true,
+      from: day(v.fromDate),
+      // It stops at the midnight after the last day: that day is the one before.
+      until: typeof v.toDate === 'string' ? day(new Date(Date.parse(v.toDate) - 1).toISOString()) : null,
+      subject: typeof v.subject === 'string' ? v.subject : '',
+      text: typeof v.textBody === 'string' ? v.textBody : '',
+    };
+  }
+
+  /** What the settings show: Amana's script, unless the server's own reply was turned on since. */
+  async function currentSieve(): Promise<SieveState> {
+    const [{ state }, server] = await Promise.all([readSieve(), serverVacation()]);
+    return {
+      rules: state?.rules ?? [],
+      vacation: server?.enabled ? server : (state?.vacation ?? NO_VACATION),
+    };
+  }
+
+  /** Writes Amana's script and makes it the one that runs; removes it when it would do nothing. */
+  async function writeSieve(next: SieveState) {
+    // Folders and labels of the person's own mailbox, whichever is open.
+    const [mailboxResult] = await request(
+      [MAIL],
+      [['Mailbox/get', { accountId: ownId, properties: ['name', 'role'] }, 'm']],
+    );
+    const own = mailboxResult.list as JmapMailbox[];
+    const target = (id: string) => {
+      const role = (ROLES as Record<string, string>)[id];
+      const found = role ? own.find((m) => m.role === role) : own.find((m) => m.id === id);
+      return found ? { id: found.id, name: found.name } : null;
+    };
+    const text = buildScript(next, {
+      target,
+      zone: zoneOffset(next.vacation.from ? new Date(`${next.vacation.from}T12:00`) : new Date()),
+    });
+    const current = await readSieve();
+    // The server's own reply, once copied into Amana's script, must not run instead of it.
+    if ((await serverVacation())?.enabled) {
+      await request(
+        [VACATION],
+        [['VacationResponse/set', { accountId: ownId, update: { singleton: { isEnabled: false } } }, 'v']],
+      );
+    }
+    if (text === null) {
+      if (!current.id) return;
+      if (current.active)
+        await request([SIEVE], [['SieveScript/set', { accountId: ownId, onSuccessDeactivateScript: true }, 'd']]);
+      await request([SIEVE], [['SieveScript/set', { accountId: ownId, destroy: [current.id] }, 'x']]);
+      return;
+    }
+    const script = current.id
+      ? { update: { [current.id]: { blobId: '#b' } }, onSuccessActivateScript: current.id }
+      : { create: { s: { name: SCRIPT_NAME, blobId: '#b' } }, onSuccessActivateScript: '#s' };
+    await request(
+      [SIEVE, BLOB],
+      [
+        [
+          'Blob/upload',
+          { accountId: ownId, create: { b: { data: [{ 'data:asText': text }], type: 'application/sieve' } } },
+          'u',
+        ],
+        ['SieveScript/set', { accountId: ownId, ...script }, 's'],
+      ],
+    );
+  }
+
+  /**
+   * Changes the script from what it holds now, one change after the other: the reply and the
+   * filters are saved apart, and one saved while the other is would otherwise put it back as it was.
+   */
+  let sieveQueue: Promise<unknown> = Promise.resolve();
+  const changeSieve = (change: (state: SieveState) => SieveState): Promise<void> => {
+    const next = sieveQueue.then(async () => writeSieve(change(await currentSieve())));
+    sieveQueue = next.catch(() => {});
+    return next;
+  };
+
+  const vacation: VacationApi = hasSieve
+    ? {
+        get: async () => (await currentSieve()).vacation,
+        set: (next) => changeSieve((state) => ({ ...state, vacation: next })),
+      }
+    : {
+        get: async () => (await serverVacation()) ?? NO_VACATION,
+        async set(next) {
+          const midnight = (day: string, shift = 0) => addDays(new Date(`${day}T00:00`), shift).toISOString();
+          const patch = {
+            isEnabled: next.enabled,
+            fromDate: next.from ? midnight(next.from) : null,
+            toDate: next.until ? midnight(next.until, 1) : null,
+            subject: next.subject.trim() || null,
+            textBody: next.text,
+            htmlBody: null,
+          };
+          await request(
+            [VACATION],
+            [['VacationResponse/set', { accountId: ownId, update: { singleton: patch } }, 's']],
+          );
+        },
+      };
+
+  const filters: FiltersApi = {
+    list: async () => (await currentSieve()).rules,
+    save: (rules) => changeSieve((state) => ({ ...state, rules })),
+  };
+
   const personal: PersonalApi = {
     settings: async () => (await backend('GET', '/me')).json(),
     setDelegates: async (delegates) => void (await backend('PUT', '/me/delegates', { delegates })),
@@ -1583,6 +1752,10 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   return {
     kind: 'jmap',
     exportPersonal,
+    setSignature,
+    vacation: hasVacation || hasSieve ? vacation : undefined,
+    // Filters sort the person's own mail, with its labels: offered from their own mailbox only.
+    filters: hasSieve && accountId === ownId ? filters : undefined,
     admin,
     personal,
     calendars: calendarAccounts.length > 0 ? calendars : undefined,

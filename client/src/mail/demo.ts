@@ -30,12 +30,14 @@ import type {
   Delegate,
   DemoEmail,
   Email,
+  FilterRule,
   Label,
   MailAccount,
   NewCalendarEvent,
   NewContactCard,
   OrganizationDirectory,
   ParticipationStatus,
+  Vacation,
 } from '../types';
 import { toMbox } from './mbox';
 import {
@@ -43,9 +45,11 @@ import {
   AdminError,
   type CalendarApi,
   type ContactsApi,
+  type FiltersApi,
   type ListQuery,
   type MailSource,
   type PersonalApi,
+  type VacationApi,
 } from './source';
 
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
@@ -114,7 +118,15 @@ export function createDemoSource(): MailSource {
   const sources = new Map<string, MailSource>();
   // One organization for every mailbox of the session.
   const { admin, personal, organization } = createDemoOrganization();
-  const shared = { admin, personal, calendars: createDemoCalendars(), contacts: createDemoContacts(organization) };
+  const shared: Shared = {
+    admin,
+    personal,
+    calendars: createDemoCalendars(),
+    contacts: createDemoContacts(organization),
+    signatures: new Map(),
+    vacation: createDemoVacation(),
+    filters: createDemoFilters(),
+  };
   const open = async (id: string) => {
     let source = sources.get(id);
     if (!source) {
@@ -134,12 +146,38 @@ interface Shared {
   personal: PersonalApi;
   calendars: CalendarApi;
   contacts: ContactsApi;
+  /** Signatures by address, set during the visit. */
+  signatures: Map<string, string>;
+  vacation: VacationApi;
+  filters: FiltersApi;
+}
+
+/** The person's filters, kept for the visit: none to begin with. */
+function createDemoFilters(): FiltersApi {
+  let rules: FilterRule[] = [];
+  return {
+    list: async () => structuredClone(rules),
+    save: async (next) => {
+      rules = structuredClone(next);
+    },
+  };
+}
+
+/** The person's automatic reply, kept for the visit: off to begin with. */
+function createDemoVacation(): VacationApi {
+  let current: Vacation = { enabled: false, from: null, until: null, subject: '', text: '' };
+  return {
+    get: async () => ({ ...current }),
+    set: async (next) => {
+      current = { ...next };
+    },
+  };
 }
 
 function createMailbox(
   accountId: string,
   openAccount: (id: string) => Promise<MailSource>,
-  { admin, personal, calendars, contacts }: Shared,
+  { admin, personal, calendars, contacts, signatures, vacation, filters }: Shared,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -158,7 +196,7 @@ function createMailbox(
       }),
       labels: [...labels, ...created],
       me,
-      identities,
+      identities: identities.map((i) => ({ ...i, signature: signatures.get(i.email.toLowerCase()) ?? '' })),
       accounts: accountsSeenFrom(accountId),
       accountId,
       generation: 0,
@@ -232,6 +270,12 @@ function createMailbox(
     openAccount,
     calendars,
     contacts,
+    setSignature: async (identity, signature) => {
+      signatures.set(identity.email.toLowerCase(), signature);
+    },
+    vacation,
+    // Filters sort the person's own mail: offered from their own mailbox only.
+    filters: accountId === 'own' ? filters : undefined,
     admin,
     personal,
     exportPersonal: async () => {

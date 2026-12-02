@@ -82,9 +82,10 @@ Adding a person from the administration:
 | Data | Kept by |
 | --- | --- |
 | People, groups, admin role, delegations, planned departures | Identity provider |
-| Mail, folders, calendars, contacts, storage limits, aliases, automatic replies | Mail server |
+| Mail, folders, calendars, contacts, signatures, storage limits, aliases | Mail server |
+| The person's filters and automatic reply | Mail server (one Sieve script, `amana`, written by the web app) |
 | The "personal" mark on a folder | Mail server (folder metadata, written by the web app) |
-| Reading settings, sender rules, reminders already shown | The browser (local storage) |
+| Reading settings, new mail notifications on or off, sender rules, reminders already shown | The browser (local storage) |
 
 The sync service keeps nothing of its own: everything it needs is read again from the identity
 provider and the mail server on each round.

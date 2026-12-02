@@ -1,22 +1,55 @@
 import { type CSSProperties, type ReactNode, useEffect, useId, useState } from 'react';
 import { cx } from '../cx';
 import { LANGUAGES, type Lang, useI18n } from '../i18n';
-import type { PersonalApi } from '../mail/source';
+import type { FiltersApi, PersonalApi, VacationApi } from '../mail/source';
 import type { Settings, Theme } from '../settings';
-import type { Delegate, PersonalSettings } from '../types';
+import type { Contact, Delegate, Identity, Label, PersonalSettings } from '../types';
 import { DelegationEditor } from './DelegationEditor';
+import { FilterSettings } from './FilterSettings';
 import { Modal, ModalHeader } from './Modal';
+import { SignatureSettings } from './SignatureSettings';
+import { Switch } from './Switch';
+import { VacationSettings } from './VacationSettings';
 
 interface Props {
   settings: Settings;
   onChange: (patch: Partial<Settings>) => void;
   /** The person's own mailbox settings, kept by Amana's backend. */
   personal: PersonalApi;
+  /** The addresses the person sends from, with their signatures. */
+  identities: Identity[];
+  onSignature: (identity: Contact, signature: string) => Promise<void>;
+  /** Absent when the server sends no automatic replies. */
+  vacation?: VacationApi;
+  /** Absent in another's mailbox, or when the server runs none. */
+  filters?: FiltersApi;
+  /** The labels a filter may add. */
+  labels: Label[];
   onClose: () => void;
 }
 
-export function SettingsDialog({ settings, onChange, personal, onClose }: Props) {
+export function SettingsDialog({
+  settings,
+  onChange,
+  personal,
+  identities,
+  onSignature,
+  vacation,
+  filters,
+  labels,
+  onClose,
+}: Props) {
   const { t, lang, setLang } = useI18n();
+  const [blocked, setBlocked] = useState(() => 'Notification' in window && Notification.permission === 'denied');
+  /** Turned on while the person acts: the browser asks them then, and refuses to ask otherwise. */
+  const notify = async (on: boolean) => {
+    if (on && 'Notification' in window && Notification.permission === 'default') {
+      const answer = await Notification.requestPermission();
+      setBlocked(answer === 'denied');
+      if (answer !== 'granted') return;
+    }
+    onChange({ notifyNewMail: on });
+  };
   return (
     <Modal label={t.settings} onClose={onClose}>
       <ModalHeader title={t.settings} onClose={onClose} />
@@ -43,21 +76,40 @@ export function SettingsDialog({ settings, onChange, personal, onClose }: Props)
             ]}
             onChange={(readingPane) => onChange({ readingPane })}
           />
-          <label className="flex cursor-pointer items-center gap-4">
-            <span className="flex flex-1 flex-col">
-              <span className="font-medium">{t.sortTabs}</span>
-              <span className="text-fg-muted text-sm">{t.sortTabsHint}</span>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              aria-checked={settings.categories}
-              className="bg-switch-track after:bg-canvas checked:bg-switch-track-checked relative m-0 h-5 w-9 flex-none cursor-pointer appearance-none rounded-full transition-[background] after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:shadow-sm after:transition-transform after:content-[''] checked:after:translate-x-4"
-              checked={settings.categories}
-              onChange={(e) => onChange({ categories: e.target.checked })}
-            />
-          </label>
+          <Switch
+            label={t.sortTabs}
+            hint={t.sortTabsHint}
+            checked={settings.categories}
+            onChange={(categories) => onChange({ categories })}
+          />
         </Section>
+        <Section title={t.sectionSignature}>
+          <p className="text-fg-muted m-0 text-sm">{t.signatureHint}</p>
+          <SignatureSettings identities={identities} onSave={onSignature} />
+        </Section>
+        {filters && (
+          <Section title={t.sectionFilters}>
+            <p className="text-fg-muted m-0 text-sm">{t.filtersHint}</p>
+            <FilterSettings api={filters} labels={labels} />
+          </Section>
+        )}
+        {vacation && (
+          <Section title={t.sectionVacation}>
+            <p className="text-fg-muted m-0 text-sm">{t.vacationHint}</p>
+            <VacationSettings api={vacation} />
+          </Section>
+        )}
+        {'Notification' in window && (
+          <Section title={t.sectionNotifications}>
+            <Switch
+              label={t.notifyNewMail}
+              hint={t.notifyNewMailHint}
+              checked={settings.notifyNewMail && !blocked}
+              onChange={notify}
+            />
+            {blocked && <p className="text-fg-danger m-0 text-sm">{t.notificationsDenied}</p>}
+          </Section>
+        )}
         <Section title={t.sectionGeneral}>
           <Choice
             legend={t.language}
@@ -157,7 +209,7 @@ function SelfDelegation({ personal }: { personal: PersonalApi }) {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-4">
+    <section aria-label={title} className="flex flex-col gap-4">
       <h3 className="border-line text-fg-muted border-b pb-2 text-sm font-semibold">{title}</h3>
       {children}
     </section>

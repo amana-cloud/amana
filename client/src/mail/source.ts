@@ -13,6 +13,8 @@ import type {
   Delegate,
   DeparturePlan,
   Email,
+  FilterRule,
+  Identity,
   Label,
   MailAccount,
   NewAdminUser,
@@ -21,6 +23,7 @@ import type {
   OrganizationDirectory,
   ParticipationStatus,
   PersonalSettings,
+  Vacation,
 } from '../types';
 
 /** What the app knows, as loaded from a source. */
@@ -30,7 +33,7 @@ export interface Mailbox {
   labels: Label[];
   me: Contact;
   /** Addresses the user can send as: their own first, then the shared mailboxes they belong to. */
-  identities: Contact[];
+  identities: Identity[];
   /** Every mailbox the person can open, their own first; one alone when they belong to no group. */
   accounts: MailAccount[];
   /** The one open (an id of `accounts`). */
@@ -121,6 +124,12 @@ export interface MailSource {
   admin: AdminApi;
   /** What the person manages of their own mailbox: who may open it. */
   personal: PersonalApi;
+  /** Sets the signature added to what is written from one of `Mailbox.identities` (empty for none). */
+  setSignature(identity: Contact, signature: string): Promise<void>;
+  /** The automatic reply of the person's own mailbox; absent when the server sends none. */
+  vacation?: VacationApi;
+  /** The filters of the person's own mailbox; absent in another mailbox, or when the server runs none. */
+  filters?: FiltersApi;
   /** Their calendars; absent when the server keeps none. */
   calendars?: CalendarApi;
   /** Their address book, and the organization's directory; absent when the server keeps no contacts. */
@@ -202,6 +211,17 @@ export interface ContactsApi {
   remove(card: ContactCard): Promise<void>;
   /** The organization's people and shared mailboxes, through Amana's backend. */
   directory(): Promise<OrganizationDirectory>;
+}
+
+export interface FiltersApi {
+  list(): Promise<FilterRule[]>;
+  /** Replaces them all, in their order. */
+  save(rules: FilterRule[]): Promise<void>;
+}
+
+export interface VacationApi {
+  get(): Promise<Vacation>;
+  set(vacation: Vacation): Promise<void>;
 }
 
 export interface PersonalApi {
