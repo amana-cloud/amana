@@ -17,7 +17,7 @@ import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useR
 import { suggestable } from './addressbook/cards';
 import { useAddressBook } from './addressbook/useAddressBook';
 import { Reminders } from './calendar/Reminders';
-import { CATEGORIES, type Category } from './categories';
+import { CATEGORIES, type Category, categoryOf } from './categories';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
 import { type Command, CommandPalette } from './components/CommandPalette';
@@ -46,6 +46,7 @@ import { saveFile } from './mail/mbox';
 import { AuthError, type ListQuery, type Mailbox, type MailSource, SendLimitError } from './mail/source';
 import { useList } from './mail/useList';
 import { useMailbox } from './mail/useMailbox';
+import { useNewMailNotifications } from './mail/useNewMailNotifications';
 import { parseSearch, searchScope } from './search';
 import { type Settings, useSenderRules, useSettings } from './settings';
 import {
@@ -121,7 +122,9 @@ interface Props {
 }
 
 export default function App({ source, initial, onOpenAccount, initialDraft, onSignOut }: Props) {
-  const { me, identities, accountId } = initial;
+  const { me, accountId } = initial;
+  /** The addresses the person sends from, their signatures as changed in the settings since. */
+  const [identities, setIdentities] = useState(initial.identities);
   /** The user's own address, or a shared mailbox's they can send as. */
   const isMine = (c: Contact) => identities.some((i) => sameAddress(i, c));
   const [view, setView] = useState<View>('inbox');
@@ -625,6 +628,22 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     setSidebarOpen(false);
   };
 
+  // New mail while the page is in the background: a notification each, which opens it.
+  useNewMailNotifications({
+    emails,
+    enabled: settings.notifyNewMail,
+    isMine: (email) => isMine(email.from),
+    textOf: (email) => ({ title: displayName(email.from, me), body: email.subject || t.noSubject }),
+    many: t.newMessages,
+    onOpen: (email) => {
+      goApp('mail');
+      goAdmin(null);
+      changeView('inbox');
+      if (settings.categories) setCategory(categoryOf(email, senderRules));
+      open(threadOf(email));
+    },
+  });
+
   const changeCategory = (next: Category) => {
     setCategory(next);
     setSelectedId(null);
@@ -1002,6 +1021,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             settings={settings}
             onChange={changeSettings}
             personal={source.personal}
+            identities={identities}
+            onSignature={async (identity, signature) => {
+              await source.setSignature(identity, signature);
+              setIdentities((list) => list.map((i) => (sameAddress(i, identity) ? { ...i, signature } : i)));
+            }}
+            vacation={source.vacation}
             onClose={closeDialog}
           />
         )}

@@ -5,7 +5,8 @@ import { isValidEmail, parseAddresses } from '../contacts';
 import { cx } from '../cx';
 import { sameAddress } from '../format';
 import { useI18n } from '../i18n';
-import type { Contact, Draft } from '../types';
+import { resigned, signed } from '../signature';
+import type { Contact, Draft, Identity } from '../types';
 import { IconButton } from './IconButton';
 import { RecipientField } from './RecipientField';
 
@@ -15,7 +16,7 @@ const ON_GREEN = 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-a
 interface Props {
   initial: Draft;
   /** Addresses the message can be sent as, the user's own first: a choice when there are several. */
-  identities: Contact[];
+  identities: Identity[];
   /** Known contacts, most frequent first, for recipient suggestions. */
   contacts: Contact[];
   onSend: (draft: Draft) => void;
@@ -29,7 +30,13 @@ const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
 
 export function Composer({ initial, identities, contacts, onSend, onClose, onDiscard }: Props) {
   const { t, formatSize } = useI18n();
-  const [draft, setDraft] = useState(initial);
+  /** The signature of the address a draft is sent from (the person's own when it names none). */
+  const signatureOf = (from: Contact | undefined) =>
+    (from ? identities.find((i) => sameAddress(i, from)) : identities[0])?.signature ?? '';
+  // A new message, reply or forward gets the sender's signature; a saved draft has it already.
+  const [draft, setDraft] = useState(() =>
+    initial.id ? initial : { ...initial, body: signed(initial.body, signatureOf(initial.from)) },
+  );
   const [pending, setPending] = useState<Record<RecipientKind, string>>({ to: '', cc: '' });
   const [minimized, setMinimized] = useState(false);
   const [showCc, setShowCc] = useState(initial.cc.length > 0);
@@ -163,12 +170,14 @@ export function Composer({ initial, identities, contacts, onSend, onClose, onDis
               <select
                 className="h-[43px] min-w-0 flex-1 cursor-pointer border-0 bg-transparent outline-none"
                 value={(draft.from ?? identities[0]).email}
-                onChange={(e) =>
-                  set(
-                    'from',
-                    identities.find((i) => i.email === e.target.value),
-                  )
-                }
+                onChange={(e) => {
+                  const from = identities.find((i) => i.email === e.target.value);
+                  setDraft((d) => ({
+                    ...d,
+                    from,
+                    body: resigned(d.body, signatureOf(d.from), signatureOf(from)),
+                  }));
+                }}
               >
                 {identities.map((identity) => (
                   <option key={identity.email} value={identity.email}>

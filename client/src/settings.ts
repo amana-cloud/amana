@@ -12,6 +12,8 @@ export interface Settings {
   readingPane: ReadingPane;
   /** Inbox split into Primary / Social / Promotions / Newsletters tabs. */
   categories: boolean;
+  /** A browser notification for each message arriving while the app is not in front. */
+  notifyNewMail: boolean;
 }
 
 const STORAGE_KEY = 'amana-settings';
@@ -40,6 +42,7 @@ export function loadSettings(): Settings {
     density: oneOf(stored.density, ['comfortable', 'compact'], 'comfortable'),
     readingPane: oneOf(stored.readingPane, ['right', 'off'], 'right'),
     categories: oneOf(stored.categories, [true, false], true),
+    notifyNewMail: oneOf(stored.notifyNewMail, [true, false], false),
   };
 }
 

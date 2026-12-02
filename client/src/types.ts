@@ -24,6 +24,24 @@ export interface Contact {
   email: string;
 }
 
+/** An address the person sends as, with the signature added to what they write from it. */
+export interface Identity extends Contact {
+  /** Plain text, without the "-- " line that sets it apart; empty for none. */
+  signature: string;
+}
+
+/**
+ * The automatic reply sent from the person's own mailbox while they are away. Days are YYYY-MM-DD,
+ * both included; without them it is on until turned off.
+ */
+export interface Vacation {
+  enabled: boolean;
+  from: string | null;
+  until: string | null;
+  subject: string;
+  text: string;
+}
+
 /** A person of the organization, as the admin console lists them. */
 export interface AdminUser {
   id: string;
