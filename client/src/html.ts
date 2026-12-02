@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { absoluteHref } from './links';
 
 /**
  * Prepares a received HTML message for display in a sandboxed iframe.
@@ -68,7 +69,14 @@ purify.addHook('afterSanitizeAttributes', (node) => {
   const { options } = current;
 
   // HTML and SVG links (an SVG `a` has a lowercase tag name, and may use xlink:href), and image map areas.
-  const href = node.getAttribute('href') ?? node.getAttribute('xlink:href');
+  const attribute = node.hasAttribute('href') ? 'href' : 'xlink:href';
+  let href = node.getAttribute(attribute);
+  if (LINKS.has(node.nodeName.toLowerCase()) && href) {
+    // A relative link would lead into Amana itself.
+    href = absoluteHref(href);
+    if (href === null) node.removeAttribute(attribute);
+    else node.setAttribute(attribute, href);
+  }
   if (LINKS.has(node.nodeName.toLowerCase()) && href && !href.startsWith('#')) {
     // Links open outside the app, without telling the target where they came from.
     node.setAttribute('target', '_blank');

@@ -79,3 +79,19 @@ export function misleadingText(text: string, host: string): boolean {
   const shown = hostInText(text);
   return shown !== null && bare(shown) !== bare(host);
 }
+
+const SCHEME = /^[a-z][a-z\d+.-]*:/i;
+
+/**
+ * A link of a message as an absolute URL. Without a scheme, it would resolve against Amana's own
+ * origin: "www.shop.example/offer" becomes https://www.shop.example/offer, "//cdn.example/x" an
+ * https URL; anything else (a path, "../account") has no target and is dropped (null). In-message
+ * anchors (#...) are kept as they are.
+ */
+export function absoluteHref(href: string): string | null {
+  const value = href.trim();
+  if (value.startsWith('#') || SCHEME.test(value)) return value;
+  if (value.startsWith('//')) return `https:${value}`;
+  const host = value.split(/[/?#]/)[0];
+  return DOMAIN.test(host) ? `https://${value}` : null;
+}

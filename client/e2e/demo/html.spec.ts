@@ -109,6 +109,21 @@ test('opens links in a new tab without a referrer, but keeps in-message anchors'
   expect(document).toContain('<a href="#bas">');
 });
 
+test('makes links without a scheme absolute when they name a domain, and drops the ones that would lead into the app', async ({
+  page,
+}) => {
+  const { document } = await prepare(
+    page,
+    `<a href="www.shop.example/offre">Offre</a><a href="//cdn.example/doc">Doc</a>
+     <a href="/account/delete">Compte</a><a href="../settings">Réglages</a><a href="#haut">Haut</a>`,
+  );
+  expect(document).toContain('href="https://www.shop.example/offre"');
+  expect(document).toContain('href="https://cdn.example/doc"');
+  expect(document).toContain('<a>Compte</a>');
+  expect(document).toContain('<a>Réglages</a>');
+  expect(document).toContain('<a href="#haut">');
+});
+
 test('opens SVG links and image map areas in a new tab too', async ({ page }) => {
   const { document } = await prepare(
     page,
