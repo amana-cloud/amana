@@ -264,7 +264,10 @@ function Thread({
       <div className="flex-1 overflow-y-auto">
         <div className="motion-safe:animate-reader-enter max-w-[860px] px-8 pt-7 pb-10 @max-[560px]/reader:px-4 @max-[560px]/reader:pt-5">
           <header className="mb-2">
-            <h1 className="m-0 text-2xl leading-[1.25] font-semibold tracking-[-0.025em] text-balance wrap-anywhere">
+            <h1
+              className="m-0 text-2xl leading-[1.25] font-semibold tracking-[-0.025em] text-balance wrap-anywhere"
+              dir="auto"
+            >
               {conversation.subject || t.noSubject}
             </h1>
             <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">

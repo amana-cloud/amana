@@ -442,6 +442,8 @@ export function MessageList({
                       <div className="flex min-w-0 items-center gap-2">
                         <span
                           className={cx('truncate', conversation.unread ? 'font-semibold text-fg' : 'text-fg-muted')}
+                          // Each in its own direction: a Hebrew subject in a French list reads right to left.
+                          dir="auto"
                         >
                           <Highlight text={conversation.subject || t.noSubject} terms={terms} />
                         </span>
@@ -461,7 +463,7 @@ export function MessageList({
                           <Paperclip size={14} className="text-fg-muted flex-none" />
                         ) : null}
                       </div>
-                      <p className={cx('truncate pr-7 text-fg-muted text-sm', compact && 'hidden')}>
+                      <p className={cx('truncate pr-7 text-fg-muted text-sm', compact && 'hidden')} dir="auto">
                         <Highlight text={excerptAround(splitQuote(latest.preview).main, terms)} terms={terms} />
                       </p>
                       {conversation.labels.length > 0 && (

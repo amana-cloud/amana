@@ -410,6 +410,7 @@ export function Composer({
           type="button"
           className="h-full min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left font-semibold"
           id={titleId}
+          dir="auto"
           aria-expanded={!minimized}
           onClick={() => setMinimized((m) => !m)}
         >
@@ -457,6 +458,8 @@ export function Composer({
             <input
               type="text"
               className="h-[43px] min-w-0 flex-1 border-0 bg-transparent outline-none"
+              // Written in Arabic or Hebrew, it reads right to left, whatever the interface.
+              dir="auto"
               value={draft.subject}
               onChange={(e) => set('subject', e.target.value)}
             />
@@ -465,6 +468,7 @@ export function Composer({
             ref={bodyRef}
             className="min-h-[120px] flex-1 resize-none border-0 bg-transparent px-4 py-5 text-[15px] leading-[1.7] outline-none"
             value={draft.body}
+            dir="auto"
             placeholder={t.bodyPlaceholder}
             onChange={(e) => set('body', e.target.value)}
             onPaste={(e) => {

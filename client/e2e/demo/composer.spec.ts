@@ -414,6 +414,20 @@ test('a reply to mail that came through one of one’s addresses, not named in i
   await expect(composerOf(page).getByRole('combobox', { name: 'De' })).toHaveValue('equipe@amana.test');
 });
 
+test('a subject, a text and a list row read in their own direction, right to left for Hebrew or Arabic', async ({
+  mailbox,
+}) => {
+  const preview = mailbox.row(TEAM_MEETING).locator('p');
+  await expect(preview).toHaveAttribute('dir', 'auto');
+  await expect(mailbox.row(TEAM_MEETING).getByText(TEAM_MEETING, { exact: true })).toHaveAttribute('dir', 'auto');
+  const composer = await newMessage(mailbox);
+  await composer.getByLabel('Objet').fill('שלום');
+  await expect(composer.getByLabel('Objet')).toHaveAttribute('dir', 'auto');
+  await expect(composer.getByPlaceholder('Votre message…')).toHaveAttribute('dir', 'auto');
+  const direction = await composer.getByLabel('Objet').evaluate((input) => getComputedStyle(input).direction);
+  expect(direction).toBe('rtl');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
