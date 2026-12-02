@@ -1,3 +1,4 @@
+import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import {
   type Alert,
   addressOf,
@@ -33,11 +34,13 @@ import type {
   Calendar,
   CalendarEvent,
   Contact,
+  ContactCard,
   Email,
   EventParticipant,
   Label,
   MailAccount,
   NewCalendarEvent,
+  NewContactCard,
   StorageFolder,
 } from '../types';
 import { samePlace } from './diff';
@@ -50,6 +53,7 @@ import {
   AuthError,
   type CalendarApi,
   type Change,
+  type ContactsApi,
   ForbiddenError,
   type ListQuery,
   type Mailbox,
@@ -83,6 +87,7 @@ const METADATA = 'urn:ietf:params:jmap:metadata';
 const PRINCIPALS = 'urn:ietf:params:jmap:principals';
 const QUOTA = 'urn:ietf:params:jmap:quota';
 const CALENDARS = 'urn:ietf:params:jmap:calendars';
+const CONTACTS = 'urn:ietf:params:jmap:contacts';
 
 const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
 
@@ -101,6 +106,108 @@ interface JmapSession {
   maxObjectsInGet: number;
   maxCallsInRequest: number;
 }
+
+/** JSContact card (RFC 9553) as JMAP for Contacts (RFC 9610) serves it: the fields the app reads. */
+interface JmapCard {
+  id: string;
+  name?: { full?: string; components?: { kind: string; value: string }[] } | null;
+  emails?: Record<string, { address: string }> | null;
+  phones?: Record<string, { number: string }> | null;
+  organizations?: Record<string, { name?: string }> | null;
+  titles?: Record<string, { name: string }> | null;
+  notes?: Record<string, { note: string }> | null;
+}
+
+/** A card as the app shows it. */
+function cardOf(raw: JmapCard): ContactCard {
+  const components = raw.name?.components ?? [];
+  const part = (kind: string) =>
+    components
+      .filter((c) => c.kind === kind)
+      .map((c) => c.value)
+      .join(' ');
+  // Written by another app with a full name only: shown, and changed, as the given name.
+  const givenName = components.length ? part('given') : (raw.name?.full ?? '');
+  const values = <T>(map: Record<string, T> | null | undefined) => Object.values(map ?? {});
+  const card = {
+    id: raw.id,
+    givenName,
+    surname: part('surname'),
+    emails: values(raw.emails).map((e) => e.address),
+    phones: values(raw.phones).map((p) => p.number),
+    organization: values(raw.organizations)[0]?.name ?? '',
+    title: values(raw.titles)[0]?.name ?? '',
+    note: values(raw.notes)[0]?.note ?? '',
+  };
+  return { ...card, name: cardName(card) };
+}
+
+/**
+ * The card's fields as the form left them. An entry kept as it was keeps its key and what another
+ * app put on it (labels, contexts); a single field (organization, title, note) changes its first entry.
+ */
+function jmapCardOf(next: NewContactCard, previous: JmapCard | null = null): Omit<JmapCard, 'id'> {
+  const list = <T extends object>(
+    values: string[],
+    before: Record<string, T> | null | undefined,
+    entryText: (entry: T) => string,
+    entryOf: (value: string) => T,
+    prefix: string,
+  ) => {
+    const kept = Object.entries(before ?? {});
+    const out: Record<string, T> = {};
+    let n = kept.length;
+    for (const value of values.map((v) => v.trim()).filter(Boolean)) {
+      const same = kept.find(([key, entry]) => !(key in out) && entryText(entry) === value);
+      if (same) out[same[0]] = same[1];
+      else {
+        // A key no entry of the card had: a new entry is not mistaken for a removed one.
+        let key = `${prefix}${++n}`;
+        while (before && key in before) key = `${prefix}${++n}`;
+        out[key] = entryOf(value);
+      }
+    }
+    return Object.keys(out).length ? out : null;
+  };
+  const single = <T extends object>(
+    value: string,
+    before: Record<string, T> | null | undefined,
+    entryOf: (value: string, entry?: T) => T,
+    key: string,
+  ) => {
+    const [first, ...others] = Object.entries(before ?? {});
+    const trimmed = value.trim();
+    const out = Object.fromEntries(others);
+    if (trimmed) out[first?.[0] ?? key] = entryOf(trimmed, first?.[1]);
+    return Object.keys(out).length ? (out as Record<string, T>) : null;
+  };
+  const components = [
+    ...(next.givenName.trim() ? [{ kind: 'given', value: next.givenName.trim() }] : []),
+    ...(next.surname.trim() ? [{ kind: 'surname', value: next.surname.trim() }] : []),
+  ];
+  return {
+    name: components.length ? { components, full: components.map((c) => c.value).join(' ') } : null,
+    emails: list(
+      next.emails,
+      previous?.emails,
+      (e) => e.address,
+      (address) => ({ address }),
+      'e',
+    ),
+    phones: list(
+      next.phones,
+      previous?.phones,
+      (p) => p.number,
+      (number) => ({ number }),
+      'p',
+    ),
+    organizations: single(next.organization, previous?.organizations, (name, entry) => ({ ...entry, name }), 'o1'),
+    titles: single(next.title, previous?.titles, (name, entry) => ({ ...entry, name }), 't1'),
+    notes: single(next.note, previous?.notes, (note, entry) => ({ ...entry, note }), 'n1'),
+  };
+}
+
+const CARD_PROPERTIES = ['id', 'name', 'emails', 'phones', 'organizations', 'titles', 'notes'];
 
 interface Principal {
   type: string;
@@ -1390,6 +1497,63 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     },
   };
 
+  // The person's own address book: the cards they keep, in the address book the server made them.
+  const ownContactsId: string | undefined = raw.primaryAccounts[CONTACTS];
+  /** Cards as last read, whole: a change keeps what the app does not show. */
+  const rawCards = new Map<string, JmapCard>();
+  let addressBookId: string | null = null;
+  const defaultAddressBook = async (account: string) => {
+    if (addressBookId) return addressBookId;
+    const [result] = await request([CONTACTS], [['AddressBook/get', { accountId: account }, 'a']]);
+    const books = result.list as { id: string; isDefault?: boolean }[];
+    const found = books.find((b) => b.isDefault) ?? books[0];
+    if (found) addressBookId = found.id;
+    else {
+      const [created] = await request(
+        [CONTACTS],
+        [['AddressBook/set', { accountId: account, create: { b: { name: 'Contacts' } } }, 's']],
+      );
+      addressBookId = (created.created as Record<string, { id: string }>).b.id;
+    }
+    return addressBookId;
+  };
+  const setCard = async (account: string, change: Args) =>
+    (await request([CONTACTS], [['ContactCard/set', { accountId: account, ...change }, 's']]))[0];
+
+  const contacts = (account: string): ContactsApi => ({
+    async list() {
+      const ids = await queryAll('ContactCard/query', [CONTACTS], { accountId: account });
+      const cards = await getMany<JmapCard>(
+        ids,
+        { properties: CARD_PROPERTIES },
+        { method: 'ContactCard/get', using: [CONTACTS], account },
+      );
+      rawCards.clear();
+      for (const card of cards) rawCards.set(card.id, card);
+      return sortCards(cards.map(cardOf));
+    },
+    async create(next) {
+      const card = { addressBookIds: { [await defaultAddressBook(account)]: true }, ...jmapCardOf(next) };
+      const result = await setCard(account, { create: { c: card } });
+      const id = (result.created as Record<string, { id: string }>).c.id;
+      const created = { id, ...jmapCardOf(next) };
+      rawCards.set(id, created);
+      return cardOf(created);
+    },
+    async update(card, next) {
+      const patch = jmapCardOf(next, rawCards.get(card.id));
+      await setCard(account, { update: { [card.id]: patch } });
+      const updated = { ...rawCards.get(card.id), id: card.id, ...patch };
+      rawCards.set(card.id, updated);
+      return cardOf(updated);
+    },
+    async remove(card) {
+      await setCard(account, { destroy: [card.id] });
+      rawCards.delete(card.id);
+    },
+    directory: async () => withGroupNames(await (await backend('GET', '/directory')).json()),
+  });
+
   const personal: PersonalApi = {
     settings: async () => (await backend('GET', '/me')).json(),
     setDelegates: async (delegates) => void (await backend('PUT', '/me/delegates', { delegates })),
@@ -1401,6 +1565,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     admin,
     personal,
     calendars: calendarAccounts.length > 0 ? calendars : undefined,
+    contacts: ownContactsId ? contacts(ownContactsId) : undefined,
     load,
     push,
     createLabel,

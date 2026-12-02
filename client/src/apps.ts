@@ -1,4 +1,4 @@
-import { CalendarDays, type LucideIcon, Mail } from 'lucide-react';
+import { BookUser, CalendarDays, type LucideIcon, Mail } from 'lucide-react';
 import { useCallback } from 'react';
 import { navigate, usePathname } from './location';
 
@@ -7,16 +7,19 @@ import { navigate, usePathname } from './location';
  *
  *   /            the mail (the administration, /admin, opens over it)
  *   /calendar    the calendar
+ *   /contacts    the address book, and the organization's directory
  */
-export type AppId = 'mail' | 'calendar';
+export type AppId = 'mail' | 'calendar' | 'contacts';
 
 export const APPS: { id: AppId; icon: LucideIcon; path: string }[] = [
   { id: 'mail', icon: Mail, path: '/' },
   { id: 'calendar', icon: CalendarDays, path: '/calendar' },
+  { id: 'contacts', icon: BookUser, path: '/contacts' },
 ];
 
 export function appOf(path: string): AppId {
-  return path === '/calendar' || path.startsWith('/calendar/') ? 'calendar' : 'mail';
+  const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
+  return under('/calendar') ? 'calendar' : under('/contacts') ? 'contacts' : 'mail';
 }
 
 /** The app the address bar shows, and a move to another (a new history entry). */
