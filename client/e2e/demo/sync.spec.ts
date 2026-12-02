@@ -200,3 +200,34 @@ test('the unread badge moves as soon as a conversation is read, before the serve
   await row.getByRole('button', { name: 'Marquer comme non lu' }).click();
   await expect.poll(badge).toBe(before);
 });
+
+test('starring, reading and labelling can be undone, keeping what changed elsewhere', async ({ mailbox, page }) => {
+  const onServer = () =>
+    page.evaluate(
+      (s) => window.amanaDemo.find(s).map(({ starred, read, labels }) => ({ starred, read, labels })),
+      TEAM_MEETING,
+    );
+  const [initial] = await onServer();
+  const row = mailbox.row(TEAM_MEETING);
+
+  await row.getByRole('button', { name: 'Ajouter aux favoris' }).click();
+  await expect(mailbox.toast).toContainText('Conversation ajoutée aux favoris');
+  // Read in another tab meanwhile: the undo leaves that.
+  await page.evaluate((s) => window.amanaDemo.change(s, { read: true }), TEAM_MEETING);
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect(row.getByRole('button', { name: 'Ajouter aux favoris' })).toBeVisible();
+  await expect.poll(onServer).toEqual([{ ...initial, starred: false, read: true }]);
+
+  await row.hover();
+  await row.getByRole('button', { name: 'Marquer comme non lu' }).click();
+  await expect(mailbox.toast).toContainText('Conversation marquée comme non lue');
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect.poll(onServer).toEqual([{ ...initial, starred: false, read: true }]);
+
+  await row.getByRole('checkbox').check();
+  await mailbox.list.getByRole('button', { name: 'Libellés' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Factures' }).click();
+  await expect(mailbox.toast).toContainText('Libellé ajouté à la conversation');
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect.poll(onServer).toEqual([{ ...initial, starred: false, read: true }]);
+});

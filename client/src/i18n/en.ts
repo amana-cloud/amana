@@ -232,6 +232,8 @@ export const en: Messages = {
   trashed: ['Conversation moved to trash', '{n} conversations moved to trash'],
   deletedForever: ['Conversation deleted forever', '{n} conversations deleted forever'],
   markedRead: ['Conversation marked as read', '{n} conversations marked as read'],
+  starredDone: ['Conversation starred', '{n} conversations starred'],
+  unstarredDone: ['Conversation unstarred', '{n} conversations unstarred'],
   markedUnread: ['Conversation marked as unread', '{n} conversations marked as unread'],
   labelAdded: ['Label added to the conversation', 'Label added to {n} conversations'],
   labelRemoved: ['Label removed from the conversation', 'Label removed from {n} conversations'],

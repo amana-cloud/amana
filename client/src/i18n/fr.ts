@@ -256,6 +256,8 @@ export const fr = {
   trashed: ['Conversation déplacée dans la corbeille', '{n} conversations déplacées dans la corbeille'] as Forms,
   deletedForever: ['Conversation supprimée définitivement', '{n} conversations supprimées définitivement'] as Forms,
   markedRead: ['Conversation marquée comme lue', '{n} conversations marquées comme lues'] as Forms,
+  starredDone: ['Conversation ajoutée aux favoris', '{n} conversations ajoutées aux favoris'] as Forms,
+  unstarredDone: ['Conversation retirée des favoris', '{n} conversations retirées des favoris'] as Forms,
   markedUnread: ['Conversation marquée comme non lue', '{n} conversations marquées comme non lues'] as Forms,
   labelAdded: ['Libellé ajouté à la conversation', 'Libellé ajouté à {n} conversations'] as Forms,
   labelRemoved: ['Libellé retiré de la conversation', 'Libellé retiré de {n} conversations'] as Forms,

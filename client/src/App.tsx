@@ -491,26 +491,48 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     });
   };
 
+  /** A change that keeps conversations in the list, with "Undo" (only what it changed is taken back). */
+  const undoable = (targets: Conversation[], text: Forms, edits: Edit[]): Edit[] => {
+    if (edits.length > 0) {
+      notifyUndo(plural(targets.length, text), () => setEmails((list) => revert(list, edits)));
+    }
+    return edits;
+  };
+
   const markRead = (targets: Conversation[], read: boolean): Edit[] => {
-    if (read) return updateConversations(targets, () => (e) => (e.read ? e : { ...e, read: true }));
+    if (read) {
+      return undoable(
+        targets,
+        t.markedRead,
+        updateConversations(targets, () => (e) => (e.read ? e : { ...e, read: true })),
+      );
+    }
     // Leaving it open would make it read again as soon as it's opened.
     if (selectedId && targets.some((c) => c.id === selectedId)) setSelectedId(null);
-    return updateConversations(targets, (c) => (e) => (e.id === c.latest.id ? { ...e, read: false } : e));
+    return undoable(
+      targets,
+      t.markedUnread,
+      updateConversations(targets, (c) => (e) => (e.id === c.latest.id ? { ...e, read: false } : e)),
+    );
   };
 
   const toggleStar = (targets: Conversation[]) => {
     const star = !targets.every((c) => c.starred);
-    updateConversations(targets, (c) =>
-      star
-        ? (e) => (e.id === c.latest.id && !e.starred ? { ...e, starred: true } : e)
-        : (e) => (e.starred ? { ...e, starred: false } : e),
+    undoable(
+      targets,
+      star ? t.starredDone : t.unstarredDone,
+      updateConversations(targets, (c) =>
+        star
+          ? (e) => (e.id === c.latest.id && !e.starred ? { ...e, starred: true } : e)
+          : (e) => (e.starred ? { ...e, starred: false } : e),
+      ),
     );
   };
 
   /** Adds the label to every conversation, or removes it if they all have it. */
   const toggleLabel = (targets: Conversation[], labelId: string): Edit[] => {
     const add = !targets.every((c) => c.labels.includes(labelId));
-    return updateConversations(targets, (c) => {
+    const edits = updateConversations(targets, (c) => {
       const shown = messageIds(c);
       return (e) => {
         const has = e.labels.includes(labelId);
@@ -518,6 +540,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         return has ? { ...e, labels: e.labels.filter((l) => l !== labelId) } : e;
       };
     });
+    return undoable(targets, add ? t.labelAdded : t.labelRemoved, edits);
   };
 
   const openLabelDialog = (targets: Conversation[] = []) => {
