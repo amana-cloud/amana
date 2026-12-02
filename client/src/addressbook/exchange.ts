@@ -164,9 +164,10 @@ const escaped = (value: string) =>
 /** A content line folded at 75 characters (RFC 6350 §3.2). */
 const fold = (line: string) => line.match(/.{1,75}/gu)?.join('\r\n ') ?? line;
 
-/** Cards as a vCard 4.0 file. */
+/** Cards as a vCard 4.0 file: the people (a group names its members by uids only its own app knows). */
 export function serializeVCards(cards: ContactCard[]): string {
   return cards
+    .filter((card) => card.kind !== 'group')
     .map((card) =>
       [
         'BEGIN:VCARD',

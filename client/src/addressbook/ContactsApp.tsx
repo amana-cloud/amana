@@ -1,4 +1,17 @@
-import { ArrowLeft, BookUser, Building2, Download, Mail, Menu, Phone, Plus, Search, Upload, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookUser,
+  Building2,
+  Download,
+  Mail,
+  Menu,
+  Phone,
+  Plus,
+  Search,
+  Upload,
+  Users,
+  UsersRound,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppSwitcher } from '../components/AppSwitcher';
@@ -20,6 +33,7 @@ import type {
 import { ContactDialog } from './ContactDialog';
 import { emptyCard, searchCards, sortCards } from './cards';
 import { duplicates, importPlan, mergeCards, parseContacts, serializeVCards } from './exchange';
+import { GroupDialog } from './GroupDialog';
 import { addressBookChanged } from './useAddressBook';
 
 interface Props {
@@ -28,12 +42,12 @@ interface Props {
   onOpenAdmin: () => void;
   /** Absent when the server keeps no contacts. */
   contacts?: ContactsApi;
-  /** Opens a new message to them, in the mail. */
-  onWrite: (to: Contact) => void;
+  /** Opens a new message to them (a group's members), in the mail. */
+  onWrite: (to: Contact | Contact[]) => void;
 }
 
-/** The person's own cards, or the organization's people or shared mailboxes. */
-type Section = 'mine' | 'people' | 'groups';
+/** The person's own cards, their groups of them, or the organization's people or shared mailboxes. */
+type Section = 'mine' | 'lists' | 'people' | 'groups';
 
 type Selected = { section: Section; id: string } | null;
 
@@ -79,6 +93,28 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
 
   /** The form open: a new card (card null), or one being changed. */
   const [editor, setEditor] = useState<{ card: ContactCard | null; initial: NewContactCard } | null>(null);
+  /** A group's form open: a new group (card null), or one being changed. */
+  const [groupEditor, setGroupEditor] = useState<{ card: ContactCard | null } | null>(null);
+  const people = useMemo(() => (cards ?? []).filter((c) => c.kind !== 'group'), [cards]);
+  const groups = useMemo(() => (cards ?? []).filter((c) => c.kind === 'group'), [cards]);
+
+  const saveGroup = ({ name, members }: { name: string; members: string[] }) => {
+    if (!api || !groupEditor) return;
+    const { card } = groupEditor;
+    setGroupEditor(null);
+    const next: NewContactCard = { ...emptyCard, ...card, givenName: name, surname: '', kind: 'group', members };
+    (card ? api.update(card, next) : api.create(next)).then(
+      (saved) => {
+        setCards((list) => sortCards([...(list ?? []).filter((c) => c.id !== saved.id), saved]));
+        setSection('lists');
+        setSelected({ section: 'lists', id: saved.id });
+      },
+      (error) => {
+        console.error(error);
+        setNotice(t.contactNotSaved);
+      },
+    );
+  };
 
   const save = (next: NewContactCard) => {
     if (!api || !editor) return;
@@ -171,17 +207,22 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   };
 
   const entries: (ContactCard | DirectoryEntry)[] = useMemo(() => {
-    if (section === 'mine') return searchCards(cards ?? [], query);
+    if (section === 'mine') return searchCards(people, query);
+    if (section === 'lists') return searchCards(groups, query);
     const list = (section === 'people' ? directory?.people : directory?.groups) ?? [];
     const found = new Set(searchCards(list.map(entryCard), query).map((c) => c.id));
     return list.filter((e) => found.has(e.id));
-  }, [section, cards, directory, query]);
+  }, [section, people, groups, directory, query]);
 
-  const loading = section === 'mine' ? cards === null && !cardsFailed : directory === null && !directoryFailed;
-  const failed = section === 'mine' ? cardsFailed : directoryFailed;
-  const openCard = selected?.section === 'mine' ? cards?.find((c) => c.id === selected.id) : undefined;
+  const own = section === 'mine' || section === 'lists';
+  const loading = own ? cards === null && !cardsFailed : directory === null && !directoryFailed;
+  const failed = own ? cardsFailed : directoryFailed;
+  const openCard =
+    selected?.section === 'mine' || selected?.section === 'lists'
+      ? cards?.find((c) => c.id === selected.id)
+      : undefined;
   const openEntry =
-    selected && selected.section !== 'mine'
+    selected && selected.section !== 'mine' && selected.section !== 'lists'
       ? (selected.section === 'people' ? directory?.people : directory?.groups)?.find((e) => e.id === selected.id)
       : undefined;
   /** A card of the person's already holding this address. */
@@ -197,7 +238,8 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
     <AppSwitcher current="contacts" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
   );
   const sections: { id: Section; icon: typeof BookUser; label: string; count?: number }[] = [
-    { id: 'mine', icon: BookUser, label: t.myContacts, count: cards?.length },
+    { id: 'mine', icon: BookUser, label: t.myContacts, count: cards ? people.length : undefined },
+    { id: 'lists', icon: UsersRound, label: t.contactGroups, count: cards ? groups.length : undefined },
     { id: 'people', icon: Users, label: t.colleagues, count: directory?.people.length },
     { id: 'groups', icon: Building2, label: t.sharedMailboxes, count: directory?.groups.length },
   ];
@@ -231,9 +273,9 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
           </button>
         )}
         <nav aria-label={t.appNames.contacts} className="flex flex-col gap-0.5">
-          {sections.map(({ id, icon: Icon, label, count }, i) => (
+          {sections.map(({ id, icon: Icon, label, count }) => (
             <div key={id}>
-              {i === 1 && (
+              {id === 'people' && (
                 <h2 className="text-sidebar-fg mt-4 mb-1 px-3 text-xs font-semibold tracking-[0.04em] uppercase">
                   {t.organizationDirectory}
                 </h2>
@@ -316,6 +358,16 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
               />
               <div className="hidden max-lg:block">{switcher}</div>
               <h1 className="mr-auto text-xl font-semibold tracking-[-0.01em]">{title}</h1>
+              {api && section === 'lists' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => setGroupEditor({ card: null })}
+                >
+                  <Plus size={14} />
+                  {t.newGroup}
+                </button>
+              )}
               {api && (
                 <IconButton
                   icon={Plus}
@@ -358,7 +410,7 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
           <div className="min-h-0 flex-1 overflow-y-auto">
             {failed ? (
               <p className="text-fg-danger p-4 text-sm" role="alert">
-                {section === 'mine' ? t.contactsUnavailable : t.directoryUnavailable}
+                {own ? t.contactsUnavailable : t.directoryUnavailable}
               </p>
             ) : loading ? null : entries.length === 0 ? (
               <p className="text-fg-muted p-4 text-sm">{query.trim() ? t.noContactMatch : t.noContacts}</p>
@@ -394,15 +446,29 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
               </ul>
             )}
           </div>
-          {section === 'mine' && cards && cards.length > 0 && (
+          {section === 'mine' && people.length > 0 && (
             <p className="border-line text-fg-muted border-t px-4 py-2 text-xs">
-              {plural(cards.length, t.contactsCount)}
+              {plural(people.length, t.contactsCount)}
             </p>
           )}
         </section>
 
         <section className={cx('min-h-0 overflow-y-auto', !selected && 'max-lg:hidden')}>
-          {openCard ? (
+          {openCard?.kind === 'group' ? (
+            <GroupDetails
+              key={openCard.id}
+              group={openCard}
+              members={people.filter((c) => openCard.members?.includes(c.id))}
+              onBack={() => setSelected(null)}
+              onWrite={onWrite}
+              onOpenCard={(card) => {
+                setSection('mine');
+                setSelected({ section: 'mine', id: card.id });
+              }}
+              onEdit={() => setGroupEditor({ card: openCard })}
+              onDelete={() => remove(openCard)}
+            />
+          ) : openCard ? (
             <CardDetails
               key={openCard.id}
               card={openCard}
@@ -435,6 +501,15 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
           editing={editor.card !== null}
           onSave={save}
           onClose={() => setEditor(null)}
+        />
+      )}
+      {groupEditor && (
+        <GroupDialog
+          initial={{ name: groupEditor.card?.givenName ?? '', members: groupEditor.card?.members ?? [] }}
+          editing={groupEditor.card !== null}
+          cards={people}
+          onSave={saveGroup}
+          onClose={() => setGroupEditor(null)}
         />
       )}
       {notice && <Toast text={notice} onDismiss={dismiss} />}
@@ -597,6 +672,86 @@ function CardDetails({
         )}
         {card.note && <p className="border-line border-t pt-4 whitespace-pre-wrap">{card.note}</p>}
       </div>
+    </article>
+  );
+}
+
+/** A group of the person's: who is in it, a message to them all. */
+function GroupDetails({
+  group,
+  members,
+  onBack,
+  onWrite,
+  onOpenCard,
+  onEdit,
+  onDelete,
+}: {
+  group: ContactCard;
+  members: ContactCard[];
+  onBack: () => void;
+  onWrite: (to: Contact[]) => void;
+  onOpenCard: (card: ContactCard) => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const [confirming, setConfirming] = useState(false);
+  const reachable = members.flatMap((card) => (card.emails[0] ? [{ name: card.name, email: card.emails[0] }] : []));
+  return (
+    <article aria-label={group.name} className="flex max-w-2xl flex-col gap-6 p-6 max-lg:p-4">
+      <Header contact={{ name: group.name, email: group.name }} sub={t.groupMembers(members.length)} onBack={onBack} />
+      <div className="flex flex-wrap gap-2">
+        {reachable.length > 0 && (
+          <button type="button" className="btn btn-primary" onClick={() => onWrite(reachable)}>
+            <Mail size={16} />
+            {t.writeToGroup}
+          </button>
+        )}
+        <button type="button" className="btn btn-secondary" onClick={onEdit}>
+          {t.editGroup}
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={() => setConfirming(true)}>
+          {t.deleteGroup}
+        </button>
+      </div>
+      {confirming && (
+        <div role="alert" className="bg-danger-muted flex flex-col gap-3 rounded-md p-3 text-sm">
+          <p>{t.deleteGroupConfirm(group.name)}</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn btn-secondary" onClick={() => setConfirming(false)}>
+              {t.cancel}
+            </button>
+            <button type="button" className={DANGER} onClick={onDelete}>
+              {t.deleteGroup}
+            </button>
+          </div>
+        </div>
+      )}
+      {members.length === 0 ? (
+        <p className="text-fg-muted text-sm">{t.noGroupMembers}</p>
+      ) : (
+        <ul aria-label={t.groupMembers(members.length)} className="m-0 flex list-none flex-col gap-1 p-0">
+          {members.map((card) => (
+            <li key={card.id}>
+              <button
+                type="button"
+                className="hover:bg-hover flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left"
+                onClick={() => onOpenCard(card)}
+              >
+                <Portrait
+                  contact={{ name: card.name, email: card.emails[0] ?? card.name }}
+                  photo={card.photo}
+                  size={30}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate">{card.name}</span>
+                  {card.emails[0] && <span className="text-fg-muted truncate text-sm">{card.emails[0]}</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </article>
   );
 }

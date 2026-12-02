@@ -1060,6 +1060,10 @@ function createDemoContacts(organization: () => OrganizationDirectory): Contacts
       organization: 'Librairie du Coin',
     }),
   ];
+  // A group of the cards above, as JSContact keeps them (kind "group").
+  cards.push(
+    make({ ...blank, givenName: 'Clients', surname: '', emails: [], kind: 'group', members: ['card1', 'card4'] }),
+  );
   const find = (card: ContactCard) => {
     if (!cards.some((c) => c.id === card.id)) throw new Error(`No card ${card.id}`);
   };

@@ -252,6 +252,45 @@ test('two cards of the same address are found, and merged into one', async ({ ma
   await expect(page.getByRole('article').getByText('07 00 00 00 01')).toBeVisible();
 });
 
+test('a group of contacts lists its members, and a message goes to them all', async ({ mailbox, page }) => {
+  await openContacts(mailbox);
+  await goTo(page, 'Groupes');
+  await page
+    .getByRole('list', { name: 'Groupes' })
+    .getByRole('button', { name: /Clients/ })
+    .click();
+  const group = page.getByRole('article', { name: 'Clients' });
+  await expect(group.getByRole('list', { name: 'Membres (2)' }).getByRole('button')).toHaveText([
+    /Librairie du Coin/,
+    /Nora Chevalier/,
+  ]);
+  await group.getByRole('button', { name: 'Écrire au groupe' }).click();
+  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  await expect(composer.getByText('Nora Chevalier')).toBeVisible();
+  await expect(composer.getByText('Librairie du Coin')).toBeVisible();
+});
+
+test('a group is made from the person’s contacts, then changed', async ({ mailbox, page }) => {
+  await openContacts(mailbox);
+  await goTo(page, 'Groupes');
+  await page.getByRole('button', { name: 'Nouveau groupe' }).click();
+  let form = page.getByRole('dialog', { name: 'Nouveau groupe' });
+  await form.getByLabel('Nom du groupe').fill('Studio');
+  await form.getByRole('checkbox', { name: 'Léa Martin' }).check();
+  await form.getByRole('button', { name: 'Créer' }).click();
+  const group = page.getByRole('article', { name: 'Studio' });
+  await expect(group.getByRole('list', { name: 'Membres (1)' })).toContainText('Léa Martin');
+
+  await group.getByRole('button', { name: 'Modifier le groupe' }).click();
+  form = page.getByRole('dialog', { name: 'Modifier le groupe' });
+  await form.getByRole('checkbox', { name: 'Thomas Petit' }).check();
+  await form.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(group.getByRole('list', { name: 'Membres (2)' })).toContainText('Thomas Petit');
+  // The people stay where they were: a group is not one of them.
+  await goTo(page, 'Mes contacts');
+  await expect(list(page).getByRole('button')).toHaveCount(4);
+});
+
 test('the address book is exported as a vCard file', async ({ mailbox, page }) => {
   await openContacts(mailbox);
   const menu = page.getByRole('button', { name: 'Menu' });

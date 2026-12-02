@@ -282,6 +282,10 @@ export interface ContactCard {
   note: string;
   /** Their photo, as an image's address (a data: URI, or https:); absent when none. */
   photo?: string;
+  /** A group of contacts (RFC 9553 kind "group"), named by its given name; absent for a person. */
+  kind?: 'group';
+  /** Of a group, the ids of the person's cards in it. */
+  members?: string[];
 }
 
 /** A card as the form fills it in. */

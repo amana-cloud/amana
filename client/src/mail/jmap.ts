@@ -151,6 +151,10 @@ interface JmapSession {
 /** JSContact card (RFC 9553) as JMAP for Contacts (RFC 9610) serves it: the fields the app reads. */
 interface JmapCard {
   id: string;
+  uid?: string;
+  kind?: string;
+  /** Of a group, its members by their cards' uid. */
+  members?: Record<string, boolean> | null;
   name?: CardNameField | null;
   emails?: Record<string, { address: string }> | null;
   phones?: Record<string, { number: string }> | null;
@@ -168,8 +172,8 @@ function photoOf(media: JmapCard['media']): string | undefined {
   return photos[0]?.uri;
 }
 
-/** A card as the app shows it. */
-function cardOf(raw: JmapCard): ContactCard {
+/** A card as the app shows it; a group's members as the ids of the cards with their uid. */
+function cardOf(raw: JmapCard, idOfUid: Map<string, string> = new Map()): ContactCard {
   // Written by another app with a full name only: shown, and changed, as the given name.
   const givenName = raw.name?.components?.length ? namePart(raw.name, 'given') : (raw.name?.full ?? '');
   const values = <T>(map: Record<string, T> | null | undefined) => Object.values(map ?? {});
@@ -183,6 +187,12 @@ function cardOf(raw: JmapCard): ContactCard {
     title: values(raw.titles)[0]?.name ?? '',
     note: values(raw.notes)[0]?.note ?? '',
     photo: photoOf(raw.media),
+    ...(raw.kind === 'group'
+      ? {
+          kind: 'group' as const,
+          members: Object.keys(raw.members ?? {}).flatMap((uid) => idOfUid.get(uid) ?? []),
+        }
+      : {}),
   };
   return { ...card, name: cardName(card) };
 }
@@ -248,7 +258,19 @@ function jmapCardOf(next: NewContactCard, previous: JmapCard | null = null): Omi
   };
 }
 
-const CARD_PROPERTIES = ['id', 'name', 'emails', 'phones', 'organizations', 'titles', 'notes', 'media'];
+const CARD_PROPERTIES = [
+  'id',
+  'uid',
+  'kind',
+  'members',
+  'name',
+  'emails',
+  'phones',
+  'organizations',
+  'titles',
+  'notes',
+  'media',
+];
 
 interface Principal {
   type: string;
@@ -2198,6 +2220,29 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   const setCard = async (account: string, change: Args) =>
     (await request([CONTACTS], [['ContactCard/set', { accountId: account, ...change }, 's']]))[0];
 
+  /** The ids of the cards read, by uid: how a group names its members. */
+  const idsOfUids = () =>
+    new Map([...rawCards.values()].flatMap((card) => (card.uid ? [[card.uid, card.id] as const] : [])));
+  /**
+   * A card's fields as JMAP keeps them; of a group, its name whole and its members by uid (those of
+   * cards the app does not list, in another address book, kept).
+   */
+  const fieldsOf = (next: NewContactCard, previous?: JmapCard): Omit<JmapCard, 'id'> => {
+    const fields = jmapCardOf(next, previous);
+    if (next.kind !== 'group') return fields;
+    const known = new Set([...rawCards.values()].map((card) => card.uid));
+    const kept = Object.keys(previous?.members ?? {}).filter((uid) => !known.has(uid));
+    const chosen = (next.members ?? []).flatMap((id) => rawCards.get(id)?.uid ?? []);
+    return {
+      ...fields,
+      kind: 'group',
+      name: { ...previous?.name, full: next.givenName.trim(), components: undefined },
+      members: Object.fromEntries([...kept, ...chosen].map((uid) => [uid, true])),
+    };
+  };
+  /** A new card's uid, made here: a group may name it at once. */
+  const newUid = () => `urn:uuid:${crypto.randomUUID()}`;
+
   const contacts = (account: string): ContactsApi => ({
     async list() {
       const ids = await queryAll('ContactCard/query', [CONTACTS], { accountId: account });
@@ -2208,14 +2253,15 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       );
       rawCards.clear();
       for (const card of cards) rawCards.set(card.id, card);
-      return sortCards(cards.map(cardOf));
+      const idOfUid = idsOfUids();
+      return sortCards(cards.map((card) => cardOf(card, idOfUid)));
     },
     async createMany(list) {
       const book = await defaultAddressBook(account);
       // A hundred a call: well within what servers take in one /set.
       for (const batch of chunks(list, 100)) {
         const create = Object.fromEntries(
-          batch.map((next, i) => [`c${i}`, { addressBookIds: { [book]: true }, ...jmapCardOf(next) }]),
+          batch.map((next, i) => [`c${i}`, { addressBookIds: { [book]: true }, uid: newUid(), ...fieldsOf(next) }]),
         );
         const result = await setCard(account, { create });
         if (result.notCreated && Object.keys(result.notCreated as object).length > 0)
@@ -2223,19 +2269,20 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       }
     },
     async create(next) {
-      const card = { addressBookIds: { [await defaultAddressBook(account)]: true }, ...jmapCardOf(next) };
+      const fields = { uid: newUid(), ...fieldsOf(next) };
+      const card = { addressBookIds: { [await defaultAddressBook(account)]: true }, ...fields };
       const result = await setCard(account, { create: { c: card } });
       const id = (result.created as Record<string, { id: string }>).c.id;
-      const created = { id, ...jmapCardOf(next) };
+      const created = { id, ...fields };
       rawCards.set(id, created);
-      return cardOf(created);
+      return cardOf(created, idsOfUids());
     },
     async update(card, next) {
-      const patch = jmapCardOf(next, rawCards.get(card.id));
+      const patch = fieldsOf(next, rawCards.get(card.id));
       await setCard(account, { update: { [card.id]: patch } });
       const updated = { ...rawCards.get(card.id), id: card.id, ...patch };
       rawCards.set(card.id, updated);
-      return cardOf(updated);
+      return cardOf(updated, idsOfUids());
     },
     async remove(card) {
       await setCard(account, { destroy: [card.id] });

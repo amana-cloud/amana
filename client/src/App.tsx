@@ -1281,7 +1281,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             contacts={source.contacts}
             onWrite={(to) => {
               goApp('mail');
-              compose({ ...emptyDraft, to: [to] });
+              compose({ ...emptyDraft, to: Array.isArray(to) ? to : [to] });
             }}
           />
         </Suspense>
