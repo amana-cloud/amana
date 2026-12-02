@@ -180,3 +180,23 @@ test('a change the server refuses for one conversation still goes through for th
   await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
   expect(await foldersOnServer(page, TEAM_MEETING)).toEqual(['archive']);
 });
+
+test('the unread badge moves as soon as a conversation is read, before the server counts again', async ({
+  mailbox,
+  page,
+}) => {
+  const inbox = await mailbox.sidebarButton(/^Boîte de réception/);
+  const badge = async () => Number((await inbox.textContent())?.replace(/\D/g, ''));
+  await expect.poll(badge).toBeGreaterThan(0);
+  const before = await badge();
+  // The server state is not read again meanwhile: what moves the badge is the local change.
+  await page.evaluate(() => window.amanaDemo.hold('load'));
+  const row = mailbox.row(TEAM_MEETING);
+
+  await row.hover();
+  await row.getByRole('button', { name: 'Marquer comme lu' }).click();
+  await expect.poll(badge).toBe(before - 1);
+  await row.hover();
+  await row.getByRole('button', { name: 'Marquer comme non lu' }).click();
+  await expect.poll(badge).toBe(before);
+});

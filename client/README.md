@@ -100,6 +100,11 @@ again whenever its state changes:
   delegated ones;
 - the tab and list totals use `Email/query` with `calculateTotal`.
 
+A local edit moves them at once (`src/mail/counts.ts`): the conversations it
+changed are counted again on the loaded messages, before and after, and the
+difference is added to the server's counts until the server counts again. An
+answer asked while edits were still on their way to the server is set aside.
+
 A search is a list like the others, and a message found by either of two
 searches is a result:
 

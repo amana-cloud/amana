@@ -302,5 +302,20 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     [source],
   );
 
-  return { emails, setEmails, labels, accounts, createLabel, texts, merge, generation, version, persistDraft };
+  /** Whether local edits are on their way to the server: what it counts now may not include them. */
+  const sending_ = useCallback(() => queue.current.length > 0, []);
+
+  return {
+    emails,
+    setEmails,
+    labels,
+    accounts,
+    createLabel,
+    texts,
+    merge,
+    generation,
+    version,
+    persistDraft,
+    sending: sending_,
+  };
 }

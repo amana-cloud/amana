@@ -43,6 +43,7 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
+import { adjustCounts } from './mail/counts';
 import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
 import { saveFile } from './mail/mbox';
 import { AuthError, type ListQuery, type Mailbox, type MailSource, SendLimitError } from './mail/source';
@@ -176,6 +177,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     generation,
     version,
     persistDraft,
+    sending,
   } = useMailbox(source, initial, (error, failed) => {
     if (error instanceof AuthError) return onSignOut(true);
     console.error(error);
@@ -340,25 +342,46 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     [composing, calendarOpen, cards, directory, emails, me],
   );
 
-  // Unread badges, counted by the server: again whenever its state is read again.
-  const [unread, setUnread] = useState<Counts | null>(null);
+  // Unread badges, counted by the server: again whenever its state is read again. Kept with the
+  // messages as they were when asked, so that local edits move them at once (adjustCounts).
+  const [counted, setCounted] = useState<{ counts: Counts; baseline: Map<string, Email> } | null>(null);
+  const emailsNow = useRef(emails);
+  emailsNow.current = emails;
   useEffect(() => {
     let current = true;
     void version; // The trigger: a new server state.
     // Like the search itself, after a pause in typing.
     const timer = window.setTimeout(
-      () =>
+      () => {
+        const baseline = new Map(emailsNow.current.map((e) => [e.id, e]));
+        // Edits on their way may or may not be counted: the answer is kept only when there were none.
+        // Their acknowledgement brings a new server state, counted again.
+        const unsettled = sending();
         source
           .counts(senderRules, settings.categories, listQuery)
-          .then((loaded) => current && setUnread(loaded))
-          .catch((error) => console.warn('Unread counts unavailable', error)),
+          .then((loaded) => {
+            if (!current) return;
+            setCounted((previous) => (unsettled && previous ? previous : { counts: loaded, baseline }));
+          })
+          .catch((error) => console.warn('Unread counts unavailable', error));
+      },
       listQuery.search ? SEARCH_DELAY : 0,
     );
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [source, version, senderRules, settings.categories, listQuery]);
+  }, [source, version, senderRules, settings.categories, listQuery, sending]);
+  const unread = useMemo(
+    () =>
+      counted &&
+      adjustCounts(counted.counts, counted.baseline, emails, {
+        rules: senderRules,
+        tabs: settings.categories,
+        list: { scope, match, category: tabsActive ? category : null },
+      }),
+    [counted, emails, senderRules, settings.categories, scope, match, tabsActive, category],
+  );
   const counts = unread?.views ?? {};
   const categoryUnread = unread?.categories ?? noUnread();
 
