@@ -200,7 +200,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       notify(email.folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
       return;
     }
-    notify(t.syncError);
+    // A change given up after its tries: the list shows the server's state again.
+    notify(failed.length > 0 ? t.changeLost : t.syncError);
   });
   /** The mailbox open, and the person's own (where mail from a delegated one is written). */
   const openAccount = accounts.find((a) => a.id === accountId);

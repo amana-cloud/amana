@@ -1,17 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Email, Label } from '../types';
 import { diff } from './diff';
-import type { Change, Mailbox, MailSource } from './source';
+import { type Change, type Mailbox, type MailSource, UnavailableError } from './source';
 
 /** "Delete forever" waits this long, so its "Undo" can still bring the message back. */
 const DESTROY_DELAY = 10_000;
 
+/** Tries of a change the server can't take for now, before it is given up: about a minute in all. */
+const MAX_TRIES = 6;
+/** The wait before trying again: a second, doubling each time, at most 30 s. */
+const retryDelay = (tries: number) => Math.min(1000 * 2 ** (tries - 1), 30_000);
+/** Offline, a change waits for the network to come back; looked at again this often anyway. */
+const OFFLINE_CHECK = 30_000;
+
 const byId = (emails: Email[]) => new Map(emails.map((e) => [e.id, e]));
+
+/** Local edits sent together, not acknowledged by the server yet. */
+interface Pending {
+  changes: Change[];
+  tries: number;
+}
+
+const idOf = (change: Change) => (change.type === 'destroy' ? change.id : change.email.id);
 
 /**
  * Local mailbox state kept in sync with the source. The app edits `emails`
- * freely (and undoes by restoring a snapshot); every edit is diffed against
- * the last server state and pushed. Server changes reload the list.
+ * freely (and undoes by reverting its edits); every edit is diffed against
+ * the last server state and queued. The queue is sent in order, and a change
+ * the server can't take for now is tried again: it is only dropped when the
+ * server refuses it, or after its last try, and the person is told. Server
+ * changes reload the list.
  */
 /** `failed` lists the local edits the server refused (empty when a reload failed). */
 export type MailboxError = (error: unknown, failed: Change[]) => void;
@@ -25,10 +43,14 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
   const [generation, setGeneration] = useState(initial.generation);
   /** Bumped each time the server state is read again: what depends on it (badges) follows. */
   const [version, setVersion] = useState(0);
-  /** Last state the server is known to have (optimistically including pushed changes). */
+  /** Last state the server is known to have, the queued changes included (they will be). */
   const server = useRef(byId(initial.emails));
   /** Permanent deletions not sent yet: their timer, by message id. */
   const pendingDestroy = useRef(new Map<string, number>());
+  /** Changes not acknowledged yet, oldest first: the first is the one being sent. */
+  const queue = useRef<Pending[]>([]);
+  const sending = useRef(false);
+  const retryTimer = useRef<number | undefined>(undefined);
   const errorRef = useRef(onError);
   errorRef.current = onError;
 
@@ -36,9 +58,23 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     try {
       const box = await source.load();
       // Messages about to be deleted stay hidden.
-      const emails = box.emails.filter((e) => !pendingDestroy.current.has(e.id));
-      server.current = byId(emails);
-      setEmails(emails);
+      const loaded = box.emails.filter((e) => !pendingDestroy.current.has(e.id));
+      // Messages with a change on its way keep it: the server doesn't have it yet.
+      const waiting = new Set(queue.current.flatMap((p) => p.changes.map(idOf)));
+      const next = byId(loaded);
+      for (const id of waiting) {
+        const sent = server.current.get(id);
+        if (sent) next.set(id, sent);
+        else next.delete(id);
+      }
+      server.current = next;
+      setEmails((local) => {
+        if (waiting.size === 0) return loaded;
+        const mine = byId(local.filter((e) => waiting.has(e.id)));
+        const kept = loaded.filter((e) => !waiting.has(e.id) || mine.has(e.id)).map((e) => mine.get(e.id) ?? e);
+        const present = new Set(kept.map((e) => e.id));
+        return [...kept, ...[...mine.values()].filter((e) => !present.has(e.id))];
+      });
       setLabels(box.labels);
       setAccounts(box.accounts);
       setGeneration(box.generation);
@@ -48,17 +84,72 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     }
   }, [source]);
 
-  // Closing the page sends the deletions still waiting for their "Undo" delay.
+  /** Sends the queue, in order, until it is empty or the server can't take its first change for now. */
+  const send = useCallback(async () => {
+    if (sending.current) return;
+    sending.current = true;
+    window.clearTimeout(retryTimer.current);
+    try {
+      while (queue.current.length > 0) {
+        const pending = queue.current[0];
+        pending.tries++;
+        try {
+          await source.push(pending.changes);
+        } catch (error) {
+          if (error instanceof UnavailableError) {
+            // Offline: it waits for the network, without using up its tries.
+            if (!navigator.onLine) {
+              pending.tries--;
+              retryTimer.current = window.setTimeout(send, OFFLINE_CHECK);
+              return;
+            }
+            if (pending.tries < MAX_TRIES) {
+              retryTimer.current = window.setTimeout(send, error.retryAfter ?? retryDelay(pending.tries));
+              return;
+            }
+          }
+          // Refused, or out of tries: dropped, the person told, and the server's state shown again.
+          queue.current.shift();
+          errorRef.current(error, pending.changes);
+          refresh();
+          continue;
+        }
+        queue.current.shift();
+        // Created messages get their server id (and sent ones their place in "Sent") on reload.
+        if (pending.changes.some((c) => c.type === 'create')) refresh();
+      }
+    } finally {
+      sending.current = false;
+    }
+  }, [source, refresh]);
+
+  const enqueue = useCallback(
+    (changes: Change[]) => {
+      queue.current.push({ changes, tries: 0 });
+      send();
+    },
+    [send],
+  );
+
+  // Back online: what waits is sent right away.
+  useEffect(() => {
+    const resume = () => send();
+    window.addEventListener('online', resume);
+    return () => window.removeEventListener('online', resume);
+  }, [send]);
+
+  // Closing the page sends what is still waiting: the queue, and the deletions still in their
+  // "Undo" delay.
   useEffect(() => {
     const flush = () => {
       const ids = [...pendingDestroy.current.keys()];
-      if (ids.length === 0) return;
       for (const timer of pendingDestroy.current.values()) window.clearTimeout(timer);
       pendingDestroy.current.clear();
-      source.push(
-        ids.map((id) => ({ type: 'destroy', id })),
-        { keepalive: true },
-      );
+      // Created messages are left out: sent twice, they would be there twice.
+      const waiting = queue.current.flatMap((p) => p.changes).filter((c) => c.type !== 'create');
+      const changes: Change[] = [...waiting, ...ids.map((id): Change => ({ type: 'destroy', id }))];
+      if (changes.length === 0) return;
+      source.push(changes, { keepalive: true }).catch(() => {});
     };
     window.addEventListener('pagehide', flush);
     return () => {
@@ -80,7 +171,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     };
   }, [source, refresh]);
 
-  // Push local edits.
+  // Queue local edits.
   useEffect(() => {
     const changes = diff(server.current, emails).filter((change) => {
       if (change.type === 'destroy') {
@@ -89,7 +180,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
         if (email?.folder === 'drafts') return true;
         const timer = window.setTimeout(() => {
           pendingDestroy.current.delete(change.id);
-          source.push([change]).catch((error) => errorRef.current(error, [change]));
+          enqueue([change]);
         }, DESTROY_DELAY);
         pendingDestroy.current.set(change.id, timer);
         return false;
@@ -103,19 +194,8 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       return true;
     });
     server.current = byId(emails);
-    if (changes.length === 0) return;
-
-    source
-      .push(changes)
-      // Created messages get their server id (and sent ones their place in "Sent") on reload.
-      .then(() => {
-        if (changes.some((c) => c.type === 'create')) return refresh();
-      })
-      .catch((error) => {
-        errorRef.current(error, changes);
-        refresh();
-      });
-  }, [emails, source, refresh]);
+    if (changes.length > 0) enqueue(changes);
+  }, [emails, enqueue]);
 
   /** Keep the previous draft until its replacement or submission is accepted. */
   const persistDraft = async (previousId: string | undefined, message: Email | null) => {

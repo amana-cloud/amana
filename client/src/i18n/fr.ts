@@ -617,6 +617,7 @@ export const fr = {
   demoAccount: 'Compte de démonstration : rien ne quitte ce navigateur.',
   leaveDemo: 'Quitter la démo',
   syncError: 'La modification n’a pas pu être enregistrée sur le serveur',
+  changeLost: 'La modification n’a pas pu être enregistrée sur le serveur : elle a été annulée',
   sendFailed: 'Le message n’a pas pu être envoyé : il est de retour dans l’éditeur',
   sendLimited:
     'Vous avez envoyé autant de messages que permis pour l’heure : réessayez plus tard, le message est de retour dans l’éditeur',

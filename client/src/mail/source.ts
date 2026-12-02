@@ -278,6 +278,20 @@ export class ForbiddenError extends Error {
  */
 export class SendLimitError extends Error {}
 
+/**
+ * The server could not be reached, or could not take the request for now (overloaded, restarting):
+ * worth trying again, after `retryAfter` ms when the server says how long to wait.
+ */
+export class UnavailableError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfter?: number,
+  ) {
+    super(message);
+    this.name = 'UnavailableError';
+  }
+}
+
 export class AuthError extends Error {
   constructor() {
     super('Authentication failed');

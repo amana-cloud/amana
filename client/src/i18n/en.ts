@@ -578,6 +578,7 @@ export const en: Messages = {
   demoAccount: 'Demo account: nothing leaves this browser.',
   leaveDemo: 'Leave the demo',
   syncError: 'The change couldn’t be saved on the server',
+  changeLost: 'The change couldn’t be saved on the server: it was undone',
   sendFailed: 'The message couldn’t be sent: it’s back in the editor',
   sendLimited:
     'You’ve sent as many messages as allowed for the hour: try again later, the message is back in the editor',

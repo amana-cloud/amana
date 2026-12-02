@@ -71,6 +71,7 @@ import {
   type PersonalApi,
   type PushOptions,
   SendLimitError,
+  UnavailableError,
   type VacationApi,
 } from './source';
 import { type Unsubscribe, unsubscribeFrom } from './unsubscribe';
@@ -103,6 +104,20 @@ const CALENDARS_PARSE = 'urn:ietf:params:jmap:calendars:parse';
 const CONTACTS = 'urn:ietf:params:jmap:contacts';
 
 const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
+
+/** Methods that only read: a request made of them alone can be sent again. */
+const READ_METHOD = /\/(get|query|changes|queryChanges)$|^Core\/echo$/;
+/** Times a read is tried again when the server is out of reach. */
+const READ_RETRIES = 3;
+
+/** How long the server asks to wait (Retry-After, in seconds or as a date), in ms. */
+function retryAfterOf(res: Response): number | undefined {
+  const value = res.headers.get('retry-after');
+  if (!value) return undefined;
+  const seconds = Number(value);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), 5 * 60_000) : undefined;
+}
 
 /** Mailbox metadata namespace where the app keeps label colours. */
 const APP_NAMESPACE = 'app.amana';
@@ -505,15 +520,42 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** Mailboxes named after the people and groups they belong to, once principals are read. */
   let accounts: MailAccount[] = mailAccounts.map((a) => ({ ...a, name: a.email.split('@')[0] }));
 
-  async function post(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Invocation[]> {
-    const res = await authFetch(session.apiUrl, {
-      ...init,
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ using: [CORE, ...using], methodCalls: calls }),
-    });
+  /** One request; UnavailableError when the server can't be reached or can't take it now. */
+  async function postOnce(using: string[], calls: Invocation[], init: RequestInit): Promise<Invocation[]> {
+    let res: Response;
+    try {
+      res = await authFetch(session.apiUrl, {
+        ...init,
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ using: [CORE, ...using], methodCalls: calls }),
+      });
+    } catch (error) {
+      // fetch fails with a TypeError when the network does.
+      if (error instanceof TypeError) throw new UnavailableError(`JMAP: ${error.message}`);
+      throw error;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      throw new UnavailableError(`JMAP ${res.status}`, retryAfterOf(res));
+    }
     if (!res.ok) throw new Error(`JMAP ${res.status}: ${await res.text()}`);
     return ((await res.json()) as { methodResponses: Invocation[] }).methodResponses;
+  }
+
+  /**
+   * A request. Reads are tried again a few times when the server is out of reach for a moment: they
+   * change nothing, so asking twice is harmless. Writes are left to the caller (useMailbox queues them).
+   */
+  async function post(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Invocation[]> {
+    const reads = !init.keepalive && calls.every(([name]) => READ_METHOD.test(name));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await postOnce(using, calls, init);
+      } catch (error) {
+        if (!reads || !(error instanceof UnavailableError) || attempt >= READ_RETRIES) throw error;
+        await new Promise((resolve) => setTimeout(resolve, error.retryAfter ?? 500 * 2 ** attempt));
+      }
+    }
   }
 
   async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {

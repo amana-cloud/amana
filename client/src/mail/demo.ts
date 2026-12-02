@@ -62,6 +62,7 @@ import {
   type ListQuery,
   type MailSource,
   type PersonalApi,
+  UnavailableError,
   type VacationApi,
 } from './source';
 
@@ -133,6 +134,7 @@ export function createDemoSource(): MailSource {
   const { admin, personal, organization } = createDemoOrganization();
   const shared: Shared = {
     stores: new Map(),
+    faults: { pushes: { count: 0, refuse: false }, pushed: 0 },
     admin,
     personal,
     calendars: createDemoCalendars(),
@@ -151,7 +153,7 @@ export function createDemoSource(): MailSource {
   };
   const own = createMailbox('own', open, shared);
   sources.set('own', own);
-  (globalThis as { amanaDemo?: DemoControls }).amanaDemo = demoControls(shared.stores);
+  (globalThis as { amanaDemo?: DemoControls }).amanaDemo = demoControls(shared.stores, shared.faults);
   return own;
 }
 
@@ -171,9 +173,22 @@ export interface DemoControls {
   find(subject: string): Email[];
   /** Changes the messages with this subject, as another client would; `notify: false` for a tab not told. */
   change(subject: string, patch: EmailPatch, options?: { notify?: boolean }): void;
+  /**
+   * The next `count` changes sent fail: the server out of reach for a moment, or with `refuse`, turning
+   * them down for good.
+   */
+  failPushes(count: number, options?: { refuse?: boolean }): void;
+  /** Changes sent so far, those that failed included. */
+  pushes(): number;
 }
 
-function demoControls(stores: Map<string, Store>): DemoControls {
+/** What the tests make go wrong, for every mailbox. */
+interface Faults {
+  pushes: { count: number; refuse: boolean };
+  pushed: number;
+}
+
+function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls {
   const store = () => {
     const found = stores.get('own');
     if (!found) throw new Error('No demo mailbox');
@@ -187,6 +202,10 @@ function demoControls(stores: Map<string, Store>): DemoControls {
       for (const email of find(subject)) emails.set(email.id, applyPatch(email, patch));
       if (notify) tell();
     },
+    failPushes: (count, { refuse = false } = {}) => {
+      faults.pushes = { count, refuse };
+    },
+    pushes: () => faults.pushed,
   };
 }
 
@@ -194,6 +213,7 @@ function demoControls(stores: Map<string, Store>): DemoControls {
 interface Shared {
   /** Each mailbox's store, for the tests' controls. */
   stores: Map<string, Store>;
+  faults: Faults;
   admin: AdminApi;
   personal: PersonalApi;
   calendars: CalendarApi;
@@ -229,7 +249,7 @@ function createDemoVacation(): VacationApi {
 function createMailbox(
   accountId: string,
   openAccount: (id: string) => Promise<MailSource>,
-  { stores, admin, personal, calendars, contacts, signatures, vacation, filters }: Shared,
+  { stores, faults, admin, personal, calendars, contacts, signatures, vacation, filters }: Shared,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -286,6 +306,11 @@ function createMailbox(
       return { ...countUnread(groupThreads(all), rules, tabs), list: { total: threads.size, unread } };
     },
     push: async (changes) => {
+      faults.pushed++;
+      if (faults.pushes.count > 0) {
+        faults.pushes.count--;
+        throw faults.pushes.refuse ? new Error('Demo: change refused') : new UnavailableError('Demo: out of reach');
+      }
       for (const change of changes) {
         if (change.type === 'destroy') {
           emails.delete(change.id);
