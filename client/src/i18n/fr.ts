@@ -248,6 +248,8 @@ export const fr = {
   discardDraft: 'Supprimer le brouillon',
   noSubject: '(Sans objet)',
   sendLater: 'Envoyer plus tard',
+  answered: 'Répondu',
+  forwarded: 'Transféré',
   sendAnywayTitle: 'Envoyer quand même ?',
   noSubjectWarning: 'Ce message n’a pas d’objet.',
   noAttachmentWarning: 'Le message parle d’une pièce jointe, mais aucun fichier n’est joint.',

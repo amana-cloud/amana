@@ -22,6 +22,8 @@ interface Options {
   notify: (text: string, undo?: () => void) => number;
   /** The toast's "Undo" no longer applies (it is too late). */
   expire: (toast: number) => void;
+  /** A message has left (or is held by the server until its time). */
+  onSent: (draft: Draft) => void;
   /** A save or a send the server refused (or the session ended). */
   onError: (error: unknown, folder: 'drafts' | 'sent') => void;
   texts: { draftSaved: string; draftDeleted: string; sent: string; scheduledFor: (at: string) => string };
@@ -192,9 +194,10 @@ export function useComposer(initial: Draft | undefined, options: Options) {
 
   /** Sends the message, in place of its draft; it comes back to the composer if the server refuses it. */
   const submit = async (entry: Open, announce: boolean, scheduled?: string) => {
-    const { persist, storeAs, notify, onError, texts } = current.current;
+    const { persist, storeAs, notify, onError, onSent, texts } = current.current;
     try {
       const { complete } = await persist(entry.id, storeAs(entry.value, 'sent', scheduled));
+      onSent(entry.value);
       if (complete && announce) notify(scheduled ? texts.scheduledFor(scheduled) : texts.sent);
     } catch (error) {
       onError(error, 'sent');

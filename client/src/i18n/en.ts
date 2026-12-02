@@ -226,6 +226,8 @@ export const en: Messages = {
   discardDraft: 'Discard draft',
   noSubject: '(No subject)',
   sendLater: 'Send later',
+  answered: 'Replied',
+  forwarded: 'Forwarded',
   sendAnywayTitle: 'Send anyway?',
   noSubjectWarning: 'This message has no subject.',
   noAttachmentWarning: 'The message mentions an attachment, but no file is attached.',

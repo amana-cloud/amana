@@ -216,6 +216,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             setToast(null);
           }),
       ),
+    // The message answered or forwarded says so, here and in other mail clients.
+    onSent: ({ answering }) =>
+      answering && setEmails((list) => list.map((e) => (e.id === answering.id ? { ...e, [answering.as]: true } : e))),
     expire: (id) => setToast((shown) => (shown?.id === id ? { ...shown, undo: undefined } : shown)),
     onError: (error, folder) => {
       if (error instanceof AuthError) return onSignOut(true);
@@ -757,6 +760,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       body: quote(email, body),
       attachments: [],
       references: referencesOf(email),
+      answering: { id: email.id, as: 'answered' },
     };
   };
 
@@ -770,8 +774,16 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         subject: formatSubject(email.subject, 'forward'),
         body: forwardBody(email, body, t, formatFull(email.date)),
         attachments: email.attachments ?? [],
+        answering: { id: email.id, as: 'forwarded' },
       }),
     );
+
+  /** The message a saved reply answers (its last reference), when it is loaded. */
+  const answeredBy = (draft: Email): Draft['answering'] => {
+    const replied = draft.references?.at(-1);
+    const original = replied && emails.find((e) => e.messageId === replied);
+    return original ? { id: original.id, as: 'answered' } : undefined;
+  };
 
   const editDraft = (email: Email) =>
     withText(email, (body) =>
@@ -786,6 +798,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         body,
         attachments: email.attachments ?? [],
         references: email.references,
+        answering: answeredBy(email),
       }),
     );
 

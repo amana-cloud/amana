@@ -250,6 +250,30 @@ test('a discarded draft comes back with "Undo"', async ({ mailbox }) => {
   await expect(mailbox.row('Jeté trop vite')).toBeVisible();
 });
 
+test('a message replied to or forwarded says so in the list, once the reply has left', async ({ mailbox, page }) => {
+  const row = mailbox.row(TEAM_MEETING);
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  const composer = composerOf(page);
+  await composer.getByPlaceholder('Votre message…').fill('Ça me va.');
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  await expect(composer).toBeHidden();
+  await expect(row.getByRole('img', { name: 'Répondu' })).toHaveCount(0);
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  // Once the few seconds of "Undo" are over.
+  await expect(row.getByRole('img', { name: 'Répondu' })).toBeVisible({ timeout: 15_000 });
+
+  await mailbox.openConversation('Budget prévisionnel');
+  await mailbox.reader.getByRole('button', { name: 'Transférer' }).first().click();
+  await composer.getByRole('combobox', { name: 'À' }).fill('hugo@amana.test');
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  if (await back.isVisible()) await back.click();
+  await expect(mailbox.row('Budget prévisionnel').getByRole('img', { name: 'Transféré' })).toBeVisible({
+    timeout: 15_000,
+  });
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

@@ -7,7 +7,12 @@ export const samePlace = (a: Email, b: Email) =>
   a.labels.length === b.labels.length &&
   a.labels.every((label, index) => label === b.labels[index]);
 
-const sameState = (a: Email, b: Email) => samePlace(a, b) && a.read === b.read && a.starred === b.starred;
+const sameState = (a: Email, b: Email) =>
+  samePlace(a, b) &&
+  a.read === b.read &&
+  a.starred === b.starred &&
+  Boolean(a.answered) === Boolean(b.answered) &&
+  Boolean(a.forwarded) === Boolean(b.forwarded);
 
 /** What changed between the last state known to the server and the local list. */
 export function diff(server: Map<string, Email>, local: Email[]): Change[] {
@@ -36,6 +41,9 @@ export function diff(server: Map<string, Email>, local: Email[]): Change[] {
 export interface EmailPatch {
   read?: boolean;
   starred?: boolean;
+  /** Replied to, forwarded: only ever set, once the answer has left. */
+  answered?: boolean;
+  forwarded?: boolean;
   /** Moved from one folder to another. */
   folder?: { from: StorageFolder; to: StorageFolder };
   labels?: { add: string[]; remove: string[] };
@@ -46,6 +54,8 @@ export function patchOf(before: Email, after: Email): EmailPatch {
   const patch: EmailPatch = {};
   if (before.read !== after.read) patch.read = after.read;
   if (before.starred !== after.starred) patch.starred = after.starred;
+  if (Boolean(before.answered) !== Boolean(after.answered)) patch.answered = Boolean(after.answered);
+  if (Boolean(before.forwarded) !== Boolean(after.forwarded)) patch.forwarded = Boolean(after.forwarded);
   if (before.folder !== after.folder) patch.folder = { from: before.folder, to: after.folder };
   const add = after.labels.filter((l) => !before.labels.includes(l));
   const remove = before.labels.filter((l) => !after.labels.includes(l));
@@ -58,6 +68,8 @@ export function applyPatch(email: Email, patch: EmailPatch): Email {
   const next = { ...email };
   if (patch.read !== undefined) next.read = patch.read;
   if (patch.starred !== undefined) next.starred = patch.starred;
+  if (patch.answered !== undefined) next.answered = patch.answered;
+  if (patch.forwarded !== undefined) next.forwarded = patch.forwarded;
   if (patch.folder) next.folder = patch.folder.to;
   if (patch.labels) {
     const { add, remove } = patch.labels;
@@ -71,6 +83,8 @@ export function invertPatch(patch: EmailPatch): EmailPatch {
   return {
     ...(patch.read !== undefined && { read: !patch.read }),
     ...(patch.starred !== undefined && { starred: !patch.starred }),
+    ...(patch.answered !== undefined && { answered: !patch.answered }),
+    ...(patch.forwarded !== undefined && { forwarded: !patch.forwarded }),
     ...(patch.folder && { folder: { from: patch.folder.to, to: patch.folder.from } }),
     ...(patch.labels && { labels: { add: patch.labels.remove, remove: patch.labels.add } }),
   };

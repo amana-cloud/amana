@@ -237,6 +237,9 @@ export interface Email {
   date: string;
   read: boolean;
   starred: boolean;
+  /** Replied to, or forwarded, by the person ($answered, $forwarded). */
+  answered?: boolean;
+  forwarded?: boolean;
   labels: string[];
   attachments?: Attachment[];
   /** Of a message held by the server until a time the person chose: that time (ISO 8601). */
@@ -272,6 +275,8 @@ export interface Draft {
   attachments: Attachment[];
   /** Message-IDs of the conversation, oldest first, when replying. */
   references?: string[];
+  /** The message replied to or forwarded: marked so once this one is sent. */
+  answering?: { id: string; as: 'answered' | 'forwarded' };
 }
 
 /** A card of the person's address book. */

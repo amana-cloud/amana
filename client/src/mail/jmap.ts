@@ -1030,6 +1030,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       category: categoryIn(e.keywords),
       read: Boolean(e.keywords.$seen),
       starred: Boolean(e.keywords.$flagged),
+      answered: Boolean(e.keywords.$answered),
+      forwarded: Boolean(e.keywords.$forwarded),
       labels: Object.keys(e.mailboxIds).filter((id) => labelIds.has(id)),
       attachments: attachments.length > 0 ? attachments : undefined,
       messageId: e.messageId?.[0],
@@ -1538,6 +1540,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const update: Args = {};
     if (patch.read !== undefined) update['keywords/$seen'] = patch.read || null;
     if (patch.starred !== undefined) update['keywords/$flagged'] = patch.starred || null;
+    if (patch.answered !== undefined) update['keywords/$answered'] = patch.answered || null;
+    if (patch.forwarded !== undefined) update['keywords/$forwarded'] = patch.forwarded || null;
     if (patch.folder?.to === 'personal') {
       const personal = roleMailbox('personal');
       if (!personal) throw new Error('No mailbox for personal');
