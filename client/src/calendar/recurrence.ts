@@ -119,18 +119,53 @@ function signedMinutes(duration: string): number | null {
   return (match[1] === '-' ? -1 : 1) * (days * 1440 + minutes);
 }
 
+/** Of an alert, the reminder it is in minutes before the start: one shown, offset from the start; null for others. */
+function reminderOf({ trigger, action }: Alert): number | null {
+  if ((action ?? 'display') !== 'display') return null;
+  if (trigger['@type'] !== 'OffsetTrigger' || (trigger.relativeTo ?? 'start') !== 'start' || !trigger.offset)
+    return null;
+  const offset = signedMinutes(trigger.offset);
+  return offset === null ? null : -offset;
+}
+
 /**
- * Reminders in minutes before the start, from JSCalendar alerts: offsets from the start.
- * Others (at a fixed time, from the end) are not the app's, and left out.
+ * Reminders in minutes before the start, from JSCalendar alerts: shown, offset from the start.
+ * Others (at a fixed time, from the end, by email) are not the app's, and left out.
  */
 export function remindersOf(alerts: Record<string, Alert> | null | undefined): number[] {
-  const minutes = Object.values(alerts ?? {}).flatMap(({ trigger }) => {
-    if (trigger['@type'] !== 'OffsetTrigger' || (trigger.relativeTo ?? 'start') !== 'start' || !trigger.offset)
-      return [];
-    const offset = signedMinutes(trigger.offset);
-    return offset === null ? [] : [-offset];
+  const minutes = Object.values(alerts ?? {}).flatMap((alert) => {
+    const before = reminderOf(alert);
+    return before === null ? [] : [before];
   });
   return [...new Set(minutes)].sort((a, b) => a - b);
+}
+
+/**
+ * The alerts of an event whose reminders the form set, over those it had: the alerts the form
+ * cannot show (at a fixed time, by email…) are kept as they are, and so are those of a reminder
+ * kept (their key, what another app put on them); new reminders are added.
+ */
+export function alertsFor(
+  reminders: number[],
+  previous: Record<string, Alert> | null | undefined,
+): Record<string, Alert> | null {
+  const out: Record<string, Alert> = {};
+  const left = [...new Set(reminders)];
+  for (const [key, alert] of Object.entries(previous ?? {})) {
+    const before = reminderOf(alert);
+    if (before === null) out[key] = alert;
+    else if (left.includes(before)) {
+      out[key] = alert;
+      left.splice(left.indexOf(before), 1);
+    }
+  }
+  let n = 0;
+  for (const alert of Object.values(alertsOf(left) ?? {})) {
+    let key = `r${++n}`;
+    while (key in out || (previous && key in previous)) key = `r${++n}`;
+    out[key] = alert;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** JSCalendar alerts from reminders in minutes before the start; null for none. */
@@ -709,8 +744,11 @@ export function occurrenceChanged(
   existing: Override | undefined,
   next: NewCalendarEvent,
   seriesZone: string | null,
+  /** The series' alerts: those of the occurrence the form cannot show are kept. */
+  seriesAlerts: Record<string, Alert> | null | undefined,
 ): Override {
   const changed = overrideOf(next, seriesZone);
+  changed.alerts = alertsFor(next.reminders, patched(seriesAlerts, existing ?? {}, 'alerts'));
   const replaced = (key: string) => key in changed || Object.keys(changed).some((p) => key.startsWith(`${p}/`));
   const kept = Object.entries(existing ?? {}).filter(([key]) => key !== 'excluded' && !replaced(key));
   return { ...Object.fromEntries(kept), ...changed };

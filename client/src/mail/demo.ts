@@ -3,6 +3,7 @@ import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
 import { counterAccepted, invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
 import {
+  alertsFor,
   alertsOf,
   answered,
   type EventSeries,
@@ -918,7 +919,7 @@ function createDemoCalendars(): CalendarApi {
           rules: rulesFor(next) ?? previous.rules,
         })
       : {},
-    alerts: alertsOf(next.reminders) ?? {},
+    alerts: alertsFor(next.reminders, previous?.alerts) ?? {},
     ...(() => {
       const before = previous ? participantList(previous.participants, previous.organizer) : [];
       const moved = !!previous && rescheduled(previous, { ...timingOf(next), rules: rulesFor(next) ?? previous.rules });
@@ -950,7 +951,12 @@ function createDemoCalendars(): CalendarApi {
       const found = find(event);
       if (!found) return;
       if (event.occurrence && scope === 'occurrence') {
-        found.overrides[event.occurrence] = occurrenceChanged(found.overrides[event.occurrence], form, found.timeZone);
+        found.overrides[event.occurrence] = occurrenceChanged(
+          found.overrides[event.occurrence],
+          form,
+          found.timeZone,
+          found.alerts,
+        );
         return;
       }
       series.splice(series.indexOf(found), 1, fromForm(found.id, form, found));

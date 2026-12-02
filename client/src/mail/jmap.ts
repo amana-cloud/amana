@@ -2,6 +2,7 @@ import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { addDays, isoDate } from '../calendar/dates';
 import {
   counterAccepted,
+  type DefaultAlerts,
   eventToAdd,
   invitationOf,
   isCalendarPart,
@@ -9,8 +10,9 @@ import {
   seriesOf,
 } from '../calendar/jscalendar';
 import {
+  type Alert,
   addressOf,
-  alertsOf,
+  alertsFor,
   answered,
   locationsOf,
   occurrenceChanged,
@@ -284,6 +286,8 @@ function jmapEventOf(
   organizer: Contact,
   previous: EventParticipant[] = [],
   moved = false,
+  /** The alerts it has: those the form cannot show are kept. */
+  previousAlerts: Record<string, Alert> | null = null,
 ): Args {
   const { allDay, start, duration, timeZone } = timingOf(next);
   const rules = rulesFor(next);
@@ -291,7 +295,7 @@ function jmapEventOf(
     title: next.title,
     description: next.description,
     locations: locationsOf(next.location),
-    alerts: alertsOf(next.reminders),
+    alerts: alertsFor(next.reminders, previousAlerts),
     // The calendar's own default alerts would come on top of the person's choice.
     useDefaultAlerts: false,
     start,
@@ -1953,17 +1957,44 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           (chunk): Invocation => ['CalendarEvent/get', { accountId: calendar.accountId, ids: chunk }, String(i)],
         ),
       );
-      const [results, mine] = await Promise.all([
+      // The calendars' own alerts, for the events that use them.
+      const accounts = [...new Set(shown.map((c) => c.accountId))];
+      const [results, mine, defaults] = await Promise.all([
         requestAll([CALENDARS], gets),
         participantIdentities().then((list) => list.map((c) => c.email)),
+        requestAll(
+          [CALENDARS],
+          accounts.map(
+            (account): Invocation => [
+              'Calendar/get',
+              {
+                accountId: account,
+                ids: shown.filter((c) => c.accountId === account).map((c) => c.id),
+                properties: ['id', 'defaultAlertsWithTime', 'defaultAlertsWithoutTime'],
+              },
+              account,
+            ],
+          ),
+          // A server without them: the events' own alerts only, never no calendar.
+        ).catch((error) => {
+          console.warn('Default alerts unavailable', error);
+          return [] as Args[];
+        }),
       ]);
+      const alertsOfCalendar = new Map(
+        defaults.flatMap((result, n) =>
+          ((result.list ?? []) as (DefaultAlerts & { id: string })[]).map((c) => [`${accounts[n]}/${c.id}`, c]),
+        ),
+      );
       const found: JmapEvent[][] = shown.map(() => []);
       results.forEach((result, n) => {
         found[Number(gets[n][2])].push(...(result.list as JmapEvent[]));
       });
       return shown.flatMap((calendar, i) =>
         occurrencesOfAll(
-          found[i].map((e) => seriesOf(e, calendar, mine)),
+          found[i].map((e) =>
+            seriesOf(e, calendar, mine, alertsOfCalendar.get(`${calendar.accountId}/${calendar.id}`)),
+          ),
           from,
           to,
           floatingZone,
@@ -1982,8 +2013,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       // Changed by its organizer only: anyone else's change would make the person its organizer.
       if (event.organizedElsewhere) throw new Error('The event is organized by someone else');
       if (event.occurrence && scope === 'occurrence') {
-        const overrides = await overridesOf(event);
-        overrides[event.occurrence] = occurrenceChanged(overrides[event.occurrence], next, event.seriesZone);
+        const current = await currentEvent(event);
+        const overrides = current.recurrenceOverrides ?? {};
+        overrides[event.occurrence] = occurrenceChanged(
+          overrides[event.occurrence],
+          next,
+          event.seriesZone,
+          current.useDefaultAlerts ? null : current.alerts,
+        );
         await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
         return;
       }
@@ -1999,7 +2036,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       const moved = rescheduled(before, { ...timing, rules });
       const patch: Args = {
         calendarIds: { [next.calendar.id]: true },
-        ...jmapEventOf(next, own, event.participants, moved),
+        ...jmapEventOf(next, own, event.participants, moved, current.useDefaultAlerts ? null : current.alerts),
       };
       // A new version for those invited (RFC 5546 §2.1.4), whether or not the server counts it itself.
       if (moved && patch.participants) patch.sequence = (current.sequence ?? 0) + 1;

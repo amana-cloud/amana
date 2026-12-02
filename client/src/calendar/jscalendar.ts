@@ -46,8 +46,22 @@ export interface JsEvent {
   status?: string | null;
 }
 
-/** An event as the calendar computes its occurrences, in this calendar; the person's addresses tell theirs apart. */
-export function seriesOf(e: JsEvent, calendar: Pick<Calendar, 'id' | 'accountId'>, mine: string[]): EventSeries {
+/** JMAP for Calendars: the alerts a calendar gives the events that use its own (useDefaultAlerts). */
+export interface DefaultAlerts {
+  defaultAlertsWithTime?: Record<string, Alert> | null;
+  defaultAlertsWithoutTime?: Record<string, Alert> | null;
+}
+
+/**
+ * An event as the calendar computes its occurrences, in this calendar; the person's addresses tell
+ * theirs apart. One using its calendar's default alerts is reminded by those.
+ */
+export function seriesOf(
+  e: JsEvent,
+  calendar: Pick<Calendar, 'id' | 'accountId'>,
+  mine: string[],
+  defaults: DefaultAlerts = {},
+): EventSeries {
   const organizer = e.participants ? addressOf(e.organizerCalendarAddress ?? e.replyTo?.imip) || null : null;
   return {
     id: e.id,
@@ -64,7 +78,12 @@ export function seriesOf(e: JsEvent, calendar: Pick<Calendar, 'id' | 'accountId'
     duration: e.duration ?? 'PT0S',
     rules: e.recurrenceRules ?? [],
     overrides: e.recurrenceOverrides ?? {},
-    alerts: e.alerts ?? {},
+    alerts:
+      (e.useDefaultAlerts
+        ? e.showWithoutTime
+          ? defaults.defaultAlertsWithoutTime
+          : defaults.defaultAlertsWithTime
+        : e.alerts) ?? {},
     participants: e.participants ?? null,
     organizer,
     me: meOf(e.participants, organizer, mine),
