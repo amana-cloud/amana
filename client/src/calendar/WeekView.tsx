@@ -2,13 +2,14 @@ import { useLayoutEffect, useRef } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { CalendarEvent } from '../types';
-import { daysOfWeek, isoDate, sameDay } from './dates';
+import { isoDate, sameDay } from './dates';
 import { EventChip, eventStyle } from './EventChip';
 import { eventKey, placeDay, placeWeek } from './events';
 import { offsetOf } from './zone';
 
 interface Props {
-  day: Date;
+  /** The days shown side by side: a week, or one day. */
+  days: Date[];
   /** The time now, in the zone shown. */
   now: Date;
   zone: string;
@@ -33,10 +34,10 @@ function hourLabel(lang: string): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat(lang, twelveHour ? { hour: 'numeric' } : { hour: '2-digit', minute: '2-digit' });
 }
 
-/** A week, hour by hour. It opens scrolled to the morning, the night above. */
-export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }: Props) {
+/** A week, or a day, hour by hour. It opens scrolled to the morning, the night above. */
+export function WeekView({ days, now, zone, events, colorOf, onCreateAt, onOpen }: Props) {
   const { lang } = useI18n();
-  const days = daysOfWeek(day);
+  const columns = { gridTemplateColumns: `3.5rem repeat(${days.length}, minmax(0, 1fr))` };
   const scrollRef = useRef<HTMLDivElement>(null);
   const weekday = new Intl.DateTimeFormat(lang, { weekday: 'short' });
   const fullDate = new Intl.DateTimeFormat(lang, { dateStyle: 'full' });
@@ -53,7 +54,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Both rows keep room for the scrollbar, so the days line up with their columns. */}
-      <div className="border-line grid [scrollbar-gutter:stable] grid-cols-[3.5rem_repeat(7,minmax(0,1fr))] overflow-hidden border-b">
+      <div className="border-line grid [scrollbar-gutter:stable] overflow-hidden border-b" style={columns}>
         <span className="text-fg-muted self-end px-1 pb-1 text-[10px]">{offset}</span>
         {days.map((d) => {
           const isToday = sameDay(d, now);
@@ -84,7 +85,8 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
       {allDayRows > 0 && (
         <div
           data-testid="all-day"
-          className="border-line grid [scrollbar-gutter:stable] grid-cols-[3.5rem_repeat(7,minmax(0,1fr))] gap-y-0.5 overflow-hidden border-b py-1"
+          className="border-line grid [scrollbar-gutter:stable] gap-y-0.5 overflow-hidden border-b py-1"
+          style={columns}
         >
           {allDay.map(({ event, from, to, row }) => (
             <div
@@ -99,7 +101,7 @@ export function WeekView({ day, now, zone, events, colorOf, onCreateAt, onOpen }
       )}
 
       <div ref={scrollRef} className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto">
-        <div className="relative grid grid-cols-[3.5rem_repeat(7,minmax(0,1fr))]" style={{ height: 24 * HOUR }}>
+        <div className="relative grid" style={{ ...columns, height: 24 * HOUR }}>
           <div aria-hidden="true" className="relative">
             {HOURS.slice(1).map((h) => (
               <span

@@ -193,6 +193,33 @@ export async function arrived(username: string, subject: string): Promise<string
   throw new Error(`No message "${subject}" for ${username}`);
 }
 
+/** Puts a Sieve script on a user's account and makes it the one that runs, as the mail server's administrator. */
+export async function runScript(username: string, name: string, text: string) {
+  const account = (await mailAccounts()).find((a) => a.name === username);
+  if (!account) throw new Error(`No mail account named ${username}`);
+  const response = await fetch(`${JMAP_URL}/`, {
+    method: 'POST',
+    headers: { authorization: ADMIN, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:sieve', 'urn:ietf:params:jmap:blob'],
+      methodCalls: [
+        [
+          'Blob/upload',
+          { accountId: account.id, create: { b: { data: [{ 'data:asText': text }], type: 'application/sieve' } } },
+          'u',
+        ],
+        [
+          'SieveScript/set',
+          { accountId: account.id, create: { s: { name, blobId: '#b' } }, onSuccessActivateScript: '#s' },
+          's',
+        ],
+      ],
+    }),
+  });
+  const [, [, result]] = (await response.json()).methodResponses;
+  if (!result.created?.s) throw new Error(`Sieve script for ${username}: ${JSON.stringify(result)}`);
+}
+
 /** The Sieve script that runs for a user, as the mail server's administrator reads it; null for none. */
 export async function activeScript(username: string): Promise<{ name: string; text: string } | null> {
   const account = (await mailAccounts()).find((a) => a.name === username);
