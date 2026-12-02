@@ -40,6 +40,13 @@ async function reset(page: Page) {
   const settings = await settingsOf(page);
   const filters = settings.getByRole('region', { name: 'Filtres' });
   const remove = filters.getByRole('button', { name: 'Supprimer le filtre' });
+  // Both parts show once read from the server: counted before, the filters would seem none.
+  await expect(filters.getByRole('button', { name: 'Ajouter un filtre' })).toBeVisible();
+  await expect(
+    settings
+      .getByRole('region', { name: 'Réponse automatique' })
+      .getByRole('switch', { name: /Répondre automatiquement/ }),
+  ).toBeVisible();
   while ((await remove.count()) > 0) {
     const before = await remove.count();
     await remove.first().click();
