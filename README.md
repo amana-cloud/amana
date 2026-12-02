@@ -151,8 +151,8 @@ cd client
 VITE_OIDC_ISSUER=https://id.example.org/realms/amana VITE_OIDC_CLIENT_ID=amana-web bun run build
 ```
 
-Serve `client/dist/` with a fallback to `index.html` for any path that is not a file, as `/admin`
-and `/calendar` are the app's own routes. `VITE_OIDC_ACCOUNT_URL`, optional, links the provider's
+Serve `client/dist/` with a fallback to `index.html` for any path that is not a file, as `/admin`,
+`/calendar` and `/contacts` are the app's own routes. `VITE_OIDC_ACCOUNT_URL`, optional, links the provider's
 account page (password, sessions) from the account panel.
 
 Everything else stays on the private network:
