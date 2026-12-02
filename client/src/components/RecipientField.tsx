@@ -148,6 +148,16 @@ export function RecipientField({
           value={text}
           placeholder={value.length === 0 ? placeholder : undefined}
           onChange={(e) => onInput(e.target.value)}
+          onPaste={(e) => {
+            // A list of addresses alone (a column of a spreadsheet, a line of them): one chip each.
+            const parts = e.clipboardData
+              .getData('text')
+              .split(/[\s,;]+/)
+              .filter(Boolean);
+            if (parts.length < 2 || !parts.every(isValidEmail)) return;
+            e.preventDefault();
+            add(parseAddresses(parts.join(','), contacts), text);
+          }}
           onKeyDown={onKeyDown}
           onFocus={() => setFocused(true)}
           onBlur={() => {

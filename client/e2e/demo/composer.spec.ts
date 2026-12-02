@@ -318,6 +318,20 @@ test('a file uploads as soon as it is attached, closing waits for it, and a past
   await expect(composer.getByRole('list', { name: 'Pièces jointes' })).toContainText('image.png');
 });
 
+test('a pasted list of addresses becomes one recipient each', async ({ mailbox }) => {
+  const composer = await newMessage(mailbox);
+  const to = composer.getByRole('combobox', { name: 'À' });
+  await to.evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'ana@exemple.test\nbruno@exemple.test  claire@exemple.test;');
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  for (const address of ['ana@exemple.test', 'bruno@exemple.test', 'claire@exemple.test']) {
+    await expect(composer.getByTitle(address, { exact: true })).toBeVisible();
+  }
+  await expect(to).toHaveValue('');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
