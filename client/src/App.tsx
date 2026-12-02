@@ -38,7 +38,7 @@ import { Sidebar } from './components/Sidebar';
 import { ThreadView } from './components/ThreadView';
 import { Toast } from './components/Toast';
 import { emptyDraft, formatAddress, formatSubject, forwardBody } from './compose';
-import { collectContacts } from './contacts';
+import { byUse, collectContacts } from './contacts';
 import { cx } from './cx';
 import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
@@ -385,10 +385,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       },
     );
   };
-  const contacts = useMemo(
-    () => (composing || calendarOpen ? suggestable(cards, directory, collectContacts(emails, me), me) : []),
-    [composing, calendarOpen, cards, directory, emails, me],
-  );
+  const contacts = useMemo(() => {
+    if (!composing && !calendarOpen) return [];
+    // Whoever they come from, the people written with most (and lately) come first.
+    const collected = collectContacts(emails, me);
+    return byUse(suggestable(cards, directory, collected, me), collected);
+  }, [composing, calendarOpen, cards, directory, emails, me]);
 
   // Unread badges, counted by the server: again whenever its state is read again. Kept with the
   // messages as they were when asked, so that local edits move them at once (adjustCounts).

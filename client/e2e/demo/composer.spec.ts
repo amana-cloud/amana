@@ -332,6 +332,21 @@ test('a pasted list of addresses becomes one recipient each', async ({ mailbox }
   await expect(to).toHaveValue('');
 });
 
+test('suggestions put names and addresses starting with what is typed first, the most written with first', async ({
+  mailbox,
+}) => {
+  const composer = await newMessage(mailbox);
+  const to = composer.getByRole('combobox', { name: 'À' });
+  await to.fill('la');
+  const names = composer.getByRole('listbox').getByRole('option');
+  // Camille Laurent: written with the most, and her name starts with it.
+  await expect(names.first()).toContainText('Camille Laurent');
+  // Clara only has it inside her name: after everyone whose name or address starts with it.
+  const all = await names.allInnerTexts();
+  const clara = all.findIndex((text) => text.includes('Clara Simon'));
+  expect(clara).toBeGreaterThan(all.findIndex((text) => text.includes('Damien Lambert')));
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
