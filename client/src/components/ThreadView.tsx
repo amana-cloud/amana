@@ -19,12 +19,13 @@ import { excerpt, sameAddress } from '../format';
 import { useI18n } from '../i18n';
 import type { MessageHtml } from '../mail/source';
 import { type Conversation, replyTarget as findReplyTarget, type Scope, splitQuote } from '../threads';
-import type { Attachment, CalendarEvent, Contact, Email, Label, ParticipationStatus } from '../types';
+import type { Attachment, CalendarEvent, Contact, Draft, Email, Label, ParticipationStatus } from '../types';
 import { Avatar } from './Avatar';
 import { ConversationActions, type ConversationHandlers } from './ConversationActions';
 import { IconButton } from './IconButton';
 import { InvitationCard } from './InvitationCard';
 import { LabelChips } from './LabelChips';
+import { LinkGuard } from './LinkGuard';
 import { MessageHtmlView } from './MessageHtml';
 import { Recipients } from './Recipients';
 
@@ -44,6 +45,8 @@ interface Props extends ConversationHandlers {
   onReply: (email: Email) => void;
   onReplyAll: (email: Email) => void;
   onForward: (email: Email) => void;
+  /** Writes a new message, from a mailto: link of a message. */
+  onCompose: (draft: Partial<Draft>) => void;
   /** Resumes a draft; absent in a colleague's delegated mailbox, whose drafts stay theirs. */
   onEditDraft?: (email: Email) => void;
   /** Saves an attachment; absent when attachments have no content (demo data). */
@@ -92,7 +95,11 @@ export function ThreadView(props: Props) {
     );
   }
   // Keyed so expansion state resets when another conversation is opened.
-  return <Thread key={conversation.id} {...props} conversation={conversation} />;
+  return (
+    <LinkGuard onCompose={props.onCompose}>
+      <Thread key={conversation.id} {...props} conversation={conversation} />
+    </LinkGuard>
+  );
 }
 
 function Thread({
@@ -109,6 +116,7 @@ function Thread({
   onReply,
   onReplyAll,
   onForward,
+  onCompose: _onCompose,
   onEditDraft,
   onDownload,
   loadHtml,

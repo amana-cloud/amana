@@ -1,0 +1,81 @@
+import { parseAddresses } from './contacts';
+import type { Contact, Draft } from './types';
+
+/**
+ * Links found in received mail: where they really go, and what to open in Amana instead (mailto).
+ */
+
+/** What a link is: a message to write, a page to open, or nothing Amana opens. */
+export type LinkTarget =
+  | { kind: 'mail'; draft: Partial<Draft> }
+  | { kind: 'web'; url: string; host: string }
+  | { kind: 'other' };
+
+/** The addresses of a mailto list (comma-separated, percent-encoded), named as typed ones are. */
+function addresses(list: string): Contact[] {
+  return parseAddresses(safeDecode(list), []).filter((c) => /^[^\s@<>]+@[^\s@<>]+$/.test(c.email));
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** A mailto: URI (RFC 6068) as a draft: recipients, subject and text. */
+export function parseMailto(href: string): Partial<Draft> {
+  const [path, query = ''] = href.replace(/^mailto:/i, '').split('?', 2);
+  const draft: Partial<Draft> = { to: addresses(path), cc: [] };
+  // Not URLSearchParams: "+" is a plus in a mailto, not a space.
+  for (const pair of query.split('&')) {
+    const [key, value = ''] = pair.split('=', 2);
+    const name = key.toLowerCase();
+    if (name === 'to') draft.to = [...(draft.to ?? []), ...addresses(value)];
+    else if (name === 'cc') draft.cc = [...(draft.cc ?? []), ...addresses(value)];
+    else if (name === 'subject') draft.subject = safeDecode(value);
+    else if (name === 'body') draft.body = safeDecode(value);
+  }
+  return draft;
+}
+
+/** Where a link of a message leads. The host comes out of the URL parser, in punycode (xn--) when not ASCII. */
+export function linkTarget(href: string): LinkTarget {
+  if (/^mailto:/i.test(href)) return { kind: 'mail', draft: parseMailto(href) };
+  try {
+    const url = new URL(href);
+    if (url.protocol === 'https:' || url.protocol === 'http:')
+      return { kind: 'web', url: url.href, host: url.hostname };
+  } catch {
+    // Not a URL: nothing to open.
+  }
+  return { kind: 'other' };
+}
+
+/** A domain name as typed in a text: labels of letters (any script), digits and dashes, a TLD of letters. */
+const DOMAIN = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+\p{L}{2,63}$/u;
+
+/** The host a link's text names, when it reads like an address ("www.bank.example", "https://…"); null otherwise. */
+export function hostInText(text: string): string | null {
+  const word = text.trim().replace(/[.,;:!?)]+$/, '');
+  if (!word || /\s/.test(word)) return null;
+  const candidate = /^[a-z][a-z\d+.-]*:\/\//i.test(word) ? word : `https://${word}`;
+  try {
+    const { hostname } = new URL(candidate);
+    // Only what looks like a domain: "Click here" is no host.
+    const typed = safeDecode(word.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').split(/[/?#:@]/)[0]);
+    return DOMAIN.test(typed) ? hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The domain a host belongs to, for comparing them ("www.bank.example" and "bank.example" are one). */
+const bare = (host: string) => host.toLowerCase().replace(/^www\./, '');
+
+/** True when the text of a link names another host than the one it goes to: the classic phishing link. */
+export function misleadingText(text: string, host: string): boolean {
+  const shown = hostInText(text);
+  return shown !== null && bare(shown) !== bare(host);
+}

@@ -251,6 +251,12 @@ export const en: Messages = {
   imagesBlocked: 'Images hidden to prevent tracking.',
   showImages: 'Show images',
   htmlUnavailable: 'The formatting of this message could not be loaded. Here is its text version.',
+  // Links of received mail
+  openLinkTitle: 'Open this link?',
+  linkLeadsTo: 'This link leads to',
+  linkMismatch: (shown: string) =>
+    `The link’s text shows “${shown}”, but it leads to another site. This is often a sign of phishing.`,
+  openLink: 'Open link',
   textUnavailable: 'The full text of this message could not be loaded. Here is its beginning.',
   messageUnavailable: 'The message could not be loaded. Try again in a moment.',
   searchFailed: 'Searching on the server failed: results only cover the messages already loaded.',

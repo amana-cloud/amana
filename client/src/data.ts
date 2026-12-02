@@ -344,6 +344,19 @@ const curated: DemoEmail[] = [
     labels: [],
   },
   {
+    id: 'm-parcel',
+    folder: 'archive',
+    from: { name: 'Colis Express', email: 'suivi@colis-express.example' },
+    to: [me],
+    subject: 'Votre colis est en route',
+    hasHtml: true,
+    body: 'Bonjour,\n\nVotre colis est en route. Suivez-le sur https://colis-express.example/suivi/42 ou écrivez-nous à aide@colis-express.example.\n\nColis Express',
+    date: ago(40),
+    read: true,
+    starred: false,
+    labels: [],
+  },
+  {
     id: 'm15',
     folder: 'spam',
     from: { name: 'Super Gagnant', email: 'win@promo-incroyable.example' },
@@ -475,11 +488,26 @@ function generatedCount(): number {
 }
 
 /**
+ * A delivery notice: an honest link, one whose text names another site (its "o" is a Cyrillic one,
+ * xn--clis-express-4fk), a mailto link.
+ */
+const parcelHtml = `<!doctype html>
+<html><body style="font-family: Helvetica, Arial, sans-serif; color:#28344a;">
+  <h1 style="font-size:20px;">Votre colis est en route</h1>
+  <p><a href="https://colis-express.example/suivi/42">Suivre mon colis</a></p>
+  <p>Frais de douane à régler : <a href="https://c\u043elis-express.example/payer">www.colis-express.example/payer</a></p>
+  <p><a href="mailto:aide@colis-express.example?subject=Mon%20colis%2042&amp;body=Bonjour%2C">Écrire au service client</a></p>
+  <p><a href="#bas">Aller en bas</a></p>
+  <p id="bas">Colis Express</p>
+</body></html>`;
+
+/**
  * HTML versions of demo messages, by id: what a bank's mailing really looks
  * like, remote logo and tracking pixel included. Images are "remote" (served
  * from the app's public folder by absolute URL): hidden until the reader asks.
  */
 export function demoHtml(id: string): string | null {
+  if (id === 'm-parcel') return parcelHtml;
   if (id !== 'm2') return null;
   const asset = `${location.origin}/demo/banque-horizon.svg`;
   return `<!doctype html>

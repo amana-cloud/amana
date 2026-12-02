@@ -274,6 +274,12 @@ export const fr = {
   imagesBlocked: 'Images masquées pour empêcher le pistage.',
   showImages: 'Afficher les images',
   htmlUnavailable: 'La mise en forme de ce message n’a pas pu être chargée. Voici sa version texte.',
+  // Links of received mail
+  openLinkTitle: 'Ouvrir ce lien ?',
+  linkLeadsTo: 'Ce lien mène au site',
+  linkMismatch: (shown: string) =>
+    `Le texte du lien affiche « ${shown} », mais il mène à un autre site. C’est souvent le signe d’une tentative d’hameçonnage.`,
+  openLink: 'Ouvrir le lien',
   textUnavailable: 'Le texte complet de ce message n’a pas pu être chargé. En voici le début.',
   messageUnavailable: 'Le message n’a pas pu être chargé. Réessayez dans un instant.',
   searchFailed: 'La recherche sur le serveur n’a pas abouti : résultats limités aux messages déjà chargés.',
