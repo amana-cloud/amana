@@ -185,6 +185,23 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     return leave(() => {});
   };
 
+  /** Saves the draft now, the composer staying open. */
+  const save = (draft: Draft) => {
+    report(draft);
+    return enqueue(async () => {
+      const entry = open.current;
+      if (!entry) return;
+      window.clearTimeout(timer.current);
+      const { notify, onError, texts } = current.current;
+      try {
+        if (!entry.id || changed(entry)) await store(entry);
+        notify(texts.draftSaved);
+      } catch (error) {
+        onError(error, 'drafts');
+      }
+    });
+  };
+
   /** Shows a draft again (undone, or refused), the one being written kept in Drafts first. */
   const bringBack = async (entry: Open) => {
     const other = take();
@@ -271,5 +288,5 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     });
   };
 
-  return { shown, report, compose, leave, close, send, sendLater, discard };
+  return { shown, report, compose, leave, close, save, send, sendLater, discard };
 }

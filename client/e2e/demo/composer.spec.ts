@@ -382,6 +382,28 @@ test('an unread conversation says so to screen readers', async ({ mailbox }) => 
   await expect(mailbox.row(TEAM_MEETING).getByRole('button').first()).not.toHaveAccessibleName(/Non lu/);
 });
 
+test('the composer saves with Ctrl+S and attaches with Ctrl+Shift+A; out of it, the mail’s keys work', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'keyboard shortcuts');
+  const composer = await newMessage(mailbox);
+  await composer.getByLabel('Objet').fill('Enregistré au clavier');
+  await composer.getByLabel('Objet').press('Control+s');
+  await expect(mailbox.toast).toContainText('Brouillon enregistré');
+  await expect(composer).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await composer.getByLabel('Objet').press('Control+Shift+A');
+  await chooser;
+
+  // A draft open, the focus elsewhere: "?" lists the shortcuts, those of the composer too.
+  await mailbox.list.getByRole('heading', { level: 2 }).click();
+  await page.keyboard.press('?');
+  const shortcuts = page.getByRole('dialog', { name: 'Raccourcis clavier' });
+  await expect(shortcuts).toContainText('Enregistrer le brouillon');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

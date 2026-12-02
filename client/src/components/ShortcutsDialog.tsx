@@ -1,3 +1,4 @@
+import { MOD_KEY } from '../compose';
 import { useI18n } from '../i18n';
 import { Modal, ModalHeader } from './Modal';
 
@@ -15,7 +16,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         [['K', '↑'], t.previousConversation],
         [['1', '2', '3', '4'], t.switchTab],
         [['/'], t.focusSearch],
-        [['Ctrl', 'K'], t.commandPalette],
+        [[MOD_KEY, 'K'], t.commandPalette],
         [['?'], t.shortcuts],
         [[t.escapeKey], t.closeOrClear],
       ],
@@ -35,6 +36,15 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         [['X'], t.toggleSelection],
         [['Shift', t.click], t.selectRange],
         [['Z'], t.undoLast],
+      ],
+    },
+    {
+      title: t.writing,
+      rows: [
+        [[MOD_KEY, t.enterKey], t.send],
+        [[MOD_KEY, 'S'], t.saveDraft],
+        [[MOD_KEY, 'Shift', 'A'], t.attach],
+        [[t.escapeKey], t.closeAndSave],
       ],
     },
     {

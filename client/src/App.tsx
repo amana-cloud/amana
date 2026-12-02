@@ -969,7 +969,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         if (e.key === 'Escape' && target === searchRef.current) searchRef.current.blur();
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey || draft) return;
+      // The composer has keys of its own; out of it, the mail's still apply.
+      if (e.ctrlKey || e.metaKey || e.altKey || target?.closest('[data-composer]')) return;
 
       const action = shortcut(e.key);
       if (action) {
@@ -1264,6 +1265,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
                 send: composer.sendLater,
               }
             }
+            onSave={composer.save}
             onClose={composer.close}
             onDiscard={composer.discard}
           />

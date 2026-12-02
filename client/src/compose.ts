@@ -2,6 +2,9 @@ import { stripAccents } from './format';
 import type { Messages } from './i18n/fr';
 import type { Contact, Draft, Email } from './types';
 
+/** The key shortcuts are pressed with: Command on Apple's systems, Ctrl elsewhere. */
+export const MOD_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';
+
 export const emptyDraft: Draft = { to: [], cc: [], bcc: [], subject: '', body: '', attachments: [] };
 
 /**

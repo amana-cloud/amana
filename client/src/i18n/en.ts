@@ -226,6 +226,8 @@ export const en: Messages = {
   discardDraft: 'Discard draft',
   noSubject: '(No subject)',
   sendLater: 'Send later',
+  writing: 'Writing',
+  saveDraft: 'Save the draft',
   unreadConversation: 'Unread',
   fileTooLarge: (name, size) => `${name} is not attached: a file cannot exceed ${size}.`,
   attachmentsTooLarge: (size) => `A message's attachments cannot exceed ${size} in all.`,

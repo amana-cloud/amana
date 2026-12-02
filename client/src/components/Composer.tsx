@@ -1,7 +1,7 @@
 import { Clock, FileText, Maximize2, Minus, Paperclip, Send, Trash2, X } from 'lucide-react';
 import { type DragEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { mentionsAttachment } from '../compose';
+import { MOD_KEY, mentionsAttachment } from '../compose';
 import { isValidEmail, parseAddresses } from '../contacts';
 import { cx } from '../cx';
 import { sameAddress } from '../format';
@@ -33,6 +33,8 @@ interface Props {
   limits: MailSource['limits'];
   /** Sending at a time chosen (ISO 8601), no further ahead than `maxDelay` seconds; absent when the server cannot. */
   schedule?: { maxDelay: number; send: (draft: Draft, at: string) => void };
+  /** Keeps the draft on the server now (Ctrl+S), the composer staying open. */
+  onSave: (draft: Draft) => void;
   onClose: (draft: Draft) => void;
   onDiscard: (draft: Draft) => void;
 }
@@ -125,6 +127,7 @@ export function Composer({
   upload,
   limits,
   schedule,
+  onSave,
   onClose,
   onDiscard,
 }: Props) {
@@ -329,6 +332,13 @@ export function Composer({
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSend) {
       e.preventDefault();
       send();
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 's') {
+      // The page's "Save as" is of no use here.
+      e.preventDefault();
+      onSave(complete);
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      fileRef.current?.click();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       close();
@@ -373,6 +383,7 @@ export function Composer({
           : 'h-[min(600px,calc(100dvh-48px))] w-[560px] max-md:inset-0 max-md:h-auto max-md:w-auto max-md:rounded-none',
       )}
       ref={sectionRef}
+      data-composer
       role="dialog"
       aria-labelledby={titleId}
       aria-modal={covering || undefined}
@@ -539,11 +550,12 @@ export function Composer({
               />
             )}
             <span className="text-fg-muted flex items-center gap-1 text-xs max-md:hidden">
-              <kbd>Ctrl</kbd> + <kbd>{t.enterKey}</kbd>
+              <kbd>{MOD_KEY}</kbd> + <kbd>{t.enterKey}</kbd>
             </span>
             <IconButton
               icon={Paperclip}
               label={t.attach}
+              shortcut={`${MOD_KEY}+Shift+A`}
               className="ml-auto"
               onClick={() => fileRef.current?.click()}
             />
