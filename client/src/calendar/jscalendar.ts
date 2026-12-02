@@ -139,7 +139,10 @@ export function invitationOf(
   const occurrence = stored ? occurrenceOf(parsed, stored) : null;
   // Of an occurrence the calendar no longer has (cancelled and removed), the message's own.
   const own = { ...seriesOf(parsed, { id: series.calendarId, accountId: series.accountId }, mine), id: series.id };
-  const event = occurrenceAt(series, occurrence, floatingZone) ?? occurrenceAt(own, null, floatingZone);
+  const fallback = occurrenceAt(own, null, floatingZone);
+  // Still the occurrence it is about: an answer from it goes to that occurrence, never the series.
+  const event =
+    occurrenceAt(series, occurrence, floatingZone) ?? (fallback && occurrence ? { ...fallback, occurrence } : fallback);
   if (!event) return null;
   // Sent to the organizer: who answered what (a reply), or which time they would rather have (a counter).
   const answers =
