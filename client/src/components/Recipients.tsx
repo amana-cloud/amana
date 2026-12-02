@@ -7,14 +7,24 @@ import type { Contact } from '../types';
  * One-line summary of To/Cc that expands into the full list on demand,
  * so a message sent to 50 people doesn't push the body off screen.
  */
-export function Recipients({ me, ...props }: { me: Contact; to: Contact[]; cc?: Contact[] }) {
+export function Recipients({
+  me,
+  ...props
+}: {
+  me: Contact;
+  to: Contact[];
+  cc?: Contact[];
+  /** Known only in the sender's own copy. */
+  bcc?: Contact[];
+}) {
   const { t, summarizeContacts, displayName } = useI18n();
   // The account owner reads as "Me" rather than their stored name.
   const named = (list: Contact[] = []) => list.map((c) => ({ ...c, name: displayName(c, me) }));
   const to = named(props.to);
   const cc = named(props.cc);
+  const bcc = named(props.bcc);
   const [expanded, setExpanded] = useState(false);
-  const total = to.length + cc.length;
+  const total = to.length + cc.length + bcc.length;
 
   if (expanded) {
     return (
@@ -29,6 +39,7 @@ export function Recipients({ me, ...props }: { me: Contact; to: Contact[]; cc?: 
         </button>
         <Group title={t.to} contacts={to} />
         {cc.length > 0 && <Group title={t.cc} contacts={cc} />}
+        {bcc.length > 0 && <Group title={t.bcc} contacts={bcc} />}
       </div>
     );
   }
@@ -38,6 +49,7 @@ export function Recipients({ me, ...props }: { me: Contact; to: Contact[]; cc?: 
       <span className="truncate">
         {t.field(t.to, summarizeContacts(to))}
         {cc.length > 0 && ` · ${t.field(t.cc, summarizeContacts(cc))}`}
+        {bcc.length > 0 && ` · ${t.field(t.bcc, summarizeContacts(bcc))}`}
       </span>
       {total > 3 && (
         <button

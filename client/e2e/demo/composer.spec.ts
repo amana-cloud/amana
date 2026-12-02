@@ -71,3 +71,22 @@ test('a file dropped on the minimized composer is attached, not opened by the br
   await expect(composer.getByRole('list', { name: 'Pièces jointes' })).toContainText('notes.txt');
   await expect(page).toHaveURL(/\/$/);
 });
+
+test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
+  await composer.getByRole('button', { name: 'Ajouter des destinataires en Cci' }).click();
+  const bcc = composer.getByRole('combobox', { name: 'Cci' });
+  await expect(bcc).toBeFocused();
+  await bcc.fill('direction@amana.test');
+  await composer.getByLabel('Objet').fill('Avec copie cachée');
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  await expect(composer).toBeHidden();
+
+  await mailbox.goTo('Envoyés');
+  await mailbox.openConversation('Avec copie cachée');
+  await expect(mailbox.reader).toContainText('Cci : Direction');
+  await mailbox.reader.getByRole('button', { name: 'Répondre à tous' }).first().click();
+  await expect(composer.getByRole('combobox', { name: 'Cci' })).toBeVisible();
+  await expect(composer.getByTitle('direction@amana.test')).toBeVisible();
+});

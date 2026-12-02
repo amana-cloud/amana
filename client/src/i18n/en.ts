@@ -115,6 +115,8 @@ export const en: Messages = {
   from: 'From',
   to: 'To',
   cc: 'Cc',
+  bcc: 'Bcc',
+  addField: (field) => `Add ${field} recipients`,
   field: (label, value) => `${label}: ${value}`,
   recipients: (count) => `${count} recipients`,
   hideRecipients: (count) => `Hide ${count} recipients`,

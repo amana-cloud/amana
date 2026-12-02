@@ -220,6 +220,8 @@ export interface Email {
   from: Contact;
   to: Contact[];
   cc?: Contact[];
+  /** Of a message the person wrote: who got a blind copy (only their own copy says so). */
+  bcc?: Contact[];
   /** Where replies go, when the sender asked for somewhere else than their own address (Reply-To). */
   replyTo?: Contact[];
   subject: string;
@@ -261,6 +263,8 @@ export interface Draft {
   threadId?: string;
   to: Contact[];
   cc: Contact[];
+  /** Blind copies: the others do not see them. */
+  bcc: Contact[];
   subject: string;
   body: string;
   attachments: Attachment[];

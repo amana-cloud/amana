@@ -359,6 +359,7 @@ interface JmapEmail {
   from: JmapAddress[] | null;
   to: JmapAddress[] | null;
   cc: JmapAddress[] | null;
+  bcc: JmapAddress[] | null;
   replyTo: JmapAddress[] | null;
   subject: string | null;
   preview: string;
@@ -400,6 +401,7 @@ const EMAIL_PROPERTIES = [
   'from',
   'to',
   'cc',
+  'bcc',
   'replyTo',
   'subject',
   'preview',
@@ -1016,6 +1018,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       from: e.from?.[0] ? toContact(e.from[0]) : { name: '', email: '' },
       to: (e.to ?? []).map(toContact),
       cc: e.cc?.length ? e.cc.map(toContact) : undefined,
+      bcc: e.bcc?.length ? e.bcc.map(toContact) : undefined,
       replyTo: e.replyTo?.length ? e.replyTo.map(toContact) : undefined,
       subject: e.subject ?? '',
       preview: e.preview ?? '',
@@ -1535,6 +1538,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       // Empty headers are left out: Stalwart rejects null or empty address lists.
       ...(email.to.length > 0 && { to: email.to.map(toAddress) }),
       ...(email.cc?.length && { cc: email.cc.map(toAddress) }),
+      // In the sender's own copy only: the submission reads it for the envelope, then strips the header.
+      ...(email.bcc?.length && { bcc: email.bcc.map(toAddress) }),
       subject: email.subject,
       ...(references.length > 0 && { inReplyTo: [references[references.length - 1]], references }),
       bodyValues: { body: { value: email.body } },

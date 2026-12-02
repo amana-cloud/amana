@@ -190,6 +190,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           from: email.from,
           to: email.to,
           cc: email.cc ?? [],
+          bcc: email.bcc ?? [],
           subject: email.subject === t.noSubject ? '' : email.subject,
           // Created here: the text is known.
           body: email.body ?? '',
@@ -738,6 +739,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       from: as && identities.find((i) => sameAddress(i, as)),
       to: fromMe ? email.to : (email.replyTo ?? [email.from]),
       cc: all ? (fromMe ? (email.cc ?? []) : others) : [],
+      // My own blind copies stay blind: only a reply to all of my message goes to them again.
+      bcc: all && fromMe ? (email.bcc ?? []) : [],
       subject: replySubject(email.subject),
       body: quote(email, body),
       attachments: [],
@@ -766,6 +769,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         from: email.from,
         to: email.to,
         cc: email.cc ?? [],
+        bcc: email.bcc ?? [],
         subject: email.subject,
         body,
         attachments: email.attachments ?? [],
@@ -782,6 +786,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       from: value.from ?? me,
       to: value.to,
       cc: value.cc,
+      bcc: value.bcc.length > 0 ? value.bcc : undefined,
       subject: value.subject.trim() || t.noSubject,
       body: value.body,
       preview: previewOf(value.body),

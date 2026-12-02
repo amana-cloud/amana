@@ -130,6 +130,8 @@ export const fr = {
   from: 'De',
   to: 'À',
   cc: 'Cc',
+  bcc: 'Cci',
+  addField: (field: string) => `Ajouter des destinataires en ${field}`,
   /** French puts a space before the colon. */
   field: (label: string, value: string) => `${label} : ${value}`,
   recipients: (count: string) => `${count} destinataires`,

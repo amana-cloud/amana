@@ -473,7 +473,7 @@ function MessageCard({
       )}
       <div className="flex items-start gap-3 pt-0.5 pl-[52px] @max-[560px]/reader:pl-0">
         <div className="min-w-0 flex-1">
-          <Recipients me={me} to={email.to} cc={email.cc} />
+          <Recipients me={me} to={email.to} cc={email.cc} bcc={email.bcc} />
         </div>
         {onAddContact && (
           <button

@@ -28,7 +28,7 @@ interface Props {
   onDiscard: (draft: Draft) => void;
 }
 
-type RecipientKind = 'to' | 'cc';
+type RecipientKind = 'to' | 'cc' | 'bcc';
 
 const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
 
@@ -41,12 +41,17 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
   const [draft, setDraft] = useState(() =>
     fresh ? { ...initial, body: signed(initial.body, signatureOf(initial.from)) } : initial,
   );
-  const [pending, setPending] = useState<Record<RecipientKind, string>>({ to: '', cc: '' });
+  const [pending, setPending] = useState<Record<RecipientKind, string>>({ to: '', cc: '', bcc: '' });
   const [minimized, setMinimized] = useState(false);
-  const [showCc, setShowCc] = useState(initial.cc.length > 0);
+  /** Cc and Bcc show once asked for, or when the draft has some. */
+  const [shownFields, setShownFields] = useState({ cc: initial.cc.length > 0, bcc: initial.bcc.length > 0 });
   const [dragging, setDragging] = useState(false);
   const toRef = useRef<HTMLInputElement>(null);
-  const ccRef = useRef<HTMLInputElement>(null);
+  const refs = {
+    to: toRef,
+    cc: useRef<HTMLInputElement>(null),
+    bcc: useRef<HTMLInputElement>(null),
+  };
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -60,9 +65,9 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
     }
   }, [initial.to.length]);
 
-  const openCc = () => {
-    flushSync(() => setShowCc(true));
-    ccRef.current?.focus();
+  const showField = (kind: 'cc' | 'bcc') => {
+    flushSync(() => setShownFields((shown) => ({ ...shown, [kind]: true })));
+    refs[kind].current?.focus();
   };
 
   /** The draft including addresses still being typed. */
@@ -70,9 +75,10 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
     const added = parseAddresses(pending[kind], contacts).filter((c) => !draft[kind].some((d) => sameAddress(d, c)));
     return [...draft[kind], ...added];
   };
-  const complete: Draft = { ...draft, to: withPending('to'), cc: withPending('cc') };
-  const invalid = [...complete.to, ...complete.cc].some((c) => !isValidEmail(c.email));
-  const canSend = complete.to.length > 0 && !invalid;
+  const complete: Draft = { ...draft, to: withPending('to'), cc: withPending('cc'), bcc: withPending('bcc') };
+  const recipients = [...complete.to, ...complete.cc, ...complete.bcc];
+  const invalid = recipients.some((c) => !isValidEmail(c.email));
+  const canSend = recipients.length > 0 && !invalid;
 
   // Whoever keeps the draft knows it as it is, should the composer give way to something else.
   const changed = useRef(onChange);
@@ -100,25 +106,29 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
 
   const recipientField = (kind: RecipientKind) => (
     <RecipientField
-      label={kind === 'to' ? t.to : t.cc}
+      label={t[kind]}
       value={draft[kind]}
       text={pending[kind]}
       contacts={contacts}
       placeholder={kind === 'to' ? t.addressPlaceholder : undefined}
-      inputRef={kind === 'to' ? toRef : ccRef}
+      inputRef={refs[kind]}
       onChange={(value) => set(kind, value)}
       onText={(text) => setPending((p) => ({ ...p, [kind]: text }))}
       trailing={
         kind === 'to' &&
-        !showCc && (
-          <button
-            type="button"
-            className="text-fg-muted hover:bg-hover hover:text-fg mt-[9px] h-6 flex-none rounded-sm border-0 bg-transparent px-2 text-sm"
-            onClick={openCc}
-          >
-            {t.cc}
-          </button>
-        )
+        (['cc', 'bcc'] as const)
+          .filter((field) => !shownFields[field])
+          .map((field) => (
+            <button
+              key={field}
+              type="button"
+              className="text-fg-muted hover:bg-hover hover:text-fg mt-[9px] h-6 flex-none rounded-sm border-0 bg-transparent px-2 text-sm"
+              aria-label={t.addField(t[field])}
+              onClick={() => showField(field)}
+            >
+              {t[field]}
+            </button>
+          ))
       }
     />
   );
@@ -200,7 +210,8 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
             </label>
           )}
           {recipientField('to')}
-          {showCc && recipientField('cc')}
+          {shownFields.cc && recipientField('cc')}
+          {shownFields.bcc && recipientField('bcc')}
           <label className="border-line focus-within:border-b-accent-emphasis mx-4 flex min-h-11 flex-none items-start gap-3 border-b">
             <span className="text-fg-muted w-10 flex-none pt-[11px] text-sm">{t.subject}</span>
             <input
