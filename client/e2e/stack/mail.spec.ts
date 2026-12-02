@@ -37,7 +37,7 @@ test('a message sent by one user reaches another, live', async ({ browser }) => 
   const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
 
   await moi.getByRole('button', { name: 'Nouveau message' }).click();
-  const composer = moi.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = moi.getByRole('dialog').filter({ has: moi.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
   await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill(subject);
@@ -70,7 +70,9 @@ test('a message over the hour’s sending limit comes back to the editor, saying
   });
 
   await page.getByRole('button', { name: 'Nouveau message' }).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByRole('combobox', { name: 'À' }).fill('moi@amana.test');
   await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill(subject);
@@ -88,7 +90,7 @@ test('a member of a group writes as its shared mailbox', async ({ browser }) => 
   const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
 
   await moi.getByRole('button', { name: 'Nouveau message' }).click();
-  const composer = moi.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = moi.getByRole('dialog').filter({ has: moi.getByRole('button', { name: 'Fermer et enregistrer' }) });
   // Their own address unless they choose another (moi is in "direction": issuerd/provision.yaml).
   const from = composer.getByRole('combobox', { name: 'De' });
   await expect(from).toHaveValue('moi@amana.test');
@@ -122,7 +124,9 @@ test('a reply to mail sent to a shared mailbox goes out as that mailbox', async 
   await signIn(page, 'moi');
   await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
   await page.getByRole('button', { name: /^Répondre à Client/ }).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue('direction@amana.test');
 });
 
@@ -143,7 +147,9 @@ test('a reply goes where the sender asked replies to go (Reply-To)', async ({ pa
   await signIn(page, 'moi');
   await page.getByRole('region', { name: 'Conversations' }).getByText(subject, { exact: true }).click();
   await page.getByRole('button', { name: /^Répondre à Lettre/ }).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   // The recipients' chips, each with its button to take it out.
   await expect(composer.getByRole('button', { name: /Service lecteurs/ })).toBeVisible();
   await expect(composer.getByRole('button', { name: /Lettre/ })).toHaveCount(0);
@@ -155,7 +161,9 @@ test('a member opens the shared mailbox, reads what it received and answers as i
 
   // camille is not in "direction": she writes to it like anyone outside.
   await camille.getByRole('button', { name: 'Nouveau message' }).click();
-  const outgoing = camille.getByRole('dialog', { name: 'Nouveau message' });
+  const outgoing = camille
+    .getByRole('dialog')
+    .filter({ has: camille.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await outgoing.getByRole('combobox', { name: 'À' }).fill('direction@amana.test');
   await outgoing.getByRole('combobox', { name: 'À' }).press('Enter');
   await outgoing.getByLabel('Objet').fill(subject);
@@ -170,7 +178,7 @@ test('a member opens the shared mailbox, reads what it received and answers as i
 
   // Written from the shared mailbox: it is the only sender, and the reply lands in its Sent.
   await moi.getByRole('button', { name: /^Répondre à Camille/ }).click();
-  const reply = moi.getByRole('dialog', { name: 'Nouveau message' });
+  const reply = moi.getByRole('dialog').filter({ has: moi.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await expect(reply.getByRole('combobox', { name: 'De' })).toHaveCount(0);
   await reply.getByRole('button', { name: 'Envoyer', exact: true }).click();
   await moi.getByRole('button', { name: 'Envoyés' }).click();

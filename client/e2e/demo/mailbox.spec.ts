@@ -133,7 +133,9 @@ test('stars a conversation, which then shows in Favorites', async ({ mailbox }) 
 
 test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
   await (await mailbox.sidebarButton('Nouveau message')).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
   await composer.getByRole('combobox', { name: 'À' }).press('Enter');
   await composer.getByLabel('Objet').fill('Test Playwright');
@@ -149,7 +151,9 @@ test('sends a message, which lands in Sent', async ({ mailbox, page }) => {
 
 test('replaces a saved draft when its subject changes', async ({ mailbox, page, isMobile }) => {
   await (await mailbox.sidebarButton('Nouveau message')).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   const subject = composer.getByLabel('Objet');
   await subject.fill('Brouillon initial');
   await subject.press('Escape');
@@ -242,7 +246,9 @@ test.describe('on touch screens', () => {
 
   test('the floating button writes a new message, on small screens', async ({ mailbox, page }) => {
     await mailbox.page.locator('main ~ button[aria-label="Nouveau message"]').click();
-    await expect(page.getByRole('dialog', { name: 'Nouveau message' })).toBeVisible();
+    await expect(
+      page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) }),
+    ).toBeVisible();
   });
 
   test('the closed menu is hidden from the keyboard and screen readers, on small screens', async ({
@@ -578,7 +584,9 @@ test('a colleague’s delegated mailbox shows its unread mail, and a reply from 
   await mailbox.reader.getByRole('button', { name: /^Répondre à Bruno/ }).click();
 
   // The person's own mailbox opens, the reply in progress, from their address.
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await expect(composer).toBeVisible();
   await expect(composer.getByRole('textbox', { name: 'Objet' })).toHaveValue('Re: Facture de novembre à valider');
   await expect(composer.getByRole('combobox', { name: 'De' })).toHaveValue(/moi@amana\.test/);

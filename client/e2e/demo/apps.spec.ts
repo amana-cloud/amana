@@ -27,7 +27,9 @@ test('the app switcher goes to the calendar and back, the draft kept as it was',
 }) => {
   test.skip(isMobile, 'the composer covers small screens: no switching while writing');
   await (await mailbox.sidebarButton('Nouveau message')).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByLabel('Objet').fill('Brouillon en cours');
 
   await (await mailbox.sidebarButton('Applications')).click();

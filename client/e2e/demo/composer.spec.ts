@@ -4,7 +4,8 @@ import { expect, type Mailbox, test } from './fixtures';
 const TEAM_MEETING = "Point d'équipe de jeudi";
 
 /** The composer, whatever its title (the subject, once there is one), minimized or not. */
-const composerOf = (page: Page) => page.locator('section[role="dialog"]');
+const composerOf = (page: Page) =>
+  page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
 
 async function newMessage(mailbox: Mailbox) {
   await (await mailbox.sidebarButton('Nouveau message')).click();
@@ -345,6 +346,40 @@ test('suggestions put names and addresses starting with what is typed first, the
   const all = await names.allInnerTexts();
   const clara = all.findIndex((text) => text.includes('Clara Simon'));
   expect(clara).toBeGreaterThan(all.findIndex((text) => text.includes('Damien Lambert')));
+});
+
+test('the composer is named after its subject, and closing it gives the focus back to what opened it', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  await mailbox.openConversation(TEAM_MEETING);
+  const reply = mailbox.reader.getByRole('button', { name: /^Répondre à/ });
+  await reply.click();
+  const composer = page.getByRole('dialog', { name: `Re: ${TEAM_MEETING}` });
+  await expect(composer).toBeVisible();
+  // On small screens it covers the page, which is out of reach meanwhile.
+  if (isMobile) {
+    await expect(composer).toHaveAttribute('aria-modal', 'true');
+    await expect(page.locator('main')).toHaveAttribute('inert', '');
+  } else {
+    await expect(composer).not.toHaveAttribute('aria-modal');
+  }
+  await composer.getByLabel('Objet').fill('Changement d’horaire');
+  const renamed = page.getByRole('dialog', { name: 'Changement d’horaire' });
+  await expect(renamed).toBeVisible();
+  // Thrown away, the conversation is as it was: its button gets the focus back.
+  await renamed.getByRole('button', { name: 'Supprimer le brouillon' }).click();
+  await expect(reply).toBeFocused();
+  if (isMobile) await expect(page.locator('main')).not.toHaveAttribute('inert');
+});
+
+test('an unread conversation says so to screen readers', async ({ mailbox }) => {
+  await expect(mailbox.row(TEAM_MEETING).getByRole('button').first()).toHaveAccessibleName(/^Non lu/);
+  await mailbox.openConversation(TEAM_MEETING);
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  await expect(mailbox.row(TEAM_MEETING).getByRole('button').first()).not.toHaveAccessibleName(/Non lu/);
 });
 
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {

@@ -132,7 +132,9 @@ test('writing to a contact opens a message to them, and the composer suggests th
   await page.getByRole('article', { name: 'Nora Chevalier' }).getByRole('button', { name: 'Écrire' }).click();
 
   await expect(page).toHaveURL(/\/$/);
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await expect(composer.getByText('Nora Chevalier')).toBeVisible();
 
   // An address found only in the address book.

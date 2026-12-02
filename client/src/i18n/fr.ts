@@ -248,6 +248,7 @@ export const fr = {
   discardDraft: 'Supprimer le brouillon',
   noSubject: '(Sans objet)',
   sendLater: 'Envoyer plus tard',
+  unreadConversation: 'Non lu',
   fileTooLarge: (name: string, size: string) => `${name} n’est pas joint : un fichier ne peut dépasser ${size}.`,
   attachmentsTooLarge: (size: string) => `Les pièces jointes d’un message ne peuvent dépasser ${size} au total.`,
   uploadFailed: (name: string) => `${name} n’a pas pu être joint. Réessayez.`,

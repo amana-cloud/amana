@@ -44,7 +44,9 @@ test('a contact is kept by the mail server, changed, then deleted', async ({ pag
 
   // Suggested when writing a message.
   await card.getByRole('button', { name: 'Écrire' }).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByRole('combobox', { name: 'À' }).fill('durand.test');
   await expect(composer.getByRole('option', { name: /zoe@durand\.test/ })).toBeVisible();
   await composer.getByRole('button', { name: 'Supprimer le brouillon' }).click();

@@ -20,7 +20,11 @@ const setSignature = async (mailbox: Mailbox, address: string, text: string) => 
   if (box) await backdrop.click({ position: { x: box.width - 8, y: box.height / 2 } });
 };
 
-const body = (page: Page) => page.getByRole('dialog', { name: 'Nouveau message' }).getByPlaceholder('Votre message…');
+const body = (page: Page) =>
+  page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) })
+    .getByPlaceholder('Votre message…');
 
 test('a new message gets the signature of the address it is sent from', async ({ mailbox, page }) => {
   await setSignature(mailbox, 'moi@amana.test', 'Moi\nAmana');
@@ -31,7 +35,9 @@ test('a new message gets the signature of the address it is sent from', async ({
   // The text typed stays; the signature follows the sender.
   await body(page).press('Home');
   await body(page).pressSequentially('Bonjour,');
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByRole('combobox', { name: 'De' }).selectOption({ label: 'Équipe <equipe@amana.test>' });
   await expect(body(page)).toHaveValue('Bonjour,\n\n-- \nL’équipe');
 });
@@ -49,7 +55,9 @@ test('a reply has the signature above the quoted message; a signature changed by
 
   // Edited, it is the person's own text: changing the sender leaves it.
   await body(page).fill('Merci !\n\n-- \nMoi, en vacances');
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByRole('combobox', { name: 'De' }).selectOption({ label: 'Équipe <equipe@amana.test>' });
   await expect(body(page)).toHaveValue('Merci !\n\n-- \nMoi, en vacances');
 });
@@ -107,7 +115,9 @@ test('choosing a sender with a signature adds it after what is written', async (
   await (await mailbox.sidebarButton('Nouveau message')).click();
   await expect(body(page)).toHaveValue('');
   await body(page).fill('Bonjour,');
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  const composer = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
   await composer.getByRole('combobox', { name: 'De' }).selectOption({ label: 'Équipe <equipe@amana.test>' });
   await expect(body(page)).toHaveValue('Bonjour,\n\n-- \nL’équipe');
   await composer.getByRole('combobox', { name: 'De' }).selectOption({ label: 'Moi <moi@amana.test>' });

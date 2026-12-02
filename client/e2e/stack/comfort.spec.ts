@@ -22,7 +22,9 @@ test('a signature is kept by the mail server and signs a new message', async ({ 
     // Read back from the server.
     await page.reload();
     await page.getByRole('complementary').getByRole('button', { name: 'Nouveau message' }).click();
-    const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+    const composer = page
+      .getByRole('dialog')
+      .filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
     await expect(composer.getByPlaceholder('Votre message…')).toHaveValue(`\n\n-- \n${signature}`);
     await composer.getByRole('button', { name: 'Supprimer le brouillon' }).click();
   } finally {

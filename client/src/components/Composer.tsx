@@ -41,6 +41,18 @@ type RecipientKind = 'to' | 'cc' | 'bcc';
 
 const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
 
+/** Below Tailwind's md breakpoint, where the composer takes the whole screen. */
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(width < 48rem)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(width < 48rem)');
+    const change = () => setNarrow(query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  return narrow;
+}
+
 /** Tomorrow at 8:00, where the person is: the first time "Send later" offers. */
 function tomorrowMorning(): Date {
   const date = new Date();
@@ -126,6 +138,13 @@ export function Composer({
   );
   const [pending, setPending] = useState<Record<RecipientKind, string>>({ to: '', cc: '', bcc: '' });
   const [minimized, setMinimized] = useState(false);
+  /** What had the focus when the composer opened: it gets it back when the composer closes. */
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  const sectionRef = useRef<HTMLElement>(null);
+  const titleId = useId();
+  /** Small screens: the composer covers the page, which is out of reach meanwhile. */
+  const narrow = useNarrow();
+  const covering = narrow && !minimized;
   /** Cc and Bcc show once asked for, or when the draft has some. */
   const [shownFields, setShownFields] = useState({ cc: initial.cc.length > 0, bcc: initial.bcc.length > 0 });
   const [dragging, setDragging] = useState(false);
@@ -158,6 +177,35 @@ export function Composer({
       toRef.current?.focus();
     }
   }, [initial.to.length]);
+
+  // Covering the page, the composer is the only thing within reach (and read): the rest is inert.
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!covering || !section?.parentElement) return;
+    const others = [...section.parentElement.children].filter(
+      (element): element is HTMLElement =>
+        element instanceof HTMLElement &&
+        element !== section &&
+        !element.inert &&
+        element.getAttribute('role') !== 'status' &&
+        element.tagName !== 'DIALOG',
+    );
+    for (const element of others) element.inert = true;
+    return () => {
+      for (const element of others) element.inert = false;
+    };
+  }, [covering]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on close only.
+  useEffect(
+    () => () => {
+      // Once the page is within reach again (cleanups run in order). Its button gone (a list moved
+      // on), the focus stays where the page puts it.
+      const active = document.activeElement;
+      if (opener?.isConnected && (!active || active === document.body)) opener.focus();
+    },
+    [],
+  );
 
   const showField = (kind: 'cc' | 'bcc') => {
     flushSync(() => setShownFields((shown) => ({ ...shown, [kind]: true })));
@@ -324,8 +372,10 @@ export function Composer({
           ? 'h-auto w-80 max-md:right-4 max-md:w-[calc(100%-2rem)]'
           : 'h-[min(600px,calc(100dvh-48px))] w-[560px] max-md:inset-0 max-md:h-auto max-md:w-auto max-md:rounded-none',
       )}
+      ref={sectionRef}
       role="dialog"
-      aria-label={t.newMessage}
+      aria-labelledby={titleId}
+      aria-modal={covering || undefined}
       onKeyDown={onKeyDown}
       onDragOver={(e) => {
         if (!hasFiles(e)) return;
@@ -348,6 +398,8 @@ export function Composer({
         <button
           type="button"
           className="h-full min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left font-semibold"
+          id={titleId}
+          aria-expanded={!minimized}
           onClick={() => setMinimized((m) => !m)}
         >
           {draft.subject.trim() || t.newMessage}

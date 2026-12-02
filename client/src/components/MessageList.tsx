@@ -400,6 +400,7 @@ export function MessageList({
                         : onSelect(conversation.id)
                     }
                   >
+                    {conversation.unread && <span className="sr-only">{t.unreadConversation}</span>}
                     {conversation.unread && (
                       <span
                         className={cx(
