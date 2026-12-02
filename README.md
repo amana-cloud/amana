@@ -125,9 +125,9 @@ Details in [client/README.md](client/README.md#tests).
 
 The sync service and the crates it shares have their own unit tests: `cargo test --workspace`.
 
-Continuous integration (`.github/workflows/ci.yml`) runs what needs no stack:
-the web app checks and build, the demo tests in Chromium, and the sync service
-format, lint and tests.
+Continuous integration (`.github/workflows/ci.yml`) runs the web app checks and build, the demo
+tests in Chromium, the Rust workspace's format, lint and tests, and the stack tests: the
+development stack without the antivirus (`docker-compose.ci.yml`), then `bun run test:e2e:stack`.
 
 ## Production
 
