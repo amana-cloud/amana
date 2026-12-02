@@ -362,6 +362,7 @@ export const en: Messages = {
   answerNotSent: 'The answer could not be sent.',
   eventCancelled: 'Cancelled by the organizer',
   invitedBy: (name: string) => `Invited by ${name}`,
+  organizedBy: (name: string) => `Organized by ${name}`,
   reminders: 'Reminders',
   reminderN: (n: number) => `Reminder ${n}`,
   addReminder: 'Add a reminder',

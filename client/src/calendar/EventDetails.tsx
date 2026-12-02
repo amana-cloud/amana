@@ -44,9 +44,10 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onRespon
   const repeating = event.occurrence !== null;
   const title = event.title || t.untitledEvent;
   const ownCalendar = calendar?.editable ?? false;
-  // Someone else's invitation is answered, not changed; once called off, it can go.
-  const changeable = ownCalendar && !event.me;
-  const deletable = ownCalendar && (!event.me || event.cancelled);
+  // Someone else's event is theirs to change: answered when the person is invited, and can go
+  // once called off, or when the person is not among those invited (forwarded to them).
+  const changeable = ownCalendar && !event.organizedElsewhere;
+  const deletable = ownCalendar && (!event.organizedElsewhere || !event.me || event.cancelled);
   const mine = event.participants.find((p) => p.key === event.me);
   const organizer = event.participants.find((p) => p.organizer);
 
@@ -77,7 +78,9 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onRespon
       <ModalHeader title={title} onClose={onClose} />
       <div className="flex flex-col gap-3 px-6 pb-6 text-sm">
         {event.cancelled && <p className="text-fg-danger font-semibold">{t.eventCancelled}</p>}
-        {event.me && organizer && !event.cancelled && <p className="text-fg-muted">{t.invitedBy(organizer.name)}</p>}
+        {event.organizedElsewhere && organizer && !event.cancelled && (
+          <p className="text-fg-muted">{event.me ? t.invitedBy(organizer.name) : t.organizedBy(organizer.name)}</p>
+        )}
         <p className="flex gap-3">
           <Clock size={16} className="text-fg-muted mt-0.5 flex-none" aria-label={t.eventWhen} />
           <span>

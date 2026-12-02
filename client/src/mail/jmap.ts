@@ -9,6 +9,7 @@ import {
   meOf,
   type Override,
   occurrences,
+  organizedElsewhere,
   overrideOf,
   overridesAfter,
   type Participant,
@@ -1831,6 +1832,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       participants: e.participants ?? null,
       organizer,
       me: meOf(e.participants, organizer, mine),
+      organizedElsewhere: organizedElsewhere(e.participants, organizer, mine),
       cancelled: e.status === 'cancelled',
     };
   };
@@ -1977,6 +1979,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       });
     },
     async updateEvent(event, next, scope) {
+      // Changed by its organizer only: anyone else's change would make the person its organizer.
+      if (event.organizedElsewhere) throw new Error('The event is organized by someone else');
       if (event.occurrence && scope === 'occurrence') {
         const overrides = await overridesOf(event);
         overrides[event.occurrence] = overrideOf(next, event.seriesZone);

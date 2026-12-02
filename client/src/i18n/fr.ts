@@ -393,6 +393,7 @@ export const fr = {
   answerNotSent: 'La réponse n’a pas pu être envoyée.',
   eventCancelled: 'Annulé par l’organisateur',
   invitedBy: (name: string) => `Invitation de ${name}`,
+  organizedBy: (name: string) => `Organisé par ${name}`,
   reminders: 'Rappels',
   reminderN: (n: number) => `Rappel ${n}`,
   addReminder: 'Ajouter un rappel',

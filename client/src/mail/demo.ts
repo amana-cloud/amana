@@ -692,6 +692,7 @@ function createDemoCalendars(): CalendarApi {
     participants: null,
     organizer: null,
     me: null,
+    organizedElsewhere: false,
     cancelled: false,
     ...more,
   });
@@ -753,6 +754,26 @@ function createDemoCalendars(): CalendarApi {
       },
       organizer: lea.email,
       me: 'me',
+      organizedElsewhere: true,
+    }),
+    // Forwarded by a colleague: Léa organizes it, the person is not among those she invited.
+    timed('launch', personal, 'Lancement du site', 4, '17:00', 'PT1H', {
+      participants: {
+        lea: {
+          name: lea.name,
+          calendarAddress: `mailto:${lea.email}`,
+          roles: { owner: true },
+          participationStatus: 'accepted',
+        },
+        camille: {
+          name: camille.name,
+          calendarAddress: `mailto:${camille.email}`,
+          roles: { attendee: true },
+          participationStatus: 'accepted',
+        },
+      },
+      organizer: lea.email,
+      organizedElsewhere: true,
     }),
     {
       ...timed('fair', work, 'Salon du numérique', 3, '00:00', 'P2D', {
@@ -782,7 +803,13 @@ function createDemoCalendars(): CalendarApi {
     ...(() => {
       const before = previous ? participantList(previous.participants, previous.organizer) : [];
       const { participants } = participantsFor(next.participants, me, before);
-      return { participants, organizer: participants ? me.email : null, me: null, cancelled: false };
+      return {
+        participants,
+        organizer: participants ? me.email : null,
+        me: null,
+        organizedElsewhere: false,
+        cancelled: false,
+      };
     })(),
   });
   let next = 0;

@@ -347,6 +347,8 @@ export type CalendarEvent = {
   participants: EventParticipant[];
   /** Of an event someone else organizes, the person's own participant: they answer it, not change it. */
   me: string | null;
+  /** Someone else organizes it (the person invited or not): theirs to change, not the person's. */
+  organizedElsewhere: boolean;
   /** Called off by its organizer: kept in the calendar, struck through, until deleted. */
   cancelled: boolean;
   /** Reminders, in minutes before its start (a whole day starts at midnight: -540 is 9:00 that day). */

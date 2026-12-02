@@ -80,6 +80,8 @@ export interface EventSeries {
   organizer: string | null;
   /** Key of the person's participant, when someone else organizes it. */
   me: string | null;
+  /** Someone else organizes it: only they change it, the person at most answers. */
+  organizedElsewhere: boolean;
   cancelled: boolean;
 }
 
@@ -406,6 +408,7 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
         series.organizer,
       ),
       me: series.me,
+      organizedElsewhere: series.organizedElsewhere,
       cancelled: series.cancelled || override?.status === 'cancelled',
       reminders: remindersOf(override ? patched(series.alerts, override, 'alerts') : series.alerts),
       repeat,
@@ -651,6 +654,19 @@ export function meOf(
 ): string | null {
   if (!organizer || mine.includes(organizer)) return null;
   return Object.entries(participants ?? {}).find(([, p]) => mine.includes(emailOf(p)))?.[0] ?? null;
+}
+
+/**
+ * Whether someone else organizes an event: its organizer, or a participant owning it, is none of
+ * the person's addresses. An event without either is the person's own.
+ */
+export function organizedElsewhere(
+  participants: Record<string, Participant> | null | undefined,
+  organizer: string | null,
+  mine: string[],
+): boolean {
+  if (organizer) return !mine.includes(organizer);
+  return Object.values(participants ?? {}).some((p) => p.roles?.owner && !mine.includes(emailOf(p)));
 }
 
 /**

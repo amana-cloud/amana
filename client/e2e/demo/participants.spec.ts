@@ -68,3 +68,16 @@ test('an invitation is answered, not changed', async ({ page }) => {
     'Moi · ne participe pas',
   );
 });
+
+test('an event someone else organizes, the person not invited, is not theirs to change', async ({ page }) => {
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /^Lancement du site/ })
+    .click();
+  const details = page.getByRole('dialog', { name: 'Lancement du site' });
+  await expect(details.getByText('Organisé par Léa Martin')).toBeVisible();
+  await expect(details.getByRole('button', { name: 'Modifier' })).toHaveCount(0);
+  await expect(details.getByRole('button', { name: 'Oui' })).toHaveCount(0);
+  // Still theirs to remove from their calendar.
+  await expect(details.getByRole('button', { name: 'Supprimer' })).toBeVisible();
+});
