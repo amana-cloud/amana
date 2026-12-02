@@ -678,11 +678,11 @@ export function durationOf(minutes: number, days: boolean): string {
 }
 
 /** An event's timing as JSCalendar keeps it, from the form (times typed in the zone shown). */
-export function timingOf({ allDay, start, end, timeZone }: NewCalendarEvent) {
+export function timingOf({ allDay, start, end, timeZone, floating }: NewCalendarEvent) {
   const minutes = wallMinutes(end) - wallMinutes(start);
   return allDay
     ? { allDay, start: `${start}T00:00:00`, duration: durationOf(minutes, true), timeZone: null }
-    : { allDay, start: `${start}:00`, duration: durationOf(minutes, false), timeZone };
+    : { allDay, start: `${start}:00`, duration: durationOf(minutes, false), timeZone: floating ? null : timeZone };
 }
 
 /** The rules an event made or changed gets; undefined keeps those it has (a custom rule the form cannot say). */

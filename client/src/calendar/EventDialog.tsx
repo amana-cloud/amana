@@ -44,6 +44,8 @@ export interface EventDraft {
   rule: CustomRule | null;
   /** The zone its times are typed in, and kept in. */
   timeZone: string;
+  /** Kept in no zone (made so by another app): it stays so unless another zone is chosen. */
+  floating?: boolean;
   /** Minutes before the start. */
   reminders: number[];
   /** Invited, the person (organizing) aside. */
@@ -68,6 +70,7 @@ export function draftFrom(next: NewCalendarEvent): EventDraft {
     repeat: next.repeat,
     rule: next.rule,
     timeZone: next.timeZone,
+    floating: next.floating,
     reminders: next.reminders,
     participants: next.participants,
   };
@@ -134,6 +137,7 @@ export function draftOf(event: CalendarEvent, shownZone: string, scope: EventSco
     repeat: event.repeat,
     rule: event.repeat === 'custom' ? event.rule : null,
     timeZone: zone,
+    floating: !event.allDay && event.seriesZone === null,
     reminders: source.reminders,
     participants: source.participants.filter((p) => !p.organizer).map(({ name, email }) => ({ name, email })),
   };
@@ -189,6 +193,7 @@ export function EventDialog({
     if (next === 'custom' && !rule && !keptAsIs) setRule(customFor(base));
   };
   const [zone, setZone] = useState(initial.timeZone);
+  const [floating, setFloating] = useState(initial.floating ?? false);
   const [reminders, setReminders] = useState(initial.reminders);
   const [participants, setParticipants] = useState(initial.participants);
   /** An address typed, not yet a chip: it counts when the event is saved. */
@@ -238,6 +243,7 @@ export function EventDialog({
       start,
       end,
       timeZone: zone,
+      floating: floating && !allDay,
       location: location.trim(),
       description: description.trim(),
       repeat,
@@ -376,7 +382,10 @@ export function EventDialog({
                     zone={zone}
                     label={t.eventTimeZone}
                     className="border-line-emphasis bg-canvas text-fg flex h-8 items-center gap-1.5 rounded-md border px-2 text-sm"
-                    onChange={(next) => setZone(next ?? deviceZone())}
+                    onChange={(next) => {
+                      setZone(next ?? deviceZone());
+                      setFloating(false);
+                    }}
                   />
                 </div>
               ) : (

@@ -414,6 +414,8 @@ export interface NewCalendarEvent {
   end: string;
   /** IANA name, for timed events. */
   timeZone: string;
+  /** Kept in no zone (the same wall-clock time wherever it is seen), its times typed in the zone shown. */
+  floating?: boolean;
   location: string;
   description: string;
   repeat: Repeat;

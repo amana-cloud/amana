@@ -36,6 +36,23 @@ test('events kept in zones under other apps’ names are shown, at their time', 
   await expect(grid.getByText('Point d’équipe')).toBeVisible();
 });
 
+test('an event kept in no zone stays so once changed, at its time in any zone shown', async ({ page }) => {
+  const grid = page.getByRole('main');
+  await grid.getByRole('button', { name: /^Méditation/ }).click();
+  await page.getByRole('dialog', { name: 'Méditation' }).getByRole('button', { name: 'Modifier' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier' });
+  await edit.getByLabel('Titre').fill('Méditation du matin');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(edit).toBeHidden();
+
+  // Shown from Tokyo: still 07:30, where an event kept in Paris' zone would be at 14:30 or 15:30.
+  await page.getByRole('button', { name: /^Fuseau horaire/ }).click();
+  await page.getByRole('combobox', { name: 'Rechercher une ville, un fuseau' }).fill('tokyo');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /^Fuseau horaire/ })).toContainText('UTC+9');
+  await expect(grid.getByRole('button', { name: /^Méditation du matin/ })).toContainText('07:30');
+});
+
 test('the month shows them too, by day', async ({ page }) => {
   await page.getByRole('main').getByRole('button', { name: 'Mois', exact: true }).click();
   await expect(page.getByRole('main').getByText('Déjeuner avec Camille')).toBeVisible();

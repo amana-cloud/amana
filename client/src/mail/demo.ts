@@ -807,6 +807,8 @@ function createDemoCalendars(): CalendarApi {
       organizer: lea.email,
       organizedElsewhere: true,
     }),
+    // In no zone (made so by another app): at 07:30 wherever the person is.
+    timed('meditation', personal, 'Méditation', 5, '07:30', 'PT20M', { timeZone: null }),
     // Made in Outlook, its zone under Windows' name: 09:00 in New York.
     timed('montreal', work, 'Appel avec Montréal', 0, '09:00', 'PT30M', { timeZone: 'Eastern Standard Time' }),
     // Imported with a zone no app knows: shown in the calendar's zone, not left out with the others.
