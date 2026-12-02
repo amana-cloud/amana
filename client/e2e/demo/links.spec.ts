@@ -44,7 +44,8 @@ test('a link whose text names another site, in look-alike letters, is shown in p
 
 test('a mailto link opens the editor, filled in from the link', async ({ mailbox, page }) => {
   await mailbox.reader.frameLocator('iframe').getByRole('link', { name: 'Écrire au service client' }).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  // The editor is named after its subject.
+  const composer = page.getByRole('dialog', { name: 'Mon colis 42' });
   await expect(composer.getByTitle('aide@colis-express.example')).toBeVisible();
   await expect(composer.getByLabel('Objet')).toHaveValue('Mon colis 42');
   await expect(page.getByRole('dialog', { name: 'Ouvrir ce lien ?' })).toHaveCount(0);

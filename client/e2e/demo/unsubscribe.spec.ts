@@ -18,7 +18,8 @@ test('a list that asks for a message gets one prepared in the editor', async ({ 
   await mailbox.openConversation('Black Friday : -40 % sur tout le site');
   await mailbox.reader.getByRole('button', { name: 'Se désabonner' }).click();
   await page.getByRole('dialog', { name: 'Se désabonner ?' }).getByRole('button', { name: 'Se désabonner' }).click();
-  const composer = page.getByRole('dialog', { name: 'Nouveau message' });
+  // The editor is named after its subject.
+  const composer = page.getByRole('dialog', { name: 'Désabonnement' });
   await expect(composer.getByTitle('desabonnement@boutique-mode.example')).toBeVisible();
   await expect(composer.getByLabel('Objet')).toHaveValue('Désabonnement');
 });
