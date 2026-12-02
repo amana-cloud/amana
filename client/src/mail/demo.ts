@@ -487,7 +487,11 @@ function createMailbox(
     },
     unsubscribeOptions: async (email) => demoUnsubscribe[email.id] ?? null,
     unsubscribe: async () => {},
-    html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {}, unverified: demoUnverified.has(email.id) }),
+    html: async (email) => ({
+      html: emails.get(email.id)?.html ?? demoHtml(email.id) ?? '',
+      inline: {},
+      unverified: demoUnverified.has(email.id),
+    }),
     // Nothing goes anywhere: the time an upload takes, for the composer to show it.
     upload: (file, progress, signal) =>
       new Promise((resolve, reject) => {

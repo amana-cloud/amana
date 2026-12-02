@@ -1,4 +1,4 @@
-import { Clock, FileText, Maximize2, Minus, Paperclip, Send, Trash2, X } from 'lucide-react';
+import { Clock, FileText, Maximize2, Minus, Paperclip, Send, Trash2, Type, X } from 'lucide-react';
 import { type DragEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { MOD_KEY, mentionsAttachment } from '../compose';
@@ -7,11 +7,13 @@ import { cx } from '../cx';
 import { sameAddress } from '../format';
 import { useI18n } from '../i18n';
 import type { MailSource } from '../mail/source';
+import { plainToHtml } from '../richText';
 import { resigned, signed } from '../signature';
 import type { Contact, Draft, Identity } from '../types';
 import { IconButton } from './IconButton';
 import { Modal, ModalHeader } from './Modal';
 import { RecipientField } from './RecipientField';
+import { RichTextEditor } from './RichTextEditor';
 
 /** Header buttons, on the sidebar's green. */
 const ON_GREEN = 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-active';
@@ -20,6 +22,8 @@ interface Props {
   initial: Draft;
   /** A message just begun (new, reply, forward): it gets the sender's signature. */
   fresh: boolean;
+  /** A message begun is written with formats, rather than as plain text (a setting). */
+  rich: boolean;
   /** Addresses the message can be sent as, the user's own first: a choice when there are several. */
   identities: Identity[];
   /** Known contacts, most frequent first, for recipient suggestions. */
@@ -120,6 +124,7 @@ function SendLater({
 export function Composer({
   initial,
   fresh,
+  rich,
   identities,
   contacts,
   onChange,
@@ -136,9 +141,13 @@ export function Composer({
   const signatureOf = (from: Contact | undefined) =>
     (from ? identities.find((i) => sameAddress(i, from)) : identities[0])?.signature ?? '';
   // A new message, reply or forward gets the sender's signature; a draft has it already.
-  const [draft, setDraft] = useState(() =>
-    fresh ? { ...initial, body: signed(initial.body, signatureOf(initial.from)) } : initial,
-  );
+  const [draft, setDraft] = useState<Draft>(() => {
+    if (!fresh) return initial;
+    const body = signed(initial.body, signatureOf(initial.from));
+    return { ...initial, body, ...(rich && { html: plainToHtml(body) }) };
+  });
+  /** Bumped when the formatted text is set anew (formats turned on, another signature): the editor starts over. */
+  const [editorKey, setEditorKey] = useState(0);
   const [pending, setPending] = useState<Record<RecipientKind, string>>({ to: '', cc: '', bcc: '' });
   const [minimized, setMinimized] = useState(false);
   /** What had the focus when the composer opened: it gets it back when the composer closes. */
@@ -435,11 +444,13 @@ export function Composer({
                 value={(draft.from ?? identities[0]).email}
                 onChange={(e) => {
                   const from = identities.find((i) => i.email === e.target.value);
-                  setDraft((d) => ({
-                    ...d,
-                    from,
-                    body: resigned(d.body, signatureOf(d.from), signatureOf(from)),
-                  }));
+                  setDraft((d) => {
+                    const body = resigned(d.body, signatureOf(d.from), signatureOf(from));
+                    // Formatted, the text starts over from its plain version: the formats go.
+                    const html = d.html !== undefined && body !== d.body ? plainToHtml(body) : d.html;
+                    return { ...d, from, body, html };
+                  });
+                  if (draft.html !== undefined) setEditorKey((key) => key + 1);
                 }}
               >
                 {identities.map((identity) => (
@@ -464,21 +475,33 @@ export function Composer({
               onChange={(e) => set('subject', e.target.value)}
             />
           </label>
-          <textarea
-            ref={bodyRef}
-            className="min-h-[120px] flex-1 resize-none border-0 bg-transparent px-4 py-5 text-[15px] leading-[1.7] outline-none"
-            value={draft.body}
-            dir="auto"
-            placeholder={t.bodyPlaceholder}
-            onChange={(e) => set('body', e.target.value)}
-            onPaste={(e) => {
-              // A picture pasted in the text comes along as an attachment.
-              const images = [...e.clipboardData.files].filter((file) => file.type.startsWith('image/'));
-              if (images.length === 0) return;
-              e.preventDefault();
-              attach(images);
-            }}
-          />
+          {draft.html !== undefined ? (
+            <RichTextEditor
+              key={editorKey}
+              initial={draft.html}
+              label={t.messageText}
+              placeholder={t.bodyPlaceholder}
+              autoFocus={editorKey > 0 || initial.to.length > 0}
+              onChange={(html, body) => setDraft((d) => ({ ...d, html, body }))}
+              onPasteFiles={attach}
+            />
+          ) : (
+            <textarea
+              ref={bodyRef}
+              className="min-h-[120px] flex-1 resize-none border-0 bg-transparent px-4 py-5 text-[15px] leading-[1.7] outline-none"
+              value={draft.body}
+              dir="auto"
+              placeholder={t.bodyPlaceholder}
+              onChange={(e) => set('body', e.target.value)}
+              onPaste={(e) => {
+                // A picture pasted in the text comes along as an attachment.
+                const images = [...e.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+                if (images.length === 0) return;
+                e.preventDefault();
+                attach(images);
+              }}
+            />
+          )}
 
           {(notice || closing) && (
             <p
@@ -557,10 +580,22 @@ export function Composer({
               <kbd>{MOD_KEY}</kbd> + <kbd>{t.enterKey}</kbd>
             </span>
             <IconButton
+              icon={Type}
+              label={t.formatting}
+              aria-pressed={draft.html !== undefined}
+              className="ml-auto"
+              onClick={() => {
+                // Back to plain text, the text stays and its formats go.
+                setDraft((d) =>
+                  d.html === undefined ? { ...d, html: plainToHtml(d.body) } : { ...d, html: undefined },
+                );
+                setEditorKey((key) => key + 1);
+              }}
+            />
+            <IconButton
               icon={Paperclip}
               label={t.attach}
               shortcut={`${MOD_KEY}+Shift+A`}
-              className="ml-auto"
               onClick={() => fileRef.current?.click()}
             />
             <input

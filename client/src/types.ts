@@ -234,6 +234,8 @@ export interface Email {
   body?: string;
   /** Has an HTML version, loaded when the message is opened (MailSource.html). */
   hasHtml?: boolean;
+  /** Of a message written here with formats: its HTML, `body` being its plain text version. */
+  html?: string;
   date: string;
   read: boolean;
   starred: boolean;
@@ -273,7 +275,10 @@ export interface Draft {
   /** Blind copies: the others do not see them. */
   bcc: Contact[];
   subject: string;
+  /** Plain text; of a formatted message, the version of `html` for mail clients that show no HTML. */
   body: string;
+  /** Written with formats (bold, lists, links): what is sent as HTML. Absent for plain text. */
+  html?: string;
   attachments: Attachment[];
   /** Message-IDs of the conversation, oldest first, when replying. */
   references?: string[];

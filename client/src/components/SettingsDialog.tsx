@@ -90,6 +90,15 @@ export function SettingsDialog({
             options={UNDO_SEND.map((n) => [String(n), n ? t.seconds(n) : t.undoSendOff])}
             onChange={(value) => onChange({ undoSend: Number(value) as UndoSend })}
           />
+          <Choice
+            legend={t.newMessagesFormat}
+            value={settings.richText ? 'rich' : 'plain'}
+            options={[
+              ['plain', t.plainText],
+              ['rich', t.formattedText],
+            ]}
+            onChange={(value) => onChange({ richText: value === 'rich' })}
+          />
         </Section>
         <Section title={t.sectionSignature}>
           <p className="text-fg-muted m-0 text-sm">{t.signatureHint}</p>

@@ -1641,8 +1641,10 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       ...(email.bcc?.length && { bcc: email.bcc.map(toAddress) }),
       subject: email.subject,
       ...(references.length > 0 && { inReplyTo: [references[references.length - 1]], references }),
-      bodyValues: { body: { value: email.body } },
+      // Formatted: HTML, and its plain text version for mail clients that show no HTML.
+      bodyValues: { body: { value: email.body }, ...(email.html !== undefined && { html: { value: email.html } }) },
       textBody: [{ partId: 'body', type: 'text/plain' }],
+      ...(email.html !== undefined && { htmlBody: [{ partId: 'html', type: 'text/html' }] }),
       attachments,
     };
   }

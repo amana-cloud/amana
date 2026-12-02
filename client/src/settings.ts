@@ -16,6 +16,8 @@ export interface Settings {
   notifyNewMail: boolean;
   /** Seconds a message waits before it leaves, for "Undo" to take it back; 0 sends it at once. */
   undoSend: UndoSend;
+  /** New messages are written with formats (bold, lists, links) rather than as plain text. */
+  richText: boolean;
 }
 
 export const UNDO_SEND = [0, 5, 10, 20, 30] as const;
@@ -49,6 +51,7 @@ export function loadSettings(): Settings {
     categories: oneOf(stored.categories, [true, false], true),
     notifyNewMail: oneOf(stored.notifyNewMail, [true, false], false),
     undoSend: oneOf(stored.undoSend, UNDO_SEND, 5),
+    richText: oneOf(stored.richText, [true, false], false),
   };
 }
 

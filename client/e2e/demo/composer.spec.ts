@@ -428,6 +428,67 @@ test('a subject, a text and a list row read in their own direction, right to lef
   expect(direction).toBe('rtl');
 });
 
+test('a message is written with formats (bold, lists, links) and its plain text version, or as plain text', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'typing with formats');
+  const composer = await newMessage(mailbox);
+  await composer.getByLabel('Objet').fill('Avec des formats');
+  await composer.getByRole('button', { name: 'Mise en forme' }).click();
+  const text = composer.getByRole('textbox', { name: 'Texte du message' });
+  await expect(text).toBeFocused();
+  await composer.getByRole('button', { name: 'Gras' }).click();
+  await page.keyboard.type('Important');
+  await composer.getByRole('button', { name: 'Gras' }).click();
+  await page.keyboard.press('Enter');
+  await composer.getByRole('button', { name: 'Liste à puces' }).click();
+  await page.keyboard.type('premier point');
+  await expect(text.locator('b')).toHaveText('Important');
+  await expect(text.locator('ul > li')).toHaveText('premier point');
+
+  // Kept as written, formats included.
+  await composer.getByRole('button', { name: 'Fermer et enregistrer' }).click();
+  await mailbox.goTo('Brouillons');
+  await mailbox.openConversation('Avec des formats');
+  await mailbox.reader.getByRole('button', { name: 'Reprendre le brouillon' }).click();
+  await expect(text.locator('b')).toHaveText('Important');
+  // Back to plain text: the text stays, as its plain version says it.
+  await composer.getByRole('button', { name: 'Mise en forme' }).click();
+  await expect(composer.getByPlaceholder('Votre message…')).toHaveValue('Important\n- premier point');
+});
+
+test('the plain text version of formatted text keeps its lines, lists and links', async ({ page }) => {
+  await page.goto('/');
+  const module = '/src/richText.ts';
+  const plain = await page.evaluate(async (path) => {
+    const { htmlToPlain, cleanHtml } = await import(/* @vite-ignore */ path);
+    return [
+      htmlToPlain(
+        'Bonjour<div><br></div><div><b>Ordre</b> du jour :</div><ol><li>maquettes</li><li>planning</li></ol><div>Voir <a href="https://exemple.test/doc">le document</a></div>',
+      ),
+      cleanHtml(
+        '<p style="color:red" onclick="x()">Texte <a href="javascript:alert(1)">piège</a><script>x()</script></p>',
+      ),
+    ];
+  }, module);
+  expect(plain[0]).toBe(
+    'Bonjour\n\nOrdre du jour :\n1. maquettes\n2. planning\nVoir le document (https://exemple.test/doc)',
+  );
+  expect(plain[1]).toBe('<p>Texte <a>piège</a></p>');
+});
+
+test('new messages can start with formats, a setting', async ({ mailbox, page }) => {
+  await (await mailbox.sidebarButton('Paramètres')).click();
+  const settings = page.getByRole('dialog', { name: 'Paramètres' });
+  await settings.getByRole('group', { name: 'Nouveaux messages' }).getByText('Mise en forme').click();
+  await page.keyboard.press('Escape');
+  const composer = await newMessage(mailbox);
+  await expect(composer.getByRole('toolbar', { name: 'Mise en forme' })).toBeVisible();
+  await expect(composer.getByRole('button', { name: 'Mise en forme' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

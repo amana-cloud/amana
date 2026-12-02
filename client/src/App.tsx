@@ -58,6 +58,7 @@ import {
 import { type ForgetLists, useList } from './mail/useList';
 import { DESTROY_DELAY, useMailbox } from './mail/useMailbox';
 import { useNewMailNotifications } from './mail/useNewMailNotifications';
+import { cleanHtml } from './richText';
 import { parseSearch, searchScope } from './search';
 import { type Settings, useSenderRules, useSettings } from './settings';
 import {
@@ -793,9 +794,22 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return original ? { id: original.id, as: 'answered' } : undefined;
   };
 
+  /** A formatted draft's HTML, as it was saved; undefined for plain text. */
+  const draftHtml = async (email: Email) => {
+    if (!email.hasHtml) return undefined;
+    const { html, inline } = await source.html(email);
+    for (const url of Object.values(inline)) URL.revokeObjectURL(url);
+    return cleanHtml(html);
+  };
+
   const editDraft = (email: Email) =>
-    withText(email, (body) =>
+    withText(email, async (body) =>
       compose({
+        html: await draftHtml(email).catch((error) => {
+          // Resumed as plain text: its text is there.
+          console.warn('Formats of the draft unavailable', error);
+          return undefined;
+        }),
         id: email.id,
         threadId: email.threadId,
         from: email.from,
@@ -838,6 +852,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       bcc: value.bcc.length > 0 ? value.bcc : undefined,
       // "(No subject)" is only what the app shows: the message goes without one.
       subject: value.subject.trim(),
+      html: value.html,
+      hasHtml: value.html !== undefined || undefined,
       body: value.body,
       preview: previewOf(value.body),
       date: new Date().toISOString(),
@@ -1262,6 +1278,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             identities={identities}
             contacts={contacts}
             onChange={composer.report}
+            rich={settings.richText}
             upload={source.upload}
             limits={source.limits}
             onSend={(value) => composer.send(value, settings.undoSend * 1000)}
