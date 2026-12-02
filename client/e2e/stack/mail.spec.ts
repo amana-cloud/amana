@@ -309,6 +309,35 @@ test('a message another client moves back into the inbox shows there, though it 
   await expect(list.getByText(subject)).toBeVisible();
 });
 
+test('with "Group by conversation" off, each message of a conversation is a row, read and archived alone', async ({
+  page,
+}) => {
+  const stamp = Date.now();
+  const subject = `${PREFIX} Par message ${stamp}`;
+  const [first, second] = await deliverAll('moi', [
+    `From: Alix <alix@example.com>\nTo: moi@amana.test\nSubject: ${subject}\nMessage-ID: <first-${stamp}@example.com>\n\nLe premier.\n`,
+    `From: Alix <alix@example.com>\nTo: moi@amana.test\nSubject: Re: ${subject}\nMessage-ID: <second-${stamp}@example.com>\nIn-Reply-To: <first-${stamp}@example.com>\nReferences: <first-${stamp}@example.com>\n\nLe second.\n`,
+  ]);
+  await page.addInitScript(() => localStorage.setItem('amana-settings', JSON.stringify({ conversations: false })));
+  await signIn(page, 'moi');
+
+  const list = page.getByRole('region', { name: 'Messages' });
+  const rows = list.getByRole('listitem').filter({ hasText: subject });
+  await expect(rows).toHaveCount(2);
+
+  // The newest, opened: read alone.
+  await rows.first().getByRole('button').first().click();
+  await expect(page.getByRole('region', { name: 'Lecture' })).toContainText('Le second.');
+  await expect.poll(async () => (await keywordsOf('moi', second)).$seen ?? false).toBe(true);
+  expect((await keywordsOf('moi', first)).$seen ?? false).toBe(false);
+
+  // Archived alone: the first stays in the inbox.
+  await page.getByRole('region', { name: 'Lecture' }).getByTitle('Archiver (E)').click();
+  await expect(rows).toHaveCount(1);
+  await expect.poll(() => rolesOf('moi', second)).toEqual(['archive']);
+  expect(await rolesOf('moi', first)).toEqual(['inbox']);
+});
+
 test('reading a message filed in two places by a mail client leaves it in both', async ({ page }) => {
   const subject = `${PREFIX} two places ${Date.now()}`;
   const id = await deliver(
