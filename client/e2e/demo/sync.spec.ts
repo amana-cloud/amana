@@ -255,3 +255,33 @@ test('lists not shown for a while are let go, with their messages, and load agai
   await expect(mailbox.row(STATEMENT)).toBeVisible();
   expect(await page.evaluate(() => window.amanaDemo.pages())).toBeGreaterThan(pages);
 });
+
+test('a deletion for good not sent yet when the page closes is sent on the next visit', async ({ mailbox, page }) => {
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('amana-pending-destroy:own') ?? '[]'));
+  await mailbox.goTo('Corbeille');
+  const box = mailbox.list.getByRole('listitem').first().getByRole('checkbox');
+  const subject = (await box.getAttribute('aria-label'))?.match(/« (.*) »/)?.[1] ?? '';
+  expect(subject).not.toBe('');
+
+  // Kept in the browser while its "Undo" waits, let go when undone.
+  await box.check();
+  await mailbox.list.getByTitle('Supprimer définitivement').first().click();
+  await expect.poll(stored).not.toEqual([]);
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect.poll(stored).toEqual([]);
+
+  await mailbox.row(subject).getByRole('checkbox').check();
+  await mailbox.list.getByTitle('Supprimer définitivement').first().click();
+  await expect.poll(stored).not.toEqual([]);
+  const ids: string[] = await stored();
+  // Closed before the delay: the demo starts over from its data, and the deletion is sent again.
+  await page.reload();
+  await expect(mailbox.list.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
+  const left = () =>
+    page.evaluate(([s, ids]) => window.amanaDemo.find(s).filter((e) => ids.includes(e.id)).length, [
+      subject,
+      ids,
+    ] as const);
+  await expect.poll(left).toBe(0);
+  await expect.poll(stored).toEqual([]);
+});

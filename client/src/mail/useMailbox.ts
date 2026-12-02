@@ -15,6 +15,43 @@ const OFFLINE_CHECK = 30_000;
 
 const byId = (emails: Email[]) => new Map(emails.map((e) => [e.id, e]));
 
+/**
+ * What requests sent as the page closes may carry in all (keepalive): browsers allow 64 KiB, some
+ * room is left for the requests' own fields.
+ */
+const KEEPALIVE_BUDGET = 56_000;
+/** Changes per request sent as the page closes. */
+const KEEPALIVE_PART = 400;
+
+/** Its size in a request, roughly: what the keepalive budget counts. */
+const sizeOf = (change: Change) =>
+  change.type === 'destroy' ? change.id.length + 4 : JSON.stringify([change.email.id, change.email.labels]).length + 80;
+
+/**
+ * Deletions for good waiting for their "Undo" delay, kept in the browser until the server has
+ * them: a page closed meanwhile sends them as it closes, but may not manage, so the next visit
+ * sends them again (a message already gone is no harm).
+ */
+const destroysKey = (accountId: string) => `amana-pending-destroy:${accountId}`;
+
+function storedDestroys(accountId: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(destroysKey(accountId)) ?? '[]');
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function storeDestroys(accountId: string, ids: Set<string>) {
+  try {
+    if (ids.size === 0) localStorage.removeItem(destroysKey(accountId));
+    else localStorage.setItem(destroysKey(accountId), JSON.stringify([...ids]));
+  } catch {
+    // Not kept: sent as the page closes, as best it can.
+  }
+}
+
 /** Local edits sent together, not acknowledged by the server yet. */
 interface Pending {
   changes: Change[];
@@ -35,7 +72,10 @@ const idOf = (change: Change) => (change.type === 'destroy' ? change.id : change
 export type MailboxError = (error: unknown, failed: Change[]) => void;
 
 export function useMailbox(source: MailSource, initial: Mailbox, onError: MailboxError) {
-  const [emails, setEmails] = useState(initial.emails);
+  const { accountId } = initial;
+  /** Deletions left by the last visit: hidden at once, sent again below. */
+  const [leftover] = useState(() => new Set(storedDestroys(accountId)));
+  const [emails, setEmails] = useState(() => initial.emails.filter((e) => !leftover.has(e.id)));
   const [labels, setLabels] = useState(initial.labels);
   /** The person's mailboxes, with the others' unread counts, as of the last load. */
   const [accounts, setAccounts] = useState(initial.accounts);
@@ -44,9 +84,12 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
   /** Bumped each time the server state is read again: what depends on it (badges) follows. */
   const [version, setVersion] = useState(0);
   /** Last state the server is known to have, the queued changes included (they will be). */
-  const server = useRef(byId(initial.emails));
-  /** Permanent deletions not sent yet: their timer, by message id. */
-  const pendingDestroy = useRef(new Map<string, number>());
+  const server = useRef(byId(initial.emails.filter((e) => !leftover.has(e.id))));
+  /** Permanent deletions not sent yet: their timer, by message id (none for those left by the last visit). */
+  const pendingDestroy = useRef(new Map<string, number | undefined>([...leftover].map((id) => [id, undefined])));
+  /** Deletions for good not acknowledged yet, as kept in the browser. */
+  const unsentDestroys = useRef(new Set(leftover));
+  const keepDestroys = useCallback(() => storeDestroys(accountId, unsentDestroys.current), [accountId]);
   /** Changes not acknowledged yet, oldest first: the first is the one being sent. */
   const queue = useRef<Pending[]>([]);
   const sending = useRef(false);
@@ -102,6 +145,18 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     }
   }, [source]);
 
+  /** Deletions the server answered for: no longer kept to send again. */
+  const settleDestroys = useCallback(
+    (changes: Change[]) => {
+      let settled = false;
+      for (const change of changes) {
+        if (change.type === 'destroy') settled = unsentDestroys.current.delete(change.id) || settled;
+      }
+      if (settled) keepDestroys();
+    },
+    [keepDestroys],
+  );
+
   /** Sends the queue, in order, until it is empty or the server can't take its first change for now. */
   const send = useCallback(async () => {
     if (sending.current) return;
@@ -129,6 +184,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
           // Refused, or out of tries: dropped, the person told, and the server's state shown again.
           // When only some messages were refused, the others went through.
           queue.current.shift();
+          settleDestroys(pending.changes);
           const refused = error instanceof PartlyRefusedError ? new Set(error.ids) : null;
           const failed = refused ? pending.changes.filter((c) => refused.has(idOf(c))) : pending.changes;
           const at = ++clock.current;
@@ -138,6 +194,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
           continue;
         }
         queue.current.shift();
+        settleDestroys(pending.changes);
         const at = ++clock.current;
         for (const change of pending.changes) written.current.set(idOf(change), at);
         // Created messages get their server id (and sent ones their place in "Sent") on reload.
@@ -146,7 +203,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     } finally {
       sending.current = false;
     }
-  }, [source, refresh]);
+  }, [source, refresh, settleDestroys]);
 
   const enqueue = useCallback(
     (changes: Change[]) => {
@@ -163,8 +220,16 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     return () => window.removeEventListener('online', resume);
   }, [send]);
 
+  // The deletions the last visit could not send: sent now.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, on opening.
+  useEffect(() => {
+    if (leftover.size === 0) return;
+    enqueue([...leftover].map((id): Change => ({ type: 'destroy', id })));
+  }, []);
+
   // Closing the page sends what is still waiting: the queue, and the deletions still in their
-  // "Undo" delay.
+  // "Undo" delay. Within what the browser lets such requests carry, by parts: the deletions are
+  // kept in the browser anyway, for the next visit.
   useEffect(() => {
     const flush = () => {
       const ids = [...pendingDestroy.current.keys()];
@@ -173,8 +238,20 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       // Created messages are left out: sent twice, they would be there twice.
       const waiting = queue.current.flatMap((p) => p.changes).filter((c) => c.type !== 'create');
       const changes: Change[] = [...waiting, ...ids.map((id): Change => ({ type: 'destroy', id }))];
-      if (changes.length === 0) return;
-      source.push(changes, { keepalive: true }).catch(() => {});
+      let budget = KEEPALIVE_BUDGET;
+      let part: Change[] = [];
+      const send = () => {
+        if (part.length > 0) source.push(part, { keepalive: true }).catch(() => {});
+        part = [];
+      };
+      for (const change of changes) {
+        const size = sizeOf(change);
+        if (size > budget) break;
+        budget -= size;
+        part.push(change);
+        if (part.length === KEEPALIVE_PART) send();
+      }
+      send();
     };
     window.addEventListener('pagehide', flush);
     return () => {
@@ -222,19 +299,23 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
           enqueue([change]);
         }, DESTROY_DELAY);
         pendingDestroy.current.set(change.id, timer);
+        unsentDestroys.current.add(change.id);
+        keepDestroys();
         return false;
       }
       // Undoing a deletion before it was sent: just cancel it.
       if (change.type === 'create' && pendingDestroy.current.has(change.email.id)) {
         window.clearTimeout(pendingDestroy.current.get(change.email.id));
         pendingDestroy.current.delete(change.email.id);
+        unsentDestroys.current.delete(change.email.id);
+        keepDestroys();
         return false;
       }
       return true;
     });
     server.current = byId(emails);
     if (changes.length > 0) enqueue(changes);
-  }, [emails, enqueue]);
+  }, [emails, enqueue, keepDestroys]);
 
   /** Keep the previous draft until its replacement or submission is accepted. */
   const persistDraft = async (previousId: string | undefined, message: Email | null) => {
