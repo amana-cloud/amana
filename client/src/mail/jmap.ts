@@ -7,6 +7,7 @@ import {
   invitationOf,
   isCalendarPart,
   type JsEvent,
+  rulesOfEvent,
   seriesOf,
 } from '../calendar/jscalendar';
 import {
@@ -2040,7 +2041,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         // Of those begun before, only the repeating ones can reach the period: kept, the others remembered as such.
         for (const id of begunBefore[i]) {
           const e = read[i].get(id);
-          if (e) kept.events.set(id, e.recurrenceRules?.length ? e : null);
+          if (e) kept.events.set(id, rulesOfEvent(e).length ? e : null);
           else {
             const repeating = kept.events.get(id);
             if (repeating) read[i].set(id, repeating);
@@ -2083,7 +2084,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       const before = {
         start: current.start,
         duration: current.duration ?? 'PT0S',
-        rules: current.recurrenceRules ?? [],
+        rules: rulesOfEvent(current),
         timeZone: current.timeZone,
       };
       const timing = timingOf(next);
@@ -2093,6 +2094,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         calendarIds: { [next.calendar.id]: true },
         ...jmapEventOf(next, own, current.participants, moved, current.useDefaultAlerts ? null : current.alerts),
       };
+      // Its rules under the name the app writes them: not both.
+      if (current.recurrenceRule && patch.recurrenceRules) patch.recurrenceRule = null;
       // A new version for those invited (RFC 5546 §2.1.4), whether or not the server counts it itself.
       if (moved && patch.participants) patch.sequence = (current.sequence ?? 0) + 1;
       if (current.recurrenceOverrides) {

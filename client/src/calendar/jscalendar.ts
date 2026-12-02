@@ -37,6 +37,8 @@ export interface JsEvent {
   description?: string | null;
   locations?: Record<string, { name?: string | null }> | null;
   recurrenceRules?: RecurrenceRule[] | null;
+  /** The one rule, as Stalwart keeps an event read from iCalendar (a CalDAV app's, an invitation's). */
+  recurrenceRule?: RecurrenceRule | null;
   recurrenceOverrides?: Record<string, Override> | null;
   alerts?: Record<string, Alert> | null;
   useDefaultAlerts?: boolean;
@@ -45,6 +47,10 @@ export interface JsEvent {
   replyTo?: { imip?: string } | null;
   status?: string | null;
 }
+
+/** An event's rules, under either name it may have them. */
+export const rulesOfEvent = (e: Pick<JsEvent, 'recurrenceRules' | 'recurrenceRule'>): RecurrenceRule[] =>
+  e.recurrenceRules ?? (e.recurrenceRule ? [e.recurrenceRule] : []);
 
 /** JMAP for Calendars: the alerts a calendar gives the events that use its own (useDefaultAlerts). */
 export interface DefaultAlerts {
@@ -76,7 +82,7 @@ export function seriesOf(
     timeZone:
       (e.timeZone && e.timeZones?.[e.timeZone] && zoneOfDefinition(e.timeZones[e.timeZone])) || e.timeZone || null,
     duration: e.duration ?? 'PT0S',
-    rules: e.recurrenceRules ?? [],
+    rules: rulesOfEvent(e),
     overrides: e.recurrenceOverrides ?? {},
     alerts:
       (e.useDefaultAlerts

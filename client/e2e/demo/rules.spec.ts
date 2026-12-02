@@ -123,6 +123,30 @@ test('weeks start on the day the rule says', async ({ page }) => {
   ]);
 });
 
+test('an event read from iCalendar, its one rule under its own name, repeats too', async ({ page }) => {
+  const starts = await page.evaluate(async () => {
+    const path = '/src/calendar/jscalendar.ts';
+    const { seriesOf } = await import(/* @vite-ignore */ path);
+    const recurrence = '/src/calendar/recurrence.ts';
+    const { occurrences } = await import(/* @vite-ignore */ recurrence);
+    // As Stalwart serves an event a CalDAV app or an invitation made: recurrenceRule, not recurrenceRules.
+    const event = {
+      id: 'e',
+      start: '2026-01-05T10:00:00',
+      timeZone: 'UTC',
+      duration: 'PT1H',
+      recurrenceRule: { frequency: 'weekly', count: 3 },
+    };
+    const series = seriesOf(event, { id: 'c', accountId: 'a' }, []);
+    return (
+      occurrences(series, new Date('2026-01-01T00:00:00Z'), new Date('2026-03-01T00:00:00Z'), 'UTC') as {
+        start: string;
+      }[]
+    ).map((e) => e.start.slice(0, 10));
+  });
+  expect(starts).toEqual(['2026-01-05', '2026-01-12', '2026-01-19']);
+});
+
 test('a 29 February comes back in leap years, a 31st in long months', async ({ page }) => {
   expect(
     await startsOf(page, [{ frequency: 'yearly' }], '2024-02-29T10:00:00', '2024-01-01T00:00', '2029-01-01T00:00'),
