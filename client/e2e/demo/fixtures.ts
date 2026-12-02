@@ -13,8 +13,12 @@ export class Mailbox {
   readonly list: Locator;
   readonly reader: Locator;
 
-  constructor(readonly page: Page) {
-    this.list = page.getByRole('region', { name: 'Conversations' });
+  /** `listName`: "Messages" when the list's rows are messages ("Group by conversation" off). */
+  constructor(
+    readonly page: Page,
+    listName = 'Conversations',
+  ) {
+    this.list = page.getByRole('region', { name: listName });
     this.reader = page.getByRole('region', { name: 'Lecture' });
   }
 

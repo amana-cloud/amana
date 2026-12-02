@@ -1,6 +1,6 @@
 import type { SenderRules } from '../categories';
 import type { Matcher } from '../search';
-import { buildConversations, type Counts, countUnread, groupThreads, type Scope, threadOf } from '../threads';
+import { buildConversations, type Counts, countUnread, groupThreads, type RowOf, type Scope } from '../threads';
 import type { Email } from '../types';
 
 /** What the list shown is: its counts follow the local edits too. */
@@ -13,26 +13,33 @@ export interface ListShape {
 /**
  * The server's counts, moved by the local edits made since they were asked (`baseline`: the
  * messages as they were then): a conversation read, moved or labelled changes its badges at once,
- * not after the change went to the server and came back. Only the conversations whose messages
- * changed are counted again, before and after, and the difference applied.
+ * not after the change went to the server and came back. Only the rows (conversations, or
+ * messages alone: `row`) whose messages changed are counted again, before and after, and the
+ * difference applied.
  */
 export function adjustCounts(
   counts: Counts,
   baseline: Map<string, Email>,
   current: Email[],
-  { rules, tabs, list }: { rules: SenderRules; tabs: boolean; list: ListShape },
+  { rules, tabs, list, row }: { rules: SenderRules; tabs: boolean; list: ListShape; row: RowOf },
 ): Counts {
   const changed = new Set<string>();
   const present = new Set<string>();
   for (const email of current) {
     present.add(email.id);
-    if (baseline.get(email.id) !== email) changed.add(threadOf(email));
+    if (baseline.get(email.id) !== email) changed.add(row(email));
   }
-  for (const [id, email] of baseline) if (!present.has(id)) changed.add(threadOf(email));
+  for (const [id, email] of baseline) if (!present.has(id)) changed.add(row(email));
   if (changed.size === 0) return counts;
 
-  const before = groupThreads([...baseline.values()].filter((e) => changed.has(threadOf(e))));
-  const after = groupThreads(current.filter((e) => changed.has(threadOf(e))));
+  const before = groupThreads(
+    [...baseline.values()].filter((e) => changed.has(row(e))),
+    row,
+  );
+  const after = groupThreads(
+    current.filter((e) => changed.has(row(e))),
+    row,
+  );
   const was = countUnread(before, rules, tabs);
   const is = countUnread(after, rules, tabs);
   const moved = (server: number | undefined, key: keyof typeof was.views) =>

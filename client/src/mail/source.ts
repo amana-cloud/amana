@@ -55,13 +55,18 @@ export interface ListQuery {
   category: { id: Category; rules: SenderRules } | null;
   /** Search (search.ts syntax); empty for none. */
   search: string;
+  /** A row per conversation (JMAP collapseThreads); false lists each message on its own. */
+  conversations: boolean;
 }
 
-/** One page of a list: conversations, newest first. */
+/** One page of a list: its rows (conversations, or messages alone), newest first. */
 export interface Page {
-  /** Every message of the page's conversations, whatever their folder. */
+  /** Every message of the page's conversations, whatever their folder: each row opens whole. */
   emails: Email[];
-  /** For each conversation, the newest message matching the query: where the next page starts. */
+  /**
+   * For each conversation, the newest message matching the query; each matching message when rows
+   * are messages. Where the next page starts.
+   */
   hits: Email[];
   /** False on the last page. */
   more: boolean;
@@ -112,7 +117,10 @@ export interface MailSource {
   page(query: ListQuery, start: PageStart | null, size: number): Promise<Page>;
   /** No longer keeps these messages current, nor returns them from `load`, until a page brings them again. */
   forget?(ids: string[]): void;
-  /** Unread badges, and the totals of the list shown, as the server counts them. */
+  /**
+   * Unread badges, and the totals of the list shown, as the server counts them: conversations, or
+   * messages when the list's rows are (`list.conversations`).
+   */
   counts(rules: SenderRules, tabs: boolean, list: ListQuery): Promise<Counts>;
   /**
    * Writes local edits. When the server turns down some of them, the others still go through and

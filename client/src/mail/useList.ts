@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Email } from '../types';
 import type { ListQuery, MailSource, PageStart } from './source';
 
-/** Conversations per page: a screen and a half on a large display. */
+/** Rows per page (conversations, or messages): a screen and a half on a large display. */
 export const PAGE_SIZE = 50;
 
 /** What is loaded of one list (a folder, tab, label or search). */

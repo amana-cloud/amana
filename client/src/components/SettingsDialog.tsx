@@ -82,6 +82,12 @@ export function SettingsDialog({
             checked={settings.categories}
             onChange={(categories) => onChange({ categories })}
           />
+          <Switch
+            label={t.groupConversations}
+            hint={t.groupConversationsHint}
+            checked={settings.conversations}
+            onChange={(conversations) => onChange({ conversations })}
+          />
         </Section>
         <Section title={t.sectionWriting}>
           <Choice

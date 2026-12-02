@@ -45,6 +45,11 @@ import { UnsubscribeButton, type Unsubscribing } from './UnsubscribeButton';
 
 interface Props extends ConversationHandlers {
   conversation: Conversation | null;
+  /**
+   * When the list's rows are messages: the whole conversation of the one open, as loaded, which a
+   * link shows; absent when it has no other message. Actions stay on the message.
+   */
+  whole?: Email[];
   view: Scope;
   me: Contact;
   labels: Label[];
@@ -129,6 +134,7 @@ export function ThreadView(props: Props) {
 
 function Thread({
   conversation,
+  whole,
   view,
   me,
   labels,
@@ -156,7 +162,10 @@ function Thread({
   ...handlers
 }: Props & { conversation: Conversation }) {
   const { t, plural, displayName } = useI18n();
-  const { messages } = conversation;
+  const [showWhole, setShowWhole] = useState(false);
+  /** The message open when its conversation is shown whole around it. */
+  const focus = showWhole && whole ? conversation.latest : null;
+  const messages = focus && whole ? whole : conversation.messages;
   const last = messages[messages.length - 1];
 
   // Texts of the whole conversation in one request; again when a message joins it (cached).
@@ -184,12 +193,16 @@ function Thread({
   const [overrides, setOverrides] = useState<Map<string, boolean>>(new Map());
   const [unfolded, setUnfolded] = useState(false);
 
-  const isExpanded = (m: Email) => overrides.get(m.id) ?? (m.id === last.id || initiallyUnread.has(m.id));
+  const isExpanded = (m: Email) =>
+    overrides.get(m.id) ?? (m.id === last.id || m.id === focus?.id || initiallyUnread.has(m.id));
   const toggle = (m: Email) => setOverrides((map) => new Map(map).set(m.id, !isExpanded(m)));
 
   // Hide the middle of long threads unless something in there is new.
   const middle = messages.slice(1, -2);
-  const fold = !unfolded && messages.length > FOLD_THRESHOLD && middle.every((m) => !initiallyUnread.has(m.id));
+  const fold =
+    !unfolded &&
+    messages.length > FOLD_THRESHOLD &&
+    middle.every((m) => !initiallyUnread.has(m.id) && m.id !== focus?.id);
 
   const replyTarget = findReplyTarget(conversation);
 
@@ -275,6 +288,16 @@ function Thread({
                 <span className="text-fg-muted text-sm">{plural(messages.length, t.messages)}</span>
               )}
               <LabelChips ids={conversation.labels} labelsById={labelsById} />
+              {whole && (
+                <button
+                  type="button"
+                  className="text-fg-accent cursor-pointer border-0 bg-transparent p-0 text-sm hover:underline"
+                  aria-expanded={showWhole}
+                  onClick={() => setShowWhole((shown) => !shown)}
+                >
+                  {showWhole ? t.thisMessageOnly : plural(whole.length, t.wholeConversation)}
+                </button>
+              )}
             </div>
           </header>
 
@@ -300,7 +323,7 @@ function Thread({
             )}
           </div>
 
-          {last.folder !== 'drafts' && (
+          {conversation.messages[conversation.messages.length - 1].folder !== 'drafts' && (
             <div className="mt-6 flex flex-wrap items-center gap-2">
               <button
                 type="button"

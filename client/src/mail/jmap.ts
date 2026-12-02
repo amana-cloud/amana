@@ -1359,7 +1359,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   /**
    * A page of a list in one request (RFC 8620 §3.7 back-references): the conversations' newest
-   * matching messages, their threads, and every message of those threads.
+   * matching messages (every matching message when rows are messages), their threads, and every
+   * message of those threads.
    */
   async function page(query: ListQuery, start: PageStart | null, size: number): Promise<Page> {
     const filter = filterOf(query);
@@ -1371,7 +1372,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           [
             'Email/query',
             // One more than asked: whether there is a next page.
-            { accountId, filter, sort: NEWEST_FIRST, collapseThreads: true, limit: size + 1, ...at },
+            {
+              accountId,
+              filter,
+              sort: NEWEST_FIRST,
+              collapseThreads: query.conversations,
+              limit: size + 1,
+              ...at,
+            },
             'q',
           ],
           ['Email/get', { accountId, '#ids': ref('q', 'Email/query', '/ids'), properties: ['threadId'] }, 'h'],
@@ -1418,16 +1426,17 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return { emails: known(ids), hits: known(hitIds), more: found.length > size };
   }
 
-  /** Conversations in a query, the server counts them. */
-  const conversationsIn = (filter: Args): Invocation => [
+  /** Rows in a query, the server counts them: conversations, or messages. */
+  const rowsIn = (filter: Args, conversations: boolean): Invocation => [
     'Email/query',
-    { accountId, filter, collapseThreads: true, calculateTotal: true, limit: 0 },
+    { accountId, filter, collapseThreads: conversations, calculateTotal: true, limit: 0 },
     'n',
   ];
-  const unreadIn = (filter: Args) =>
-    conversationsIn({ operator: 'AND', conditions: [filter, { notKeyword: '$seen' }] });
+  const unreadIn = (filter: Args, conversations: boolean) =>
+    rowsIn({ operator: 'AND', conditions: [filter, { notKeyword: '$seen' }] }, conversations);
 
   async function counts(rules: SenderRules, tabs: boolean, listQuery: ListQuery): Promise<Counts> {
+    const { conversations } = listQuery;
     const inbox = roleMailbox('inbox');
     const perTab = tabs && inbox ? CATEGORIES.map(({ id }) => id) : [];
     // A list that can't match anything (an unknown label) is counted empty, without asking.
@@ -1435,11 +1444,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const [boxes, ...totals] = await request(
       [MAIL],
       [
-        ['Mailbox/get', { accountId, properties: ['role', 'unreadThreads', 'totalEmails'] }, 'm'],
+        ['Mailbox/get', { accountId, properties: ['role', 'unreadThreads', 'unreadEmails', 'totalEmails'] }, 'm'],
         ...perTab.map((id) =>
-          unreadIn({ operator: 'AND', conditions: [{ inMailbox: inbox }, categoryFilter(id, rules)] }),
+          unreadIn({ operator: 'AND', conditions: [{ inMailbox: inbox }, categoryFilter(id, rules)] }, conversations),
         ),
-        ...(listFilter ? [conversationsIn(listFilter), unreadIn(listFilter)] : []),
+        ...(listFilter ? [rowsIn(listFilter, conversations), unreadIn(listFilter, conversations)] : []),
       ],
     );
     const total = (i: number) => (totals[i]?.total as number | undefined) ?? 0;
@@ -1448,15 +1457,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       categories[id] = total(i);
     });
 
-    const mailboxList = boxes.list as { id: string; role: string | null; unreadThreads: number; totalEmails: number }[];
+    const mailboxList = boxes.list as {
+      id: string;
+      role: string | null;
+      unreadThreads: number;
+      unreadEmails: number;
+      totalEmails: number;
+    }[];
+    const unreadRows = (m: (typeof mailboxList)[number] | undefined) =>
+      (conversations ? m?.unreadThreads : m?.unreadEmails) ?? 0;
     const byRole = (folder: keyof typeof ROLES) => mailboxList.find((m) => m.role === ROLES[folder]);
     const views: Counts['views'] = {
-      inbox: perTab.length > 0 ? categories.primary : (byRole('inbox')?.unreadThreads ?? 0),
+      inbox: perTab.length > 0 ? categories.primary : unreadRows(byRole('inbox')),
       drafts: byRole('drafts')?.totalEmails ?? 0,
-      spam: byRole('spam')?.unreadThreads ?? 0,
+      spam: unreadRows(byRole('spam')),
     };
     const labelIds = labelIdSet();
-    for (const m of mailboxList) if (labelIds.has(m.id)) views[`label:${m.id}`] = m.unreadThreads;
+    for (const m of mailboxList) if (labelIds.has(m.id)) views[`label:${m.id}`] = unreadRows(m);
 
     const list = listFilter
       ? { total: total(perTab.length), unread: total(perTab.length + 1) }

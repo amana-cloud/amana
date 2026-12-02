@@ -35,7 +35,7 @@ import {
 } from '../data';
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
-import { countUnread, groupThreads, inView, threadOf } from '../threads';
+import { countUnread, groupThreads, inView, rowOf, threadOf } from '../threads';
 import type {
   AdminDirectory,
   AdminDnsCheck,
@@ -371,13 +371,14 @@ function createMailbox(
         throw new UnavailableError('Demo: out of reach');
       }
       const match = matcher(query);
-      // Newest first, one message per conversation: the newest that matches.
+      const row = rowOf(query.conversations);
+      // Newest first, one message per row: of a conversation, the newest that matches.
       const seen = new Set<string>();
       const hits: Email[] = [];
       for (const email of [...emails.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))) {
-        const thread = threadOf(email);
-        if (seen.has(thread) || !match(email)) continue;
-        seen.add(thread);
+        const id = row(email);
+        if (seen.has(id) || !match(email)) continue;
+        seen.add(id);
         hits.push(email);
       }
       const after = start ? hits.findIndex((e) => e.id === start.after) : -1;
@@ -393,9 +394,10 @@ function createMailbox(
     counts: async (rules, tabs, list) => {
       const all = [...emails.values()];
       const match = matcher(list);
-      const threads = groupThreads(all.filter(match));
-      const unread = [...threads.values()].filter((messages) => messages.some((m) => !m.read)).length;
-      return { ...countUnread(groupThreads(all), rules, tabs), list: { total: threads.size, unread } };
+      const row = rowOf(list.conversations);
+      const rows = groupThreads(all.filter(match), row);
+      const unread = [...rows.values()].filter((messages) => messages.some((m) => !m.read)).length;
+      return { ...countUnread(groupThreads(all, row), rules, tabs), list: { total: rows.size, unread } };
     },
     push: async (changes) => {
       faults.pushed++;

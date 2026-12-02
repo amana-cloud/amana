@@ -77,6 +77,15 @@ that fails is asked again twice, half a second then a second later; after that
 the list says so with a "Try again" button, and asks again by itself only when
 the connection comes back or the server state changes.
 
+With "Group by conversation" off in the settings, a row is a message rather
+than a conversation: the query goes without `collapseThreads`, so a page holds
+every matching message, and each action (archive, read, star, label, select
+all) applies to the messages chosen, not to the rest of their conversations. A
+page still brings the whole conversations of its messages: a message opens
+alone, with a link that shows its conversation around it. The setting is part
+of each list's query: switching it starts the lists over, those of the other
+setting let go like any list no longer shown.
+
 The messages loaded this way are kept in memory and kept current: later loads
 only fetch what changed (`Email/changes`, with `Mailbox/changes` in the same
 request), and of the messages changed, only those loaded. A new message comes
@@ -100,8 +109,9 @@ again whenever its state changes:
 
 - the sidebar badges use `Mailbox/get`: unread conversations (`unreadThreads`)
   for the person's own mailbox, unread messages (`unreadEmails`) for shared and
-  delegated ones;
-- the tab and list totals use `Email/query` with `calculateTotal`.
+  delegated ones, and for one's own too when rows are messages;
+- the tab and list totals use `Email/query` with `calculateTotal`, with
+  `collapseThreads` unless rows are messages.
 
 A local edit moves them at once (`src/mail/counts.ts`): the conversations it
 changed are counted again on the loaded messages, before and after, and the

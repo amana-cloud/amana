@@ -728,6 +728,13 @@ export const fr = {
   paneOff: 'Désactivé',
   sortTabs: 'Onglets de tri',
   sortTabsHint: 'Principale, Réseaux sociaux, Promotions et Newsletters',
+  groupConversations: 'Regrouper par conversation',
+  groupConversationsHint: 'Désactivé, chaque message a sa propre ligne dans la liste',
+  wholeConversation: [
+    'Afficher toute la conversation ({n} message)',
+    'Afficher toute la conversation ({n} messages)',
+  ] as Forms,
+  thisMessageOnly: 'Afficher ce message seul',
   labelName: 'Nom',
   labelColor: 'Couleur',
   colorN: (n: number) => `Couleur ${n}`,
@@ -839,6 +846,32 @@ export const fr = {
   showPane: 'Activer le volet de lecture',
   enableTabs: 'Activer les onglets de tri',
   disableTabs: 'Désactiver les onglets de tri',
+
+  /** The mail's texts that change when the list's rows are messages rather than conversations. */
+  byMessage: {
+    conversationList: 'Messages',
+    conversations: ['{n} message', '{n} messages'] as Forms,
+    selected: ['sélectionné', 'sélectionnés'] as Forms,
+    selectEvery: ['Sélectionner le message du dossier', 'Sélectionner les {n} messages du dossier'] as Forms,
+    everySelected: ['Le message du dossier est sélectionné', 'Les {n} messages du dossier sont sélectionnés'] as Forms,
+    nothingSelected: 'Choisissez un message à lire',
+    movedToInbox: ['Message déplacé dans la réception', '{n} messages déplacés dans la réception'] as Forms,
+    archived: ['Message archivé', '{n} messages archivés'] as Forms,
+    movedToPersonal: ['Message rangé dans Personnel', '{n} messages rangés dans Personnel'] as Forms,
+    movedToSpam: ['Message signalé comme spam', '{n} messages signalés comme spam'] as Forms,
+    trashed: ['Message déplacé dans la corbeille', '{n} messages déplacés dans la corbeille'] as Forms,
+    deletedForever: ['Message supprimé définitivement', '{n} messages supprimés définitivement'] as Forms,
+    markedRead: ['Message marqué comme lu', '{n} messages marqués comme lus'] as Forms,
+    starredDone: ['Message ajouté aux favoris', '{n} messages ajoutés aux favoris'] as Forms,
+    unstarredDone: ['Message retiré des favoris', '{n} messages retirés des favoris'] as Forms,
+    markedUnread: ['Message marqué comme non lu', '{n} messages marqués comme non lus'] as Forms,
+    labelAdded: ['Libellé ajouté au message', 'Libellé ajouté à {n} messages'] as Forms,
+    labelRemoved: ['Libellé retiré du message', 'Libellé retiré de {n} messages'] as Forms,
+    loadingList: 'Chargement des messages…',
+    listFailed: 'Les messages n’ont pas pu être chargés',
+    nextConversation: 'Message suivant',
+    previousConversation: 'Message précédent',
+  },
 };
 
 export type Messages = typeof fr;

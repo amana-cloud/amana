@@ -103,6 +103,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   return <I18nContext.Provider value={i18n}>{children}</I18nContext.Provider>;
 }
 
+/** The same language, with some texts replaced: the mail's when its rows are messages (Messages.byMessage). */
+export function I18nOverride({ t, children }: { t: Messages; children: ReactNode }) {
+  const i18n = useI18n();
+  const value = useMemo(() => ({ ...i18n, t }), [i18n, t]);
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
 export function useI18n() {
   const i18n = useContext(I18nContext);
   if (!i18n) throw new Error('useI18n must be used inside <I18nProvider>');

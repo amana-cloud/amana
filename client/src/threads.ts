@@ -8,6 +8,14 @@ export type Scope = View | 'all';
 
 export const threadOf = (email: Email): string => email.threadId ?? email.id;
 
+/** What a row of the list gathers, by its id: a whole conversation, or one message alone. */
+export type RowOf = (email: Email) => string;
+
+const messageOf: RowOf = (email) => email.id;
+
+/** Rows are conversations, unless the person lists each message on its own (Settings.conversations off). */
+export const rowOf = (conversations: boolean): RowOf => (conversations ? threadOf : messageOf);
+
 export interface Conversation {
   id: string;
   /** Messages shown when the conversation is opened, oldest first. */
@@ -41,10 +49,11 @@ export function inView(email: Email, view: Scope): boolean {
 
 const byDate = (a: Email, b: Email) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 
-export function groupThreads(emails: Email[]): Map<string, Email[]> {
+/** Messages by row (conversations unless `row` says otherwise), each row oldest first. */
+export function groupThreads(emails: Email[], row: RowOf = threadOf): Map<string, Email[]> {
   const threads = new Map<string, Email[]>();
   for (const email of emails) {
-    const id = threadOf(email);
+    const id = row(email);
     const list = threads.get(id);
     if (list) list.push(email);
     else threads.set(id, [email]);
@@ -57,6 +66,18 @@ export function groupThreads(emails: Email[]): Map<string, Email[]> {
 function displayable(messages: Email[], view: Scope): Email[] {
   if (view === 'trash' || view === 'spam') return messages.filter((m) => m.folder === view);
   return messages.filter((m) => !isHidden(m));
+}
+
+/**
+ * The loaded messages of the conversation a message belongs to, oldest first, as a list of `view`
+ * would show them: what "Show the whole conversation" opens when rows are messages.
+ */
+export function conversationOf(emails: Email[], email: Email, view: Scope): Email[] {
+  const thread = threadOf(email);
+  return displayable(
+    emails.filter((e) => threadOf(e) === thread),
+    view,
+  ).sort(byDate);
 }
 
 function summarize(id: string, messages: Email[], latest: Email): Conversation {
@@ -140,17 +161,18 @@ export function quoteMessage(body: string, header: string): string {
   return `${header}\n${quoted}`;
 }
 
-/** Unread conversations per folder or label, and per inbox tab: the sidebar and tab badges. */
+/** Unread rows (conversations, or messages) per folder or label, and per inbox tab: the sidebar and tab badges. */
 export interface Counts {
   views: Partial<Record<View, number>>;
   categories: Record<Category, number>;
-  /** The list shown: its conversations, and the unread ones (the list header). */
+  /** The list shown: its rows, and the unread ones (the list header). */
   list: { total: number; unread: number } | null;
 }
 
 /**
  * Counts from the messages themselves, like the list: what a source holding
- * all of them (the demo) answers. Drafts count messages, the rest conversations.
+ * all of them (the demo) answers. Drafts count messages, the rest the rows `threads` holds
+ * (conversations, or messages alone).
  * With tabs on, the inbox badge only counts what lands in Primary.
  */
 export function countUnread(threads: Map<string, Email[]>, rules: SenderRules, tabs: boolean): Counts {

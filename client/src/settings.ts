@@ -12,6 +12,8 @@ export interface Settings {
   readingPane: ReadingPane;
   /** Inbox split into Primary / Social / Promotions / Newsletters tabs. */
   categories: boolean;
+  /** Lists show conversations, a row each; off, each message has a row of its own. */
+  conversations: boolean;
   /** A browser notification for each message arriving while the app is not in front. */
   notifyNewMail: boolean;
   /** Seconds a message waits before it leaves, for "Undo" to take it back; 0 sends it at once. */
@@ -49,6 +51,7 @@ export function loadSettings(): Settings {
     density: oneOf(stored.density, ['comfortable', 'compact'], 'comfortable'),
     readingPane: oneOf(stored.readingPane, ['right', 'off'], 'right'),
     categories: oneOf(stored.categories, [true, false], true),
+    conversations: oneOf(stored.conversations, [true, false], true),
     notifyNewMail: oneOf(stored.notifyNewMail, [true, false], false),
     undoSend: oneOf(stored.undoSend, UNDO_SEND, 5),
     richText: oneOf(stored.richText, [true, false], false),

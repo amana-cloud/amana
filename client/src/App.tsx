@@ -42,7 +42,7 @@ import { byUse, collectContacts } from './contacts';
 import { cx } from './cx';
 import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
-import { LANGUAGES, useI18n } from './i18n';
+import { I18nOverride, LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
 import { adjustCounts } from './mail/counts';
 import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
@@ -65,11 +65,13 @@ import {
   buildConversations,
   type Conversation,
   type Counts,
+  conversationOf,
   groupThreads,
   inView,
   labelOf,
   quoteMessage,
   replyTarget,
+  rowOf,
   type Scope,
   threadOf,
 } from './threads';
@@ -160,7 +162,14 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [category, setCategory] = useState<Category>('primary');
   const [settings, updateSettings] = useSettings();
-  const { t, lang, setLang, formatFull, displayName, plural } = useI18n();
+  const { t: wording, lang, setLang, formatFull, displayName, plural } = useI18n();
+  /** A row each conversation, or each message on its own (Settings.conversations off). */
+  const row = rowOf(settings.conversations);
+  // Rows of messages say so: "Message archived", not "Conversation archived".
+  const t = useMemo(
+    () => (settings.conversations ? wording : { ...wording, ...wording.byMessage }),
+    [settings.conversations, wording],
+  );
   const searchRef = useRef<HTMLInputElement>(null);
 
   const {
@@ -279,8 +288,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       scope,
       category: tabsActive ? { id: category, rules: senderRules } : null,
       search: deferredQuery,
+      conversations: settings.conversations,
     }),
-    [scope, tabsActive, category, senderRules, deferredQuery],
+    [scope, tabsActive, category, senderRules, deferredQuery, settings.conversations],
   );
   // A search waits for a pause in typing: one request per search, not per letter.
   // Lists no longer kept: their messages are forgotten, but those another kept list may show (in its
@@ -296,9 +306,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           (!search || search(email) || window.hits.has(email.id)) &&
           (!window.horizon || email.date >= window.horizon);
       });
-      forget(threads, (email) => threadOf(email) === selectedRef.current || shows.some((show) => show(email)));
+      forget(threads, (email) => row(email) === selectedRef.current || shows.some((show) => show(email)));
     },
-    [forget],
+    [forget, row],
   );
   const list = useList(source, listQuery, {
     merge,
@@ -318,7 +328,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   );
   const searchFailed = Boolean(deferredQuery && list.window?.failed);
 
-  const threads = useMemo(() => groupThreads(emails), [emails]);
+  const threads = useMemo(() => groupThreads(emails, row), [emails, row]);
 
   const conversations = useMemo(() => {
     const all = buildConversations(threads, scope, {
@@ -337,6 +347,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const listLoading = Boolean(list.window?.loading || !list.window);
 
   const selected = useMemo(() => conversations.find((c) => c.id === selectedId) ?? null, [conversations, selectedId]);
+  /** Rows of messages: the conversation of the one open, as loaded, which it can show whole. */
+  const whole = useMemo(() => {
+    if (settings.conversations || !selected) return undefined;
+    const messages = conversationOf(emails, selected.latest, scope);
+    return messages.length > 1 ? messages : undefined;
+  }, [settings.conversations, selected, emails, scope]);
 
   // Checked ids can outlive their conversation (archived, filtered out): only visible ones count.
   const checkedConversations = useMemo(
@@ -430,8 +446,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         rules: senderRules,
         tabs: settings.categories,
         list: { scope, match, category: tabsActive ? category : null },
+        row,
       }),
-    [counted, emails, senderRules, settings.categories, scope, match, tabsActive, category],
+    [counted, emails, senderRules, settings.categories, scope, match, tabsActive, category, row],
   );
   const counts = unread?.views ?? {};
   const categoryUnread = unread?.categories ?? noUnread();
@@ -460,13 +477,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   ): Edit[] => {
     const changes = new Map(targets.map((c) => [c.id, change(c)]));
     const edits = emails.flatMap((email) => {
-      const apply = changes.get(threadOf(email));
+      const apply = changes.get(row(email));
       const after = apply ? apply(email) : email;
       return after === email ? [] : [{ before: email, after }];
     });
     setEmails((list) =>
       list.flatMap((email) => {
-        const apply = changes.get(threadOf(email));
+        const apply = changes.get(row(email));
         if (!apply) return [email];
         const next = apply(email);
         return next ? [next] : [];
@@ -477,7 +494,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   const open = (id: string) => {
     setSelectedId(id);
-    setEmails((list) => list.map((e) => (!e.read && threadOf(e) === id ? { ...e, read: true } : e)));
+    setEmails((list) => list.map((e) => (!e.read && row(e) === id ? { ...e, read: true } : e)));
   };
 
   /** Opens the first conversation after the open one that is not being removed (or before it). */
@@ -889,7 +906,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       goAdmin(null);
       changeView('inbox');
       if (settings.categories) setCategory(categoryOf(email, senderRules));
-      open(threadOf(email));
+      open(row(email));
     },
   });
 
@@ -907,6 +924,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const changeSettings = (patch: Partial<Settings>) => {
     updateSettings(patch);
     if (patch.categories !== undefined) setCategory('primary');
+    // Rows change what they are: the lists load again as such (their query says so), nothing stays
+    // open or checked of the rows before.
+    if (patch.conversations !== undefined && patch.conversations !== settings.conversations) {
+      setSelectedId(null);
+      setChecked(new Set());
+      setEveryIn(null);
+    }
   };
 
   const step = (delta: number) => {
@@ -1097,7 +1121,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   };
 
   return (
-    <>
+    <I18nOverride t={t}>
       <div
         hidden={calendarOpen || contactsOpen}
         className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]"
@@ -1178,7 +1202,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             labelsById={labelsById}
             showRecipient={scope === 'sent' || scope === 'drafts'}
             density={settings.density}
-            resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}`}
+            resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}|${settings.conversations}`}
             loading={listLoading}
             totals={unread?.list ?? null}
             onEndReached={list.loadMore}
@@ -1229,6 +1253,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           />
           <ThreadView
             conversation={selected}
+            whole={whole}
             view={scope}
             me={me}
             labels={labels}
@@ -1352,6 +1377,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       )}
       {/* Outside the mail, hidden while the calendar shows: due wherever the person is. */}
       {source.calendars && <Reminders api={source.calendars} />}
-    </>
+    </I18nOverride>
   );
 }
