@@ -420,6 +420,8 @@ export const fr = {
   eventNotSaved: 'L’événement n’a pas pu être enregistré.',
   eventsUnavailable: 'Les événements n’ont pas pu être chargés.',
   moreEvents: (n: number) => `${n} de plus`,
+  moreEventsAt: (n: number, time: string) => `${n} autres événements à partir de ${time}`,
+  moreEventsTitle: (day: string) => `Autres événements du ${day}`,
   editEvent: 'Modifier',
   deleteEvent: 'Supprimer',
   deleteEventConfirm: 'Supprimer cet événement ? Il disparaît aussi pour ceux qui voient ce calendrier.',

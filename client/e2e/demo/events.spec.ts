@@ -201,3 +201,38 @@ test('a time cleared in the form refuses the event, without breaking the form', 
   await expect(dialog.getByRole('button', { name: 'Créer' })).toBeEnabled();
   expect(errors).toEqual([]);
 });
+
+test('past three events side by side, the week counts the others, listed from there; the day shows six', async ({
+  page,
+}) => {
+  for (const n of [1, 2, 3, 4]) {
+    await newEvent(page).click();
+    const dialog = page.getByRole('dialog', { name: 'Nouvel événement' });
+    await dialog.getByLabel('Titre').fill(`Créneau ${n}`);
+    await dialog.getByLabel('Date de début').fill(isoDay(new Date()));
+    await dialog.getByLabel('Heure de début').fill('22:00');
+    await dialog.getByRole('button', { name: 'Créer' }).click();
+    await expect(dialog).toBeHidden();
+  }
+  const main = page.getByRole('main');
+  await expect(main.getByRole('button', { name: /^Créneau/ })).toHaveCount(2);
+  await main.getByRole('button', { name: '2 autres événements à partir de 22:00' }).click();
+  const more = page.getByRole('dialog', { name: /^Autres événements du / });
+  await expect(more.getByRole('button', { name: /^Créneau/ })).toHaveCount(2);
+  await more.getByRole('button', { name: /^Créneau 4/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Créneau 4' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // A day has room for them all.
+  await main.getByRole('button', { name: 'Jour', exact: true }).click();
+  await expect(main.getByRole('button', { name: /^Créneau/ })).toHaveCount(4);
+  await expect(main.getByRole('button', { name: /autres événements/ })).toHaveCount(0);
+
+  // In the month, the count opens the day.
+  await main.getByRole('button', { name: 'Mois', exact: true }).click();
+  await main
+    .getByRole('button', { name: /de plus$/ })
+    .first()
+    .click();
+  await expect(main.getByRole('button', { name: 'Jour', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});

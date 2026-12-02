@@ -390,6 +390,8 @@ export const en: Messages = {
   eventNotSaved: 'The event could not be saved.',
   eventsUnavailable: 'The events could not be loaded.',
   moreEvents: (n: number) => `${n} more`,
+  moreEventsAt: (n: number, time: string) => `${n} more events from ${time}`,
+  moreEventsTitle: (day: string) => `More events on ${day}`,
   editEvent: 'Edit',
   deleteEvent: 'Delete',
   deleteEventConfirm: 'Delete this event? It also goes for those who see this calendar.',

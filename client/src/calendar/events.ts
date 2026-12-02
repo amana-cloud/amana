@@ -19,8 +19,28 @@ const MIN_HEIGHT = 20;
 
 export const isTimed = (e: CalendarEvent): e is CalendarEvent & { allDay: false } => !e.allDay;
 
-/** The timed events of a day, as the zone sees it, each in a lane so overlapping ones sit side by side. */
-export function placeDay(events: CalendarEvent[], day: Date, zone: string): Placed[] {
+/**
+ * Overlapping events past the lanes a day has room for, drawn as one "+N" in its last lane: from the
+ * first of them to start to the last to end.
+ */
+export interface Overflow {
+  events: (CalendarEvent & { allDay: false })[];
+  top: number;
+  bottom: number;
+  lane: number;
+  lanes: number;
+}
+
+/**
+ * The timed events of a day, as the zone sees it, each in a lane so overlapping ones sit side by side.
+ * With `maxLanes`, a group needing more keeps its first lanes but one, and counts the others in the last.
+ */
+export function placeDay(
+  events: CalendarEvent[],
+  day: Date,
+  zone: string,
+  maxLanes = Number.POSITIVE_INFINITY,
+): { placed: Placed[]; overflows: Overflow[] } {
   const midnight = wallMinutes(isoDate(day));
   const pieces = events
     .filter(isTimed)
@@ -41,11 +61,28 @@ export function placeDay(events: CalendarEvent[], day: Date, zone: string): Plac
     }));
 
   // Overlapping events form a group; each takes the first lane free when it starts.
+  const hidden = new Set<Placed>();
+  const overflows: Overflow[] = [];
   let group: Placed[] = [];
   let groupEnd = -1;
   const close = () => {
     const lanes = Math.max(...group.map((p) => p.lane)) + 1;
-    for (const p of group) p.lanes = lanes;
+    if (lanes <= maxLanes) {
+      for (const p of group) p.lanes = lanes;
+    } else {
+      // Too narrow side by side: the last lane counts those that would not fit.
+      const shown = Math.max(1, maxLanes - 1);
+      const over = group.filter((p) => p.lane >= shown);
+      for (const p of group) p.lanes = maxLanes;
+      for (const p of over) hidden.add(p);
+      overflows.push({
+        events: over.map((p) => p.event),
+        top: Math.min(...over.map((p) => p.top)),
+        bottom: Math.max(...over.map((p) => p.bottom)),
+        lane: shown,
+        lanes: maxLanes,
+      });
+    }
     group = [];
   };
   for (const piece of pieces) {
@@ -58,7 +95,7 @@ export function placeDay(events: CalendarEvent[], day: Date, zone: string): Plac
     groupEnd = Math.max(groupEnd, piece.bottom);
   }
   if (group.length > 0) close();
-  return pieces;
+  return { placed: pieces.filter((p) => !hidden.has(p)), overflows };
 }
 
 /** Whole-day events covering this day. */

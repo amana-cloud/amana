@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Modal, ModalHeader } from '../components/Modal';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { CalendarEvent } from '../types';
 import { isoDate, sameDay } from './dates';
 import { EventChip, eventStyle } from './EventChip';
-import { eventKey, placeDay, placeWeek } from './events';
+import { eventKey, type Overflow, placeDay, placeWeek } from './events';
 import { offsetOf } from './zone';
 
 interface Props {
@@ -19,6 +20,13 @@ interface Props {
   onCreateAt: (day: Date, hour: number) => void;
   onOpen: (event: CalendarEvent) => void;
 }
+
+/**
+ * Overlapping events side by side, at most: narrower, a title no longer reads. Those past it are
+ * counted in the last lane ("+3"), and listed from there.
+ */
+const WEEK_LANES = 3;
+const DAY_LANES = 6;
 
 /** Height of an hour, in px: the grid and the line marking the time share it. */
 const HOUR = 48;
@@ -36,7 +44,10 @@ function hourLabel(lang: string): Intl.DateTimeFormat {
 
 /** A week, or a day, hour by hour. It opens scrolled to the morning, the night above. */
 export function WeekView({ days, now, zone, events, colorOf, onCreateAt, onOpen }: Props) {
-  const { lang } = useI18n();
+  const { t, lang } = useI18n();
+  const maxLanes = days.length === 1 ? DAY_LANES : WEEK_LANES;
+  /** The events a "+N" counts, listed once it is clicked, with their day. */
+  const [listed, setListed] = useState<{ day: Date; overflow: Overflow } | null>(null);
   const columns = { gridTemplateColumns: `3.5rem repeat(${days.length}, minmax(0, 1fr))` };
   const scrollRef = useRef<HTMLDivElement>(null);
   const weekday = new Intl.DateTimeFormat(lang, { weekday: 'short' });
@@ -45,6 +56,7 @@ export function WeekView({ days, now, zone, events, colorOf, onCreateAt, onOpen 
   const offset = offsetOf(zone, lang);
   const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', timeZone: zone });
   const allDay = placeWeek(events, days);
+  const layouts = new Map(days.map((d) => [isoDate(d), placeDay(events, d, zone, maxLanes)]));
   const allDayRows = allDay.reduce((rows, p) => Math.max(rows, p.row + 1), 0);
 
   useLayoutEffect(() => {
@@ -129,7 +141,24 @@ export function WeekView({ days, now, zone, events, colorOf, onCreateAt, onOpen 
                 onCreateAt(d, Math.min(23, Math.max(0, Math.floor(y / HOUR))));
               }}
             >
-              {placeDay(events, d, zone).map((p) => (
+              {layouts.get(isoDate(d))?.overflows.map((o) => (
+                <button
+                  type="button"
+                  key={`more-${o.top}`}
+                  aria-label={t.moreEventsAt(o.events.length, time.format(new Date(o.events[0].start)))}
+                  onClick={() => setListed({ day: d, overflow: o })}
+                  className="bg-canvas-muted border-line text-fg absolute flex items-start justify-center overflow-hidden rounded-md border px-1 py-0.5 text-xs font-semibold hover:brightness-110"
+                  style={{
+                    top: (o.top / 60) * HOUR + 1,
+                    height: ((o.bottom - o.top) / 60) * HOUR - 2,
+                    left: `calc(${(o.lane / o.lanes) * 100}% + 2px)`,
+                    width: `calc(${100 / o.lanes}% - 4px)`,
+                  }}
+                >
+                  +{o.events.length}
+                </button>
+              ))}
+              {layouts.get(isoDate(d))?.placed.map((p) => (
                 <button
                   type="button"
                   key={eventKey(p.event)}
@@ -175,6 +204,35 @@ export function WeekView({ days, now, zone, events, colorOf, onCreateAt, onOpen 
           ))}
         </div>
       </div>
+      {listed && (
+        <Modal
+          label={t.moreEventsTitle(fullDate.format(listed.day))}
+          onClose={() => setListed(null)}
+          className="w-[min(400px,calc(100vw-32px))]"
+        >
+          <ModalHeader title={t.moreEventsTitle(fullDate.format(listed.day))} onClose={() => setListed(null)} />
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {listed.overflow.events.map((e) => (
+              <li key={eventKey(e)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListed(null);
+                    onOpen(e);
+                  }}
+                  className="flex w-full flex-col rounded-md px-2 py-1.5 text-left text-sm hover:brightness-110"
+                  style={eventStyle(colorOf(e), e)}
+                >
+                  <span className="truncate font-medium">{e.title || t.untitledEvent}</span>
+                  <span className="text-fg-muted tabular-nums">
+                    {time.formatRange(new Date(e.start), new Date(e.end))}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Modal>
+      )}
     </div>
   );
 }

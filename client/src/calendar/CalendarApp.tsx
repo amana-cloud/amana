@@ -514,6 +514,7 @@ function MonthView({ day, today, zone, events, colorOf: eventColor, onOpen, onOp
                     time={(e) => (e.allDay ? undefined : time.format(new Date(e.start)))}
                     onOpen={onOpen}
                     more={t.moreEvents}
+                    onMore={() => onOpenDay(d)}
                   />
                 </td>
               );
@@ -531,12 +532,15 @@ function DayEvents({
   time,
   more,
   onOpen,
+  onMore,
 }: {
   events: CalendarEvent[];
   colorOf: (event: CalendarEvent) => string;
   time: (event: CalendarEvent) => string | undefined;
   more: (n: number) => string;
   onOpen: (event: CalendarEvent) => void;
+  /** The day shown whole, where those counted are. */
+  onMore: () => void;
 }) {
   if (events.length === 0) return null;
   const hidden = events.length > MONTH_CELL_EVENTS ? events.length - (MONTH_CELL_EVENTS - 1) : 0;
@@ -547,7 +551,17 @@ function DayEvents({
           <EventChip event={e} color={eventColor(e)} time={time(e)} onOpen={onOpen} />
         </li>
       ))}
-      {hidden > 0 && <li className="text-fg-muted px-1.5 text-xs">{more(hidden)}</li>}
+      {hidden > 0 && (
+        <li>
+          <button
+            type="button"
+            onClick={onMore}
+            className="text-fg-muted hover:text-fg hover:bg-hover w-full rounded px-1.5 text-left text-xs"
+          >
+            {more(hidden)}
+          </button>
+        </li>
+      )}
     </ul>
   );
 }
