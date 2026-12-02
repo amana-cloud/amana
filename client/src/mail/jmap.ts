@@ -631,8 +631,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   const getEmails = async (ids: string[]) =>
     (await getMany<JmapEmail>(ids, { properties: EMAIL_PROPERTIES })).map(toCached);
 
-  // Mailboxes, refreshed on every load. Role mailboxes are folders, the others are labels.
+  // Mailboxes: read whole on the first load, then only what changed. Role mailboxes are folders,
+  // the others are labels.
   let mailboxes: JmapMailbox[] = [];
+  /** The server state the mailboxes reflect; null until first read. */
+  let mailboxState: string | null = null;
+  /** Bumped when the mailboxes change: what messages show (folder, labels) is worked out again. */
+  let mailboxesVersion = 0;
+  const MAILBOX_PROPERTIES = ['name', 'role', 'parentId', ...(hasMetadata ? ['metadata'] : [])];
   /** The user's own identity first, then those of the shared mailboxes they belong to. */
   let identities: (Identity & { id: string })[] = [];
   let me: Contact = { name: raw.username, email: raw.username };
@@ -648,16 +654,32 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   const cache = new Map<string, Cached>();
   let emailState: string | null = null;
 
-  async function loadMailboxes() {
+  /** The other mailboxes' inboxes, for their unread counts in the sidebar. */
+  const otherInboxCalls = () =>
+    accounts
+      .filter((a) => a.id !== accountId)
+      .map((a): Invocation => ['Mailbox/get', { accountId: a.id, properties: ['role', 'unreadEmails'] }, `u${a.id}`]);
+
+  /** Their unread counts, by account, from the answers to `otherInboxCalls`. */
+  function unreadOf(results: (Args | null)[]): Map<string, number> {
     const others = accounts.filter((a) => a.id !== accountId);
+    return new Map(
+      others.map((a, i) => {
+        const list = (results[i]?.list ?? []) as { role: string | null; unreadEmails: number }[];
+        return [a.id, list.find((m) => m.role === 'inbox')?.unreadEmails ?? 0];
+      }),
+    );
+  }
+
+  /**
+   * The first load: mailboxes, identities, and the directory's names. Later loads only ask what
+   * changed in the mailboxes (loadChanges); identities only change here (setSignature), names hardly.
+   */
+  async function loadMailboxes() {
     const [mailboxResult, identityResult, principalResult, ...otherInboxes] = await requestAll(
       [MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : []), ...(hasPrincipals ? [PRINCIPALS] : [])],
       [
-        [
-          'Mailbox/get',
-          { accountId, properties: ['name', 'role', 'parentId', ...(hasMetadata ? ['metadata'] : [])] },
-          'm',
-        ],
+        ['Mailbox/get', { accountId, properties: MAILBOX_PROPERTIES }, 'm'],
         // A delegated mailbox has no identities of its own: the person writes as themself.
         ['Identity/get', { accountId: delegated ? ownId : accountId }, 'i'],
         ...(hasPrincipals
@@ -669,18 +691,10 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
               ] as Invocation,
             ]
           : [['Core/echo', {}, 'p'] as Invocation]),
-        // The other mailboxes' inboxes, for their unread counts in the sidebar.
-        ...others.map(
-          (a): Invocation => ['Mailbox/get', { accountId: a.id, properties: ['role', 'unreadEmails'] }, `u${a.id}`],
-        ),
+        ...otherInboxCalls(),
       ],
     );
-    const unread = new Map(
-      others.map((a, i) => {
-        const list = (otherInboxes[i]?.list ?? []) as { role: string | null; unreadEmails: number }[];
-        return [a.id, list.find((m) => m.role === 'inbox')?.unreadEmails ?? 0];
-      }),
-    );
+    const unread = unreadOf(otherInboxes);
     // People and groups by address, named as in the directory (a group "direction" → "Direction").
     const names = new Map<string, string>();
     const groups = new Map<string, string>();
@@ -697,6 +711,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       unread: unread.get(a.id),
     }));
     mailboxes = mailboxResult.list as JmapMailbox[];
+    mailboxState = mailboxResult.state as string;
+    mailboxesVersion++;
     // A member of groups also gets their shared addresses as identities, in no set order: the
     // user's own is the one named like the session.
     const listed = (
@@ -746,10 +762,70 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return ids;
   }
 
-  /** Applies what changed on the server since the last load. Returns false when it can't tell. */
+  /** The answer to one call of a request, by its id; JMAP errors as thrown errors, with their type. */
+  function answerOf(responses: Invocation[], callId: string): Args {
+    const found = responses.find(([, , id]) => id === callId);
+    if (!found) throw new Error(`JMAP: no answer to ${callId}`);
+    const [name, args] = found;
+    if (name === 'error') throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+    return args;
+  }
+
+  /** The same, null when the server would not answer it (an account it won't open). */
+  function answerOrNull(responses: Invocation[], callId: string): Args | null {
+    try {
+      return answerOf(responses, callId);
+    } catch {
+      return null;
+    }
+  }
+
+  const ref = (resultOf: string, name: string, path: string) => ({ resultOf, name, path });
+
+  /**
+   * Applies what changed on the server since the last load: the mailboxes, the messages, and the
+   * other mailboxes' unread counts, asked together. Returns false when it can't tell what changed
+   * in the messages.
+   */
   async function loadChanges(): Promise<boolean> {
+    const others = otherInboxCalls();
+    // The other mailboxes in a request of their own when they would not fit in this one.
+    const together = 4 + others.length <= session.maxCallsInRequest;
+    const responses = await post(
+      [MAIL, ...(hasMetadata ? [METADATA] : [])],
+      [
+        ['Mailbox/changes', { accountId, sinceState: mailboxState }, 'mc'],
+        [
+          'Mailbox/get',
+          { accountId, '#ids': ref('mc', 'Mailbox/changes', '/created'), properties: MAILBOX_PROPERTIES },
+          'mn',
+        ],
+        [
+          'Mailbox/get',
+          { accountId, '#ids': ref('mc', 'Mailbox/changes', '/updated'), properties: MAILBOX_PROPERTIES },
+          'mu',
+        ],
+        ['Email/changes', { accountId, sinceState: emailState, maxChanges: 1000 }, 'ec'],
+        ...(together ? others : []),
+      ],
+    );
+    await applyMailboxChanges(responses);
+    const unread = unreadOf(
+      together ? others.map(([, , id]) => answerOrNull(responses, id)) : await getEach([MAIL], others),
+    );
+    accounts = accounts.map((a) => (a.id === accountId ? a : { ...a, unread: unread.get(a.id) }));
+
+    let result: Args;
+    try {
+      result = answerOf(responses, 'ec');
+    } catch (error) {
+      if ((error as { type?: string }).type === 'cannotCalculateChanges') return false;
+      throw error;
+    }
     for (;;) {
-      let result: Args;
+      await applyEmailChanges(result);
+      emailState = result.newState as string;
+      if (!result.hasMoreChanges) return true;
       try {
         [result] = await request(
           [MAIL],
@@ -759,22 +835,111 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         if ((error as { type?: string }).type === 'cannotCalculateChanges') return false;
         throw error;
       }
-      for (const id of result.destroyed as string[]) cache.delete(id);
-      const changed = [...(result.created as string[]), ...(result.updated as string[])];
-      const fetched = await getEmails(changed);
+    }
+  }
+
+  /** The mailboxes changed since the last load; all of them again when the server can't tell. */
+  async function applyMailboxChanges(responses: Invocation[]) {
+    let changes: Args;
+    try {
+      changes = answerOf(responses, 'mc');
+    } catch (error) {
+      if ((error as { type?: string }).type !== 'cannotCalculateChanges') throw error;
+      changes = { hasMoreChanges: true };
+    }
+    if (changes.hasMoreChanges) {
+      const [all] = await request(
+        [MAIL, ...(hasMetadata ? [METADATA] : [])],
+        [['Mailbox/get', { accountId, properties: MAILBOX_PROPERTIES }, 'm']],
+      );
+      mailboxes = all.list as JmapMailbox[];
+      mailboxState = all.state as string;
+      mailboxesVersion++;
+      return;
+    }
+    mailboxState = changes.newState as string;
+    const destroyed = new Set(changes.destroyed as string[]);
+    const fetched = [
+      ...(answerOf(responses, 'mn').list as JmapMailbox[]),
+      ...(answerOf(responses, 'mu').list as JmapMailbox[]),
+    ];
+    // Only counts changed (new mail, read): nothing the app shows from the mailboxes themselves.
+    const byId = new Map(mailboxes.map((m) => [m.id, m]));
+    const same = (m: JmapMailbox) => JSON.stringify(byId.get(m.id)) === JSON.stringify(m);
+    if (destroyed.size === 0 && fetched.every(same)) return;
+    const updated = new Map(fetched.map((m) => [m.id, m]));
+    mailboxes = [
+      ...mailboxes.filter((m) => !destroyed.has(m.id)).map((m) => updated.get(m.id) ?? m),
+      ...fetched.filter((m) => !byId.has(m.id)),
+    ];
+    mailboxesVersion++;
+  }
+
+  /**
+   * The messages changed since the last load, in one request: the new ones with the rest of their
+   * conversation (so it opens whole), and of those changed, only the ones loaded here (the others
+   * are read when a list shows them).
+   */
+  async function applyEmailChanges(result: Args) {
+    for (const id of result.destroyed as string[]) {
+      cache.delete(id);
+      shown.delete(id);
+    }
+    const created = result.created as string[];
+    const updated = (result.updated as string[]).filter((id) => cache.has(id));
+    if (created.length === 0 && updated.length === 0) return;
+    const calls: Invocation[] = [];
+    if (created.length > 0) {
+      calls.push(
+        ['Email/get', { accountId, ids: created, properties: ['threadId'] }, 'c'],
+        ['Thread/get', { accountId, '#ids': ref('c', 'Email/get', '/list/*/threadId') }, 't'],
+        [
+          'Email/get',
+          { accountId, '#ids': ref('t', 'Thread/get', '/list/*/emailIds'), properties: EMAIL_PROPERTIES },
+          'n',
+        ],
+      );
+    }
+    if (updated.length > 0) calls.push(['Email/get', { accountId, ids: updated, properties: EMAIL_PROPERTIES }, 'u']);
+    try {
+      if (created.length > session.maxObjectsInGet || updated.length > session.maxObjectsInGet) {
+        throw new Error('More changes than one request takes');
+      }
+      const responses = await post([MAIL], calls);
+      const fetched = [
+        ...(created.length > 0 ? (answerOf(responses, 'n').list as JmapEmail[]) : []),
+        ...(updated.length > 0 ? (answerOf(responses, 'u').list as JmapEmail[]) : []),
+      ];
+      for (const email of fetched.map(toCached)) cache.set(email.id, email);
+    } catch (error) {
+      if (error instanceof UnavailableError || error instanceof AuthError) throw error;
+      // Too many at once (a large conversation, a lot of mail): by parts, as the server's limits allow.
+      const fetched = await getEmails([...created, ...updated]);
       for (const email of fetched) cache.set(email.id, email);
-      // A new message joins its conversation: the rest of it comes along, so it opens whole.
-      const created = new Set(result.created as string[]);
+      const fresh = new Set(created);
       await loadThreads(
-        fetched.filter((e) => created.has(e.id)).map((e) => e.threadId),
+        fetched.filter((e) => fresh.has(e.id)).map((e) => e.threadId),
         true,
       );
-      emailState = result.newState as string;
-      if (!result.hasMoreChanges) return true;
     }
   }
 
   const labelIdSet = () => new Set(mailboxes.filter(isLabel).map((m) => m.id));
+
+  /**
+   * Messages as the app shows them, kept while neither they nor the mailboxes change: the app gets
+   * the same objects for what did not change, and skips them (diff, lists).
+   */
+  const shown = new Map<string, { from: Cached; version: number; email: Email }>();
+  let labelIds = { version: -1, ids: new Set<string>() };
+  function emailOf(cached: Cached): Email {
+    const memo = shown.get(cached.id);
+    if (memo && memo.from === cached && memo.version === mailboxesVersion) return memo.email;
+    if (labelIds.version !== mailboxesVersion) labelIds = { version: mailboxesVersion, ids: labelIdSet() };
+    const email = toEmail(cached, labelIds.ids);
+    shown.set(cached.id, { from: cached, version: mailboxesVersion, email });
+    return email;
+  }
 
   function toEmail(e: Cached, labelIds: Set<string>): Email {
     const roles = new Set(Object.keys(e.mailboxIds).map((id) => mailboxes.find((m) => m.id === id)?.role));
@@ -878,6 +1043,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   async function startOver() {
     const [current] = await request([MAIL], [['Email/get', { accountId, ids: [] }, 's']]);
     cache.clear();
+    shown.clear();
     emailState = current.state as string;
   }
 
@@ -905,7 +1071,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   }
 
   async function loadOnce(): Promise<Mailbox> {
-    await loadMailboxes();
+    if (mailboxState === null) await loadMailboxes();
     if (emailState === null) await startOver();
     else if (!(await loadChanges())) {
       await startOver();
@@ -915,7 +1081,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     sortInbox();
 
     const labelMailboxes = mailboxes.filter(isLabel);
-    const emails = [...cache.values()].map((e) => toEmail(e, labelIdSet()));
+    const emails = [...cache.values()].map(emailOf);
     const labels: Label[] = labelMailboxes
       .map((m) => {
         const hue = Number(m.metadata?.[APP_NAMESPACE]?.hue);
@@ -1070,11 +1236,10 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       [['Email/get', { accountId, ids: hitIds, properties: ['threadId'] }, 't']],
     );
     const ids = await loadThreads((threadsOf.list as { threadId: string }[]).map((e) => e.threadId));
-    const labelIds = labelIdSet();
     const known = (list: string[]) =>
       list.flatMap((id) => {
         const cached = cache.get(id);
-        return cached ? [toEmail(cached, labelIds)] : [];
+        return cached ? [emailOf(cached)] : [];
       });
     return { emails: known(ids), hits: known(hitIds), more: found.length > size };
   }
@@ -1347,7 +1512,34 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     );
     const { id } = (result.created as Record<string, { id: string }>).label;
     mailboxes.push({ id, name, role: null });
+    mailboxesVersion++;
     return { id, name, hue };
+  }
+
+  /**
+   * Whether a state change (RFC 8620 §7.1) is news for the mail: messages or mailboxes of this
+   * account in another state than the one last loaded (not the calendars or the address book), or
+   * of another mail account (its unread count in the sidebar). When it can't be read, it is.
+   */
+  function concernsMail(event: string): boolean {
+    const data = event
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim())
+      .join('\n');
+    try {
+      const { changed } = JSON.parse(data) as { changed?: Record<string, Record<string, string>> };
+      return Object.entries(changed ?? {}).some(([account, types]) => {
+        if (account !== accountId)
+          return mailAccounts.some((a) => a.id === account) && ('Email' in types || 'Mailbox' in types);
+        return (
+          (types.Email !== undefined && types.Email !== emailState) ||
+          (types.Mailbox !== undefined && types.Mailbox !== mailboxState)
+        );
+      });
+    } catch {
+      return true;
+    }
   }
 
   /**
@@ -1395,7 +1587,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           buffer += value.replaceAll('\r', '');
           let end = buffer.indexOf('\n\n');
           while (end !== -1) {
-            if (/^event:\s*state$/m.test(buffer.slice(0, end))) onChange();
+            const event = buffer.slice(0, end);
+            if (/^event:\s*state$/m.test(event) && concernsMail(event)) onChange();
             buffer = buffer.slice(end + 2);
             end = buffer.indexOf('\n\n');
           }
