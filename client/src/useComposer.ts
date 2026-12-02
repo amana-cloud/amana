@@ -257,7 +257,10 @@ export function useComposer(initial: Draft | undefined, options: Options) {
       const { persist, notify, onError, texts } = current.current;
       try {
         await persist(entry.id, null);
-        notify(texts.draftDeleted);
+        // Gone from the server: "Undo" brings it back to the composer, which saves it again.
+        entry.id = undefined;
+        entry.saved = '';
+        notify(texts.draftDeleted, () => void enqueue(() => bringBack(entry)));
       } catch (error) {
         onError(error, 'drafts');
         show(entry.value, { id: entry.id, dirty: true });

@@ -234,6 +234,22 @@ test('sending asks first when the subject is empty or a file is mentioned but mi
   await expect(mailbox.toast).toContainText('Message envoyé');
 });
 
+test('a discarded draft comes back with "Undo"', async ({ mailbox }) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByLabel('Objet').fill('Jeté trop vite');
+  await composer.getByPlaceholder('Votre message…').fill('Tout ce texte.');
+  await composer.getByRole('button', { name: 'Supprimer le brouillon' }).click();
+  await expect(composer).toBeHidden();
+  await expect(mailbox.toast).toContainText('Brouillon supprimé');
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect(composer.getByLabel('Objet')).toHaveValue('Jeté trop vite');
+  await expect(composer.getByPlaceholder('Votre message…')).toHaveValue('Tout ce texte.');
+
+  await composer.getByRole('button', { name: 'Fermer et enregistrer' }).click();
+  await mailbox.goTo('Brouillons');
+  await expect(mailbox.row('Jeté trop vite')).toBeVisible();
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
