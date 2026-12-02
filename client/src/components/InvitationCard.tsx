@@ -1,5 +1,5 @@
 import { CalendarDays } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { addDays } from '../calendar/dates';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -38,12 +38,20 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter 
   const [adding, setAdding] = useState(false);
   const [proposalAccepted, setProposalAccepted] = useState(false);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read again once added (version).
+  /** Answers given here: a read begun before the last one brings the event as it was before it. */
+  const answers = useRef(0);
+  const latest = useRef(email);
+  latest.current = email;
+
+  // The same message comes again whenever the mailbox reloads (read, moved): read once per message,
+  // and again once added or answered (version).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: by the message's id, and version.
   useEffect(() => {
     let current = true;
-    load(email).then(
+    const answered = answers.current;
+    load(latest.current).then(
       (found) => {
-        if (!current) return;
+        if (!current || answers.current !== answered) return;
         setInvitation(found);
         setEvent(found?.event ?? null);
       },
@@ -52,7 +60,7 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter 
     return () => {
       current = false;
     };
-  }, [email, load, version]);
+  }, [email.id, load, version]);
 
   if (!event || !invitation) return null;
   const scope: EventScope = invitation.occurrence ? 'occurrence' : 'series';
@@ -76,13 +84,18 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter 
       ...e,
       participants: e.participants.map((p) => (p.key === e.me ? { ...p, status } : p)),
     });
+    answers.current++;
     setEvent(answered(event));
     setFailed(null);
-    respond(event, status, scope).catch((error) => {
-      console.error(error);
-      setEvent(before);
-      setFailed(t.answerNotSent);
-    });
+    respond(event, status, scope).then(
+      // As the calendar keeps it now.
+      () => setVersion((v) => v + 1),
+      (error) => {
+        console.error(error);
+        setEvent(before);
+        setFailed(t.answerNotSent);
+      },
+    );
   };
 
   const acceptProposal = () => {
