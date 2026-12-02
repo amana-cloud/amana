@@ -23,6 +23,15 @@ export const ACCOUNT_URL = import.meta.env.VITE_OIDC_ACCOUNT_URL || null;
 const ADMIN_ROLE = 'amana-admin';
 const STORAGE_KEY = 'amana-oidc';
 const PENDING_KEY = 'amana-oidc-pending';
+/** Held by the tab using the refresh token (Web Locks): one tab at a time, among the app's. */
+const TOKEN_LOCK = 'amana-oidc-refresh';
+
+/**
+ * Runs `task` alone among the app's tabs. The provider rotates refresh tokens: two tabs renewing
+ * with the same one at once, the second would be refused and signed out.
+ */
+const alone = <T>(task: () => Promise<T>): Promise<T> =>
+  typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(TOKEN_LOCK, task) : task();
 
 interface Metadata {
   issuer: string;
@@ -163,7 +172,10 @@ function createSession(issuer: string, initial: TokenResponse): Session {
   remember();
 
   const renew = () => {
-    renewing ??= (async () => {
+    renewing ??= alone(async () => {
+      // Another tab may have renewed meanwhile: the one it kept replaced ours, no longer valid.
+      const stored = read<Stored>(localStorage, STORAGE_KEY);
+      if (stored?.issuer === issuer && stored.refreshToken) refreshToken = stored.refreshToken;
       if (!refreshToken) throw new AuthError();
       const next = await token({ grant_type: 'refresh_token', refresh_token: refreshToken });
       access = next.access_token;
@@ -171,7 +183,7 @@ function createSession(issuer: string, initial: TokenResponse): Session {
       idToken = next.id_token ?? idToken;
       expiresAt = Date.now() + (next.expires_in ?? 300) * 1000;
       remember();
-    })().finally(() => {
+    }).finally(() => {
       renewing = null;
     });
     return renewing;
@@ -270,11 +282,22 @@ export async function resumeSession(): Promise<Session | null> {
     write(localStorage, STORAGE_KEY, null);
     return null;
   }
-  try {
-    const tokens = await token({ grant_type: 'refresh_token', refresh_token: stored.refreshToken });
-    return createSession(issuer, { ...tokens, refresh_token: tokens.refresh_token ?? stored.refreshToken });
-  } catch (error) {
-    if (error instanceof AuthError) write(localStorage, STORAGE_KEY, null);
-    throw error;
-  }
+  return alone(async () => {
+    // Read again once alone: another tab opening at the same time may have renewed it.
+    const current = read<Stored>(localStorage, STORAGE_KEY);
+    if (!current || current.issuer !== issuer) return null;
+    try {
+      const tokens = await token({ grant_type: 'refresh_token', refresh_token: current.refreshToken });
+      return createSession(issuer, { ...tokens, refresh_token: tokens.refresh_token ?? current.refreshToken });
+    } catch (error) {
+      // Refused: signed out, unless another tab renewed it meanwhile (a browser without Web Locks).
+      if (
+        error instanceof AuthError &&
+        read<Stored>(localStorage, STORAGE_KEY)?.refreshToken === current.refreshToken
+      ) {
+        write(localStorage, STORAGE_KEY, null);
+      }
+      throw error;
+    }
+  });
 }
