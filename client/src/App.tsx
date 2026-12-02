@@ -215,7 +215,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         try {
           const blob = await source.download?.(attachment);
           if (!blob) return;
-          const url = URL.createObjectURL(blob);
+          // Whatever the sender called it, saved as bytes: never shown as a page of the app's origin.
+          const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
           const link = document.createElement('a');
           link.href = url;
           link.download = attachment.name;

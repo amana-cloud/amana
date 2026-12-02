@@ -25,6 +25,7 @@ import {
   sortOnArrival,
 } from '../categories';
 import { hueOf, sameAddress, stripAccents } from '../format';
+import { rasterImage, rasterType } from '../images';
 import { searchTerms, type Term } from '../search';
 import { type Counts, labelOf, type Scope } from '../threads';
 import type {
@@ -1119,10 +1120,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       .join('\n');
 
     // Only the images the HTML refers to are downloaded. One that fails is left out, not the message.
+    // Raster images only: any other part (HTML, SVG) would be served by the app's origin (images.ts).
     const referenced = new Map<string, JmapPart>();
     for (const part of [...message.htmlBody, ...message.attachments]) {
       const cid = part.cid?.replace(/^<|>$/g, '');
-      if (cid && part.blobId && content.includes(`cid:${cid}`)) referenced.set(cid, part);
+      if (cid && part.blobId && rasterType(part.type) && content.includes(`cid:${cid}`)) referenced.set(cid, part);
     }
     const inline: Record<string, string> = {};
     await Promise.all(
@@ -1134,7 +1136,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
             type: part.type,
             blobId: part.blobId ?? '',
           });
-          inline[cid] = URL.createObjectURL(blob);
+          const image = rasterImage(blob, part.type);
+          if (image) inline[cid] = URL.createObjectURL(image);
         } catch (error) {
           console.warn(`Inline image ${cid} unavailable`, error);
         }
