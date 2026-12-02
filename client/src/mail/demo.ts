@@ -595,6 +595,14 @@ function createDemoCalendars(): CalendarApi {
       const mine = event.me ? find(event)?.participants?.[event.me] : undefined;
       if (mine) mine.participationStatus = status;
     },
+    // The demo's invitations name their event by its id ("invitation:workshop").
+    fromMessage: async (email, floatingZone) => {
+      const part = email.attachments?.find((a) => a.type === 'text/calendar');
+      const found = series.find((e) => part?.blobId === `invitation:${e.id}`);
+      if (!found) return null;
+      const start = new Date(`${found.start.slice(0, 10)}T00:00:00Z`);
+      return occurrences(found, addDays(start, -1), addDays(start, 2), floatingZone)[0] ?? null;
+    },
     deleteEvent: async (event, scope) => {
       const found = find(event);
       if (!found) return;

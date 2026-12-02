@@ -194,6 +194,11 @@ export interface CalendarApi {
   deleteEvent(event: CalendarEvent, scope: EventScope): Promise<void>;
   /** The person's answer to an invitation (`event.me`), for the whole series; its organizer is told. */
   respond(event: CalendarEvent, status: ParticipationStatus): Promise<void>;
+  /**
+   * The event a message invites the person to (its calendar part), as their calendar keeps it; null
+   * when it carries none, or the event is not in their calendars (any more).
+   */
+  fromMessage(email: Email, floatingZone: string): Promise<CalendarEvent | null>;
 }
 
 /** Of a repeating event, what a change is for. */

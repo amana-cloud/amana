@@ -86,6 +86,20 @@ const curated: DemoEmail[] = [
     attachments: [{ name: 'compte-rendu-comite-de-pilotage-17-novembre-version-definitive.pdf', size: 2400000 }],
   },
   {
+    // Léa's invitation, also in the demo calendar (mail/demo.ts): answered from here or there.
+    id: 'invitation-workshop',
+    folder: 'inbox',
+    from: lea,
+    to: [me],
+    subject: 'Invitation : Atelier design system',
+    body: 'Bonjour,\n\nJe t’invite à l’atelier design system de jeudi, pour mettre à plat nos composants.\n\nLéa',
+    date: ago(3 * DAY),
+    read: true,
+    starred: false,
+    labels: [],
+    attachments: [{ name: 'invitation.ics', size: 1200, type: 'text/calendar', blobId: 'invitation:workshop' }],
+  },
+  {
     id: 'm1',
     folder: 'inbox',
     from: camille,

@@ -96,6 +96,7 @@ const METADATA = 'urn:ietf:params:jmap:metadata';
 const PRINCIPALS = 'urn:ietf:params:jmap:principals';
 const QUOTA = 'urn:ietf:params:jmap:quota';
 const CALENDARS = 'urn:ietf:params:jmap:calendars';
+const CALENDARS_PARSE = 'urn:ietf:params:jmap:calendars:parse';
 const CONTACTS = 'urn:ietf:params:jmap:contacts';
 
 const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
@@ -249,6 +250,7 @@ interface JmapCalendar {
  */
 interface JmapEvent {
   id: string;
+  calendarIds?: Record<string, boolean>;
   title?: string;
   showWithoutTime?: boolean;
   start: string;
@@ -1522,6 +1524,43 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         return;
       }
       await setEvent(event.accountId, { destroy: [event.id] });
+    },
+    async fromMessage(email, floatingZone) {
+      const part = email.attachments?.find((a) => a.type === 'text/calendar' && a.blobId);
+      if (!part?.blobId || !ownCalendarsId) return null;
+      // Read by the mail server, from the message's own mailbox.
+      const [parsed] = await request(
+        [CALENDARS, CALENDARS_PARSE],
+        [['CalendarEvent/parse', { accountId, blobIds: [part.blobId] }, 'p']],
+      );
+      const [invited] = ((parsed.parsed as Record<string, { uid?: string }[]> | null)?.[part.blobId] ?? []) as {
+        uid?: string;
+      }[];
+      if (!invited?.uid) return null;
+      // The server put the invitation in the person's own calendar: found there by its UID.
+      const [, got] = await request(
+        [CALENDARS],
+        [
+          ['CalendarEvent/query', { accountId: ownCalendarsId, filter: { uid: invited.uid } }, 'q'],
+          [
+            'CalendarEvent/get',
+            { accountId: ownCalendarsId, '#ids': { resultOf: 'q', name: 'CalendarEvent/query', path: '/ids' } },
+            'g',
+          ],
+        ],
+      );
+      const [event] = got.list as JmapEvent[];
+      if (!event) return null;
+      const calendar = (await calendars.list()).find(
+        (c) => c.accountId === ownCalendarsId && event.calendarIds?.[c.id],
+      );
+      if (!calendar) return null;
+      const mine = (await participantIdentities()).map((p) => p.email);
+      const series = seriesOf(event, calendar, mine);
+      // Its first time: a repeating event is answered for the whole series.
+      const start = new Date(`${event.start.slice(0, 10)}T00:00:00Z`);
+      const [first] = occurrences(series, addDays(start, -1), addDays(start, 2), floatingZone);
+      return first ?? null;
     },
     async respond(event, status) {
       if (!event.me) return;

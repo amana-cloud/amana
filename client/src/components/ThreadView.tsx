@@ -18,10 +18,11 @@ import { excerpt } from '../format';
 import { useI18n } from '../i18n';
 import type { MessageHtml } from '../mail/source';
 import { type Conversation, replyTarget as findReplyTarget, type Scope, splitQuote } from '../threads';
-import type { Attachment, Contact, Email, Label } from '../types';
+import type { Attachment, CalendarEvent, Contact, Email, Label, ParticipationStatus } from '../types';
 import { Avatar } from './Avatar';
 import { ConversationActions, type ConversationHandlers } from './ConversationActions';
 import { IconButton } from './IconButton';
+import { InvitationCard } from './InvitationCard';
 import { LabelChips } from './LabelChips';
 import { MessageHtmlView } from './MessageHtml';
 import { Recipients } from './Recipients';
@@ -50,6 +51,15 @@ interface Props extends ConversationHandlers {
   loadHtml: (email: Email) => Promise<MessageHtml>;
   /** Whole texts of messages, by id (lists only carry previews). */
   loadTexts: (emails: Email[]) => Promise<Record<string, string>>;
+  /** Invitations answered from the message; absent when the server keeps no calendars. */
+  invitations?: Invitations;
+}
+
+/** How a message's invitation is read and answered. */
+export interface Invitations {
+  zone: string;
+  load: (email: Email) => Promise<CalendarEvent | null>;
+  respond: (event: CalendarEvent, status: ParticipationStatus) => Promise<void>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -98,6 +108,7 @@ function Thread({
   onDownload,
   loadHtml,
   loadTexts,
+  invitations,
   ...handlers
 }: Props & { conversation: Conversation }) {
   const { t, plural, displayName } = useI18n();
@@ -148,6 +159,7 @@ function Thread({
       onToggle={() => toggle(m)}
       onEditDraft={onEditDraft}
       onDownload={onDownload}
+      invitations={invitations}
       loadHtml={loadHtml}
       text={texts === 'failed' ? undefined : texts?.[m.id]}
       textFailed={texts === 'failed'}
@@ -278,6 +290,7 @@ interface CardProps {
   /** Resumes a draft; absent in a colleague's delegated mailbox, whose drafts stay theirs. */
   onEditDraft?: (email: Email) => void;
   onDownload?: (attachment: Attachment) => void;
+  invitations?: Invitations;
   loadHtml: (email: Email) => Promise<MessageHtml>;
   /** Whole text, once loaded: until then, the preview stands in. */
   text: string | undefined;
@@ -292,6 +305,7 @@ function MessageCard({
   onToggle,
   onEditDraft,
   onDownload,
+  invitations,
   loadHtml,
   text,
   textFailed,
@@ -400,6 +414,9 @@ function MessageCard({
       <div className="pt-0.5 pl-[52px] @max-[560px]/reader:pl-0">
         <Recipients me={me} to={email.to} cc={email.cc} />
       </div>
+      {invitations && email.attachments?.some((a) => a.type === 'text/calendar') && (
+        <InvitationCard email={email} zone={invitations.zone} load={invitations.load} respond={invitations.respond} />
+      )}
 
       {email.hasHtml ? (
         <MessageHtmlView
