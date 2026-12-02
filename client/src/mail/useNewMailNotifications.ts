@@ -22,7 +22,7 @@ interface Options {
 
 /**
  * A browser notification for each unread message arriving in the inbox while the page is not in
- * front. Messages known when the app opened, older ones loaded by scrolling, and those sent from
+ * front (hidden, or its window behind another). Messages known when the app opened, older ones loaded by scrolling, and those sent from
  * another of the person's devices are not news.
  */
 export function useNewMailNotifications({ emails, enabled, isMine, textOf, many, onOpen }: Options) {
@@ -48,7 +48,8 @@ export function useNewMailNotifications({ emails, enabled, isMine, textOf, many,
       !enabled ||
       !('Notification' in window) ||
       Notification.permission !== 'granted' ||
-      document.visibilityState === 'visible'
+      // In front: the list shows it. A window behind another app is still "visible", but has no focus.
+      (document.visibilityState === 'visible' && document.hasFocus())
     ) {
       return;
     }
