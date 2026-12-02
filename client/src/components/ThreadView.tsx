@@ -19,10 +19,11 @@ import { excerpt, sameAddress } from '../format';
 import { useI18n } from '../i18n';
 import type { MessageHtml } from '../mail/source';
 import { type Conversation, replyTarget as findReplyTarget, type Scope, splitQuote } from '../threads';
-import type { Attachment, Contact, Email, Label } from '../types';
+import type { Attachment, CalendarEvent, Contact, Email, Label, ParticipationStatus } from '../types';
 import { Avatar } from './Avatar';
 import { ConversationActions, type ConversationHandlers } from './ConversationActions';
 import { IconButton } from './IconButton';
+import { InvitationCard } from './InvitationCard';
 import { LabelChips } from './LabelChips';
 import { MessageHtmlView } from './MessageHtml';
 import { Recipients } from './Recipients';
@@ -55,6 +56,15 @@ interface Props extends ConversationHandlers {
   onAddContact?: (contact: Contact) => void;
   /** Whether an address is on one of the person's cards already. */
   isContact: (address: string) => boolean;
+  /** Invitations answered from the message; absent when the server keeps no calendars. */
+  invitations?: Invitations;
+}
+
+/** How a message's invitation is read and answered. */
+export interface Invitations {
+  zone: string;
+  load: (email: Email) => Promise<CalendarEvent | null>;
+  respond: (event: CalendarEvent, status: ParticipationStatus) => Promise<void>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -105,6 +115,7 @@ function Thread({
   loadTexts,
   onAddContact,
   isContact,
+  invitations,
   ...handlers
 }: Props & { conversation: Conversation }) {
   const { t, plural, displayName } = useI18n();
@@ -159,6 +170,7 @@ function Thread({
       onAddContact={
         onAddContact && !sameAddress(m.from, me) && !isContact(m.from.email) ? () => onAddContact(m.from) : undefined
       }
+      invitations={invitations}
       loadHtml={loadHtml}
       text={texts === 'failed' ? undefined : texts?.[m.id]}
       textFailed={texts === 'failed'}
@@ -291,6 +303,7 @@ interface CardProps {
   onDownload?: (attachment: Attachment) => void;
   /** Adds its sender to the person's address book; absent when there is no need. */
   onAddContact?: () => void;
+  invitations?: Invitations;
   loadHtml: (email: Email) => Promise<MessageHtml>;
   /** Whole text, once loaded: until then, the preview stands in. */
   text: string | undefined;
@@ -306,6 +319,7 @@ function MessageCard({
   onEditDraft,
   onDownload,
   onAddContact,
+  invitations,
   loadHtml,
   text,
   textFailed,
@@ -427,6 +441,9 @@ function MessageCard({
           </button>
         )}
       </div>
+      {invitations && email.attachments?.some((a) => a.type === 'text/calendar') && (
+        <InvitationCard email={email} zone={invitations.zone} load={invitations.load} respond={invitations.respond} />
+      )}
 
       {email.hasHtml ? (
         <MessageHtmlView

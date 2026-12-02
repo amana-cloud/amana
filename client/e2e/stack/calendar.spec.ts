@@ -128,3 +128,48 @@ test('an event the mail server refuses comes back in its form, as it was filled 
   await expect(dialog.getByLabel('Titre')).toHaveValue(title);
   await expect(dialog.getByLabel('Lieu')).toHaveValue('Salle B');
 });
+
+test('an invitation is answered from its message, and the organizer gets the answer', async ({ browser }) => {
+  const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
+  await openCalendar(moi);
+
+  const title = `${PREFIX} depuis le mail ${Date.now()}`;
+  await moi.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  const dialog = moi.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill(title);
+  const start = new Date(Date.now() + 3 * 3600_000);
+  await dialog.getByLabel('Date de début').fill(isoDay(start));
+  await dialog.getByLabel('Heure de début').fill(`${pad(start.getHours())}:00`);
+  await dialog.getByRole('combobox', { name: 'Participants' }).fill('camille@amana.test');
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+  await expect(dialog).toBeHidden();
+
+  // The invitation's message, in Camille's inbox: answered there.
+  const message = camille.getByRole('region', { name: 'Conversations' }).getByText(new RegExp(escapeRegex(title)));
+  await expect(async () => {
+    await camille.reload();
+    await expect(message.first()).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await message.first().click();
+  const card = camille.getByRole('region', { name: title });
+  await card.getByRole('button', { name: 'Peut-être' }).click();
+  await expect(card.getByRole('button', { name: 'Peut-être' })).toHaveAttribute('aria-pressed', 'true');
+
+  // The organizer's copy carries the answer.
+  const event = moi.getByRole('main').getByRole('button', { name: new RegExp(`^${escapeRegex(title)}`) });
+  await expect(async () => {
+    await moi.reload();
+    await event.click();
+    await expect(
+      moi
+        .getByRole('dialog', { name: title })
+        .getByRole('list', { name: 'Participants' })
+        .getByText(/· peut-être$/),
+    ).toBeVisible({ timeout: 2000 });
+  }).toPass();
+
+  const details = moi.getByRole('dialog', { name: title });
+  await details.getByRole('button', { name: 'Supprimer' }).click();
+  await details.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
+  await expect(details).toBeHidden();
+});

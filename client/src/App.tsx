@@ -17,7 +17,8 @@ import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useR
 import { ContactDialog } from './addressbook/ContactDialog';
 import { cardFor, suggestable } from './addressbook/cards';
 import { addressBookChanged, useAddressBook } from './addressbook/useAddressBook';
-import { Reminders } from './calendar/Reminders';
+import { calendarChanged, Reminders } from './calendar/Reminders';
+import { deviceZone, savedZone } from './calendar/zone';
 import { CATEGORIES, type Category, categoryOf } from './categories';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
@@ -61,7 +62,18 @@ import {
   type Scope,
   threadOf,
 } from './threads';
-import type { Attachment, Contact, Draft, Email, FolderId, NewContactCard, StorageFolder, View } from './types';
+import type {
+  Attachment,
+  CalendarEvent,
+  Contact,
+  Draft,
+  Email,
+  FolderId,
+  NewContactCard,
+  ParticipationStatus,
+  StorageFolder,
+  View,
+} from './types';
 
 /** Only admins download it, when they open it. */
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
@@ -286,6 +298,18 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const targets = checkedConversations.length > 0 ? checkedConversations : selected ? [selected] : [];
 
   const composing = draft !== null;
+  // Invitations answered from the message, in the zone the calendar shows.
+  const invitations = useMemo(() => {
+    const api = source.calendars;
+    if (!api) return undefined;
+    const zone = savedZone() ?? deviceZone();
+    return {
+      zone,
+      load: (email: Email) => api.fromMessage(email, zone),
+      respond: (event: CalendarEvent, status: ParticipationStatus) =>
+        api.respond(event, status).then(() => void calendarChanged()),
+    };
+  }, [source]);
   // Who to suggest while writing a message or an invitation: the address book, the organization,
   // then whoever the mailbox wrote with.
   // Read while writing (suggestions) and while reading (a sender already kept needs no button).
@@ -1010,6 +1034,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             loadTexts={texts}
             onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
             isContact={isContact}
+            invitations={invitations}
             {...handlers}
           />
         </main>
