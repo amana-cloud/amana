@@ -782,6 +782,14 @@ test('a person hands their mailbox to a colleague, who opens it from theirs unti
     await expect(camille.getByRole('note')).toContainText('Boîte de Hugo Bernard, qui vous est déléguée');
     await expect(camille.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
 
+    // Only his mail folders are shared: camille's own calendars still load, his are not asked for.
+    await camille.getByRole('button', { name: 'Applications' }).filter({ visible: true }).click();
+    await camille.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
+    await expect(camille.getByRole('complementary').getByText('Mes calendriers')).toBeVisible();
+    await expect(camille.getByText('Les calendriers n’ont pas pu être chargés.')).toBeHidden();
+    await camille.getByRole('button', { name: 'Applications' }).filter({ visible: true }).click();
+    await camille.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Mail' }).click();
+
     // Removed by an admin: gone at camille's next load.
     await clear();
     await expect

@@ -488,7 +488,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** Mailboxes named after the people and groups they belong to, once principals are read. */
   let accounts: MailAccount[] = mailAccounts.map((a) => ({ ...a, name: a.email.split('@')[0] }));
 
-  async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {
+  async function post(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Invocation[]> {
     const res = await authFetch(session.apiUrl, {
       ...init,
       method: 'POST',
@@ -496,7 +496,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       body: JSON.stringify({ using: [CORE, ...using], methodCalls: calls }),
     });
     if (!res.ok) throw new Error(`JMAP ${res.status}: ${await res.text()}`);
-    const { methodResponses } = (await res.json()) as { methodResponses: Invocation[] };
+    return ((await res.json()) as { methodResponses: Invocation[] }).methodResponses;
+  }
+
+  async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {
+    const methodResponses = await post(using, calls, init);
     return methodResponses.map(([name, args]) => {
       if (name === 'error') throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
       for (const key of ['notCreated', 'notUpdated', 'notDestroyed']) {
@@ -510,6 +514,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       }
       return args;
     });
+  }
+
+  /**
+   * Gets, one per account, in as many requests as the server's limit on calls needs: an account the
+   * server will not answer this method for comes back as null, and the others still do. (A colleague's
+   * delegated mailbox is listed with calendars, but only its mail folders are shared.)
+   */
+  async function getEach(using: string[], calls: Invocation[]): Promise<(Args | null)[]> {
+    const results: (Args | null)[] = [];
+    for (const batch of chunks(calls, session.maxCallsInRequest)) {
+      for (const [name, args] of await post(using, batch)) {
+        if (name !== 'error') results.push(args);
+        else if (args.type === 'accountNotSupportedByMethod' || args.type === 'forbidden') results.push(null);
+        else throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+      }
+    }
+    return results;
   }
 
   /** Independent calls, in as many requests as the server's limit on calls needs. */
@@ -1363,7 +1384,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   const calendars: CalendarApi = {
     async list() {
-      const results = await requestAll(
+      const results = await getEach(
         [CALENDARS],
         calendarAccounts.map(({ id }, i) => [
           'Calendar/get',
@@ -1373,7 +1394,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       );
       return calendarAccounts
         .flatMap((account, i) =>
-          (results[i].list as JmapCalendar[])
+          ((results[i]?.list ?? []) as JmapCalendar[])
             .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name))
             .map(
               (c): Calendar => ({
