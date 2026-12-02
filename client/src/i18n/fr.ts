@@ -288,6 +288,12 @@ export const fr = {
     'Les liens d’un spam, ou d’un message dont l’expéditeur n’a pas pu être vérifié, sont désactivés pour vous protéger de l’hameçonnage. Pour vous rendre sur le site, tapez vous-même son adresse.',
   understood: 'Compris',
   unsubscribe: 'Se désabonner',
+  messageActions: 'Autres actions sur le message',
+  showOriginal: 'Afficher l’original',
+  originalTitle: 'Message original',
+  originalUnavailable: 'Le message original n’a pas pu être chargé. Réessayez dans un instant.',
+  print: 'Imprimer',
+  printDate: 'Date',
   unsubscribeTitle: 'Se désabonner ?',
   unsubscribeOneClick: (sender: string) =>
     `Vous ne recevrez plus les envois de ${sender}. Amana prévient l’expéditeur pour vous, sans lui révéler votre adresse IP.`,

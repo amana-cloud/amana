@@ -278,6 +278,25 @@ function createMailbox(
       if (!res.ok) throw new Error(`Image: ${res.status}`);
       return res.blob();
     },
+    // Demo messages were never received: their source is made up from what they hold.
+    original: async (email) => {
+      const found = emails.get(email.id);
+      if (!found) throw new Error(`Message ${email.id} not found`);
+      const address = (c: Contact) => `${c.name} <${c.email}>`;
+      const html = found.hasHtml ? demoHtml(found.id) : null;
+      return [
+        `From: ${address(found.from)}`,
+        `To: ${found.to.map(address).join(', ')}`,
+        ...(found.cc?.length ? [`Cc: ${found.cc.map(address).join(', ')}`] : []),
+        `Subject: ${found.subject}`,
+        `Date: ${new Date(found.date).toUTCString()}`,
+        `Message-ID: <${found.id}@demo.amana.test>`,
+        'MIME-Version: 1.0',
+        `Content-Type: ${html ? 'text/html' : 'text/plain'}; charset=utf-8`,
+        '',
+        html ?? found.body ?? '',
+      ].join('\r\n');
+    },
     unsubscribeOptions: async (email) => demoUnsubscribe[email.id] ?? null,
     unsubscribe: async () => {},
     html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {}, unverified: demoUnverified.has(email.id) }),

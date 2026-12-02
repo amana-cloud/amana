@@ -120,6 +120,8 @@ export interface MailSource {
    * reader's browser: only raster images come back.
    */
   image(url: string): Promise<Blob>;
+  /** The message as it was received, headers and every part, as text. */
+  original(email: Email): Promise<string>;
   /** How to leave the mailing list a message came from; null when it names none. */
   unsubscribeOptions(email: Email): Promise<Unsubscribe | null>;
   /** One-click unsubscribing (RFC 8058), made by Amana's server so the reader's address stays hidden. */

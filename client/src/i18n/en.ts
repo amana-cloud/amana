@@ -265,6 +265,12 @@ export const en: Messages = {
     'Links in spam, or in a message whose sender could not be verified, are disabled to protect you from phishing. To visit the site, type its address yourself.',
   understood: 'Got it',
   unsubscribe: 'Unsubscribe',
+  messageActions: 'More message actions',
+  showOriginal: 'Show original',
+  originalTitle: 'Original message',
+  originalUnavailable: 'The original message could not be loaded. Try again in a moment.',
+  print: 'Print',
+  printDate: 'Date',
   unsubscribeTitle: 'Unsubscribe?',
   unsubscribeOneClick: (sender: string) =>
     `You will no longer receive mailings from ${sender}. Amana tells the sender for you, without revealing your IP address.`,

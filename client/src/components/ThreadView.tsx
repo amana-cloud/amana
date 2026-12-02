@@ -28,6 +28,7 @@ import { LabelChips } from './LabelChips';
 import { LinkedText } from './LinkedText';
 import { LinkGuard } from './LinkGuard';
 import { Distrust, MessageHtmlView } from './MessageHtml';
+import { MessageMenu } from './MessageMenu';
 import { Recipients } from './Recipients';
 import { UnsubscribeButton, type Unsubscribing } from './UnsubscribeButton';
 
@@ -59,6 +60,8 @@ interface Props extends ConversationHandlers {
   loadImage: (url: string) => Promise<Blob>;
   /** Leaving the mailing list a message came from. */
   unsubscribing: Unsubscribing;
+  /** A message as it was received, headers included ("Show original"). */
+  loadOriginal: (email: Email) => Promise<string>;
   /** Whole texts of messages, by id (lists only carry previews). */
   loadTexts: (emails: Email[]) => Promise<Record<string, string>>;
   /** Adds a sender to the person's address book; absent when the server keeps none. */
@@ -128,6 +131,7 @@ function Thread({
   loadHtml,
   loadImage,
   unsubscribing,
+  loadOriginal,
   loadTexts,
   onAddContact,
   isContact,
@@ -190,6 +194,7 @@ function Thread({
       loadHtml={loadHtml}
       loadImage={loadImage}
       unsubscribing={unsubscribing}
+      loadOriginal={loadOriginal}
       text={texts === 'failed' ? undefined : texts?.[m.id]}
       textFailed={texts === 'failed'}
     />
@@ -325,6 +330,7 @@ interface CardProps {
   loadHtml: (email: Email) => Promise<MessageHtml>;
   loadImage: (url: string) => Promise<Blob>;
   unsubscribing: Unsubscribing;
+  loadOriginal: (email: Email) => Promise<string>;
   /** Whole text, once loaded: until then, the preview stands in. */
   text: string | undefined;
   textFailed: boolean;
@@ -343,6 +349,7 @@ function MessageCard({
   loadHtml,
   loadImage,
   unsubscribing,
+  loadOriginal,
   text,
   textFailed,
 }: CardProps) {
@@ -470,6 +477,9 @@ function MessageCard({
         {email.headers?.listUnsubscribe && !spam && !sameAddress(email.from, me) && (
           <UnsubscribeButton email={email} sender={senderName} {...unsubscribing} />
         )}
+        <span className="-mt-1.5 -mr-2 flex-none">
+          <MessageMenu email={email} loadOriginal={loadOriginal} loadHtml={loadHtml} text={text ?? email.preview} />
+        </span>
       </div>
       {invitations && email.attachments?.some((a) => a.type === 'text/calendar') && (
         <InvitationCard email={email} zone={invitations.zone} load={invitations.load} respond={invitations.respond} />

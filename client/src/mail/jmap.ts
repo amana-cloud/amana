@@ -1159,6 +1159,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return res.blob();
   }
 
+  async function original(email: Email): Promise<string> {
+    const [found] = await getMany<{ blobId: string }>([email.id], { properties: ['blobId'] });
+    if (!found) throw new Error(`Message ${email.id} not found`);
+    const raw = await download({ name: 'message.eml', type: 'message/rfc822', size: 0, blobId: found.blobId });
+    // Mostly ASCII, encoded parts included: shown as UTF-8, a stray byte as a replacement character.
+    return new TextDecoder().decode(await raw.arrayBuffer());
+  }
+
   async function unsubscribeOptions(email: Email): Promise<Unsubscribe | null> {
     const urls = 'header:List-Unsubscribe:asURLs';
     const post = 'header:List-Unsubscribe-Post:asText';
@@ -1842,6 +1850,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     texts,
     html,
     image,
+    original,
     unsubscribeOptions,
     unsubscribe,
     download,
