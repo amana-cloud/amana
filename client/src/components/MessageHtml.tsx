@@ -1,4 +1,4 @@
-import { ImageOff } from 'lucide-react';
+import { ImageOff, ShieldAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { prepareHtml } from '../html';
@@ -14,6 +14,8 @@ interface Props {
   fallback: ReactNode;
   /** Spacing around the HTML content (the fallback has its own). */
   className?: string;
+  /** A message not to trust (spam): its links are disabled, its images stay hidden. */
+  untrusted?: boolean;
 }
 
 const revoke = (content: MessageHtml) => {
@@ -24,7 +26,7 @@ const revoke = (content: MessageHtml) => {
  * Hands the links of the message's document to `open` (a confirmation, or the editor for mailto:)
  * instead of letting the browser follow them. In-message anchors still scroll.
  */
-function guardLinks(doc: Document, open: { current: OpenLink | null }) {
+function guardLinks(doc: Document, open: { current: OpenLink | null }, blocked: boolean) {
   const follow = (event: MouseEvent) => {
     const target = event.target as Element | null;
     const link = target && 'closest' in target ? target.closest('a, area') : null;
@@ -33,7 +35,7 @@ function guardLinks(doc: Document, open: { current: OpenLink | null }) {
     // A middle click opens a tab without a click event: handled the same way.
     if (event.type === 'auxclick' && event.button !== 1) return;
     event.preventDefault();
-    open.current(href, link.textContent ?? '');
+    open.current(href, link.textContent ?? '', blocked);
   };
   doc.addEventListener('click', follow);
   doc.addEventListener('auxclick', follow);
@@ -46,7 +48,7 @@ function guardLinks(doc: Document, open: { current: OpenLink | null }) {
  * allow-same-origin only lets the app measure the content to size the frame;
  * without scripts inside, nothing in the message can use it.
  */
-export function MessageHtmlView({ email, load, fallback, className }: Props) {
+export function MessageHtmlView({ email, load, fallback, className, untrusted = false }: Props) {
   const { t } = useI18n();
   const [content, setContent] = useState<MessageHtml | null>(null);
   const [failed, setFailed] = useState(false);
@@ -87,6 +89,9 @@ export function MessageHtmlView({ email, load, fallback, className }: Props) {
     [content, remoteImages],
   );
 
+  // A sender that failed authentication is as untrustworthy as spam.
+  const distrusted = untrusted || !!content?.unverified;
+
   if (failed) {
     return (
       <>
@@ -98,7 +103,8 @@ export function MessageHtmlView({ email, load, fallback, className }: Props) {
 
   return (
     <div className={cx('min-h-24', className)} aria-busy={!prepared}>
-      {prepared && prepared.blockedImages > 0 && !remoteImages && (
+      {content?.unverified && !untrusted && <Distrust>{t.unverifiedWarning}</Distrust>}
+      {prepared && prepared.blockedImages > 0 && !remoteImages && !distrusted && (
         <div className="border-line bg-canvas-muted text-fg-muted mb-4 flex items-center gap-3 rounded-md border py-2 pr-2 pl-3 text-sm max-sm:flex-wrap">
           <ImageOff size={16} className="flex-none" />
           <span className="min-w-0 flex-1">{t.imagesBlocked}</span>
@@ -120,7 +126,7 @@ export function MessageHtmlView({ email, load, fallback, className }: Props) {
             const doc = e.currentTarget.contentDocument;
             const root = doc?.documentElement;
             if (!doc || !root) return;
-            guardLinks(doc, openLink);
+            guardLinks(doc, openLink, distrusted);
             observer.current?.disconnect();
             observer.current = new ResizeObserver(() => setHeight(root.scrollHeight));
             observer.current.observe(root);
@@ -128,6 +134,19 @@ export function MessageHtmlView({ email, load, fallback, className }: Props) {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** Why a message is not to be trusted, above its content. */
+export function Distrust({ children }: { children: ReactNode }) {
+  return (
+    <div
+      role="note"
+      className="bg-danger-muted text-fg-danger mb-4 flex items-start gap-3 rounded-md py-2 pr-2 pl-3 text-sm"
+    >
+      <ShieldAlert size={16} className="mt-0.5 flex-none" />
+      <span className="min-w-0 flex-1">{children}</span>
     </div>
   );
 }

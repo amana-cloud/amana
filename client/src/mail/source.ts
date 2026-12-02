@@ -86,6 +86,8 @@ export interface MessageHtml {
   html: string;
   /** Inline images by Content-ID, as object URLs: whoever shows the message revokes them. */
   inline: Record<string, string>;
+  /** The sender's domain failed authentication (DMARC or SPF) when the message was received. */
+  unverified?: boolean;
 }
 
 export interface PushOptions {

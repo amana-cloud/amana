@@ -280,6 +280,13 @@ export const fr = {
   linkMismatch: (shown: string) =>
     `Le texte du lien affiche « ${shown} », mais il mène à un autre site. C’est souvent le signe d’une tentative d’hameçonnage.`,
   openLink: 'Ouvrir le lien',
+  spamWarning: 'Ce message a été classé comme spam. Ses liens sont désactivés et ses images ne s’affichent pas.',
+  unverifiedWarning:
+    'L’expéditeur de ce message n’a pas pu être vérifié : il se fait peut-être passer pour un autre. Ses liens sont désactivés et ses images ne s’affichent pas.',
+  linkBlockedTitle: 'Lien désactivé',
+  linkBlocked:
+    'Les liens d’un spam, ou d’un message dont l’expéditeur n’a pas pu être vérifié, sont désactivés pour vous protéger de l’hameçonnage. Pour vous rendre sur le site, tapez vous-même son adresse.',
+  understood: 'Compris',
   textUnavailable: 'Le texte complet de ce message n’a pas pu être chargé. En voici le début.',
   messageUnavailable: 'Le message n’a pas pu être chargé. Réessayez dans un instant.',
   searchFailed: 'La recherche sur le serveur n’a pas abouti : résultats limités aux messages déjà chargés.',

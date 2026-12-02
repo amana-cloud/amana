@@ -5,8 +5,11 @@ import { linkTarget, misleadingText } from '../links';
 import type { Draft } from '../types';
 import { Modal, ModalHeader } from './Modal';
 
-/** Opens a link found in a message: `text` is what the reader saw, compared with where it leads. */
-export type OpenLink = (href: string, text: string) => void;
+/**
+ * Opens a link found in a message: `text` is what the reader saw, compared with where it leads.
+ * A `blocked` link (spam, an unverified sender) only explains why it does not open.
+ */
+export type OpenLink = (href: string, text: string, blocked?: boolean) => void;
 
 const LinkContext = createContext<OpenLink | null>(null);
 
@@ -29,8 +32,10 @@ interface Props {
 export function LinkGuard({ onCompose, children }: Props) {
   const { t } = useI18n();
   const [pending, setPending] = useState<{ url: string; host: string; text: string } | null>(null);
+  const [blocked, setBlocked] = useState(false);
 
-  const open: OpenLink = (href, text) => {
+  const open: OpenLink = (href, text, refused) => {
+    if (refused) return setBlocked(true);
     const target = linkTarget(href);
     if (target.kind === 'mail') onCompose(target.draft);
     else if (target.kind === 'web') setPending({ url: target.url, host: target.host, text });
@@ -42,6 +47,19 @@ export function LinkGuard({ onCompose, children }: Props) {
   return (
     <LinkContext.Provider value={open}>
       {children}
+      {blocked && (
+        <Modal label={t.linkBlockedTitle} onClose={() => setBlocked(false)}>
+          <ModalHeader title={t.linkBlockedTitle} onClose={() => setBlocked(false)} />
+          <div className="flex flex-col gap-4 px-6 pt-2 pb-6">
+            <p className="m-0">{t.linkBlocked}</p>
+            <footer className="flex justify-end">
+              <button type="button" className="btn btn-primary" data-autofocus onClick={() => setBlocked(false)}>
+                {t.understood}
+              </button>
+            </footer>
+          </div>
+        </Modal>
+      )}
       {pending && (
         <Modal label={t.openLinkTitle} onClose={close}>
           <ModalHeader title={t.openLinkTitle} onClose={close} />

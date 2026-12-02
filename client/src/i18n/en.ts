@@ -257,6 +257,13 @@ export const en: Messages = {
   linkMismatch: (shown: string) =>
     `The link’s text shows “${shown}”, but it leads to another site. This is often a sign of phishing.`,
   openLink: 'Open link',
+  spamWarning: 'This message was marked as spam. Its links are disabled and its images are not shown.',
+  unverifiedWarning:
+    'The sender of this message could not be verified: they may be posing as someone else. Its links are disabled and its images are not shown.',
+  linkBlockedTitle: 'Link disabled',
+  linkBlocked:
+    'Links in spam, or in a message whose sender could not be verified, are disabled to protect you from phishing. To visit the site, type its address yourself.',
+  understood: 'Got it',
   textUnavailable: 'The full text of this message could not be loaded. Here is its beginning.',
   messageUnavailable: 'The message could not be loaded. Try again in a moment.',
   searchFailed: 'Searching on the server failed: results only cover the messages already loaded.',

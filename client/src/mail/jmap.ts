@@ -47,6 +47,7 @@ import type {
   StorageFolder,
   Vacation,
 } from '../types';
+import { failedAuthentication } from './authentication';
 import { samePlace } from './diff';
 import { toMbox } from './mbox';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
@@ -304,6 +305,9 @@ interface JmapPart {
   cid: string | null;
   disposition: string | null;
 }
+
+/** Every instance, topmost first: the first is the one the receiving server added (authentication.ts). */
+const AUTHENTICATION_RESULTS = 'header:Authentication-Results:asText:all';
 
 interface JmapEmail {
   id: string;
@@ -1092,7 +1096,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return new Blob([Uint8Array.from(mbox, (char) => char.charCodeAt(0))], { type: 'application/mbox' });
   }
 
-  /** The HTML parts of one message, and object URLs for the inline images it references. */
+  /** The HTML parts of one message, object URLs for the inline images it references, and whether its sender was verified. */
   async function html(email: Email): Promise<MessageHtml> {
     const [result] = await request(
       [MAIL],
@@ -1102,7 +1106,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           {
             accountId,
             ids: [email.id],
-            properties: ['htmlBody', 'attachments', 'bodyValues'],
+            properties: ['htmlBody', 'attachments', 'bodyValues', AUTHENTICATION_RESULTS],
             fetchHTMLBodyValues: true,
             maxBodyValueBytes: 5_000_000,
           },
@@ -1110,7 +1114,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         ],
       ],
     );
-    const [message] = result.list as Pick<JmapEmail, 'htmlBody' | 'attachments' | 'bodyValues'>[];
+    const [message] = result.list as (Pick<JmapEmail, 'htmlBody' | 'attachments' | 'bodyValues'> & {
+      [AUTHENTICATION_RESULTS]: string[] | null;
+    })[];
     if (!message) throw new Error(`Message ${email.id} not found`);
     const value = (part: JmapPart) => (part.partId && message.bodyValues[part.partId]?.value) || '';
     // A mixed message can interleave plain text parts with the HTML ones.
@@ -1143,7 +1149,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         }
       }),
     );
-    return { html: content, inline };
+    return { html: content, inline, unverified: failedAuthentication(message[AUTHENTICATION_RESULTS]) };
   }
 
   function mailboxIdsOf(email: Email): Record<string, boolean> {

@@ -357,11 +357,25 @@ const curated: DemoEmail[] = [
     labels: [],
   },
   {
+    id: 'm-unverified',
+    folder: 'archive',
+    from: { name: 'Banque Horizon', email: 'securite@banque-horizon.example' },
+    to: [me],
+    subject: 'Confirmez vos coordonnées bancaires',
+    hasHtml: true,
+    body: 'Votre compte sera suspendu sous 24 heures si vous ne confirmez pas vos coordonnées.',
+    date: ago(50),
+    read: true,
+    starred: false,
+    labels: [],
+  },
+  {
     id: 'm15',
     folder: 'spam',
     from: { name: 'Super Gagnant', email: 'win@promo-incroyable.example' },
     to: [me],
     subject: 'Félicitations, vous avez gagné un smartphone !!!',
+    hasHtml: true,
     body: 'Cliquez vite pour récupérer votre lot avant minuit.',
     date: ago(7 * HOUR),
     read: false,
@@ -501,6 +515,24 @@ const parcelHtml = `<!doctype html>
   <p id="bas">Colis Express</p>
 </body></html>`;
 
+/** Spam, as it comes: a link to follow and a remote image. */
+const prizeHtml = `<!doctype html>
+<html><body style="font-family: Arial, sans-serif;">
+  <h1>Vous avez gagné !</h1>
+  <p><img src="https://promo-incroyable.example/smartphone.png" alt="Smartphone" width="200"></p>
+  <p><a href="https://promo-incroyable.example/lot">Récupérer mon lot</a></p>
+</body></html>`;
+
+/** A message whose sender failed DMARC (demoUnverified): a sign-in page in disguise. */
+const phishingHtml = `<!doctype html>
+<html><body style="font-family: Arial, sans-serif;">
+  <p>Votre compte sera suspendu sous 24 heures si vous ne confirmez pas vos coordonnées.</p>
+  <p><a href="https://banque-horizon.example.invalid/connexion">Confirmer mes coordonnées</a></p>
+</body></html>`;
+
+/** Demo messages whose sender failed authentication, as the receiving server would have found. */
+export const demoUnverified = new Set(['m-unverified']);
+
 /**
  * HTML versions of demo messages, by id: what a bank's mailing really looks
  * like, remote logo and tracking pixel included. Images are "remote" (served
@@ -508,6 +540,8 @@ const parcelHtml = `<!doctype html>
  */
 export function demoHtml(id: string): string | null {
   if (id === 'm-parcel') return parcelHtml;
+  if (id === 'm15') return prizeHtml;
+  if (id === 'm-unverified') return phishingHtml;
   if (id !== 'm2') return null;
   const asset = `${location.origin}/demo/banque-horizon.svg`;
   return `<!doctype html>

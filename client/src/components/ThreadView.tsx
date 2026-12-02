@@ -26,7 +26,7 @@ import { IconButton } from './IconButton';
 import { InvitationCard } from './InvitationCard';
 import { LabelChips } from './LabelChips';
 import { LinkGuard } from './LinkGuard';
-import { MessageHtmlView } from './MessageHtml';
+import { Distrust, MessageHtmlView } from './MessageHtml';
 import { Recipients } from './Recipients';
 
 interface Props extends ConversationHandlers {
@@ -337,6 +337,8 @@ function MessageCard({
   const { main, quote } = splitQuote(text ?? email.preview);
   const senderName = displayName(email.from, me);
   const isDraft = email.folder === 'drafts';
+  // Spam keeps its links and images off: see MessageHtmlView.
+  const spam = email.folder === 'spam';
 
   const textBody = (
     <div
@@ -453,11 +455,17 @@ function MessageCard({
         <InvitationCard email={email} zone={invitations.zone} load={invitations.load} respond={invitations.respond} />
       )}
 
+      {spam && (
+        <div className="pt-5 pl-[52px] @max-[560px]/reader:pl-0 [&>*]:mb-0">
+          <Distrust>{t.spamWarning}</Distrust>
+        </div>
+      )}
       {email.hasHtml ? (
         <MessageHtmlView
           email={email}
           load={loadHtml}
           fallback={textBody}
+          untrusted={spam}
           className="pt-5 pb-4 pl-[52px] @max-[560px]/reader:pl-0"
         />
       ) : (

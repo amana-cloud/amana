@@ -15,7 +15,18 @@ import {
 } from '../calendar/recurrence';
 import { deviceZone } from '../calendar/zone';
 import { categoryOf, sortOnArrival } from '../categories';
-import { absent, absentEmails, demoHtml, identities, initialEmails, labels, me, team, teamEmails } from '../data';
+import {
+  absent,
+  absentEmails,
+  demoHtml,
+  demoUnverified,
+  identities,
+  initialEmails,
+  labels,
+  me,
+  team,
+  teamEmails,
+} from '../data';
 import { previewOf, stripAccents } from '../format';
 import { parseSearch } from '../search';
 import { countUnread, groupThreads, inView, threadOf } from '../threads';
@@ -259,7 +270,7 @@ function createMailbox(
       subscribers.add(onChange);
       return () => subscribers.delete(onChange);
     },
-    html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {} }),
+    html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {}, unverified: demoUnverified.has(email.id) }),
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({
       admin: true,
