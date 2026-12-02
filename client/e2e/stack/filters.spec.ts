@@ -1,5 +1,20 @@
 import type { Page } from '@playwright/test';
-import { activeScript, arrived, cleanUp, expect, keywordsOf, PREFIX, rolesOf, sendBySmtp, signIn, test } from './stack';
+import {
+  activeScript,
+  api,
+  arrived,
+  cleanUp,
+  expect,
+  keywordsOf,
+  mailAccounts,
+  PREFIX,
+  removeUser,
+  rolesOf,
+  runScript,
+  sendBySmtp,
+  signIn,
+  test,
+} from './stack';
 
 const settingsOf = async (page: Page) => {
   await page.getByRole('complementary').getByRole('button', { name: 'Paramètres' }).click();
@@ -100,5 +115,36 @@ test('filters and the automatic reply run together', async ({ page }) => {
     );
   } finally {
     await reset(page);
+  }
+});
+
+test('a departure cancelled gives the person back their own filters and reply', async () => {
+  const username = 'e2e-filtres';
+  await removeUser(username);
+  try {
+    const created = await api('moi', '/api/admin/users', {
+      method: 'POST',
+      body: { username, firstName: 'Iris', lastName: 'Filtres', password: 'Bienvenue-2026' },
+    });
+    expect(created.status).toBe(201);
+    const { id } = created.body as { id: string };
+    await expect.poll(async () => (await mailAccounts()).map((a) => a.name), { timeout: 20_000 }).toContain(username);
+    await runScript(username, 'amana', 'require ["fileinto"];\nif header :contains "subject" "x" { keep; }\n');
+
+    // Leaving: the server's automatic reply is the script that runs.
+    const purgeOn = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const planned = await api('moi', `/api/admin/users/${id}/departure`, {
+      method: 'PUT',
+      body: { purgeOn, successor: null, autoReply: 'Iris est partie.' },
+    });
+    expect(planned.status).toBeLessThan(300);
+    expect((await activeScript(username))?.name).toBe('vacation');
+
+    // Staying after all: their own script runs again.
+    const cancelled = await api('moi', `/api/admin/users/${id}/departure`, { method: 'DELETE' });
+    expect(cancelled.status).toBeLessThan(300);
+    expect((await activeScript(username))?.name).toBe('amana');
+  } finally {
+    await removeUser(username);
   }
 });
