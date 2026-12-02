@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, PREFIX, signIn, test } from './stack';
+import { cleanUpCards, expect, PREFIX, signIn, test } from './stack';
 
 const openContacts = async (page: Page) => {
   await page.getByRole('button', { name: 'Applications' }).filter({ visible: true }).click();
@@ -75,4 +75,55 @@ test('everyone sees the organization’s people and shared mailboxes', async ({ 
   await expect(
     page.getByRole('list', { name: 'Boîtes partagées' }).getByRole('button', { name: /direction@amana\.test/ }),
   ).toBeVisible();
+});
+
+test('a group of contacts is kept by the mail server with its members', async ({ page }) => {
+  await signIn(page, 'hugo');
+  try {
+    await openContacts(page);
+    const stamp = Date.now();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Importer (vCard, CSV)' }).click();
+    await (await chooser).setFiles({
+      name: 'contacts.vcf',
+      mimeType: 'text/vcard',
+      buffer: Buffer.from(
+        [
+          'BEGIN:VCARD',
+          'VERSION:4.0',
+          `FN:Ana ${PREFIX} ${stamp}`,
+          `N:${PREFIX} ${stamp};Ana;;;`,
+          `EMAIL:ana-${stamp}@example.org`,
+          'END:VCARD',
+          'BEGIN:VCARD',
+          'VERSION:3.0',
+          `FN:Ben ${PREFIX} ${stamp}`,
+          `N:${PREFIX} ${stamp};Ben;;;`,
+          `EMAIL;TYPE=INTERNET:ben-${stamp}@example.org`,
+          'END:VCARD',
+          '',
+        ].join('\r\n'),
+      ),
+    });
+    await expect(page.getByRole('status').last()).toContainText('2 contacts ajoutés');
+
+    const group = `Équipe ${PREFIX} ${stamp}`;
+    await page.getByRole('button', { name: 'Groupes' }).click();
+    await page.getByRole('button', { name: 'Nouveau groupe' }).click();
+    const form = page.getByRole('dialog', { name: 'Nouveau groupe' });
+    await form.getByLabel('Nom du groupe').fill(group);
+    await form.getByRole('checkbox', { name: `Ana ${PREFIX} ${stamp}` }).check();
+    await form.getByRole('checkbox', { name: `Ben ${PREFIX} ${stamp}` }).check();
+    await form.getByRole('button', { name: 'Créer' }).click();
+
+    // Read back from the server: the group and both its members.
+    await page.reload();
+    await page.getByRole('button', { name: 'Groupes' }).click();
+    await page.getByRole('button', { name: new RegExp(group.replace(/[[\]]/g, '\\$&')) }).click();
+    const card = page.getByRole('article', { name: group });
+    await expect(card.getByRole('list', { name: 'Membres (2)' })).toContainText(`Ana ${PREFIX} ${stamp}`);
+    await expect(card.getByRole('list', { name: 'Membres (2)' })).toContainText(`Ben ${PREFIX} ${stamp}`);
+  } finally {
+    await cleanUpCards('hugo');
+  }
 });

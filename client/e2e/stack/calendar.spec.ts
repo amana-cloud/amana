@@ -1,5 +1,19 @@
 import type { Page } from '@playwright/test';
-import { arrived, calendarPartOf, deliver, eventUid, expect, PREFIX, signedIn, signIn, test } from './stack';
+import {
+  arrived,
+  calendarPartOf,
+  cleanUpEvents,
+  deliver,
+  eventUid,
+  expect,
+  PREFIX,
+  signedIn,
+  signIn,
+  test,
+} from './stack';
+
+// Events of tests that failed would pile up on the same hours, too narrow to click.
+test.afterAll(() => cleanUpEvents(['moi', 'camille']));
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const escapeRegex = (text: string) => text.replace(/[[\]]/g, '\\$&');
@@ -239,4 +253,50 @@ test('the organizer declines a time proposed by someone invited, who gets the an
   const ics = await calendarPartOf('camille', answer);
   expect(ics).toContain('METHOD:DECLINECOUNTER');
   expect(ics).toContain(`UID:${uid}`);
+});
+
+test('an .ics file is imported into a calendar the mail server keeps, then exported with it', async ({ page }) => {
+  await signIn(page, 'moi');
+  await openCalendar(page);
+  const title = `${PREFIX} importé ${Date.now()}`;
+  const day = isoDay(new Date(Date.now() + 2 * 86_400_000)).replaceAll('-', '');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Importer un fichier .ics' }).click();
+  await (await chooser).setFiles({
+    name: 'import.ics',
+    mimeType: 'text/calendar',
+    buffer: Buffer.from(
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//Test//EN',
+        'BEGIN:VEVENT',
+        `UID:import-${Date.now()}@example.org`,
+        'DTSTAMP:20260101T000000Z',
+        `DTSTART;TZID=Europe/Paris:${day}T183000`,
+        'DURATION:PT1H',
+        'RRULE:FREQ=WEEKLY;COUNT=3',
+        `SUMMARY:${title}`,
+        'LOCATION:Salle Jaune',
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n'),
+    ),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Importer un fichier .ics' });
+  await dialog.getByRole('button', { name: 'Importer' }).click();
+  await expect(page.getByRole('status').last()).toContainText('1 événement importé');
+  await eventUid('moi', title);
+
+  // Exported from the server: the event and its rule, as other apps read them.
+  const download = page.waitForEvent('download');
+  await page
+    .getByRole('button', { name: /^Exporter « .* » \(\.ics\)$/ })
+    .first()
+    .click();
+  const text = await (await import('node:fs/promises')).readFile(await (await download).path(), 'utf8');
+  expect(text).toContain(`SUMMARY:${title}`);
+  expect(text).toContain('RRULE:FREQ=WEEKLY;COUNT=3');
+  expect(text).toMatch(new RegExp(`DTSTART;TZID=Europe/Paris:${day}T183000`));
 });

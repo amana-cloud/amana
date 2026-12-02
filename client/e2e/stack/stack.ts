@@ -466,6 +466,109 @@ export async function calendarPartOf(username: string, id: string): Promise<stri
   return response.text();
 }
 
+/** A header of a message as received, its addresses (null when the message has none). */
+export async function addressesIn(username: string, id: string, header: string): Promise<string[] | null> {
+  const { accountId, jmap } = await asUser(username);
+  const property = `header:${header}:asAddresses`;
+  const [[, got]] = await jmap([['Email/get', { accountId, ids: [id], properties: [property] }, 'g']]);
+  const found = got.list[0]?.[property] as { email: string }[] | null | undefined;
+  return found ? found.map((a) => a.email) : null;
+}
+
+/** The sendings of a user the mail server still holds back (FUTURERELEASE), with when they go. */
+export async function heldSubmissions(username: string): Promise<{ emailId: string; sendAt: string }[]> {
+  const { authorization, accountId } = await asUser(username);
+  const response = await fetch(`${JMAP_URL}/`, {
+    method: 'POST',
+    headers: { authorization, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      using: [...MAIL, 'urn:ietf:params:jmap:submission'],
+      methodCalls: [
+        ['EmailSubmission/query', { accountId, filter: { undoStatus: 'pending' } }, 'q'],
+        [
+          'EmailSubmission/get',
+          {
+            accountId,
+            '#ids': { resultOf: 'q', name: 'EmailSubmission/query', path: '/ids' },
+            properties: ['emailId', 'sendAt'],
+          },
+          'g',
+        ],
+      ],
+    }),
+  });
+  const [, [, got]] = (await response.json()).methodResponses;
+  return got.list;
+}
+
+/** Messages with this subject a user has, in any mailbox. */
+export async function countOf(username: string, subject: string): Promise<number> {
+  const { accountId, jmap } = await asUser(username);
+  const [[, query]] = await jmap([['Email/query', { accountId, filter: { subject } }, 'q']]);
+  return query.ids.length;
+}
+
+/** The unread messages and conversations of a user's inbox, as the mail server counts them. */
+export async function inboxUnread(username: string): Promise<{ emails: number; threads: number }> {
+  const { accountId, jmap } = await asUser(username);
+  const [[, got]] = await jmap([
+    ['Mailbox/get', { accountId, properties: ['role', 'unreadEmails', 'unreadThreads'] }, 'g'],
+  ]);
+  const inbox = got.list.find((m: { role: string }) => m.role === 'inbox');
+  return { emails: inbox.unreadEmails, threads: inbox.unreadThreads };
+}
+
+/** Deletes the events tests made (titled with PREFIX) from the users' calendars, telling no one. */
+export async function cleanUpEvents(usernames: string[]) {
+  for (const username of usernames) {
+    const { authorization } = await asUser(username);
+    const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
+    const accountId: string = session.primaryAccounts['urn:ietf:params:jmap:calendars'];
+    const call = async (methodCalls: unknown[]) =>
+      (
+        await (
+          await fetch(`${JMAP_URL}/`, {
+            method: 'POST',
+            headers: { authorization, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+              methodCalls,
+            }),
+          })
+        ).json()
+      ).methodResponses;
+    const [[, got]] = await call([['CalendarEvent/get', { accountId, properties: ['title'] }, 'g']]);
+    const ids = (got.list as { id: string; title?: string }[])
+      .filter((e) => e.title?.startsWith(PREFIX))
+      .map((e) => e.id);
+    if (ids.length > 0)
+      await call([['CalendarEvent/set', { accountId, destroy: ids, sendSchedulingMessages: false }, 'd']]);
+  }
+}
+
+/** Deletes the contact cards tests made (named with PREFIX), groups included. */
+export async function cleanUpCards(username: string) {
+  const { authorization } = await asUser(username);
+  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
+  const accountId: string = session.primaryAccounts['urn:ietf:params:jmap:contacts'];
+  const using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:contacts'];
+  const call = async (methodCalls: unknown[]) =>
+    (
+      await (
+        await fetch(`${JMAP_URL}/`, {
+          method: 'POST',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify({ using, methodCalls }),
+        })
+      ).json()
+    ).methodResponses;
+  const [[, got]] = await call([['ContactCard/get', { accountId, properties: ['name'] }, 'g']]);
+  const ids = (got.list as { id: string; name?: { full?: string; components?: { value: string }[] } }[])
+    .filter((c) => JSON.stringify(c.name ?? {}).includes(PREFIX))
+    .map((c) => c.id);
+  if (ids.length > 0) await call([['ContactCard/set', { accountId, destroy: ids }, 'd']]);
+}
+
 /** Deletes the messages tests sent, from every listed user's mailboxes, shared ones included. */
 export async function cleanUp(usernames: string[]) {
   for (const username of usernames) {

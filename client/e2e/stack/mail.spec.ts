@@ -1,13 +1,18 @@
 import type { Page } from '@playwright/test';
 import {
   acceptsMail,
+  addressesIn,
   api,
+  arrived,
   autoReply,
   cleanUp,
+  countOf,
   deliver,
   deliverAll,
   expect,
   fileAlsoIn,
+  heldSubmissions,
+  inboxUnread,
   keywordsOf,
   mailAccounts,
   mailStatus,
@@ -996,4 +1001,108 @@ test('a person leaves: cut off, handed to a successor with an automatic reply, t
   } finally {
     await removeUser(username);
   }
+});
+
+/** The editor of a new message, from the sidebar. */
+async function newMessage(page: Page) {
+  await page.getByRole('button', { name: 'Nouveau message' }).click();
+  return page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Fermer et enregistrer' }) });
+}
+
+test('a blind copy reaches its recipient, and the others never see it', async ({ page }) => {
+  await signIn(page, 'moi');
+  const subject = `${PREFIX} Cci ${Date.now()}`;
+  const composer = await newMessage(page);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test,');
+  await composer.getByRole('button', { name: 'Ajouter des destinataires en Cci' }).click();
+  await composer.getByRole('combobox', { name: 'Cci' }).fill('hugo@amana.test,');
+  await composer.getByLabel('Objet').fill(subject);
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  await expect(composer).toBeHidden();
+
+  const toCamille = await arrived('camille', subject);
+  const toHugo = await arrived('hugo', subject);
+  expect(await addressesIn('camille', toCamille, 'Bcc')).toBeNull();
+  expect(await addressesIn('hugo', toHugo, 'Bcc')).toBeNull();
+  expect(await addressesIn('camille', toCamille, 'To')).toEqual(['camille@amana.test']);
+});
+
+/** "2026-12-03T09:30", a time as the editor's field takes it, in the browser's zone (the runner's). */
+const local = (date: Date) => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+test('a message sent later is held by the mail server until its time, then delivered', async ({ page }) => {
+  test.setTimeout(300_000);
+  await signIn(page, 'moi');
+  const subject = `${PREFIX} Plus tard ${Date.now()}`;
+  const composer = await newMessage(page);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test,');
+  await composer.getByLabel('Objet').fill(subject);
+  await composer.getByRole('button', { name: 'Envoyer plus tard' }).click();
+  // The next minute but one: at least a minute ahead.
+  await composer.getByLabel('Envoyer le').fill(local(new Date(Date.now() + 120_000)));
+  await composer.getByRole('button', { name: 'Programmer l’envoi' }).click();
+  await expect(composer).toBeHidden();
+
+  // Held by the server, not delivered yet.
+  await expect.poll(async () => (await heldSubmissions('moi')).length).toBeGreaterThan(0);
+  expect(await countOf('camille', subject)).toBe(0);
+  // Then delivered at its time.
+  await expect.poll(() => countOf('camille', subject), { timeout: 240_000, intervals: [5000] }).toBe(1);
+});
+
+test('a message sent later and cancelled goes back to Drafts and never leaves', async ({ page }) => {
+  await signIn(page, 'moi');
+  const subject = `${PREFIX} Annulé ${Date.now()}`;
+  const composer = await newMessage(page);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test,');
+  await composer.getByLabel('Objet').fill(subject);
+  await composer.getByRole('button', { name: 'Envoyer plus tard' }).click();
+  await composer.getByLabel('Envoyer le').fill(local(new Date(Date.now() + 86_400_000)));
+  await composer.getByRole('button', { name: 'Programmer l’envoi' }).click();
+  await expect(composer).toBeHidden();
+
+  await page
+    .getByRole('complementary')
+    .getByRole('button', { name: /^Envoyés/ })
+    .click();
+  const list = page.getByRole('region', { name: 'Conversations' });
+  await expect(list.getByRole('listitem').filter({ hasText: subject })).toContainText('Programmé');
+  await list.getByText(subject, { exact: true }).click();
+  await page.getByRole('region', { name: 'Lecture' }).getByRole('button', { name: 'Annuler l’envoi' }).click();
+  await expect.poll(async () => (await heldSubmissions('moi')).length).toBe(0);
+  await page
+    .getByRole('complementary')
+    .getByRole('button', { name: /^Brouillons/ })
+    .click();
+  await expect(list.getByText(subject, { exact: true })).toBeVisible();
+  expect(await countOf('camille', subject)).toBe(0);
+});
+
+test('with "Group by conversation" off, the inbox badge counts unread messages, as the mail server does', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('amana-settings', JSON.stringify({ conversations: false })));
+  await signIn(page, 'moi');
+  const inbox = page.getByRole('complementary').getByRole('button', { name: /^Boîte de réception/ });
+  const badge = async () => Number(/(\d+)\s*$/.exec((await inbox.textContent()) ?? '')?.[1] ?? 0);
+  // Counted once the counts are read: there is unread mail already (earlier tests leave some).
+  if ((await inboxUnread('moi')).emails > 0) await expect.poll(badge, { timeout: 15_000 }).toBeGreaterThan(0);
+  const before = await badge();
+
+  // Two unread messages of one conversation: two more, not one.
+  const stamp = Date.now();
+  const subject = `${PREFIX} Compte ${stamp}`;
+  await deliverAll('moi', [
+    `From: Alix <alix@example.com>\nTo: moi@amana.test\nSubject: ${subject}\nMessage-ID: <count-1-${stamp}@example.com>\n\nUn.\n`,
+    `From: Alix <alix@example.com>\nTo: moi@amana.test\nSubject: Re: ${subject}\nMessage-ID: <count-2-${stamp}@example.com>\nIn-Reply-To: <count-1-${stamp}@example.com>\nReferences: <count-1-${stamp}@example.com>\n\nDeux.\n`,
+  ]);
+  await expect.poll(badge, { timeout: 15_000 }).toBe(before + 2);
+
+  // One read: one less.
+  const rows = page.getByRole('region', { name: 'Messages' }).getByRole('listitem').filter({ hasText: subject });
+  await rows.first().getByRole('button').first().click();
+  await expect.poll(badge, { timeout: 15_000 }).toBe(before + 1);
 });
