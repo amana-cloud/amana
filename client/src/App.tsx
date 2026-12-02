@@ -47,7 +47,7 @@ import { adjustCounts } from './mail/counts';
 import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
 import { saveFile } from './mail/mbox';
 import { AuthError, type ListQuery, type Mailbox, type MailSource, SendLimitError } from './mail/source';
-import { useList } from './mail/useList';
+import { type ForgetLists, useList } from './mail/useList';
 import { DESTROY_DELAY, useMailbox } from './mail/useMailbox';
 import { useNewMailNotifications } from './mail/useNewMailNotifications';
 import { parseSearch, searchScope } from './search';
@@ -57,6 +57,7 @@ import {
   type Conversation,
   type Counts,
   groupThreads,
+  inView,
   labelOf,
   quoteMessage,
   replyTarget,
@@ -174,6 +175,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     createLabel: saveLabel,
     texts,
     merge,
+    forget,
     generation,
     version,
     persistDraft,
@@ -259,7 +261,30 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     [scope, tabsActive, category, senderRules, deferredQuery],
   );
   // A search waits for a pause in typing: one request per search, not per letter.
-  const list = useList(source, listQuery, { merge, generation, version, delay: deferredQuery ? SEARCH_DELAY : 0 });
+  // Lists no longer kept: their messages are forgotten, but those another kept list may show (in its
+  // scope, down to its last loaded conversation) and the conversation open.
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const forgetLists = useCallback<ForgetLists>(
+    (threads, kept) => {
+      const shows = kept.map(({ query, window }) => {
+        const search = parseSearch(query.search);
+        return (email: Email) =>
+          inView(email, query.scope) &&
+          (!search || search(email) || window.hits.has(email.id)) &&
+          (!window.horizon || email.date >= window.horizon);
+      });
+      forget(threads, (email) => threadOf(email) === selectedRef.current || shows.some((show) => show(email)));
+    },
+    [forget],
+  );
+  const list = useList(source, listQuery, {
+    merge,
+    forget: forgetLists,
+    generation,
+    version,
+    delay: deferredQuery ? SEARCH_DELAY : 0,
+  });
 
   // A search matches twice: right away on the loaded messages (accents ignored),
   // and on the server through the whole texts. A message found by either is a result.

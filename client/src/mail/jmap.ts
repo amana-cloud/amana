@@ -2244,6 +2244,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     load,
     push,
     bulk,
+    forget: (ids: string[]) => {
+      for (const id of ids) {
+        cache.delete(id);
+        shown.delete(id);
+      }
+    },
     createLabel,
     subscribe,
     page,

@@ -65,7 +65,9 @@ badge is information only; the servers enforce what the role allows.
 
 Lists load by pages of 50 conversations (`src/mail/useList.ts`), the next page
 when the reader nears the end. Each folder, tab, label and search is its own
-list, and keeps what it loaded while another one is shown. A page is a JMAP
+list, and keeps what it loaded while another one is shown, for the eight lists
+shown last: an older one is let go with the messages only it needed, and loads
+again when shown. A page is a JMAP
 `Email/query` with `collapseThreads`, one message per conversation, newest
 first. Each page brings every message of its conversations, so they open
 whole: the query, the threads and their messages come in one request, chained
@@ -76,8 +78,9 @@ the list says so with a "Try again" button, and asks again by itself only when
 the connection comes back or the server state changes.
 
 The messages loaded this way are kept in memory and kept current: later loads
-only fetch what changed (`Email/changes`). A new message comes with the rest of
-its conversation. What a list shows is computed from all loaded messages, so
+only fetch what changed (`Email/changes`, with `Mailbox/changes` in the same
+request), and of the messages changed, only those loaded. A new message comes
+with the rest of its conversation. What a list shows is computed from all loaded messages, so
 local edits, undo included, show at once. A list shows nothing older than its
 last loaded conversation: the messages loaded for other lists can't fill it
 with gaps.

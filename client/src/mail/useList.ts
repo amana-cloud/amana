@@ -9,6 +9,8 @@ export const PAGE_SIZE = 50;
 export interface ListWindow {
   /** Messages the source matched: a search shows their conversations even when the app can't tell why. */
   hits: Set<string>;
+  /** Conversations its pages brought: what can be forgotten once the list is no longer kept. */
+  threads: Set<string>;
   /**
    * Date of the last conversation loaded, while there are more: the list shows
    * nothing older, the messages loaded for other lists included, so it has no
@@ -33,6 +35,15 @@ const pageRetryDelay = (tries: number) => 500 * 2 ** (tries - 1);
 const keyOf = (query: ListQuery) => JSON.stringify(query);
 
 /**
+ * Lists kept while others are shown: past that, the one shown longest ago is dropped (it loads
+ * again when shown), and the messages only it needed are forgotten. Each search is a list.
+ */
+const KEPT_LISTS = 8;
+
+/** A list no longer kept: what its pages brought, and the lists still kept, which may need some. */
+export type ForgetLists = (threads: Set<string>, kept: { query: ListQuery; window: ListWindow }[]) => void;
+
+/**
  * Loads a list page by page, as the reader reaches its end; each list keeps
  * what it loaded while another one is shown. The pages' messages go to the
  * mailbox (`merge`): the list itself is computed from all loaded messages.
@@ -44,11 +55,13 @@ export function useList(
   query: ListQuery,
   {
     merge,
+    forget,
     generation,
     version,
     delay = 0,
   }: {
     merge: (emails: Email[]) => void;
+    forget: ForgetLists;
     generation: number;
     /** Bumped when the server state changes (useMailbox): a list that failed tries again. */
     version: number;
@@ -91,7 +104,14 @@ export function useList(
       const ours = () => running.current.get(key) === token;
       const update = (patch: Partial<ListWindow>) =>
         setWindows((map) => {
-          const current = map.get(key) ?? { hits: new Set(), horizon: null, next: null, loading: false, failed: false };
+          const current = map.get(key) ?? {
+            hits: new Set(),
+            threads: new Set(),
+            horizon: null,
+            next: null,
+            loading: false,
+            failed: false,
+          };
           return new Map(map).set(key, { ...current, ...patch });
         });
       update({ loading: true, failed: false });
@@ -104,9 +124,12 @@ export function useList(
           const current = map.get(key);
           const hits = new Set(start ? current?.hits : []);
           for (const hit of page.hits) hits.add(hit.id);
+          const threads = new Set(start ? current?.threads : []);
+          for (const email of page.emails) threads.add(email.threadId ?? email.id);
           const position = (start?.position ?? 0) + page.hits.length;
           return new Map(map).set(key, {
             hits,
+            threads,
             horizon: page.more && last ? last.date : null,
             next: page.more && last ? { after: last.id, position } : null,
             loading: false,
@@ -135,6 +158,35 @@ export function useList(
   );
 
   const window_ = windows.get(key);
+
+  /** Lists by when they were last shown, the latest last. */
+  const shown = useRef<string[]>([]);
+  // The list shown moves to the end; past KEPT_LISTS, the first ones are dropped.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the list shown changes, on purpose.
+  useEffect(() => {
+    shown.current = [...shown.current.filter((k) => k !== key), key];
+    if (shown.current.length <= KEPT_LISTS) return;
+    const dropped = shown.current.slice(0, shown.current.length - KEPT_LISTS);
+    shown.current = shown.current.slice(-KEPT_LISTS);
+    const threads = new Set<string>();
+    for (const k of dropped) {
+      for (const thread of windows.get(k)?.threads ?? []) threads.add(thread);
+      // A page on its way for it is dropped too.
+      running.current.delete(k);
+      clearTimeout(retries.current.get(k));
+      retries.current.delete(k);
+    }
+    const kept = shown.current.flatMap((k) => {
+      const window = windows.get(k);
+      return window ? [{ query: JSON.parse(k) as ListQuery, window }] : [];
+    });
+    setWindows((map) => {
+      const next = new Map(map);
+      for (const k of dropped) next.delete(k);
+      return next;
+    });
+    if (threads.size > 0) forget(threads, kept);
+  }, [key]);
 
   // A list shown for the first time loads its first page.
   useEffect(() => {

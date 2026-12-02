@@ -231,3 +231,27 @@ test('starring, reading and labelling can be undone, keeping what changed elsewh
   await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
   await expect.poll(onServer).toEqual([{ ...initial, starred: false, read: true }]);
 });
+
+test('lists not shown for a while are let go, with their messages, and load again when shown', async ({
+  mailbox,
+  page,
+}) => {
+  const STATEMENT = 'Votre relevé de novembre est disponible';
+  const loaded = () => page.evaluate((s) => window.amanaDemo.isLoaded(s), STATEMENT);
+  await expect(mailbox.row(STATEMENT)).toBeVisible();
+  expect(await loaded()).toBe(true);
+
+  // Eight other lists: the inbox is the one shown longest ago, let go.
+  for (const folder of ['Envoyés', 'Favoris', 'Archives', 'Personnel', 'Spam', 'Corbeille', 'Brouillons']) {
+    await mailbox.goTo(folder);
+  }
+  expect(await loaded()).toBe(true);
+  await mailbox.list.getByRole('searchbox').fill('introuvable');
+  await expect(mailbox.list).toContainText('Aucun résultat');
+  await expect.poll(loaded).toBe(false);
+
+  const pages = await page.evaluate(() => window.amanaDemo.pages());
+  await mailbox.goTo('Boîte de réception');
+  await expect(mailbox.row(STATEMENT)).toBeVisible();
+  expect(await page.evaluate(() => window.amanaDemo.pages())).toBeGreaterThan(pages);
+});

@@ -169,6 +169,8 @@ export function createDemoSource(): MailSource {
 /** One mailbox's store, as the tests reach it. */
 interface Store {
   emails: Map<string, Email>;
+  /** What the app has loaded. */
+  known: Set<string>;
   /** Tells the app the server state changed, as the push would. */
   notify(): void;
 }
@@ -204,6 +206,8 @@ export interface DemoControls {
   release(kind: HeldKind, count?: number): void;
   /** Tells the app the server state changed, as the push does. */
   notify(): void;
+  /** Whether the app has the messages with this subject loaded. */
+  isLoaded(subject: string): boolean;
   /** How many messages the server holds in this folder. */
   count(folder: StorageFolder): number;
   /** From now on, changes to the messages with this subject are refused; the others go through. */
@@ -262,6 +266,7 @@ function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls 
       if (count === undefined) faults.held[kind] = null;
     },
     notify: () => store().notify(),
+    isLoaded: (subject) => find(subject).some((e) => store().known.has(e.id)),
     count: (folder) => [...store().emails.values()].filter((e) => e.folder === folder).length,
     refuse: (subject) => {
       for (const email of find(subject)) faults.refused.add(email.id);
@@ -323,7 +328,7 @@ function createMailbox(
     window.setTimeout(() => {
       for (const subscriber of subscribers) subscriber();
     });
-  stores.set(accountId, { emails, notify });
+  stores.set(accountId, { emails, known, notify });
 
   return {
     kind: 'demo',
@@ -414,6 +419,9 @@ function createMailbox(
       }
       notify();
       return changed.map((e) => e.id);
+    },
+    forget: (ids) => {
+      for (const id of ids) known.delete(id);
     },
     texts: async (ids) =>
       Object.fromEntries(

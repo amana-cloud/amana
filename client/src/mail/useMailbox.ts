@@ -270,6 +270,29 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     });
   }, []);
 
+  const emailsNow = useRef(emails);
+  emailsNow.current = emails;
+
+  /**
+   * Forgets the messages of these conversations, but those `keep` wants (a whole conversation stays
+   * when one of its messages is wanted) and those with a change on its way: memory for lists no
+   * longer kept. The source forgets them too: no longer kept current, until a list loads them again.
+   */
+  const forget = useCallback(
+    (threads: Set<string>, keep: (email: Email) => boolean) => {
+      const thread = (e: Email) => e.threadId ?? e.id;
+      const list = emailsNow.current;
+      const waiting = new Set(queue.current.flatMap((p) => p.changes.map(idOf)));
+      const wanted = new Set(list.filter((e) => !threads.has(thread(e)) || keep(e) || waiting.has(e.id)).map(thread));
+      const gone = new Set(list.filter((e) => !wanted.has(thread(e))).map((e) => e.id));
+      if (gone.size === 0) return;
+      for (const id of gone) server.current.delete(id);
+      source.forget?.([...gone]);
+      setEmails((current) => current.filter((e) => !gone.has(e.id)));
+    },
+    [source],
+  );
+
   /** Texts already read: a message's content never changes (an edited draft is a new message). */
   const textCache = useRef(new Map<string, string>());
 
@@ -313,6 +336,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     createLabel,
     texts,
     merge,
+    forget,
     generation,
     version,
     persistDraft,

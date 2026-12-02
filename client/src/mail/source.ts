@@ -103,6 +103,8 @@ export interface MailSource {
   load(): Promise<Mailbox>;
   /** A page of a list: the first one without `start`. Its messages count as loaded from then on. */
   page(query: ListQuery, start: PageStart | null, size: number): Promise<Page>;
+  /** No longer keeps these messages current, nor returns them from `load`, until a page brings them again. */
+  forget?(ids: string[]): void;
   /** Unread badges, and the totals of the list shown, as the server counts them. */
   counts(rules: SenderRules, tabs: boolean, list: ListQuery): Promise<Counts>;
   /**
