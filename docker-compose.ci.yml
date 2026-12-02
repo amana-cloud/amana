@@ -1,0 +1,9 @@
+# Continuous integration only, over docker-compose.yml: the development stack without the
+# antivirus, whose signatures (about 300 MB) would be downloaded on every run. No stack test
+# depends on it.
+services:
+  clamav:
+    profiles: [antivirus]
+  sync:
+    environment:
+      MILTER: ""
