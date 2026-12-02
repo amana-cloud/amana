@@ -138,6 +138,25 @@ test('the organizer accepts the time someone invited proposes', async ({ mailbox
   await expect(page.getByRole('main').getByRole('button', { name: /^Revue de la maquette/ })).toContainText('16:00');
 });
 
+test('the organizer declines the time someone invited proposes, keeping its own', async ({ mailbox, page }) => {
+  await mailbox.list.getByRole('searchbox').fill('revue de la maquette');
+  await mailbox.openConversation('Nouvel horaire proposé : Revue de la maquette avec Léa');
+  const card = mailbox.reader.getByRole('region', { name: 'Revue de la maquette avec Léa' });
+  await card.getByRole('button', { name: 'Refuser' }).click();
+  await expect(card.getByText('Horaire refusé : un message le dit à Léa Martin.')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Accepter cet horaire' })).toHaveCount(0);
+
+  // Léa gets the answer, kept in Sent; the event keeps its time.
+  const sent = await page.evaluate(() =>
+    window.amanaDemo.find('Horaire refusé : Revue de la maquette avec Léa').map((e) => [e.folder, e.to[0]?.email]),
+  );
+  expect(sent).toEqual([['sent', 'lea@studio-martin.example']]);
+  await openCalendar(mailbox, page);
+  await expect(page.getByRole('main').getByRole('button', { name: /^Revue de la maquette/ })).not.toContainText(
+    '16:00',
+  );
+});
+
 test('a message without an invitation shows none', async ({ mailbox }) => {
   await mailbox.openConversation("Point d'équipe de jeudi");
   await expect(mailbox.reader.getByText('Vous participez ?')).toHaveCount(0);

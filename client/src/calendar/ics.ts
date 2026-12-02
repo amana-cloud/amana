@@ -129,6 +129,49 @@ export function serializeIcs(events: JsEvent[], name: string): string {
   return `${lines.map(fold).join('\r\n')}\r\n`;
 }
 
+/**
+ * The organizer's answer to a counter-proposal it turns down (iTIP DECLINECOUNTER, RFC 5546 §3.2.8):
+ * the event as it stands is kept, and the one who proposed hears so. An occurrence proposed alone is
+ * named by its RECURRENCE-ID.
+ */
+export function declineCounterIcs(
+  stored: JsEvent,
+  proposal: JsEvent,
+  organizer: string,
+  proposer: { email: string; name?: string | null },
+  now = new Date(),
+): string {
+  const name = proposer.name ? `;CN="${proposer.name.replaceAll('"', '')}"` : '';
+  const stamp = `${now.toISOString().slice(0, 19).replaceAll('-', '').replaceAll(':', '')}Z`;
+  const occurrence = proposal.recurrenceId
+    ? [
+        when(
+          'RECURRENCE-ID',
+          proposal.recurrenceId,
+          Boolean(stored.showWithoutTime),
+          proposal.recurrenceIdTimeZone ?? stored.timeZone,
+        ),
+      ]
+    : [];
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Amana//Calendar//EN',
+    'METHOD:DECLINECOUNTER',
+    'BEGIN:VEVENT',
+    `UID:${stored.uid ?? proposal.uid ?? stored.id}`,
+    `DTSTAMP:${stamp}`,
+    `SEQUENCE:${stored.sequence ?? 0}`,
+    ...occurrence,
+    `ORGANIZER:mailto:${organizer}`,
+    `ATTENDEE${name}:mailto:${proposer.email}`,
+    ...(stored.title ? [`SUMMARY:${escaped(stored.title)}`] : []),
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+  return `${lines.map(fold).join('\r\n')}\r\n`;
+}
+
 // Reading, for the demo.
 
 const unescaped = (value: string) =>

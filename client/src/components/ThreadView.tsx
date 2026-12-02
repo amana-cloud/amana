@@ -98,6 +98,8 @@ export interface Invitations {
   /** Adds the event the message carries to the person's calendar. */
   add: (email: Email) => Promise<void>;
   acceptCounter: (email: Email) => Promise<void>;
+  /** Keeps the event's time, and tells who proposed another with this message. */
+  declineCounter: (email: Email, note: { subject: string; text: string }) => Promise<void>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -535,6 +537,7 @@ function MessageCard({
           respond={invitations.respond}
           add={invitations.add}
           acceptCounter={invitations.acceptCounter}
+          declineCounter={invitations.declineCounter}
         />
       )}
 

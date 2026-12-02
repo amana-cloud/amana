@@ -261,6 +261,11 @@ export interface CalendarApi {
   exportEvents(calendar: Calendar): Promise<string>;
   /** Of an event the person organizes, moves it to the time a message proposes (an iTIP COUNTER). */
   acceptCounter(email: Email): Promise<void>;
+  /**
+   * Of an event the person organizes, turns down the time a message proposes (an iTIP
+   * DECLINECOUNTER): the event stays as it is, and the one who proposed gets this message.
+   */
+  declineCounter(email: Email, note: { subject: string; text: string }): Promise<void>;
 }
 
 /** Of a repeating event, what a change is for. */

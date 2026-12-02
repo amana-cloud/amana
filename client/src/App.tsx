@@ -397,6 +397,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         api.respond(event, status, scope).then(() => void calendarChanged()),
       add: (email: Email) => api.addFromMessage(email).then(() => void calendarChanged()),
       acceptCounter: (email: Email) => api.acceptCounter(email).then(() => void calendarChanged()),
+      declineCounter: (email: Email, note: { subject: string; text: string }) => api.declineCounter(email, note),
     };
   }, [source]);
   // Who to suggest while writing a message or an invitation: the address book, the organization,

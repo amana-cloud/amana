@@ -151,7 +151,14 @@ export function createDemoSource(): MailSource {
     },
     admin,
     personal,
-    calendars: createDemoCalendars(),
+    // What the calendar sends (an answer to a proposal) goes out from the person's own mailbox.
+    calendars: createDemoCalendars((email) => {
+      const store = shared.stores.get('own');
+      if (!store) return;
+      store.emails.set(email.id, withPreview(email));
+      store.known.add(email.id);
+      store.notify();
+    }),
     contacts: createDemoContacts(organization),
     signatures: new Map(),
     vacation: createDemoVacation(),
@@ -697,7 +704,7 @@ function demoCheck(domain: AdminDomain, record: AdminDomain['records'][number]):
 
 /** The backend's rules, in memory: usernames that make an address, 8-character passwords, no self-disabling. */
 /** The person's calendars, and their team's: kept for the visit, like the rest of the demo. */
-function createDemoCalendars(): CalendarApi {
+function createDemoCalendars(sent: (email: Omit<Email, 'preview'> & { body: string }) => void): CalendarApi {
   const mine = { accountId: 'own', own: true, owner: me.email, editable: true };
   const store: Calendar[] = [
     { id: 'personal', name: 'Personnel', color: '#3b82f6', visible: true, ...mine },
@@ -1057,6 +1064,27 @@ function createDemoCalendars(): CalendarApi {
           })),
         calendar.name,
       ),
+    declineCounter: async (email, note) => {
+      const parsed = parsedOf(email);
+      if (!parsed || !series.some((e) => e.id === parsed.uid)) throw new Error('No proposal');
+      const proposer = Object.values(parsed.participants ?? {}).find((p) => !p.roles?.owner);
+      const address = (proposer?.calendarAddress ?? '').replace(/^mailto:/i, '');
+      if (!address) throw new Error('No one proposed it');
+      // The event stays as it is: only the message goes.
+      sent({
+        id: `decline-${++nextEvent}`,
+        folder: 'sent',
+        from: me,
+        to: [{ name: proposer?.name ?? address, email: address }],
+        subject: note.subject,
+        body: note.text,
+        date: new Date().toISOString(),
+        read: true,
+        starred: false,
+        labels: [],
+        attachments: [{ name: 'invite.ics', type: 'text/calendar', size: 400 }],
+      });
+    },
     acceptCounter: async (email) => {
       const parsed = parsedOf(email);
       const found = series.find((e) => e.id === parsed?.uid);

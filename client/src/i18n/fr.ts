@@ -461,6 +461,12 @@ export const fr = {
   acceptProposal: 'Accepter cet horaire',
   proposalAccepted: 'Horaire accepté : les participants en sont informés.',
   proposalNotAccepted: 'L’horaire n’a pas pu être accepté.',
+  declineProposal: 'Refuser',
+  proposalDeclined: (name: string) => `Horaire refusé : un message le dit à ${name}.`,
+  proposalNotDeclined: 'Le refus n’a pas pu être envoyé.',
+  declineCounterSubject: (title: string) => `Horaire refusé : ${title}`,
+  declineCounterText: (title: string, when: string) =>
+    `L’horaire proposé pour « ${title} » ne convient pas. L’événement reste prévu ${when}.`,
   invitationOutdated: 'Cette invitation a été modifiée depuis : l’événement est montré tel qu’il est maintenant.',
   addToCalendar: 'Ajouter à l’agenda',
   eventNotAdded: 'L’événement n’a pas pu être ajouté.',

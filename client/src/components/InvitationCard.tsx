@@ -14,6 +14,8 @@ interface Props {
   add: (email: Email) => Promise<void>;
   /** Of an event the person organizes, moves it to the time the message proposes. */
   acceptCounter: (email: Email) => Promise<void>;
+  /** Of an event the person organizes, keeps its time and tells who proposed another, with this message. */
+  declineCounter: (email: Email, note: { subject: string; text: string }) => Promise<void>;
 }
 
 const ANSWERS = [
@@ -28,7 +30,7 @@ const ANSWERS = [
  * occurrence of a repeating event shows it, and is answered for it alone. To the organizer, what
  * a message from someone invited says: their answer, or the time they propose instead.
  */
-export function InvitationCard({ email, zone, load, respond, add, acceptCounter }: Props) {
+export function InvitationCard({ email, zone, load, respond, add, acceptCounter, declineCounter }: Props) {
   const { t, lang } = useI18n();
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [event, setEvent] = useState<CalendarEvent | null>(null);
@@ -37,6 +39,7 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter 
   const [version, setVersion] = useState(0);
   const [adding, setAdding] = useState(false);
   const [proposalAccepted, setProposalAccepted] = useState(false);
+  const [proposalDeclined, setProposalDeclined] = useState(false);
 
   /** Answers given here: a read begun before the last one brings the event as it was before it. */
   const answers = useRef(0);
@@ -110,6 +113,19 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter 
       .finally(() => setAdding(false));
   };
 
+  const declineProposal = () => {
+    setAdding(true);
+    setFailed(null);
+    const title = event.title || t.untitledEvent;
+    declineCounter(email, { subject: t.declineCounterSubject(title), text: t.declineCounterText(title, when) })
+      .then(() => setProposalDeclined(true))
+      .catch((error) => {
+        console.error(error);
+        setFailed(t.proposalNotDeclined);
+      })
+      .finally(() => setAdding(false));
+  };
+
   const addToCalendar = () => {
     setAdding(true);
     setFailed(null);
@@ -150,9 +166,14 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter 
           </p>
           {proposalAccepted ? (
             <p className="m-0">{t.proposalAccepted}</p>
+          ) : proposalDeclined ? (
+            <p className="m-0">{t.proposalDeclined(proposer?.name ?? '')}</p>
           ) : (
             invitation.stored && (
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn btn-sm btn-secondary" disabled={adding} onClick={declineProposal}>
+                  {t.declineProposal}
+                </button>
                 <button type="button" className="btn btn-sm btn-primary" disabled={adding} onClick={acceptProposal}>
                   {t.acceptProposal}
                 </button>

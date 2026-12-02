@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, PREFIX, signedIn, signIn, test } from './stack';
+import { arrived, calendarPartOf, deliver, eventUid, expect, PREFIX, signedIn, signIn, test } from './stack';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const escapeRegex = (text: string) => text.replace(/[[\]]/g, '\\$&');
@@ -172,4 +172,71 @@ test('an invitation is answered from its message, and the organizer gets the ans
   await details.getByRole('button', { name: 'Supprimer' }).click();
   await details.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
   await expect(details).toBeHidden();
+});
+
+test('the organizer declines a time proposed by someone invited, who gets the answer', async ({ browser }) => {
+  const moi = await signedIn(browser, 'moi');
+  await openCalendar(moi);
+  const title = `${PREFIX} contre-proposition ${Date.now()}`;
+  await moi.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
+  const dialog = moi.getByRole('dialog', { name: 'Nouvel événement' });
+  await dialog.getByLabel('Titre').fill(title);
+  const start = new Date(Date.now() + 26 * 3600_000);
+  await dialog.getByLabel('Date de début').fill(isoDay(start));
+  await dialog.getByLabel('Heure de début').fill('10:00');
+  await dialog.getByRole('combobox', { name: 'Participants' }).fill('camille@amana.test');
+  await dialog.getByRole('button', { name: 'Créer' }).click();
+  await expect(dialog).toBeHidden();
+  const uid = await eventUid('moi', title);
+
+  // Camille proposes the afternoon instead (iTIP COUNTER), as her calendar app would.
+  const day = isoDay(start).replaceAll('-', '');
+  await deliver(
+    'moi',
+    [
+      'From: Camille Laurent <camille@amana.test>',
+      'To: moi@amana.test',
+      `Subject: ${title} (nouvel horaire proposé)`,
+      `Message-ID: <counter-${Date.now()}@amana.test>`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/calendar; method=COUNTER; charset=utf-8',
+      '',
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Test//EN',
+      'METHOD:COUNTER',
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      'DTSTAMP:20260101T000000Z',
+      'SEQUENCE:0',
+      `DTSTART;TZID=Europe/Paris:${day}T160000`,
+      `DTEND;TZID=Europe/Paris:${day}T170000`,
+      `SUMMARY:${title}`,
+      'ORGANIZER:mailto:moi@amana.test',
+      'ATTENDEE;CN=Camille Laurent;PARTSTAT=TENTATIVE:mailto:camille@amana.test',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\n'),
+  );
+
+  await moi.goto('/');
+  const message = moi
+    .getByRole('region', { name: 'Conversations' })
+    .getByText(new RegExp(escapeRegex(`${title} (nouvel horaire proposé)`).replace(/[()]/g, '\\$&')));
+  await expect(async () => {
+    await moi.reload();
+    await expect(message.first()).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await message.first().click();
+  const card = moi.getByRole('region', { name: title });
+  await expect(card.getByText('Camille Laurent propose un autre horaire :')).toBeVisible();
+  await card.getByRole('button', { name: 'Refuser' }).click();
+  await expect(card.getByText('Horaire refusé : un message le dit à Camille Laurent.')).toBeVisible();
+
+  // Camille gets it: an iTIP DECLINECOUNTER for the event, which keeps its time.
+  const answer = await arrived('camille', `Horaire refusé : ${title}`);
+  const ics = await calendarPartOf('camille', answer);
+  expect(ics).toContain('METHOD:DECLINECOUNTER');
+  expect(ics).toContain(`UID:${uid}`);
 });

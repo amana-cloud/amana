@@ -431,6 +431,12 @@ export const en: Messages = {
   acceptProposal: 'Accept this time',
   proposalAccepted: 'Time accepted: the participants are told.',
   proposalNotAccepted: 'The time could not be accepted.',
+  declineProposal: 'Decline',
+  proposalDeclined: (name: string) => `Time declined: a message tells ${name}.`,
+  proposalNotDeclined: 'The answer could not be sent.',
+  declineCounterSubject: (title: string) => `Time declined: ${title}`,
+  declineCounterText: (title: string, when: string) =>
+    `The time proposed for "${title}" does not suit. The event stays as planned, ${when}.`,
   invitationOutdated: 'This invitation was changed since: the event is shown as it is now.',
   addToCalendar: 'Add to calendar',
   eventNotAdded: 'The event could not be added.',

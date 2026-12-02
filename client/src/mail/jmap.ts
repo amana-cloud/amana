@@ -1,6 +1,6 @@
 import { type CardNameField, cardName, nameAfter, namePart, sortCards, withGroupNames } from '../addressbook/cards';
 import { addDays, isoDate } from '../calendar/dates';
-import { serializeIcs } from '../calendar/ics';
+import { declineCounterIcs, serializeIcs } from '../calendar/ics';
 import {
   counterAccepted,
   type DefaultAlerts,
@@ -2405,6 +2405,59 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       const mine = (await participantIdentities()).map((p) => p.email);
       // Those invited hear of the new time.
       await setEvent(ownCalendarsId, { update: { [stored.id]: counterAccepted(parsed, stored, mine) } });
+    },
+    async declineCounter(email, note) {
+      const parsed = await parsedOf(email);
+      if (!parsed?.uid) throw new Error('No proposal');
+      const stored = await storedOf(parsed.uid);
+      if (!stored) throw new Error('The event is gone');
+      const proposer = Object.values(parsed.participants ?? {}).find((p) => !p.roles?.owner);
+      const proposerEmail = (proposer?.calendarAddress ?? proposer?.sendTo?.imip ?? '').replace(/^mailto:/i, '');
+      if (!proposerEmail) throw new Error('No one proposed it');
+      const organizer = (stored.organizerCalendarAddress ?? '').replace(/^mailto:/i, '') || me.email;
+      const ics = declineCounterIcs(stored, parsed, organizer, { email: proposerEmail, name: proposer?.name });
+      const blob = await upload(new File([ics], 'invite.ics', { type: 'text/calendar' }));
+      const drafts = roleMailbox('drafts');
+      const sent = roleMailbox('sent');
+      if (!drafts || !sent) throw new Error('No drafts or sent mailbox');
+      // The organizer's own address when the person has it, else theirs by default.
+      const from = identityOf({ name: '', email: organizer });
+      // Sent as any message the person writes: from the drafts, then filed in "sent" once accepted.
+      await request(
+        [MAIL, SUBMISSION],
+        [
+          [
+            'Email/set',
+            {
+              accountId,
+              create: {
+                d: {
+                  mailboxIds: { [drafts]: true },
+                  keywords: { $draft: true, $seen: true },
+                  from: [{ name: from?.name ?? me.name, email: from?.email ?? organizer }],
+                  to: [{ name: proposer?.name ?? null, email: proposerEmail }],
+                  subject: note.subject,
+                  bodyValues: { body: { value: note.text } },
+                  textBody: [{ partId: 'body', type: 'text/plain' }],
+                  attachments: [{ blobId: blob.blobId, type: 'text/calendar', name: 'invite.ics' }],
+                },
+              },
+            },
+            'e',
+          ],
+          [
+            'EmailSubmission/set',
+            {
+              accountId,
+              create: { s: { emailId: '#d', identityId: from?.id ?? '' } },
+              onSuccessUpdateEmail: {
+                '#s': { [`mailboxIds/${drafts}`]: null, [`mailboxIds/${sent}`]: true, 'keywords/$draft': null },
+              },
+            },
+            's',
+          ],
+        ],
+      );
     },
     async addFromMessage(email) {
       const parsed = await parsedOf(email);

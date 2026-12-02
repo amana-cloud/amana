@@ -421,6 +421,51 @@ export async function moveTo(username: string, id: string, role: string) {
   await jmap([['Email/set', { accountId, update: { [id]: { mailboxIds: { [query.ids[0]]: true } } } }, 's']]);
 }
 
+/** The UID of a user's event with this title, as the mail server keeps it. */
+export async function eventUid(username: string, title: string): Promise<string> {
+  const { authorization } = await asUser(username);
+  const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
+  const accountId: string = session.primaryAccounts['urn:ietf:params:jmap:calendars'];
+  for (let tries = 0; tries < 20; tries++) {
+    const response = await fetch(`${JMAP_URL}/`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+        methodCalls: [
+          ['CalendarEvent/query', { accountId, filter: { text: title } }, 'q'],
+          [
+            'CalendarEvent/get',
+            {
+              accountId,
+              '#ids': { resultOf: 'q', name: 'CalendarEvent/query', path: '/ids' },
+              properties: ['uid', 'title'],
+            },
+            'g',
+          ],
+        ],
+      }),
+    });
+    const [, [, got]] = (await response.json()).methodResponses;
+    const found = (got.list as { uid: string; title: string }[]).find((e) => e.title === title);
+    if (found) return found.uid;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`No event "${title}" for ${username}`);
+}
+
+/** The text of a message's calendar part (text/calendar), as received. */
+export async function calendarPartOf(username: string, id: string): Promise<string> {
+  const { authorization, accountId, jmap } = await asUser(username);
+  const [[, got]] = await jmap([['Email/get', { accountId, ids: [id], properties: ['attachments'] }, 'g']]);
+  const part = (got.list[0]?.attachments ?? []).find((a: { type: string }) => a.type === 'text/calendar');
+  if (!part) throw new Error(`No calendar part in ${id}`);
+  const response = await fetch(`${JMAP_URL}/download/${accountId}/${part.blobId}/invite.ics?accept=text/calendar`, {
+    headers: { authorization },
+  });
+  return response.text();
+}
+
 /** Deletes the messages tests sent, from every listed user's mailboxes, shared ones included. */
 export async function cleanUp(usernames: string[]) {
   for (const username of usernames) {
