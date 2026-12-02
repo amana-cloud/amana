@@ -135,17 +135,19 @@ export function Composer({ initial, fresh, identities, contacts, onChange, onSen
       aria-label={t.newMessage}
       onKeyDown={onKeyDown}
       onDragOver={(e) => {
-        if (!hasFiles(e) || minimized) return;
+        if (!hasFiles(e)) return;
+        // Minimized too: a file let go here is attached, not opened by the browser in place of the app.
         e.preventDefault();
-        setDragging(true);
+        if (!minimized) setDragging(true);
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
       }}
       onDrop={(e) => {
-        if (!hasFiles(e) || minimized) return;
+        if (!hasFiles(e)) return;
         e.preventDefault();
         setDragging(false);
+        setMinimized(false);
         attach(e.dataTransfer.files);
       }}
     >

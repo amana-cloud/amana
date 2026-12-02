@@ -3,9 +3,8 @@ import { expect, type Mailbox, test } from './fixtures';
 
 const TEAM_MEETING = "Point d'équipe de jeudi";
 
-/** The composer, whatever its title (the subject, once there is one). */
-const composerOf = (page: Page) =>
-  page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Envoyer', exact: true }) });
+/** The composer, whatever its title (the subject, once there is one), minimized or not. */
+const composerOf = (page: Page) => page.locator('section[role="dialog"]');
 
 async function newMessage(mailbox: Mailbox) {
   await (await mailbox.sidebarButton('Nouveau message')).click();
@@ -54,4 +53,21 @@ test('the message being written is saved as it goes, and leaving before warns', 
   await expect(mailbox.list.getByText('Suite')).toBeVisible();
   // Each save replaces the previous one.
   await expect(mailbox.row('Enregistré en cours de route')).toHaveCount(1);
+});
+
+test('a file dropped on the minimized composer is attached, not opened by the browser', async ({ mailbox, page }) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByRole('button', { name: 'Réduire' }).click();
+  const prevented = await composer.evaluate((section) => {
+    const data = new DataTransfer();
+    data.items.add(new File(['bonjour'], 'notes.txt', { type: 'text/plain' }));
+    const over = new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true });
+    const drop = new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true });
+    section.dispatchEvent(over);
+    section.dispatchEvent(drop);
+    return over.defaultPrevented && drop.defaultPrevented;
+  });
+  expect(prevented).toBe(true);
+  await expect(composer.getByRole('list', { name: 'Pièces jointes' })).toContainText('notes.txt');
+  await expect(page).toHaveURL(/\/$/);
 });
