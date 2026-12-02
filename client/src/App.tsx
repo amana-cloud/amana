@@ -14,8 +14,9 @@ import {
   Tag,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { suggestable } from './addressbook/cards';
-import { useAddressBook } from './addressbook/useAddressBook';
+import { ContactDialog } from './addressbook/ContactDialog';
+import { cardFor, suggestable } from './addressbook/cards';
+import { addressBookChanged, useAddressBook } from './addressbook/useAddressBook';
 import { Reminders } from './calendar/Reminders';
 import { CATEGORIES, type Category, categoryOf } from './categories';
 import { BulkBar } from './components/BulkBar';
@@ -60,7 +61,7 @@ import {
   type Scope,
   threadOf,
 } from './threads';
-import type { Attachment, Contact, Draft, Email, FolderId, StorageFolder, View } from './types';
+import type { Attachment, Contact, Draft, Email, FolderId, NewContactCard, StorageFolder, View } from './types';
 
 /** Only admins download it, when they open it. */
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
@@ -287,7 +288,27 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const composing = draft !== null;
   // Who to suggest while writing a message or an invitation: the address book, the organization,
   // then whoever the mailbox wrote with.
-  const { cards, directory } = useAddressBook(source.contacts, composing || calendarOpen);
+  // Read while writing (suggestions) and while reading (a sender already kept needs no button).
+  const { cards, directory } = useAddressBook(source.contacts, composing || calendarOpen || selected !== null);
+  const isContact = (address: string) =>
+    cards.some((card) => card.emails.some((e) => e.toLowerCase() === address.toLowerCase()));
+  /** The card being made for a sender, from a message. */
+  const [newContact, setNewContact] = useState<NewContactCard | null>(null);
+  const addContact = (card: NewContactCard) => {
+    setNewContact(null);
+    source.contacts?.create(card).then(
+      () => {
+        addressBookChanged();
+        notify(t.contactAdded);
+      },
+      (error) => {
+        console.error(error);
+        // Refused: the form comes back as it was filled in.
+        setNewContact(card);
+        notify(t.contactNotSaved);
+      },
+    );
+  };
   const contacts = useMemo(
     () => (composing || calendarOpen ? suggestable(cards, directory, collectContacts(emails, me), me) : []),
     [composing, calendarOpen, cards, directory, emails, me],
@@ -987,6 +1008,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             onDownload={download}
             loadHtml={source.html}
             loadTexts={texts}
+            onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
+            isContact={isContact}
             {...handlers}
           />
         </main>
@@ -1033,6 +1056,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           />
         )}
         {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+        {newContact && (
+          <ContactDialog initial={newContact} editing={false} onSave={addContact} onClose={() => setNewContact(null)} />
+        )}
         {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
         {dialog === 'palette' && (
           <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />

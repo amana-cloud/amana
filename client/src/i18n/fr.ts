@@ -675,6 +675,8 @@ export const fr = {
   writeToAddress: (address: string) => `Écrire à ${address}`,
   callNumber: (number: string) => `Appeler le ${number}`,
   addToContacts: 'Ajouter à mes contacts',
+  addSenderToContacts: (name: string) => `Ajouter ${name} à mes contacts`,
+  contactAdded: 'Ajouté à vos contacts',
   inContacts: 'Dans vos contacts',
   editContactAction: 'Modifier',
   deleteContact: 'Supprimer',
