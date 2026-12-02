@@ -375,9 +375,10 @@ test('a list page asked before the mailbox started over is dropped, even once th
   page,
 }) => {
   const stamp = Date.now();
-  const stale = `${PREFIX} ancienne page ${stamp}`;
+  const staleWord = `perime${stamp}`;
+  const stale = `${PREFIX} ancienne page ${staleWord}`;
   const word = `introuvable${stamp}`;
-  const staleId = await deliver(
+  await deliver(
     'moi',
     `From: Camille <camille@amana.test>
 To: moi@amana.test
@@ -391,24 +392,31 @@ Ne correspond pas à la recherche.
   await signIn(page, 'moi');
 
   // The search's first page, held. The first one answers with a message that doesn't match, as the
-  // mail server could have before it started over: shown, it would show as a result.
+  // mail server could have before it started over: shown, it would show as a result. It is the
+  // server's own answer to a search for that message, its conversation included.
   type Call = [string, { filter?: unknown; position?: number; calculateTotal?: boolean }, string];
   const held: (() => Promise<void>)[] = [];
   let restart = false;
   await page.route('**/jmap/', async (route) => {
     const body = route.request().postDataJSON() as { methodCalls: Call[] };
-    const [name, args] = body.methodCalls[0];
-    if (restart && name === 'Email/changes') {
+    if (restart && body.methodCalls.some(([name]) => name === 'Email/changes')) {
       // The server can't tell what changed: the mailbox starts over, its lists with it. Once.
       restart = false;
-      const json = { methodResponses: [['error', { type: 'cannotCalculateChanges' }, body.methodCalls[0][2]]] };
-      return route.fulfill({ json: { ...json, sessionState: '0' } });
+      const response = await route.fetch();
+      const json = await response.json();
+      json.methodResponses = json.methodResponses.map((answer: [string, unknown, string]) =>
+        answer[0] === 'Email/changes' ? ['error', { type: 'cannotCalculateChanges' }, answer[2]] : answer,
+      );
+      return route.fulfill({ response, json });
     }
+    const [name, args] = body.methodCalls[0];
     const searchPage = name === 'Email/query' && !args.calculateTotal && JSON.stringify(args.filter).includes(word);
     if (!searchPage) return route.continue();
-    const response = await route.fetch();
+    const first = held.length === 0;
+    const response = await route.fetch(
+      first ? { postData: (route.request().postData() ?? '').replaceAll(word, staleWord) } : undefined,
+    );
     const json = await response.json();
-    if (held.length === 0) json.methodResponses[0][1].ids = [staleId];
     held.push(() => route.fulfill({ response, json }));
   });
 
@@ -431,13 +439,8 @@ Une nouvelle.
   );
   await expect.poll(() => held.length, { timeout: 15_000 }).toBe(2);
 
-  // The old page comes back whole (its message last) while the new one is still asked, then the new one.
-  const staleLoaded = page.waitForResponse((response) => {
-    const data = response.request().postData() ?? '';
-    return data.includes('"Email/get"') && data.includes(staleId) && !data.includes('["threadId"]');
-  });
+  // The old page comes back whole while the new one is still asked, then the new one.
   await held[0]();
-  await staleLoaded;
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
   await held[1]();
   await expect(list).toContainText(`Aucun résultat pour « ${word} »`);
