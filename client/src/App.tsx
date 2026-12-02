@@ -37,7 +37,7 @@ import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Sidebar } from './components/Sidebar';
 import { ThreadView } from './components/ThreadView';
 import { Toast } from './components/Toast';
-import { emptyDraft } from './compose';
+import { emptyDraft, forwardBody } from './compose';
 import { collectContacts } from './contacts';
 import { cx } from './cx';
 import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
@@ -769,7 +769,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       compose({
         ...emptyDraft,
         subject: `Fwd: ${email.subject}`,
-        body: quote(email, body),
+        body: forwardBody(email, body, t, formatFull(email.date)),
         attachments: email.attachments ?? [],
       }),
     );

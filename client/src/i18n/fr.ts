@@ -256,6 +256,8 @@ export const fr = {
   cancelSchedule: 'Annuler l’envoi',
   scheduleCancelled: 'Envoi annulé : le message est dans les brouillons',
   quoteHeader: (date: string, name: string) => `Le ${date}, ${name} a écrit :`,
+  forwardedMessage: 'Message transféré',
+  date: 'Date',
 
   // Toasts
   undo: 'Annuler',

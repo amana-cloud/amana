@@ -130,6 +130,20 @@ test('a message sent later waits in Sent, marked with its time, until its sendin
   await expect(mailbox.row('Pour demain matin')).toBeVisible();
 });
 
+test('a forward carries the whole message under where it comes from', async ({ mailbox, page }) => {
+  // Further down the inbox than the list draws: found by searching.
+  await mailbox.list.getByRole('searchbox').fill('optionnelle');
+  await mailbox.openConversation('Proposition de devis');
+  await mailbox.reader.getByRole('button', { name: 'Transférer' }).first().click();
+  const body = composerOf(page).getByPlaceholder('Votre message…');
+  await expect(body).toHaveValue(/---------- Message transféré ----------/);
+  await expect(body).toHaveValue(/\nDe : Léa Martin <lea@studio-martin\.example>\n/);
+  await expect(body).toHaveValue(/\nObjet : Re: Proposition de devis\nÀ : Moi <moi@amana\.test>\n/);
+  // All of it: the quote it carries too, not marked as a quote of its own.
+  await expect(body).toHaveValue(/\n\nBonjour,\n\nMerci pour votre retour\./);
+  await expect(body).toHaveValue(/\n> Merci pour le devis\./);
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

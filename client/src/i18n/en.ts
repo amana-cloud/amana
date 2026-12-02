@@ -234,6 +234,8 @@ export const en: Messages = {
   cancelSchedule: 'Cancel send',
   scheduleCancelled: 'Send cancelled: the message is in Drafts',
   quoteHeader: (date, name) => `On ${date}, ${name} wrote:`,
+  forwardedMessage: 'Forwarded message',
+  date: 'Date',
 
   undo: 'Undo',
   movedToInbox: ['Conversation moved to inbox', '{n} conversations moved to inbox'],
