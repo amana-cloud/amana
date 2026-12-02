@@ -3,6 +3,77 @@ import type { Contact, Draft, Email } from './types';
 
 export const emptyDraft: Draft = { to: [], cc: [], bcc: [], subject: '', body: '', attachments: [] };
 
+/**
+ * Prefixes mail clients put before a subject, in the languages they write them in. Ambiguous ones
+ * (a single "R", shared or English-looking words) count only before a colon, as all of these do.
+ */
+const REPLY_PREFIXES = [
+  'Re',
+  'Réf',
+  'Ref',
+  'Rép',
+  'R',
+  'AW',
+  'SV',
+  'Antw',
+  'VS',
+  'Vá',
+  'RIF',
+  'Odp',
+  'Atb',
+  'BLS',
+  'YNT',
+  'ΑΠ',
+  'ΣΧΕΤ',
+  'השב',
+  'תשובה',
+  'رد',
+  '回复',
+  '回覆',
+];
+const FORWARD_PREFIXES = [
+  'Fwd',
+  'Fw',
+  'TR',
+  'WG',
+  'Doorst',
+  'RV',
+  'VB',
+  'VL',
+  'TRS',
+  'Pārs',
+  'İLT',
+  'YML',
+  'Továbbítás',
+  'ΠΡΘ',
+  'הועבר',
+  'העברה',
+  'إعادة توجيه',
+  '转发',
+  '轉寄',
+];
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** One prefix: "Re:", "RE :", "Re[2]:", "Réf. :". */
+const prefixOf = (words: string[]) => `(?:${words.map(escapeRegex).join('|')})(?:\\[\\d+\\])?\\.?\\s?:\\s*`;
+const STARTS = {
+  reply: new RegExp(`^\\s*${prefixOf(REPLY_PREFIXES)}`, 'i'),
+  forward: new RegExp(`^\\s*${prefixOf(FORWARD_PREFIXES)}`, 'i'),
+};
+const ALL = new RegExp(`^(?:\\s*${prefixOf([...REPLY_PREFIXES, ...FORWARD_PREFIXES])})+`, 'i');
+
+/**
+ * The subject of a reply or a forward: "Re: " or "Fwd: " before it, unless it starts with one of
+ * the same kind already, in whatever language ("AW: ", "TR : "), so they never pile up.
+ */
+export function formatSubject(subject: string, kind: 'reply' | 'forward'): string {
+  if (STARTS[kind].test(subject)) return subject;
+  return `${kind === 'reply' ? 'Re' : 'Fwd'}: ${subject.trim()}`;
+}
+
+/** A subject without the reply and forward prefixes before it: what a conversation is called. */
+export const bareSubject = (subject: string) => subject.replace(ALL, '') || subject;
+
 /** An address as a header shows it: "Camille Laurent <camille@example.org>". */
 export const formatAddress = (contact: Contact) =>
   contact.name && contact.name !== contact.email ? `${contact.name} <${contact.email}>` : contact.email;

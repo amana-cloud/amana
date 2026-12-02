@@ -37,7 +37,7 @@ import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Sidebar } from './components/Sidebar';
 import { ThreadView } from './components/ThreadView';
 import { Toast } from './components/Toast';
-import { emptyDraft, formatAddress, forwardBody } from './compose';
+import { emptyDraft, formatAddress, formatSubject, forwardBody } from './compose';
 import { collectContacts } from './contacts';
 import { cx } from './cx';
 import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
@@ -103,8 +103,6 @@ interface ToastState {
 }
 
 type DialogId = 'settings' | 'shortcuts' | 'palette' | 'label';
-
-const replySubject = (subject: string) => (/^re\s*:/i.test(subject) ? subject : `Re: ${subject}`);
 
 const noUnread = (): Record<Category, number> => ({ primary: 0, social: 0, promotions: 0, newsletters: 0 });
 
@@ -755,7 +753,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       cc: all ? (fromMe ? (email.cc ?? []) : others) : [],
       // My own blind copies stay blind: only a reply to all of my message goes to them again.
       bcc: all && fromMe ? (email.bcc ?? []) : [],
-      subject: replySubject(email.subject),
+      subject: formatSubject(email.subject, 'reply'),
       body: quote(email, body),
       attachments: [],
       references: referencesOf(email),
@@ -769,7 +767,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     withText(email, (body) =>
       compose({
         ...emptyDraft,
-        subject: `Fwd: ${email.subject}`,
+        subject: formatSubject(email.subject, 'forward'),
         body: forwardBody(email, body, t, formatFull(email.date)),
         attachments: email.attachments ?? [],
       }),

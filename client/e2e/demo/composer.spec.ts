@@ -160,6 +160,40 @@ test('a reply quotes its sender by name and address, one’s own message too', a
   await expect(body).toHaveValue(/, Moi <moi@amana\.test> a écrit :\n> Merci Camille/);
 });
 
+test('replies and forwards recognize the prefixes of other languages, and never stack them', async ({
+  mailbox,
+  page,
+}) => {
+  // Sent at once, to answer them right away.
+  await (await mailbox.sidebarButton('Paramètres')).click();
+  const settings = page.getByRole('dialog', { name: 'Paramètres' });
+  await settings.getByRole('group', { name: 'Délai d’annulation de l’envoi' }).getByText('Aucun').click();
+  await page.keyboard.press('Escape');
+  const composer = composerOf(page);
+  for (const subject of ['AW: Lieferung im Dezember', 'TR : Planning des congés']) {
+    await newMessage(mailbox);
+    await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+    await composer.getByLabel('Objet').fill(subject);
+    await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    await expect(composer).toBeHidden();
+  }
+  await mailbox.goTo('Envoyés');
+  // The list names a conversation without them.
+  await mailbox.openConversation('Lieferung im Dezember');
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  await expect(composer.getByLabel('Objet')).toHaveValue('AW: Lieferung im Dezember');
+  await composer.getByRole('button', { name: 'Supprimer le brouillon' }).click();
+  await mailbox.reader.getByRole('button', { name: 'Transférer' }).first().click();
+  await expect(composer.getByLabel('Objet')).toHaveValue('Fwd: AW: Lieferung im Dezember');
+  await composer.getByRole('button', { name: 'Supprimer le brouillon' }).click();
+
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  await mailbox.openConversation('Planning des congés');
+  await mailbox.reader.getByRole('button', { name: 'Transférer' }).first().click();
+  await expect(composer.getByLabel('Objet')).toHaveValue('TR : Planning des congés');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

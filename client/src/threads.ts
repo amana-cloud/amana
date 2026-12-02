@@ -1,4 +1,5 @@
 import { CATEGORIES, type Category, categoryOf, type SenderRules } from './categories';
+import { bareSubject } from './compose';
 import type { Matcher } from './search';
 import type { Contact, Email, View } from './types';
 
@@ -58,10 +59,6 @@ function displayable(messages: Email[], view: Scope): Email[] {
   return messages.filter((m) => !isHidden(m));
 }
 
-function cleanSubject(subject: string): string {
-  return subject.replace(/^((re|fwd?|tr)\s*:\s*)+/i, '') || subject;
-}
-
 function summarize(id: string, messages: Email[], latest: Email): Conversation {
   const participants = new Map<string, Contact>();
   const labels = new Set<string>();
@@ -73,7 +70,7 @@ function summarize(id: string, messages: Email[], latest: Email): Conversation {
     id,
     messages,
     latest,
-    subject: cleanSubject(messages[0].subject),
+    subject: bareSubject(messages[0].subject),
     unread: messages.some((m) => !m.read),
     starred: messages.some((m) => m.starred),
     labels: [...labels],
