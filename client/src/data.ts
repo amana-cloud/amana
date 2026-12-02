@@ -523,9 +523,14 @@ const prizeHtml = `<!doctype html>
   <p><a href="https://promo-incroyable.example/lot">Récupérer mon lot</a></p>
 </body></html>`;
 
-/** A message whose sender failed DMARC (demoUnverified): a sign-in page in disguise. */
+/**
+ * A message whose sender failed DMARC (demoUnverified): a sign-in page in disguise, with a banner
+ * pinned over the reader and a page sized on the frame, which grows with it.
+ */
 const phishingHtml = `<!doctype html>
-<html><body style="font-family: Arial, sans-serif;">
+<html><head><style>html, body { height: 100%; } body { padding-bottom: 24px; }</style></head>
+<body style="font-family: Arial, sans-serif;">
+  <div id="banner" style="position: fi\\78 ed; top: 0; left: 0; right: 0; background: #c00; color: #fff;">Session expirée : reconnectez-vous</div>
   <p>Votre compte sera suspendu sous 24 heures si vous ne confirmez pas vos coordonnées.</p>
   <p><a href="https://banque-horizon.example.invalid/connexion">Confirmer mes coordonnées</a></p>
 </body></html>`;

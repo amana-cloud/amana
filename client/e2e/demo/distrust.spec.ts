@@ -29,6 +29,20 @@ test('a message whose sender failed authentication warns and disables its links'
   await expect(page.getByRole('dialog', { name: 'Lien désactivé' })).toBeVisible();
 });
 
+test('a message cannot pin a banner over the reader, nor grow its frame without end', async ({ mailbox }) => {
+  await mailbox.goTo('Archives');
+  await mailbox.openConversation('Confirmez vos coordonnées bancaires');
+  const banner = mailbox.reader.frameLocator('iframe').locator('#banner');
+  // Written "fi\78 ed" in the message: a CSS escape for "fixed".
+  await expect(banner).toHaveCSS('position', 'static');
+  // Its page takes the frame's height plus a margin: the frame would grow forever.
+  const iframe = mailbox.reader.locator('iframe');
+  await expect.poll(() => iframe.evaluate((frame) => frame.getBoundingClientRect().height)).toBeGreaterThan(0);
+  await iframe.page().waitForTimeout(1500);
+  const height = await iframe.evaluate((frame) => frame.getBoundingClientRect().height);
+  expect(height).toBeLessThan(1000);
+});
+
 test('only the receiving server’s own authentication results count', async ({ page }) => {
   await page.goto('/');
   const result = await page.evaluate(async () => {

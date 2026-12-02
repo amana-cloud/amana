@@ -22,6 +22,34 @@ const revoke = (content: MessageHtml) => {
   for (const url of Object.values(content.inline)) URL.revokeObjectURL(url);
 };
 
+/** The tallest a message's frame gets: past it, the message scrolls inside its frame. */
+const MAX_HEIGHT = 50_000;
+
+/** Growth this soon after the frame's own resize may be caused by it. */
+const ECHO_MS = 300;
+
+/**
+ * Sizes the frame to its content. Content sized on the frame (height: 100% plus a margin) grows
+ * each time the frame does, by the same amount, right away: a growth that repeats the one before
+ * that quickly is the frame's own doing, and the frame stops there. An image loading grows it once.
+ */
+function follow(root: HTMLElement, setHeight: (height: number) => void): () => void {
+  let height = 0;
+  let growth = 0;
+  let resizedAt = 0;
+  return () => {
+    const next = Math.min(root.scrollHeight, MAX_HEIGHT);
+    if (next === height) return;
+    const grown = next - height;
+    const now = performance.now();
+    if (grown > 0 && grown === growth && now - resizedAt < ECHO_MS) return;
+    growth = height > 0 ? grown : 0;
+    height = next;
+    resizedAt = now;
+    setHeight(next);
+  };
+}
+
 /**
  * Hands the links of the message's document to `open` (a confirmation, or the editor for mailto:)
  * instead of letting the browser follow them. In-message anchors still scroll.
@@ -128,9 +156,10 @@ export function MessageHtmlView({ email, load, fallback, className, untrusted = 
             if (!doc || !root) return;
             guardLinks(doc, openLink, distrusted);
             observer.current?.disconnect();
-            observer.current = new ResizeObserver(() => setHeight(root.scrollHeight));
+            const fit = follow(root, setHeight);
+            observer.current = new ResizeObserver(() => requestAnimationFrame(fit));
             observer.current.observe(root);
-            setHeight(root.scrollHeight);
+            fit();
           }}
         />
       )}

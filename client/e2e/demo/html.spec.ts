@@ -140,6 +140,27 @@ test('opens SVG links and image map areas in a new tab too', async ({ page }) =>
   }
 });
 
+test('keeps positioned and viewport-sized elements inside the message, escapes and comments included', async ({
+  page,
+}) => {
+  const { document } = await prepare(
+    page,
+    `<html><head><style>
+      .bar { position: fixed; top: 0 } .side { position:/* x */sticky } .hero { min-height: 100vh }
+    </style></head><body>
+      <div style="position: \\66 ixed; top: 0">Fixe</div>
+      <div style="posi\\74ion: absolute">Absolu</div>
+      <div style="height: calc(100dvh - 10px); color: red">Haut</div>
+    </body></html>`,
+  );
+  expect(document).not.toMatch(/fixed|sticky|absolute|vh/);
+  expect(document).toContain('.bar { position: static; top: 0 }');
+  expect(document).toContain('.side { position: static }');
+  expect(document).toContain('.hero { min-height: auto }');
+  expect(document).toContain('style="position: relative"');
+  expect(document).toContain('style="height: auto; color: red"');
+});
+
 test('keeps the message styles', async ({ page }) => {
   const { document } = await prepare(
     page,

@@ -58,6 +58,38 @@ function baseStyle(): string {
   `;
 }
 
+/** Positions that take an element out of the message's flow, and what they become. */
+const POSITIONS: Record<string, string> = {
+  fixed: 'static',
+  sticky: 'static',
+  '-webkit-sticky': 'static',
+  absolute: 'relative',
+};
+
+/** CSS escapes ("\66 ixed", "\i"), turned back into the characters they stand for. */
+function unescapeCss(css: string): string {
+  return css
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return code === 0 || code > 0x10ffff ? '\uFFFD' : String.fromCodePoint(code);
+    })
+    .replace(/\\([^\n0-9a-f])/gi, '$1');
+}
+
+/**
+ * A message's CSS, kept inside the message: nothing positioned over the frame or pinned while it
+ * scrolls (a fake "sign in again" banner), no height taken from the viewport, which follows the
+ * frame and so grows with it. Escapes and comments are undone first: to the browser, "posi\74ion"
+ * is "position", and a comment between a property and its value is nothing.
+ */
+export function neutralizeCss(css: string): string {
+  return unescapeCss(css.replace(/\/\*[\s\S]*?\*\//g, ''))
+    .replace(/\bposition\s*:\s*(fixed|sticky|-webkit-sticky|absolute)\b/gi, (_, value: string) => {
+      return `position: ${POSITIONS[value.toLowerCase()]}`;
+    })
+    .replace(/\b((?:min-|max-)?height)\s*:\s*[^;}]*\d(?:\.\d+)?[dsl]?vh\b[^;}]*?(\s*)(?=[;}]|$)/gi, '$1: auto$2');
+}
+
 /** A DOMPurify instance of our own: its hooks don't leak into other uses. */
 const purify = DOMPurify(window);
 
@@ -127,7 +159,9 @@ purify.addHook('afterSanitizeAttributes', (node) => {
   }
 
   // CSS backgrounds stay, the policy blocks them: count them for the reader.
-  const style = node.getAttribute('style');
+  const original = node.getAttribute('style');
+  const style = original && neutralizeCss(original);
+  if (style !== null && style !== original) node.setAttribute('style', style);
   if (style && REMOTE_CSS_URL.test(style) && !options.remoteImages) current.blocked++;
 });
 
@@ -142,11 +176,11 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
       FORBID_ATTR: ['action', 'formaction', 'http-equiv'],
     }) as HTMLElement;
 
-    const styles = [...root.querySelectorAll('style')];
-    for (const style of styles) {
-      if (REMOTE_CSS_URL.test(style.textContent ?? '') && !options.remoteImages) current.blocked++;
+    const styles = [...root.querySelectorAll('style')].map((style) => {
       style.remove();
-    }
+      return neutralizeCss(style.textContent ?? '');
+    });
+    for (const css of styles) if (REMOTE_CSS_URL.test(css) && !options.remoteImages) current.blocked++;
     // The whole body element: senders often set the background and spacing on it.
     const body = root.querySelector('body')?.outerHTML ?? `<body>${root.innerHTML}</body>`;
 
@@ -157,7 +191,7 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
       `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
       `<style>${baseStyle()}</style>`,
       // "<" has no use in CSS: escaped, a "</style>" in the content can't close the element.
-      ...styles.map((style) => `<style>${(style.textContent ?? '').replaceAll('<', '\\3C ')}</style>`),
+      ...styles.map((css) => `<style>${css.replaceAll('<', '\\3C ')}</style>`),
       `</head>${body}</html>`,
     ].join('');
     return { document, blockedImages: current.blocked };
