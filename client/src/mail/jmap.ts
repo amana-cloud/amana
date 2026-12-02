@@ -1206,36 +1206,59 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return conditions.length === 1 ? (conditions[0] as Args) : { operator: 'AND', conditions };
   }
 
+  /**
+   * A page of a list in one request (RFC 8620 §3.7 back-references): the conversations' newest
+   * matching messages, their threads, and every message of those threads.
+   */
   async function page(query: ListQuery, start: PageStart | null, size: number): Promise<Page> {
     const filter = filterOf(query);
     if (!filter) return { emails: [], hits: [], more: false };
-    // One more than asked: whether there is a next page.
     const ask = (at: Args) =>
-      request(
+      post(
         [MAIL],
         [
           [
             'Email/query',
+            // One more than asked: whether there is a next page.
             { accountId, filter, sort: NEWEST_FIRST, collapseThreads: true, limit: size + 1, ...at },
             'q',
           ],
+          ['Email/get', { accountId, '#ids': ref('q', 'Email/query', '/ids'), properties: ['threadId'] }, 'h'],
+          ['Thread/get', { accountId, '#ids': ref('h', 'Email/get', '/list/*/threadId') }, 't'],
+          [
+            'Email/get',
+            { accountId, '#ids': ref('t', 'Thread/get', '/list/*/emailIds'), properties: EMAIL_PROPERTIES },
+            'e',
+          ],
         ],
       );
+    let responses: Invocation[];
     let result: Args;
     try {
-      [result] = await ask(start ? { anchor: start.after, anchorOffset: 1 } : { position: 0 });
+      responses = await ask(start ? { anchor: start.after, anchorOffset: 1 } : { position: 0 });
+      result = answerOf(responses, 'q');
     } catch (error) {
       // The last message of the previous page is gone meanwhile: its position stands in.
       if (!start || (error as { type?: string }).type !== 'anchorNotFound') throw error;
-      [result] = await ask({ position: start.position });
+      responses = await ask({ position: start.position });
+      result = answerOf(responses, 'q');
     }
     const found = result.ids as string[];
     const hitIds = found.slice(0, size);
-    const [threadsOf] = await request(
-      [MAIL],
-      [['Email/get', { accountId, ids: hitIds, properties: ['threadId'] }, 't']],
+    const threadOf = new Map(
+      (answerOf(responses, 'h').list as { id: string; threadId: string }[]).map((e) => [e.id, e.threadId]),
     );
-    const ids = await loadThreads((threadsOf.list as { threadId: string }[]).map((e) => e.threadId));
+    const wanted = new Set(hitIds.map((id) => threadOf.get(id)));
+    const threads = (answerOf(responses, 't').list as { id: string; emailIds: string[] }[]).filter((t) =>
+      wanted.has(t.id),
+    );
+    let ids = threads.flatMap((t) => t.emailIds);
+    try {
+      for (const email of (answerOf(responses, 'e').list as JmapEmail[]).map(toCached)) cache.set(email.id, email);
+    } catch {
+      // Too many messages for one call (long conversations): by parts, as the server's limits allow.
+      ids = await loadThreads([...wanted].filter((id): id is string => Boolean(id)));
+    }
     const known = (list: string[]) =>
       list.flatMap((id) => {
         const cached = cache.get(id);
