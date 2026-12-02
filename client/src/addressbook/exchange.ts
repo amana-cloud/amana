@@ -311,3 +311,17 @@ export function importPlan(
   }
   return { create, update: [...update.values()] };
 }
+
+/** Cards of the address book sharing an address: each group one person, kept on several cards. */
+export function duplicates(cards: ContactCard[]): ContactCard[][] {
+  const groups: ContactCard[][] = [];
+  for (const card of cards) {
+    const shares = (other: ContactCard) => other.emails.some((e) => card.emails.some((email) => sameEmail(e, email)));
+    const joined = groups.filter((group) => group.some(shares));
+    // A card linking two groups makes them one.
+    const merged = [...joined.flat(), card];
+    for (const group of joined) groups.splice(groups.indexOf(group), 1);
+    groups.push(merged);
+  }
+  return groups.filter((group) => group.length > 1);
+}

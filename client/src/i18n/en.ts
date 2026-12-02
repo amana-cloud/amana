@@ -684,6 +684,10 @@ export const en: Messages = {
         : []),
     ].join(', '),
   contactsNotImported: 'The import did not finish: some contacts were not added.',
+  duplicateContacts: ['{n} duplicate contact (same address)', '{n} duplicate contacts (same address)'],
+  mergeDuplicates: 'Merge',
+  duplicatesMerged: (people: number) =>
+    people === 1 ? 'Duplicates merged: 1 person' : `Duplicates merged: ${people} people`,
   contactNotSaved: 'The contact could not be saved.',
   givenName: 'First name',
   surname: 'Last name',

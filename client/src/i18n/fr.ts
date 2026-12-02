@@ -729,6 +729,10 @@ export const fr = {
         : []),
     ].join(', '),
   contactsNotImported: 'L’import n’a pas abouti : une partie des contacts n’a pas été ajoutée.',
+  duplicateContacts: ['{n} contact en double (même adresse)', '{n} contacts en double (même adresse)'] as Forms,
+  mergeDuplicates: 'Fusionner',
+  duplicatesMerged: (people: number) =>
+    people === 1 ? 'Doublons fusionnés : 1 personne' : `Doublons fusionnés : ${people} personnes`,
   contactNotSaved: 'Le contact n’a pas pu être enregistré.',
   givenName: 'Prénom',
   surname: 'Nom',

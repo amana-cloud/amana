@@ -19,7 +19,7 @@ import type {
 } from '../types';
 import { ContactDialog } from './ContactDialog';
 import { emptyCard, searchCards, sortCards } from './cards';
-import { importPlan, parseContacts, serializeVCards } from './exchange';
+import { duplicates, importPlan, mergeCards, parseContacts, serializeVCards } from './exchange';
 import { addressBookChanged } from './useAddressBook';
 
 interface Props {
@@ -138,6 +138,28 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
       addressBookChanged();
     }
   };
+  /** Cards of one person (sharing an address): one card each, the first keeping what the others add. */
+  const doubles = useMemo(() => duplicates(cards ?? []), [cards]);
+  const mergeDuplicates = async () => {
+    if (!api) return;
+    setImporting(true);
+    try {
+      for (const [kept, ...others] of doubles) {
+        await api.update(kept, others.reduce<NewContactCard>(mergeCards, kept));
+        for (const other of others) await api.remove(other);
+      }
+      setNotice(t.duplicatesMerged(doubles.length));
+    } catch (error) {
+      console.error(error);
+      setNotice(t.contactNotSaved);
+    } finally {
+      setImporting(false);
+      setSelected(null);
+      api.list().then(setCards, console.error);
+      addressBookChanged();
+    }
+  };
+
   /** The person's cards, as a vCard file other apps read. */
   const exportCards = () => {
     const url = URL.createObjectURL(new Blob([serializeVCards(cards ?? [])], { type: 'text/vcard' }));
@@ -315,6 +337,24 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
               />
             </label>
           </header>
+          {section === 'mine' && doubles.length > 0 && !query.trim() && (
+            <div className="border-line bg-canvas-muted flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+              <span>
+                {plural(
+                  doubles.reduce((n, group) => n + group.length, 0),
+                  t.duplicateContacts,
+                )}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                disabled={importing}
+                onClick={() => void mergeDuplicates()}
+              >
+                {t.mergeDuplicates}
+              </button>
+            </div>
+          )}
           <div className="min-h-0 flex-1 overflow-y-auto">
             {failed ? (
               <p className="text-fg-danger p-4 text-sm" role="alert">

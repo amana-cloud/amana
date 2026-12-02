@@ -233,6 +233,25 @@ test('a CSV export of Outlook or Gmail is imported', async ({ mailbox, page }) =
   ).toBeVisible();
 });
 
+test('two cards of the same address are found, and merged into one', async ({ mailbox, page }) => {
+  await openContacts(mailbox);
+  await newContact(page).click();
+  const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+  await form.getByLabel('Prénom').fill('Tom');
+  await form.getByLabel('Adresse e-mail 1').fill('thomas.petit@example.org');
+  await form.getByLabel('Téléphone 1').fill('07 00 00 00 01');
+  await form.getByRole('button', { name: 'Créer' }).click();
+
+  await expect(page.getByText('2 contacts en double (même adresse)')).toBeVisible();
+  await page.getByRole('button', { name: 'Fusionner' }).click();
+  await expect(mailbox.toast).toContainText('Doublons fusionnés : 1 personne');
+  await expect(page.getByText(/en double/)).toBeHidden();
+  const people = list(page).getByRole('button', { name: /^(Tom|Thomas)/ });
+  await expect(people).toHaveCount(1);
+  await people.click();
+  await expect(page.getByRole('article').getByText('07 00 00 00 01')).toBeVisible();
+});
+
 test('the address book is exported as a vCard file', async ({ mailbox, page }) => {
   await openContacts(mailbox);
   const menu = page.getByRole('button', { name: 'Menu' });
