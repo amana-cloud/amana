@@ -69,7 +69,10 @@ list, and keeps what it loaded while another one is shown. A page is a JMAP
 `Email/query` with `collapseThreads`, one message per conversation, newest
 first. Each page brings every message of its conversations, so they open
 whole. The next page starts after the last message of the previous one
-(`anchor`), so a message arriving or leaving meanwhile shifts nothing.
+(`anchor`), so a message arriving or leaving meanwhile shifts nothing. A page
+that fails is asked again twice, half a second then a second later; after that
+the list says so with a "Try again" button, and asks again by itself only when
+the connection comes back or the server state changes.
 
 The messages loaded this way are kept in memory and kept current: later loads
 only fetch what changed (`Email/changes`). A new message comes with the rest of

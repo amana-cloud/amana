@@ -269,6 +269,11 @@ export const fr = {
   loadingMailbox: 'Chargement de la boîte…',
   loadingList: 'Chargement des conversations…',
   loadingMore: 'Chargement de la suite…',
+  listFailed: 'Les conversations n’ont pas pu être chargées',
+  listFailedHint:
+    'Le serveur ne répond pas pour le moment. La liste se recharge d’elle-même au retour de la connexion.',
+  moreFailed: 'La suite n’a pas pu être chargée.',
+  retry: 'Réessayer',
   signOut: 'Se déconnecter',
   messageContent: (subject: string) => `Contenu du message « ${subject} »`,
   imagesBlocked: 'Images masquées pour empêcher le pistage.',

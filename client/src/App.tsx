@@ -257,7 +257,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     [scope, tabsActive, category, senderRules, deferredQuery],
   );
   // A search waits for a pause in typing: one request per search, not per letter.
-  const list = useList(source, listQuery, { merge, generation, delay: deferredQuery ? SEARCH_DELAY : 0 });
+  const list = useList(source, listQuery, { merge, generation, version, delay: deferredQuery ? SEARCH_DELAY : 0 });
 
   // A search matches twice: right away on the loaded messages (accents ignored),
   // and on the server through the whole texts. A message found by either is a result.
@@ -989,6 +989,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             loading={listLoading}
             totals={unread?.list ?? null}
             onEndReached={list.loadMore}
+            failed={Boolean(list.window?.failed)}
+            onRetry={list.retry}
             query={query}
             toolbar={
               checkedConversations.length > 0 ? (

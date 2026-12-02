@@ -60,3 +60,36 @@ test('a change the server refuses is undone, and the person told', async ({ mail
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
   expect(await foldersOnServer(page, TEAM_MEETING)).toEqual(['inbox']);
 });
+
+test('a list page that fails is tried again a little later', async ({ mailbox, page }) => {
+  await page.evaluate(() => window.amanaDemo.failPages(1));
+  await mailbox.goTo('Archives');
+  await expect(mailbox.list.getByRole('listitem').first()).toBeVisible();
+  // The inbox's first page, then Archives': failed once, through on the next try.
+  expect(await page.evaluate(() => window.amanaDemo.pages())).toBeGreaterThanOrEqual(3);
+});
+
+test('a list that keeps failing stops asking, until the person tries again', async ({ mailbox, page }) => {
+  await page.evaluate(() => window.amanaDemo.failPages(100));
+  await mailbox.goTo('Archives');
+  await expect(mailbox.list.getByRole('button', { name: 'Réessayer' })).toBeVisible();
+  // Three tries in all, then nothing more on its own.
+  const asked = await page.evaluate(() => window.amanaDemo.pages());
+  await page.waitForTimeout(2_000);
+  expect(await page.evaluate(() => window.amanaDemo.pages())).toBe(asked);
+
+  await page.evaluate(() => window.amanaDemo.failPages(0));
+  await mailbox.list.getByRole('button', { name: 'Réessayer' }).click();
+  await expect(mailbox.list.getByRole('listitem').first()).toBeVisible();
+});
+
+test('a list that failed loads again when the connection comes back', async ({ mailbox, page }) => {
+  await page.evaluate(() => window.amanaDemo.failPages(100));
+  await mailbox.goTo('Archives');
+  await expect(mailbox.list.getByRole('button', { name: 'Réessayer' })).toBeVisible();
+  await page.evaluate(() => {
+    window.amanaDemo.failPages(0);
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect(mailbox.list.getByRole('listitem').first()).toBeVisible();
+});

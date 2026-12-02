@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LucideIcon } from 'lucide-react';
-import { Check, LoaderCircle, Menu, Paperclip, Search, SearchX, Star, X } from 'lucide-react';
+import { Check, CloudOff, LoaderCircle, Menu, Paperclip, Search, SearchX, Star, X } from 'lucide-react';
 import {
   type MouseEvent,
   type PointerEvent,
@@ -43,6 +43,10 @@ interface Props {
   totals: { total: number; unread: number } | null;
   /** The reader is near the end of what is loaded: time for the next page. */
   onEndReached: () => void;
+  /** The last page could not be loaded, even after a few tries. */
+  failed: boolean;
+  /** Asks the page that failed again. */
+  onRetry: () => void;
   query: string;
   /** Replaces the title row while conversations are checked (bulk actions). */
   toolbar?: ReactNode;
@@ -96,6 +100,8 @@ export function MessageList({
   loading,
   totals,
   onEndReached,
+  failed,
+  onRetry,
   me,
   searchRef,
   onQuery,
@@ -310,6 +316,12 @@ export function MessageList({
           <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden="true" />
           {t.loadingList}
         </div>
+      ) : conversations.length === 0 && failed ? (
+        <EmptyState icon={CloudOff} title={t.listFailed} hint={t.listFailedHint}>
+          <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={onRetry}>
+            {t.retry}
+          </button>
+        </EmptyState>
       ) : conversations.length === 0 ? (
         <EmptyState
           icon={query.trim() ? SearchX : empty.icon}
@@ -478,6 +490,14 @@ export function MessageList({
             <div className="text-fg-muted flex items-center justify-center gap-2 py-4 text-sm" role="status">
               <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden="true" />
               {t.loadingMore}
+            </div>
+          )}
+          {failed && !loading && (
+            <div className="text-fg-muted flex items-center justify-center gap-3 py-4 text-sm" role="status">
+              {t.moreFailed}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
+                {t.retry}
+              </button>
             </div>
           )}
         </div>

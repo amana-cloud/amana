@@ -18,9 +18,17 @@ export interface ListWindow {
   /** Where the next page starts; null when there is none. */
   next: PageStart | null;
   loading: boolean;
-  /** The last page asked could not be loaded. */
+  /**
+   * The last page asked could not be loaded, after its tries: it is asked again when the person
+   * says so, the connection comes back or the server state changes, not on its own.
+   */
   failed: boolean;
 }
+
+/** Tries of a page before the list waits to be told to try again. */
+const PAGE_TRIES = 3;
+/** The wait before the next try: half a second, doubling. */
+const pageRetryDelay = (tries: number) => 500 * 2 ** (tries - 1);
 
 const keyOf = (query: ListQuery) => JSON.stringify(query);
 
@@ -34,7 +42,18 @@ const keyOf = (query: ListQuery) => JSON.stringify(query);
 export function useList(
   source: MailSource,
   query: ListQuery,
-  { merge, generation, delay = 0 }: { merge: (emails: Email[]) => void; generation: number; delay?: number },
+  {
+    merge,
+    generation,
+    version,
+    delay = 0,
+  }: {
+    merge: (emails: Email[]) => void;
+    generation: number;
+    /** Bumped when the server state changes (useMailbox): a list that failed tries again. */
+    version: number;
+    delay?: number;
+  },
 ) {
   const [windows, setWindows] = useState(() => new Map<string, ListWindow>());
   const key = keyOf(query);
@@ -45,16 +64,27 @@ export function useList(
    * source started over is told apart from the one started after, and its page dropped.
    */
   const running = useRef(new Map<string, symbol>());
+  /** Next tries waiting, by list. */
+  const retries = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   // The source started over: what was loaded is gone.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the generation changes, on purpose.
   useEffect(() => {
     running.current.clear();
+    for (const timer of retries.current.values()) clearTimeout(timer);
+    retries.current.clear();
     setWindows(new Map());
   }, [generation]);
 
+  useEffect(
+    () => () => {
+      for (const timer of retries.current.values()) clearTimeout(timer);
+    },
+    [],
+  );
+
   const load = useCallback(
-    async (key: string, query: ListQuery, start: PageStart | null) => {
+    async (key: string, query: ListQuery, start: PageStart | null, tries = 1) => {
       if (running.current.has(key)) return;
       const token = Symbol(key);
       running.current.set(key, token);
@@ -85,7 +115,18 @@ export function useList(
         });
       } catch (error) {
         console.warn('List page unavailable', error);
-        if (ours()) update({ loading: false, failed: true });
+        if (!ours()) return;
+        running.current.delete(key);
+        if (tries >= PAGE_TRIES) {
+          update({ loading: false, failed: true });
+          return;
+        }
+        // Still loading, a little later: not at once, which would ask the server again and again.
+        const timer = setTimeout(() => {
+          retries.current.delete(key);
+          load(key, query, start, tries + 1);
+        }, pageRetryDelay(tries));
+        retries.current.set(key, timer);
       } finally {
         if (ours()) running.current.delete(key);
       }
@@ -102,12 +143,29 @@ export function useList(
     return () => globalThis.clearTimeout(timer);
   }, [key, window_, load, delay]);
 
-  /** Next page of the list shown, if there is one (the reader reached the end), or the one that failed. */
+  /** Next page of the list shown, if there is one (the reader reached the end). */
   const loadMore = useCallback(() => {
     const { query, key } = latest.current;
     const current = windows.get(key);
-    if (current && !current.loading && (current.next || current.failed)) load(key, query, current.next);
+    if (current && !current.loading && !current.failed && current.next) load(key, query, current.next);
   }, [windows, load]);
 
-  return { window: window_ ?? null, loadMore };
+  /** The page of the list shown that failed, asked again. */
+  const retry = useCallback(() => {
+    const { query, key } = latest.current;
+    const current = windows.get(key);
+    if (current?.failed && !current.loading) load(key, query, current.next);
+  }, [windows, load]);
+
+  // A failed list is asked again when the connection comes back, or the server state changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the version is the trigger, not an input.
+  useEffect(() => {
+    retry();
+  }, [version]);
+  useEffect(() => {
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [retry]);
+
+  return { window: window_ ?? null, loadMore, retry };
 }

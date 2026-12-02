@@ -134,7 +134,7 @@ export function createDemoSource(): MailSource {
   const { admin, personal, organization } = createDemoOrganization();
   const shared: Shared = {
     stores: new Map(),
-    faults: { pushes: { count: 0, refuse: false }, pushed: 0 },
+    faults: { pushes: { count: 0, refuse: false }, pushed: 0, pages: 0, paged: 0 },
     admin,
     personal,
     calendars: createDemoCalendars(),
@@ -180,12 +180,18 @@ export interface DemoControls {
   failPushes(count: number, options?: { refuse?: boolean }): void;
   /** Changes sent so far, those that failed included. */
   pushes(): number;
+  /** The next `count` list pages asked fail, the server out of reach. */
+  failPages(count: number): void;
+  /** List pages asked so far, those that failed included. */
+  pages(): number;
 }
 
 /** What the tests make go wrong, for every mailbox. */
 interface Faults {
   pushes: { count: number; refuse: boolean };
   pushed: number;
+  pages: number;
+  paged: number;
 }
 
 function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls {
@@ -206,6 +212,10 @@ function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls 
       faults.pushes = { count, refuse };
     },
     pushes: () => faults.pushed,
+    failPages: (count) => {
+      faults.pages = count;
+    },
+    pages: () => faults.paged,
   };
 }
 
@@ -280,6 +290,11 @@ function createMailbox(
       generation: 0,
     }),
     page: async (query, start, size) => {
+      faults.paged++;
+      if (faults.pages > 0) {
+        faults.pages--;
+        throw new UnavailableError('Demo: out of reach');
+      }
       const match = matcher(query);
       // Newest first, one message per conversation: the newest that matches.
       const seen = new Set<string>();
