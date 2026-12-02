@@ -878,7 +878,30 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     emailState = current.state as string;
   }
 
-  async function load(): Promise<Mailbox> {
+  /**
+   * One load at a time: they share the cache and the state changes are asked from. One asked while
+   * another runs waits for it, then runs once for all those asked meanwhile (the one running may
+   * have read the server before the change that asked for another).
+   */
+  let loading: Promise<Mailbox> | null = null;
+  let loadAgain: Promise<Mailbox> | null = null;
+  function load(): Promise<Mailbox> {
+    if (!loading) {
+      loading = loadOnce().finally(() => {
+        loading = null;
+      });
+      return loading;
+    }
+    loadAgain ??= loading
+      .catch(() => undefined)
+      .then(() => {
+        loadAgain = null;
+        return load();
+      });
+    return loadAgain;
+  }
+
+  async function loadOnce(): Promise<Mailbox> {
     await loadMailboxes();
     if (emailState === null) await startOver();
     else if (!(await loadChanges())) {

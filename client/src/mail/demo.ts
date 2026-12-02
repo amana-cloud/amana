@@ -134,7 +134,7 @@ export function createDemoSource(): MailSource {
   const { admin, personal, organization } = createDemoOrganization();
   const shared: Shared = {
     stores: new Map(),
-    faults: { pushes: { count: 0, refuse: false }, pushed: 0, pages: 0, paged: 0 },
+    faults: { pushes: { count: 0, refuse: false }, pushed: 0, pages: 0, paged: 0, held: { load: null, page: null } },
     admin,
     personal,
     calendars: createDemoCalendars(),
@@ -184,7 +184,20 @@ export interface DemoControls {
   failPages(count: number): void;
   /** List pages asked so far, those that failed included. */
   pages(): number;
+  /**
+   * Answers to loads (the server state read again) or list pages are held from now on: read when
+   * asked, given when released. A slow server, whose answer is older than what happened meanwhile.
+   */
+  hold(kind: HeldKind): void;
+  /** Answers held so far, not released yet. */
+  held(kind: HeldKind): number;
+  /** Gives the first `count` answers held (all by default); with no count, stops holding. */
+  release(kind: HeldKind, count?: number): void;
+  /** Tells the app the server state changed, as the push does. */
+  notify(): void;
 }
+
+type HeldKind = 'load' | 'page';
 
 /** What the tests make go wrong, for every mailbox. */
 interface Faults {
@@ -192,6 +205,14 @@ interface Faults {
   pushed: number;
   pages: number;
   paged: number;
+  /** Answers held, by kind; null when not holding. */
+  held: Record<HeldKind, (() => void)[] | null>;
+}
+
+/** Waits until the tests release this answer, when they hold this kind. */
+function gate(faults: Faults, kind: HeldKind): Promise<void> | undefined {
+  const held = faults.held[kind];
+  return held ? new Promise((resolve) => held.push(resolve)) : undefined;
 }
 
 function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls {
@@ -216,6 +237,16 @@ function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls 
       faults.pages = count;
     },
     pages: () => faults.paged,
+    hold: (kind) => {
+      faults.held[kind] ??= [];
+    },
+    held: (kind) => faults.held[kind]?.length ?? 0,
+    release: (kind, count) => {
+      const held = faults.held[kind] ?? [];
+      for (const resolve of held.splice(0, count ?? held.length)) resolve();
+      if (count === undefined) faults.held[kind] = null;
+    },
+    notify: () => store().notify(),
   };
 }
 
@@ -277,18 +308,22 @@ function createMailbox(
 
   return {
     kind: 'demo',
-    load: async () => ({
-      emails: [...known].flatMap((id) => {
-        const email = emails.get(id);
-        return email ? [listed(email)] : [];
-      }),
-      labels: [...labels, ...created],
-      me,
-      identities: identities.map((i) => ({ ...i, signature: signatures.get(i.email.toLowerCase()) ?? '' })),
-      accounts: accountsSeenFrom(accountId),
-      accountId,
-      generation: 0,
-    }),
+    load: async () => {
+      const box = {
+        emails: [...known].flatMap((id) => {
+          const email = emails.get(id);
+          return email ? [listed(email)] : [];
+        }),
+        labels: [...labels, ...created],
+        me,
+        identities: identities.map((i) => ({ ...i, signature: signatures.get(i.email.toLowerCase()) ?? '' })),
+        accounts: accountsSeenFrom(accountId),
+        accountId,
+        generation: 0,
+      };
+      await gate(faults, 'load');
+      return box;
+    },
     page: async (query, start, size) => {
       faults.paged++;
       if (faults.pages > 0) {
@@ -311,7 +346,9 @@ function createMailbox(
       const threads = new Set(page.map(threadOf));
       const all = [...emails.values()].filter((e) => threads.has(threadOf(e)));
       for (const email of all) known.add(email.id);
-      return { emails: all.map(listed), hits: page.map(listed), more: from + size < hits.length };
+      const result = { emails: all.map(listed), hits: page.map(listed), more: from + size < hits.length };
+      await gate(faults, 'page');
+      return result;
     },
     counts: async (rules, tabs, list) => {
       const all = [...emails.values()];

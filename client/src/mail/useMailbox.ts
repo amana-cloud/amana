@@ -51,16 +51,34 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
   const queue = useRef<Pending[]>([]);
   const sending = useRef(false);
   const retryTimer = useRef<number | undefined>(undefined);
+  /**
+   * Orders refreshes and acknowledged changes: a refresh started before a change was acknowledged
+   * may have read the server before it, and must not take it back on screen.
+   */
+  const clock = useRef(0);
+  /** When the last refresh started: only its result is shown, those started before it are dropped. */
+  const lastRefresh = useRef(0);
+  /** When the last change of each message was acknowledged, on the clock. */
+  const written = useRef(new Map<string, number>());
   const errorRef = useRef(onError);
   errorRef.current = onError;
 
   const refresh = useCallback(async () => {
+    const started = ++clock.current;
+    lastRefresh.current = started;
     try {
       const box = await source.load();
+      // Another refresh started meanwhile: its result is the newer one.
+      if (started !== lastRefresh.current) return;
       // Messages about to be deleted stay hidden.
       const loaded = box.emails.filter((e) => !pendingDestroy.current.has(e.id));
-      // Messages with a change on its way keep it: the server doesn't have it yet.
+      // Messages with a change on its way keep it (the server doesn't have it yet), as do those
+      // whose change was acknowledged after this refresh started (it may have read them before).
       const waiting = new Set(queue.current.flatMap((p) => p.changes.map(idOf)));
+      for (const [id, at] of written.current) {
+        if (at > started) waiting.add(id);
+        else written.current.delete(id);
+      }
       const next = byId(loaded);
       for (const id of waiting) {
         const sent = server.current.get(id);
@@ -115,6 +133,8 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
           continue;
         }
         queue.current.shift();
+        const at = ++clock.current;
+        for (const change of pending.changes) written.current.set(idOf(change), at);
         // Created messages get their server id (and sent ones their place in "Sent") on reload.
         if (pending.changes.some((c) => c.type === 'create')) refresh();
       }
@@ -214,16 +234,20 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     }
   };
 
-  /** Adds messages loaded by a list page, as the server has them. */
+  /**
+   * Adds messages loaded by a list page, as the server has them. Only those not known yet: a
+   * message already here is kept current by the refreshes, and may carry a local edit the page,
+   * read before it, doesn't have.
+   */
   const merge = useCallback((loaded: Email[]) => {
-    const kept = loaded.filter((e) => !pendingDestroy.current.has(e.id));
+    const kept = loaded.filter((e) => !pendingDestroy.current.has(e.id) && !server.current.has(e.id));
     if (kept.length === 0) return;
     // Known to the server: not local edits to push.
     for (const email of kept) server.current.set(email.id, email);
     setEmails((list) => {
-      const next = new Map(list.map((e) => [e.id, e]));
-      for (const email of kept) next.set(email.id, email);
-      return [...next.values()];
+      const present = new Set(list.map((e) => e.id));
+      const added = kept.filter((e) => !present.has(e.id));
+      return added.length > 0 ? [...list, ...added] : list;
     });
   }, []);
 

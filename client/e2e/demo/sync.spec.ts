@@ -93,3 +93,41 @@ test('a list that failed loads again when the connection comes back', async ({ m
   });
   await expect(mailbox.list.getByRole('listitem').first()).toBeVisible();
 });
+
+test('a reload that read the server before a star does not take it back', async ({ mailbox, page }) => {
+  // The server state is read again, slowly: its answer is from before the star.
+  await page.evaluate(() => {
+    window.amanaDemo.hold('load');
+    window.amanaDemo.notify();
+  });
+  await expect.poll(() => page.evaluate(() => window.amanaDemo.held('load'))).toBe(1);
+
+  await mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Ajouter aux favoris' }).click();
+  // The star went through, which asks for another reload, held too.
+  await expect.poll(() => page.evaluate(() => window.amanaDemo.held('load'))).toBe(2);
+
+  await page.evaluate(() => window.amanaDemo.release('load', 1));
+  await page.waitForTimeout(500);
+  await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
+  await page.evaluate(() => window.amanaDemo.release('load'));
+  await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
+});
+
+test('a search page read before a star does not take it back', async ({ mailbox, page }) => {
+  // Reloads held too: what shows is what the page does to the list.
+  await page.evaluate(() => {
+    window.amanaDemo.hold('page');
+    window.amanaDemo.hold('load');
+  });
+  // Found at once among what is loaded, while the server's answer waits.
+  await mailbox.list.getByRole('searchbox').fill('jeudi');
+  await expect.poll(() => page.evaluate(() => window.amanaDemo.held('page'))).toBe(1);
+  await mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Ajouter aux favoris' }).click();
+  await expect.poll(() => page.evaluate(() => window.amanaDemo.pushes())).toBe(1);
+
+  await page.evaluate(() => window.amanaDemo.release('page'));
+  await page.waitForTimeout(500);
+  await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
+  await page.evaluate(() => window.amanaDemo.release('load'));
+  await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
+});
