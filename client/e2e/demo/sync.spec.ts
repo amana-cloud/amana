@@ -131,3 +131,18 @@ test('a search page read before a star does not take it back', async ({ mailbox,
   await page.evaluate(() => window.amanaDemo.release('load'));
   await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
 });
+
+for (const [when, event] of [
+  ['the connection comes back', 'online'],
+  ['the tab is shown again', 'visibilitychange'],
+] as const) {
+  test(`what changed while the push was down shows when ${when}`, async ({ mailbox, page }) => {
+    // Starred elsewhere, and never told: the push was down.
+    await page.evaluate((s) => window.amanaDemo.change(s, { starred: true }, { notify: false }), TEAM_MEETING);
+    await page.waitForTimeout(500);
+    await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Ajouter aux favoris' })).toBeVisible();
+
+    await page.evaluate((type) => (type === 'online' ? window : document).dispatchEvent(new Event(type)), event);
+    await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
+  });
+}

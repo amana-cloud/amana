@@ -178,6 +178,20 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     };
   }, [source]);
 
+  // Back online, or back to the tab: what changed meanwhile may not have been told (the push was
+  // down, or the browser held it back), so the server state is read again.
+  useEffect(() => {
+    const catchUp = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('online', catchUp);
+    document.addEventListener('visibilitychange', catchUp);
+    return () => {
+      window.removeEventListener('online', catchUp);
+      document.removeEventListener('visibilitychange', catchUp);
+    };
+  }, [refresh]);
+
   // Server changes (new mail, other clients, our own pushes) reload the list, batched.
   useEffect(() => {
     let timer: number | undefined;

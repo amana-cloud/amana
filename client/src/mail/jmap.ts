@@ -105,6 +105,9 @@ const CONTACTS = 'urn:ietf:params:jmap:contacts';
 
 const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
 
+/** How often the server pings the event stream, in seconds. */
+const PING_SECONDS = 30;
+
 /** Methods that only read: a request made of them alone can be sent again. */
 const READ_METHOD = /\/(get|query|changes|queryChanges)$|^Core\/echo$/;
 /** Times a read is tried again when the server is out of reach. */
@@ -1347,21 +1350,48 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return { id, name, hue };
   }
 
-  /** Server-sent events (RFC 8620 §7.3), read with fetch since EventSource can't send a token. */
+  /**
+   * Server-sent events (RFC 8620 §7.3), read with fetch since EventSource can't send a token. The
+   * connection is watched: the server pings every 30 s, so a stream silent for twice as long is
+   * taken as dead (a proxy or the network dropped it without saying) and opened again. Reconnecting
+   * waits longer after each failure, and calls back once connected: changes made while it was down
+   * were never told.
+   */
   function subscribe(onChange: () => void): () => void {
-    const controller = new AbortController();
+    let stopped = false;
+    let controller = new AbortController();
     let retry: number | undefined;
-    const url = session.eventSourceUrl.replace('{types}', '*').replace('{closeafter}', 'no').replace('{ping}', '30');
+    let watchdog: number | undefined;
+    let failures = 0;
+    let connectedBefore = false;
+    const url = session.eventSourceUrl
+      .replace('{types}', '*')
+      .replace('{closeafter}', 'no')
+      .replace('{ping}', String(PING_SECONDS));
 
     const connect = async () => {
+      window.clearTimeout(retry);
+      retry = undefined;
+      controller = new AbortController();
+      const { signal } = controller;
+      const watch = () => {
+        window.clearTimeout(watchdog);
+        watchdog = window.setTimeout(() => controller.abort(), 2 * PING_SECONDS * 1000 + 5000);
+      };
       try {
-        const res = await authFetch(url, { headers: { accept: 'text/event-stream' }, signal: controller.signal });
+        watch();
+        const res = await authFetch(url, { headers: { accept: 'text/event-stream' }, signal });
         if (!res.ok || !res.body) throw new Error(`Event source: ${res.status}`);
+        failures = 0;
+        if (connectedBefore) onChange();
+        connectedBefore = true;
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer = '';
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
+          // Anything, a ping included, shows the stream is alive.
+          watch();
           buffer += value.replaceAll('\r', '');
           let end = buffer.indexOf('\n\n');
           while (end !== -1) {
@@ -1371,15 +1401,29 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           }
         }
       } catch {
-        // Network error or abort: retried below unless unsubscribed.
+        // Network error, silence or abort: tried again below unless unsubscribed.
       }
-      if (!controller.signal.aborted) retry = window.setTimeout(connect, 5000);
+      window.clearTimeout(watchdog);
+      if (stopped) return;
+      failures++;
+      // A second, doubling up to a minute, with some jitter: tabs cut off together don't come back together.
+      const delay = Math.min(1000 * 2 ** (failures - 1), 60_000) + Math.random() * 1000;
+      retry = window.setTimeout(connect, delay);
     };
     connect();
 
+    // Back online: no need to wait for the next try.
+    const reconnect = () => {
+      if (retry !== undefined) connect();
+    };
+    window.addEventListener('online', reconnect);
+
     return () => {
+      stopped = true;
       controller.abort();
       window.clearTimeout(retry);
+      window.clearTimeout(watchdog);
+      window.removeEventListener('online', reconnect);
     };
   }
 
