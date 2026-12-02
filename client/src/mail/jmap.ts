@@ -68,6 +68,7 @@ import {
   type MessageHtml,
   type Page,
   type PageStart,
+  PartlyRefusedError,
   type PersonalApi,
   type PushOptions,
   SendLimitError,
@@ -135,6 +136,7 @@ interface JmapSession {
   eventSourceUrl: string;
   accountId: string;
   maxObjectsInGet: number;
+  maxObjectsInSet: number;
   maxCallsInRequest: number;
 }
 
@@ -498,6 +500,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     eventSourceUrl: onOrigin(raw.eventSourceUrl),
     accountId: openAccountId ?? raw.primaryAccounts[MAIL],
     maxObjectsInGet: raw.capabilities[CORE]?.maxObjectsInGet ?? 500,
+    maxObjectsInSet: raw.capabilities[CORE]?.maxObjectsInSet ?? 500,
     maxCallsInRequest: raw.capabilities[CORE]?.maxCallsInRequest ?? 16,
   };
   const { accountId } = session;
@@ -1493,6 +1496,41 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     };
   }
 
+  /**
+   * Updates and deletions of messages, as many per call as the server allows (maxObjectsInSet) and
+   * calls per request (maxCallsInRequest). Each message refused is told apart: the others go
+   * through. Returns the ids refused; one already gone counts as deleted.
+   */
+  async function setEach(update: Args, destroy: string[], init: RequestInit = {}): Promise<string[]> {
+    const objects: ({ id: string; patch: Args } | { id: string; patch: null })[] = [
+      ...Object.entries(update).map(([id, patch]) => ({ id, patch: patch as Args })),
+      ...destroy.map((id) => ({ id, patch: null })),
+    ];
+    const calls = chunks(objects, session.maxObjectsInSet).map(
+      (chunk, i): Invocation => [
+        'Email/set',
+        {
+          accountId,
+          update: Object.fromEntries(chunk.flatMap((o) => (o.patch ? [[o.id, o.patch]] : []))),
+          destroy: chunk.flatMap((o) => (o.patch ? [] : [o.id])),
+        },
+        `s${i}`,
+      ],
+    );
+    const refused: string[] = [];
+    for (const batch of chunks(calls, session.maxCallsInRequest)) {
+      for (const [name, args] of await post([MAIL], batch, init)) {
+        if (name === 'error')
+          throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+        refused.push(...Object.keys((args.notUpdated as Args | null) ?? {}));
+        for (const [id, why] of Object.entries((args.notDestroyed as Record<string, { type: string }> | null) ?? {})) {
+          if (why.type !== 'notFound') refused.push(id);
+        }
+      }
+    }
+    return refused;
+  }
+
   async function push(changes: Change[], { keepalive = false }: PushOptions = {}) {
     const update: Args = {};
     const destroy: string[] = [];
@@ -1520,11 +1558,36 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       }
     }
 
-    const calls: Invocation[] = [['Email/set', { accountId, update, destroy, create }, 'e']];
-    if (Object.keys(submissions).length > 0) {
-      calls.push(['EmailSubmission/set', { accountId, create: submissions, onSuccessUpdateEmail: afterSend }, 's']);
+    // New messages and their sending in one request: the submission names the message created.
+    if (Object.keys(create).length > 0) {
+      const calls: Invocation[] = [['Email/set', { accountId, create }, 'e']];
+      if (Object.keys(submissions).length > 0) {
+        calls.push(['EmailSubmission/set', { accountId, create: submissions, onSuccessUpdateEmail: afterSend }, 's']);
+      }
+      await request([MAIL, SUBMISSION], calls, { keepalive });
     }
-    await request([MAIL, SUBMISSION], calls, { keepalive });
+    const refused = await setEach(update, destroy, { keepalive });
+    if (refused.length > 0) throw new PartlyRefusedError(refused);
+  }
+
+  /** See MailSource.bulk: the list's messages found by pages, then changed by as many as the server takes. */
+  async function bulk(target: ListQuery | string[], patch: EmailPatch | null): Promise<string[]> {
+    let ids: string[];
+    if (Array.isArray(target)) {
+      ids = target;
+    } else {
+      const filter = filterOf(target);
+      if (!filter) return [];
+      ids = await queryAll('Email/query', [MAIL], { accountId, filter });
+    }
+    if (ids.length === 0) return [];
+    const refused = new Set(
+      patch === null
+        ? await setEach({}, ids)
+        : await setEach(Object.fromEntries(ids.map((id) => [id, jmapPatch(patch)])), []),
+    );
+    if (refused.size > 0) console.warn(`${refused.size} messages refused the change`);
+    return ids.filter((id) => !refused.has(id));
   }
 
   async function createLabel(name: string, hue: number): Promise<Label> {
@@ -2180,6 +2243,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     contacts: ownContactsId ? contacts(ownContactsId) : undefined,
     load,
     push,
+    bulk,
     createLabel,
     subscribe,
     page,

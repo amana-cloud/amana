@@ -49,6 +49,7 @@ import type {
   NewContactCard,
   OrganizationDirectory,
   ParticipationStatus,
+  StorageFolder,
   Vacation,
 } from '../types';
 import { applyPatch, type EmailPatch, patchOf } from './diff';
@@ -61,6 +62,7 @@ import {
   type FiltersApi,
   type ListQuery,
   type MailSource,
+  PartlyRefusedError,
   type PersonalApi,
   UnavailableError,
   type VacationApi,
@@ -134,7 +136,14 @@ export function createDemoSource(): MailSource {
   const { admin, personal, organization } = createDemoOrganization();
   const shared: Shared = {
     stores: new Map(),
-    faults: { pushes: { count: 0, refuse: false }, pushed: 0, pages: 0, paged: 0, held: { load: null, page: null } },
+    faults: {
+      pushes: { count: 0, refuse: false },
+      pushed: 0,
+      pages: 0,
+      paged: 0,
+      held: { load: null, page: null },
+      refused: new Set(),
+    },
     admin,
     personal,
     calendars: createDemoCalendars(),
@@ -195,6 +204,10 @@ export interface DemoControls {
   release(kind: HeldKind, count?: number): void;
   /** Tells the app the server state changed, as the push does. */
   notify(): void;
+  /** How many messages the server holds in this folder. */
+  count(folder: StorageFolder): number;
+  /** From now on, changes to the messages with this subject are refused; the others go through. */
+  refuse(subject: string): void;
 }
 
 type HeldKind = 'load' | 'page';
@@ -205,6 +218,8 @@ interface Faults {
   pushed: number;
   pages: number;
   paged: number;
+  /** Messages whose changes are refused. */
+  refused: Set<string>;
   /** Answers held, by kind; null when not holding. */
   held: Record<HeldKind, (() => void)[] | null>;
 }
@@ -247,6 +262,10 @@ function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls 
       if (count === undefined) faults.held[kind] = null;
     },
     notify: () => store().notify(),
+    count: (folder) => [...store().emails.values()].filter((e) => e.folder === folder).length,
+    refuse: (subject) => {
+      for (const email of find(subject)) faults.refused.add(email.id);
+    },
   };
 }
 
@@ -363,7 +382,12 @@ function createMailbox(
         faults.pushes.count--;
         throw faults.pushes.refuse ? new Error('Demo: change refused') : new UnavailableError('Demo: out of reach');
       }
+      const refused: string[] = [];
       for (const change of changes) {
+        if (faults.refused.has(change.type === 'destroy' ? change.id : change.email.id)) {
+          refused.push(change.type === 'destroy' ? change.id : change.email.id);
+          continue;
+        }
         if (change.type === 'destroy') {
           emails.delete(change.id);
           continue;
@@ -379,6 +403,17 @@ function createMailbox(
         known.add(change.email.id);
       }
       notify();
+      if (refused.length > 0) throw new PartlyRefusedError(refused);
+    },
+    bulk: async (target, patch) => {
+      const match = Array.isArray(target) ? (e: Email) => target.includes(e.id) : matcher(target);
+      const changed = [...emails.values()].filter((e) => match(e) && !faults.refused.has(e.id));
+      for (const email of changed) {
+        if (patch) emails.set(email.id, applyPatch(email, patch));
+        else emails.delete(email.id);
+      }
+      notify();
+      return changed.map((e) => e.id);
     },
     texts: async (ids) =>
       Object.fromEntries(

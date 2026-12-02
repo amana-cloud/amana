@@ -146,3 +146,37 @@ for (const [when, event] of [
     await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
   });
 }
+
+test('every conversation of a folder can be selected and deleted, those not loaded too', async ({ mailbox, page }) => {
+  const archived = () => page.evaluate(() => window.amanaDemo.count('archive'));
+  const before = await archived();
+  await mailbox.goTo('Archives');
+  await mailbox.list.getByRole('listitem').first().getByRole('checkbox').check();
+  await mailbox.list.getByRole('checkbox', { name: 'Tout sélectionner' }).click();
+  // Only the loaded ones are checked: the folder holds more.
+  await mailbox.list.getByRole('button', { name: /^Sélectionner les .+ conversations du dossier$/ }).click();
+  // The bar's, above the rows' own.
+  await mailbox.list.getByTitle('Supprimer').first().click();
+  await expect(mailbox.toast).toContainText(/conversations déplacées dans la corbeille/);
+  await expect.poll(archived).toBe(0);
+  await expect(mailbox.list.getByRole('listitem')).toHaveCount(0);
+
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect.poll(archived).toBe(before);
+  await expect(mailbox.list.getByRole('listitem').first()).toBeVisible();
+});
+
+test('a change the server refuses for one conversation still goes through for the others', async ({
+  mailbox,
+  page,
+}) => {
+  const BUDGET = 'Budget prévisionnel';
+  await page.evaluate((s) => window.amanaDemo.refuse(s), BUDGET);
+  await mailbox.list.getByRole('checkbox', { name: new RegExp(TEAM_MEETING) }).check();
+  await mailbox.list.getByRole('checkbox', { name: new RegExp(BUDGET) }).check();
+  await mailbox.list.getByTitle('Archiver (E)').click();
+  await expect(mailbox.toast).toContainText('La modification n’a pas pu être enregistrée sur le serveur');
+  await expect(mailbox.row(BUDGET)).toBeVisible();
+  await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
+  expect(await foldersOnServer(page, TEAM_MEETING)).toEqual(['archive']);
+});

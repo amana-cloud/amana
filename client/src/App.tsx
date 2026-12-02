@@ -43,11 +43,11 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
-import { type Edit, revert } from './mail/diff';
+import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
 import { saveFile } from './mail/mbox';
 import { AuthError, type ListQuery, type Mailbox, type MailSource, SendLimitError } from './mail/source';
 import { useList } from './mail/useList';
-import { useMailbox } from './mail/useMailbox';
+import { DESTROY_DELAY, useMailbox } from './mail/useMailbox';
 import { useNewMailNotifications } from './mail/useNewMailNotifications';
 import { parseSearch, searchScope } from './search';
 import { type Settings, useSenderRules, useSettings } from './settings';
@@ -422,13 +422,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     });
   };
 
-  /** A change that takes conversations out of the list, with "Undo". */
+  /** A change that takes conversations out of the list, with "Undo". Returns what it changed. */
   const withUndo = (
     targets: Conversation[],
     text: Forms,
     change: (conversation: Conversation) => (email: Email) => Email | null,
-  ) => {
-    if (targets.length === 0) return;
+  ): Edit[] => {
+    if (targets.length === 0) return [];
     const ids = new Set(targets.map((c) => c.id));
     if (selectedId && ids.has(selectedId)) openNeighbour(ids);
     setChecked(new Set());
@@ -436,20 +436,20 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     // Only what this change did is taken back: mail received since, and what another client
     // changed meanwhile (a star, a label), stay.
     notifyUndo(plural(targets.length, text), () => setEmails((list) => revert(list, edits)));
+    return edits;
   };
 
-  const trash = (targets: Conversation[]) => {
+  const trash = (targets: Conversation[]): Edit[] => {
     if (scope === 'trash') {
-      withUndo(targets, t.deletedForever, (c) => {
+      return withUndo(targets, t.deletedForever, (c) => {
         const shown = messageIds(c);
         return (e) => (shown.has(e.id) ? null : e);
       });
-    } else {
-      withUndo(targets, t.trashed, (c) => {
-        const shown = messageIds(c);
-        return (e) => (shown.has(e.id) ? { ...e, folder: 'trash' } : e);
-      });
     }
+    return withUndo(targets, t.trashed, (c) => {
+      const shown = messageIds(c);
+      return (e) => (shown.has(e.id) ? { ...e, folder: 'trash' } : e);
+    });
   };
 
   const moved: Record<Exclude<StorageFolder, 'drafts' | 'sent' | 'trash'>, Forms> = {
@@ -459,23 +459,20 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     spam: t.movedToSpam,
   };
 
-  const move = (targets: Conversation[], folder: StorageFolder) => {
+  const move = (targets: Conversation[], folder: StorageFolder): Edit[] => {
     if (folder === 'trash') return trash(targets);
-    if (folder === 'drafts' || folder === 'sent') return;
-    withUndo(targets, moved[folder], (c) => {
+    if (folder === 'drafts' || folder === 'sent') return [];
+    return withUndo(targets, moved[folder], (c) => {
       const shown = messageIds(c);
       return (e) => (shown.has(e.id) ? relocate(e, folder, isMine(e.from)) : e);
     });
   };
 
-  const markRead = (targets: Conversation[], read: boolean) => {
-    if (read) {
-      updateConversations(targets, () => (e) => (e.read ? e : { ...e, read: true }));
-      return;
-    }
-    updateConversations(targets, (c) => (e) => (e.id === c.latest.id ? { ...e, read: false } : e));
+  const markRead = (targets: Conversation[], read: boolean): Edit[] => {
+    if (read) return updateConversations(targets, () => (e) => (e.read ? e : { ...e, read: true }));
     // Leaving it open would make it read again as soon as it's opened.
     if (selectedId && targets.some((c) => c.id === selectedId)) setSelectedId(null);
+    return updateConversations(targets, (c) => (e) => (e.id === c.latest.id ? { ...e, read: false } : e));
   };
 
   const toggleStar = (targets: Conversation[]) => {
@@ -488,9 +485,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   };
 
   /** Adds the label to every conversation, or removes it if they all have it. */
-  const toggleLabel = (targets: Conversation[], labelId: string) => {
+  const toggleLabel = (targets: Conversation[], labelId: string): Edit[] => {
     const add = !targets.every((c) => c.labels.includes(labelId));
-    updateConversations(targets, (c) => {
+    return updateConversations(targets, (c) => {
       const shown = messageIds(c);
       return (e) => {
         const has = e.labels.includes(labelId);
@@ -533,6 +530,73 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     onToggleLabel: toggleLabel,
     onCreateLabel: openLabelDialog,
     personal: !openAccount?.shared,
+  };
+
+  // ---------- Every conversation of a folder ----------
+
+  /** The list in which every conversation was selected ("Select all N"), those not loaded too. */
+  const [everyIn, setEveryIn] = useState<string | null>(null);
+  const listKey = JSON.stringify(listQuery);
+  const listTotal = unread?.list?.total ?? 0;
+  const allChecked = checkedConversations.length === conversations.length;
+  // Offered in a folder, where the server can move every message from it in one go; not in a
+  // search or a label, which mix folders.
+  const folderScope = (['inbox', 'archive', 'personal', 'spam', 'trash', 'sent'] as StorageFolder[]).find(
+    (f) => f === scope,
+  );
+  const canSelectEvery = Boolean(folderScope) && !deferredQuery && listTotal > conversations.length;
+  const selectingEvery = canSelectEvery && allChecked && everyIn === listKey;
+
+  /**
+   * An action on every conversation of the folder: done at once on those loaded (`local`), and by
+   * the server on all of them; "Undo" takes back both. Deleting for good waits for its "Undo" delay.
+   */
+  const forEvery = (patch: EmailPatch | null, text: Forms, local: () => Edit[]) => {
+    const query = listQuery;
+    const count = listTotal;
+    const edits = local();
+    setEveryIn(null);
+    let cancelled = false;
+    const failed = (error: unknown) => {
+      if (error instanceof AuthError) return onSignOut(true);
+      console.error(error);
+      notify(t.syncError);
+    };
+    const changed = new Promise<string[]>((resolve, reject) => {
+      const run = () => (cancelled ? resolve([]) : source.bulk(query, patch).then(resolve, reject));
+      if (patch === null) window.setTimeout(run, DESTROY_DELAY);
+      else run();
+    });
+    changed.catch(failed);
+    notifyUndo(plural(count, text), () => {
+      setEmails((list) => revert(list, edits));
+      if (patch === null) {
+        cancelled = true;
+        return;
+      }
+      changed.then((ids) => source.bulk(ids, invertPatch(patch))).catch(failed);
+    });
+  };
+
+  const everyHandlers: ConversationHandlers = {
+    ...handlers,
+    onMove: (targets, folder) => {
+      if (folder === 'trash') return everyHandlers.onTrash(targets);
+      if (!folderScope || folder === 'drafts' || folder === 'sent') return;
+      forEvery({ folder: { from: folderScope, to: folder } }, moved[folder], () => move(targets, folder));
+    },
+    onTrash: (targets) => {
+      if (!folderScope) return;
+      if (folderScope === 'trash') forEvery(null, t.deletedForever, () => trash(targets));
+      else forEvery({ folder: { from: folderScope, to: 'trash' } }, t.trashed, () => trash(targets));
+    },
+    onMarkRead: (targets, read) =>
+      forEvery({ read }, read ? t.markedRead : t.markedUnread, () => markRead(targets, read)),
+    onToggleLabel: (targets, labelId) => {
+      const add = !targets.every((c) => c.labels.includes(labelId));
+      const labels = add ? { add: [labelId], remove: [] } : { add: [], remove: [labelId] };
+      forEvery({ labels }, add ? t.labelAdded : t.labelRemoved, () => toggleLabel(targets, labelId));
+    },
   };
 
   const check = (ids: string[], value: boolean) =>
@@ -902,8 +966,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     ];
   };
 
-  const allChecked = checkedConversations.length === conversations.length;
-
   return (
     <>
       <div
@@ -997,13 +1059,21 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
                 <BulkBar
                   count={checkedConversations.length}
                   total={conversations.length}
-                  onToggleAll={() => setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)))}
+                  onToggleAll={() => {
+                    setEveryIn(null);
+                    setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)));
+                  }}
+                  every={
+                    canSelectEvery
+                      ? { total: listTotal, selected: selectingEvery, onSelect: () => setEveryIn(listKey) }
+                      : undefined
+                  }
                 >
                   <ConversationActions
                     conversations={checkedConversations}
                     view={scope}
                     labels={labels}
-                    {...handlers}
+                    {...(selectingEvery ? everyHandlers : handlers)}
                   />
                 </BulkBar>
               ) : undefined

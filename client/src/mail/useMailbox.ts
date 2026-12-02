@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Email, Label } from '../types';
 import { diff } from './diff';
-import { type Change, type Mailbox, type MailSource, UnavailableError } from './source';
+import { type Change, type Mailbox, type MailSource, PartlyRefusedError, UnavailableError } from './source';
 
 /** "Delete forever" waits this long, so its "Undo" can still bring the message back. */
-const DESTROY_DELAY = 10_000;
+export const DESTROY_DELAY = 10_000;
 
 /** Tries of a change the server can't take for now, before it is given up: about a minute in all. */
 const MAX_TRIES = 6;
@@ -127,8 +127,13 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
             }
           }
           // Refused, or out of tries: dropped, the person told, and the server's state shown again.
+          // When only some messages were refused, the others went through.
           queue.current.shift();
-          errorRef.current(error, pending.changes);
+          const refused = error instanceof PartlyRefusedError ? new Set(error.ids) : null;
+          const failed = refused ? pending.changes.filter((c) => refused.has(idOf(c))) : pending.changes;
+          const at = ++clock.current;
+          for (const change of pending.changes) if (!failed.includes(change)) written.current.set(idOf(change), at);
+          errorRef.current(error, failed);
           refresh();
           continue;
         }

@@ -25,6 +25,7 @@ import type {
   PersonalSettings,
   Vacation,
 } from '../types';
+import type { EmailPatch } from './diff';
 import type { Unsubscribe } from './unsubscribe';
 
 /** What the app knows, as loaded from a source. */
@@ -104,7 +105,16 @@ export interface MailSource {
   page(query: ListQuery, start: PageStart | null, size: number): Promise<Page>;
   /** Unread badges, and the totals of the list shown, as the server counts them. */
   counts(rules: SenderRules, tabs: boolean, list: ListQuery): Promise<Counts>;
+  /**
+   * Writes local edits. When the server turns down some of them, the others still go through and
+   * PartlyRefusedError names the messages refused.
+   */
   push(changes: Change[], options?: PushOptions): Promise<void>;
+  /**
+   * Changes every message of a list on the server, those never loaded too ("select all"), or these
+   * messages; null deletes them for good. Returns the messages changed, for an undo.
+   */
+  bulk(target: ListQuery | string[], patch: EmailPatch | null): Promise<string[]>;
   createLabel(name: string, hue: number): Promise<Label>;
   /** Calls back when the server state changes (new mail, another client). Returns an unsubscribe function. */
   subscribe(onChange: () => void): () => void;
@@ -289,6 +299,14 @@ export class UnavailableError extends Error {
   ) {
     super(message);
     this.name = 'UnavailableError';
+  }
+}
+
+/** The server turned down the changes of these messages; the others went through. */
+export class PartlyRefusedError extends Error {
+  constructor(readonly ids: string[]) {
+    super(`Changes refused for ${ids.join(', ')}`);
+    this.name = 'PartlyRefusedError';
   }
 }
 

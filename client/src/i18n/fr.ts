@@ -87,6 +87,11 @@ export const fr = {
   selectAll: 'Tout sélectionner',
   clearSelection: 'Tout désélectionner',
   selected: ['sélectionnée', 'sélectionnées'] as Forms,
+  selectEvery: ['Sélectionner la conversation du dossier', 'Sélectionner les {n} conversations du dossier'] as Forms,
+  everySelected: [
+    'La conversation du dossier est sélectionnée',
+    'Les {n} conversations du dossier sont sélectionnées',
+  ] as Forms,
 
   // Conversation actions
   archive: 'Archiver',
@@ -250,6 +255,10 @@ export const fr = {
   movedToSpam: ['Conversation signalée comme spam', '{n} conversations signalées comme spam'] as Forms,
   trashed: ['Conversation déplacée dans la corbeille', '{n} conversations déplacées dans la corbeille'] as Forms,
   deletedForever: ['Conversation supprimée définitivement', '{n} conversations supprimées définitivement'] as Forms,
+  markedRead: ['Conversation marquée comme lue', '{n} conversations marquées comme lues'] as Forms,
+  markedUnread: ['Conversation marquée comme non lue', '{n} conversations marquées comme non lues'] as Forms,
+  labelAdded: ['Libellé ajouté à la conversation', 'Libellé ajouté à {n} conversations'] as Forms,
+  labelRemoved: ['Libellé retiré de la conversation', 'Libellé retiré de {n} conversations'] as Forms,
   senderToPrimary: (name: string) => `Les messages de ${name} iront désormais dans Principale`,
   sent: 'Message envoyé',
   draftSaved: 'Brouillon enregistré',
