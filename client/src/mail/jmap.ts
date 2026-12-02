@@ -1584,6 +1584,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const create: Args = {};
     const submissions: Args = {};
     const afterSend: Args = {};
+    let created: Record<string, string> = {};
 
     for (const [i, change] of changes.entries()) {
       if (change.type === 'destroy') {
@@ -1611,10 +1612,17 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       if (Object.keys(submissions).length > 0) {
         calls.push(['EmailSubmission/set', { accountId, create: submissions, onSuccessUpdateEmail: afterSend }, 's']);
       }
-      await request([MAIL, SUBMISSION], calls, { keepalive });
+      const [result] = await request([MAIL, SUBMISSION], calls, { keepalive });
+      const made = (result.created ?? {}) as Record<string, { id: string }>;
+      created = Object.fromEntries(
+        changes.flatMap((change, i) =>
+          change.type === 'create' && made[`new${i}`] ? [[change.email.id, made[`new${i}`].id]] : [],
+        ),
+      );
     }
     const refused = await setEach(update, destroy, { keepalive });
     if (refused.length > 0) throw new PartlyRefusedError(refused);
+    return created;
   }
 
   /** See MailSource.bulk: the list's messages found by pages, then changed by as many as the server takes. */

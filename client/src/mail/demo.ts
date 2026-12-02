@@ -393,6 +393,7 @@ function createMailbox(
         throw faults.pushes.refuse ? new Error('Demo: change refused') : new UnavailableError('Demo: out of reach');
       }
       const refused: string[] = [];
+      const created: Record<string, string> = {};
       for (const change of changes) {
         if (faults.refused.has(change.type === 'destroy' ? change.id : change.email.id)) {
           refused.push(change.type === 'destroy' ? change.id : change.email.id);
@@ -411,9 +412,11 @@ function createMailbox(
         const body = change.email.body ?? emails.get(change.email.id)?.body ?? '';
         emails.set(change.email.id, withPreview({ ...change.email, body }));
         known.add(change.email.id);
+        if (change.type === 'create') created[change.email.id] = change.email.id;
       }
       notify();
       if (refused.length > 0) throw new PartlyRefusedError(refused);
+      return created;
     },
     bulk: async (target, patch) => {
       const match = Array.isArray(target) ? (e: Email) => target.includes(e.id) : matcher(target);

@@ -15,10 +15,14 @@ const ON_GREEN = 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-a
 
 interface Props {
   initial: Draft;
+  /** A message just begun (new, reply, forward): it gets the sender's signature. */
+  fresh: boolean;
   /** Addresses the message can be sent as, the user's own first: a choice when there are several. */
   identities: Identity[];
   /** Known contacts, most frequent first, for recipient suggestions. */
   contacts: Contact[];
+  /** What the message holds, on every change (addresses being typed included). */
+  onChange: (draft: Draft) => void;
   onSend: (draft: Draft) => void;
   onClose: (draft: Draft) => void;
   onDiscard: (draft: Draft) => void;
@@ -28,14 +32,14 @@ type RecipientKind = 'to' | 'cc';
 
 const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
 
-export function Composer({ initial, identities, contacts, onSend, onClose, onDiscard }: Props) {
+export function Composer({ initial, fresh, identities, contacts, onChange, onSend, onClose, onDiscard }: Props) {
   const { t, formatSize } = useI18n();
   /** The signature of the address a draft is sent from (the person's own when it names none). */
   const signatureOf = (from: Contact | undefined) =>
     (from ? identities.find((i) => sameAddress(i, from)) : identities[0])?.signature ?? '';
-  // A new message, reply or forward gets the sender's signature; a saved draft has it already.
+  // A new message, reply or forward gets the sender's signature; a draft has it already.
   const [draft, setDraft] = useState(() =>
-    initial.id ? initial : { ...initial, body: signed(initial.body, signatureOf(initial.from)) },
+    fresh ? { ...initial, body: signed(initial.body, signatureOf(initial.from)) } : initial,
   );
   const [pending, setPending] = useState<Record<RecipientKind, string>>({ to: '', cc: '' });
   const [minimized, setMinimized] = useState(false);
@@ -69,6 +73,12 @@ export function Composer({ initial, identities, contacts, onSend, onClose, onDis
   const complete: Draft = { ...draft, to: withPending('to'), cc: withPending('cc') };
   const invalid = [...complete.to, ...complete.cc].some((c) => !isValidEmail(c.email));
   const canSend = complete.to.length > 0 && !invalid;
+
+  // Whoever keeps the draft knows it as it is, should the composer give way to something else.
+  const changed = useRef(onChange);
+  changed.current = onChange;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `complete` is derived from these.
+  useEffect(() => changed.current(complete), [draft, pending]);
 
   const set = <K extends keyof Draft>(field: K, value: Draft[K]) => setDraft((d) => ({ ...d, [field]: value }));
 

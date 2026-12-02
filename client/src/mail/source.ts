@@ -110,9 +110,10 @@ export interface MailSource {
   counts(rules: SenderRules, tabs: boolean, list: ListQuery): Promise<Counts>;
   /**
    * Writes local edits. When the server turns down some of them, the others still go through and
-   * PartlyRefusedError names the messages refused.
+   * PartlyRefusedError names the messages refused. Resolves with the server's ids of the messages
+   * created, by the ids they were pushed with.
    */
-  push(changes: Change[], options?: PushOptions): Promise<void>;
+  push(changes: Change[], options?: PushOptions): Promise<Record<string, string>>;
   /**
    * Changes every message of a list on the server, those never loaded too ("select all"), or these
    * messages; null deletes them for good. Returns the messages changed, for an undo.

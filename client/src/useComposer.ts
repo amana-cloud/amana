@@ -1,0 +1,175 @@
+import { useRef, useState } from 'react';
+import { isEmptyDraft } from './compose';
+import type { Draft, Email } from './types';
+
+/**
+ * Saves `message` in place of the version `previousId` (deleted once it is accepted); null only
+ * deletes it. Resolves with the new message's server id, and whether the previous one is gone too.
+ */
+export type PersistDraft = (
+  previousId: string | undefined,
+  message: Email | null,
+) => Promise<{ id: string | null; complete: boolean }>;
+
+interface Options {
+  persist: PersistDraft;
+  storeAs: (draft: Draft, folder: 'drafts' | 'sent') => Email;
+  notify: (text: string, undo?: () => void) => void;
+  /** A save or a send the server refused (or the session ended). */
+  onError: (error: unknown, folder: 'drafts' | 'sent') => void;
+  texts: { draftSaved: string; draftDeleted: string; sent: string };
+}
+
+/** The composer on screen: what it holds as last reported, and its version on the server. */
+interface Open {
+  key: number;
+  value: Draft;
+  /** The server's copy: once saved, or the draft it was opened from. */
+  id: string | undefined;
+  /** What the server has (or the composer opened with): nothing to save while it is the same. */
+  saved: string | null;
+}
+
+/** What the composer is given to show. */
+export interface Shown {
+  key: number;
+  draft: Draft;
+  /** A message just begun: it gets the sender's signature. */
+  fresh: boolean;
+}
+
+/** What makes two versions of a draft the same, for saving. */
+function signature({ id: _, ...draft }: Draft): string {
+  const attachments = draft.attachments.map(({ name, size, blobId }) => ({ name, size, blobId }));
+  return JSON.stringify({ ...draft, attachments });
+}
+
+/**
+ * The message being written, one at a time, kept on the server as a draft. Every step (opening
+ * another, closing, sending, discarding) runs after the previous one: a draft is saved before the
+ * composer shows something else, and comes back when the server refused it. Text is never dropped.
+ */
+export function useComposer(initial: Draft | undefined, options: Options) {
+  const current = useRef(options);
+  current.current = options;
+  const [first] = useState<Shown | null>(() => (initial ? { key: Date.now(), draft: initial, fresh: false } : null));
+  const [shown, setShown] = useState(first);
+  const open = useRef<Open | null>(first && { key: first.key, value: first.draft, id: first.draft.id, saved: null });
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
+  /** Runs after everything asked before it. */
+  const enqueue = (task: () => Promise<void>) => {
+    const run = queue.current.then(task);
+    queue.current = run.catch((error) => console.error(error));
+    return run;
+  };
+
+  /** `dirty`: what it shows is not on the server (it was refused). */
+  const show = (draft: Draft, { id = draft.id, dirty = false, fresh = false } = {}) => {
+    const key = Date.now();
+    open.current = { key, value: draft, id, saved: dirty ? '' : null };
+    setShown({ key, draft: { ...draft, id }, fresh });
+  };
+
+  /** Takes the open composer off the screen, for what comes next to keep or send its draft. */
+  const take = (): Open | null => {
+    const entry = open.current;
+    open.current = null;
+    setShown(null);
+    return entry;
+  };
+
+  const changed = (entry: Open) => entry.saved !== signature(entry.value);
+
+  /** Saves the draft as it is now, in place of its previous version. */
+  const store = async (entry: Open) => {
+    const { value } = entry;
+    const { persist, storeAs } = current.current;
+    const { id } = await persist(entry.id, isEmptyDraft(value) ? null : storeAs(value, 'drafts'));
+    entry.id = id ?? undefined;
+    entry.saved = signature(value);
+  };
+
+  /** Keeps a draft in Drafts (an empty one is deleted); false when the server refused it. */
+  const putAway = async (entry: Open): Promise<boolean> => {
+    const empty = isEmptyDraft(entry.value);
+    try {
+      if (empty ? entry.id : !entry.id || changed(entry)) await store(entry);
+      if (!empty) current.current.notify(current.current.texts.draftSaved);
+      return true;
+    } catch (error) {
+      current.current.onError(error, 'drafts');
+      return false;
+    }
+  };
+
+  /** What the composer holds now: called on every change. */
+  const report = (draft: Draft) => {
+    const entry = open.current;
+    if (!entry) return;
+    entry.value = draft;
+    if (entry.saved === null) entry.saved = signature(draft);
+  };
+
+  /**
+   * Opens a draft, the one being written kept in Drafts first; it stays if that fails. `elsewhere`
+   * takes the new draft instead (another mailbox). A draft without id is fresh unless told otherwise.
+   */
+  const compose = (
+    draft: Draft,
+    { elsewhere, fresh = !draft.id }: { elsewhere?: (draft: Draft) => void; fresh?: boolean } = {},
+  ) =>
+    enqueue(async () => {
+      const entry = take();
+      if (entry && !(await putAway(entry))) return show(entry.value, { id: entry.id, dirty: true });
+      if (elsewhere) elsewhere(draft);
+      else show(draft, { fresh, dirty: !fresh && !draft.id });
+    });
+
+  /** Runs `then` once the draft being written is kept in Drafts; not if that fails. */
+  const leave = (then: () => void) =>
+    enqueue(async () => {
+      const entry = take();
+      if (entry && !(await putAway(entry))) return show(entry.value, { id: entry.id, dirty: true });
+      then();
+    });
+
+  const close = (draft: Draft) => {
+    report(draft);
+    return leave(() => {});
+  };
+
+  const send = (draft: Draft) => {
+    report(draft);
+    return enqueue(async () => {
+      const entry = take();
+      if (!entry) return;
+      const { persist, storeAs, notify, onError, texts } = current.current;
+      try {
+        const { complete } = await persist(entry.id, storeAs(entry.value, 'sent'));
+        if (complete) notify(texts.sent);
+      } catch (error) {
+        onError(error, 'sent');
+        show(entry.value, { id: entry.id, dirty: true });
+      }
+    });
+  };
+
+  const discard = (draft: Draft) => {
+    report(draft);
+    return enqueue(async () => {
+      const entry = take();
+      if (!entry) return;
+      const { persist, notify, onError, texts } = current.current;
+      try {
+        await persist(entry.id, null);
+        notify(texts.draftDeleted);
+      } catch (error) {
+        onError(error, 'drafts');
+        show(entry.value, { id: entry.id, dirty: true });
+      }
+    });
+  };
+
+  return { shown, report, compose, leave, close, send, discard };
+}

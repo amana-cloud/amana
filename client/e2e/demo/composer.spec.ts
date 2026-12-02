@@ -1,0 +1,34 @@
+import type { Page } from '@playwright/test';
+import { expect, type Mailbox, test } from './fixtures';
+
+const TEAM_MEETING = "Point d'équipe de jeudi";
+
+/** The composer, whatever its title (the subject, once there is one). */
+const composerOf = (page: Page) =>
+  page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Envoyer', exact: true }) });
+
+async function newMessage(mailbox: Mailbox) {
+  await (await mailbox.sidebarButton('Nouveau message')).click();
+  const composer = composerOf(mailbox.page);
+  await expect(composer).toBeVisible();
+  return composer;
+}
+
+test('opening another message keeps the one being written in Drafts', async ({ mailbox, isMobile }) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByLabel('Objet').fill('Premier jet');
+  await composer.getByPlaceholder('Votre message…').fill('À ne pas perdre.');
+
+  // A reply, from the conversation open: the message being written goes to Drafts first.
+  await composer.getByRole('button', { name: 'Réduire' }).click();
+  await mailbox.openConversation(TEAM_MEETING);
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  await expect(mailbox.toast).toContainText('Brouillon enregistré');
+  await expect(composer.getByLabel('Objet')).toHaveValue(`Re: ${TEAM_MEETING}`);
+
+  await composer.getByRole('button', { name: 'Fermer et enregistrer' }).click();
+  if (isMobile) await mailbox.reader.getByRole('button', { name: 'Retour' }).click();
+  await mailbox.goTo('Brouillons');
+  await mailbox.openConversation('Premier jet');
+  await expect(mailbox.reader).toContainText('À ne pas perdre.');
+});

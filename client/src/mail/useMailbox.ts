@@ -317,18 +317,24 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     if (changes.length > 0) enqueue(changes);
   }, [emails, enqueue, keepDestroys]);
 
-  /** Keep the previous draft until its replacement or submission is accepted. */
-  const persistDraft = async (previousId: string | undefined, message: Email | null) => {
-    if (!message && !previousId) return true;
-    if (message) await source.push([{ type: 'create', email: message }]);
+  /**
+   * Keep the previous draft until its replacement or submission is accepted. Resolves with the new
+   * message's server id, and whether the previous one is gone too.
+   */
+  const persistDraft = async (
+    previousId: string | undefined,
+    message: Email | null,
+  ): Promise<{ id: string | null; complete: boolean }> => {
+    if (!message && !previousId) return { id: null, complete: true };
+    const id = message ? ((await source.push([{ type: 'create', email: message }]))[message.id] ?? message.id) : null;
     try {
       if (previousId) await source.push([{ type: 'destroy', id: previousId }]);
-      return true;
+      return { id, complete: true };
     } catch (error) {
       if (!message) throw error;
       // The new message already exists. Report the cleanup failure without retrying submission.
       errorRef.current(error, []);
-      return false;
+      return { id, complete: false };
     } finally {
       await refresh();
     }

@@ -37,6 +37,7 @@ import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Sidebar } from './components/Sidebar';
 import { ThreadView } from './components/ThreadView';
 import { Toast } from './components/Toast';
+import { emptyDraft } from './compose';
 import { collectContacts } from './contacts';
 import { cx } from './cx';
 import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
@@ -83,6 +84,7 @@ import type {
   StorageFolder,
   View,
 } from './types';
+import { useComposer } from './useComposer';
 
 /** Only admins download it, when they open it. */
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
@@ -101,14 +103,6 @@ interface ToastState {
 }
 
 type DialogId = 'settings' | 'shortcuts' | 'palette' | 'label';
-
-const emptyDraft: Draft = { to: [], cc: [], subject: '', body: '', attachments: [] };
-
-function isEmptyDraft(draft: Draft): boolean {
-  return (
-    !draft.to.length && !draft.cc.length && !draft.subject.trim() && !draft.body.trim() && !draft.attachments.length
-  );
-}
 
 const replySubject = (subject: string) => (/^re\s*:/i.test(subject) ? subject : `Re: ${subject}`);
 
@@ -153,10 +147,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState('');
-  const [draft, setDraft] = useState<{ key: number; value: Draft } | null>(() =>
-    initialDraft ? { key: Date.now(), value: initialDraft } : null,
-  );
-  const draftPending = useRef(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [dialog, setDialog] = useState<DialogId | null>(null);
   /** The organization's administration, open over the mail (admins only), and where in it. */
@@ -194,9 +184,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const unsaved = failed.find((c) => c.type === 'create');
     if (unsaved?.type === 'create') {
       const { email } = unsaved;
-      setDraft({
-        key: Date.now(),
-        value: {
+      void composer.compose(
+        {
           threadId: email.threadId,
           from: email.from,
           to: email.to,
@@ -207,13 +196,27 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           attachments: email.attachments ?? [],
           references: email.references,
         },
-      });
+        { fresh: false },
+      );
       notify(email.folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
       return;
     }
     // A change given up after its tries: the list shows the server's state again.
     notify(failed.length > 0 ? t.changeLost : t.syncError);
   });
+  /** The message being written, kept in Drafts as it goes. */
+  const composer = useComposer(initialDraft, {
+    persist: persistDraft,
+    storeAs: (value, folder) => storeAs(value, folder),
+    notify: (text, undo) => notify(text, undo),
+    onError: (error, folder) => {
+      if (error instanceof AuthError) return onSignOut(true);
+      console.error(error);
+      notify(folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
+    },
+    texts: t,
+  });
+  const draft = composer.shown;
   /** The mailbox open, and the person's own (where mail from a delegated one is written). */
   const openAccount = accounts.find((a) => a.id === accountId);
   // A delegated mailbox shows the person's own identity: its rules are kept apart from their own.
@@ -702,12 +705,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       },
     );
 
-  const compose = (value: Draft = emptyDraft) => {
-    if (draftPending.current) return;
-    // From a colleague's mailbox, mail is written in the person's own: sent from their address.
-    if (openAccount?.delegated && ownAccount) return onOpenAccount(ownAccount.id, value);
-    setDraft({ key: Date.now(), value });
-  };
+  const compose = (value: Draft = emptyDraft) =>
+    composer.compose(value, {
+      // From a colleague's mailbox, mail is written in the person's own: sent from their address.
+      elsewhere: openAccount?.delegated && ownAccount ? (draft) => onOpenAccount(ownAccount.id, draft) : undefined,
+    });
 
   const quote = (email: Email, body: string) =>
     `\n\n\n${quoteMessage(body, t.quoteHeader(formatFull(email.date), displayName(email.from, me)))}`;
@@ -791,31 +793,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       references: value.references,
     };
   };
-
-  const commitDraft = async (value: Draft, folder: 'drafts' | 'sent' | null, success?: string) => {
-    if (draftPending.current) return;
-    draftPending.current = true;
-    setDraft(null);
-    try {
-      const message = folder ? storeAs(value, folder) : null;
-      const complete = await persistDraft(value.id, message);
-      if (complete && success) notify(success);
-    } catch (error) {
-      if (error instanceof AuthError) return onSignOut(true);
-      console.error(error);
-      setDraft({ key: Date.now(), value });
-      notify(folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
-    } finally {
-      draftPending.current = false;
-    }
-  };
-
-  const send = (value: Draft) => commitDraft(value, 'sent', t.sent);
-
-  const closeComposer = (value: Draft) =>
-    isEmptyDraft(value) ? commitDraft(value, null) : commitDraft(value, 'drafts', t.draftSaved);
-
-  const discardDraft = (value: Draft) => commitDraft(value, null, t.draftDeleted);
 
   // ---------- Navigation ----------
 
@@ -1070,7 +1047,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           accountId={accountId}
           onOpenAccount={(id) => {
             setSidebarOpen(false);
-            onOpenAccount(id);
+            // The message being written stays in this mailbox's Drafts.
+            composer.leave(() => onOpenAccount(id));
           }}
           demo={source.kind === 'demo'}
           loadAccount={source.account}
@@ -1221,12 +1199,14 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         {draft && (
           <Composer
             key={draft.key}
-            initial={draft.value}
+            initial={draft.draft}
+            fresh={draft.fresh}
             identities={identities}
             contacts={contacts}
-            onSend={send}
-            onClose={closeComposer}
-            onDiscard={discardDraft}
+            onChange={composer.report}
+            onSend={composer.send}
+            onClose={composer.close}
+            onDiscard={composer.discard}
           />
         )}
         {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
