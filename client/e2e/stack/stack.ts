@@ -153,6 +153,74 @@ export function acceptsMail(address: string): Promise<boolean> {
   });
 }
 
+/**
+ * Sends a message to an address over SMTP, as another server would: it goes through what the mail
+ * server does on arrival (the person's Sieve script included), unlike `deliver`.
+ */
+export function sendBySmtp(to: string, raw: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(2525, '127.0.0.1');
+    const body = `${raw.replaceAll(/\r?\n/g, '\r\n').replaceAll(/^\./gm, '..')}\r\n.`;
+    const steps = ['EHLO e2e.example.org', 'MAIL FROM:<e2e@example.org>', `RCPT TO:<${to}>`, 'DATA', body, 'QUIT'];
+    let buffer = '';
+    socket.setTimeout(20_000, () => socket.destroy(new Error('SMTP timed out')));
+    socket.on('error', reject);
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString();
+      const last = buffer.split('\r\n').findLast((line) => /^\d{3} /.test(line));
+      if (!last) return;
+      buffer = '';
+      if (!/^[23]/.test(last)) {
+        socket.end('QUIT\r\n');
+        return reject(new Error(`SMTP refused: ${last}`));
+      }
+      const step = steps.shift();
+      if (step === undefined) return;
+      socket.write(`${step}\r\n`);
+      if (step === 'QUIT') resolve();
+    });
+  });
+}
+
+/** The message of a user's own mailbox with this subject, once it arrived: its id. */
+export async function arrived(username: string, subject: string): Promise<string> {
+  const { accountId, jmap } = await asUser(username);
+  for (let tries = 0; tries < 40; tries++) {
+    const [[, query]] = await jmap([['Email/query', { accountId, filter: { subject } }, 'q']]);
+    if (query.ids.length > 0) return query.ids[0];
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`No message "${subject}" for ${username}`);
+}
+
+/** The Sieve script that runs for a user, as the mail server's administrator reads it; null for none. */
+export async function activeScript(username: string): Promise<{ name: string; text: string } | null> {
+  const account = (await mailAccounts()).find((a) => a.name === username);
+  if (!account) throw new Error(`No mail account named ${username}`);
+  const call = async (calls: unknown[]) =>
+    (
+      await (
+        await fetch(`${JMAP_URL}/`, {
+          method: 'POST',
+          headers: { authorization: ADMIN, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:sieve'],
+            methodCalls: calls,
+          }),
+        })
+      ).json()
+    ).methodResponses;
+  const [[, result]] = await call([['SieveScript/get', { accountId: account.id }, 'g']]);
+  const active = (result.list as { name: string; blobId: string; isActive: boolean }[]).find((s) => s.isActive);
+  if (!active) return null;
+  const text = await (
+    await fetch(`${JMAP_URL}/download/${account.id}/${active.blobId}/script?accept=text/plain`, {
+      headers: { authorization: ADMIN },
+    })
+  ).text();
+  return { name: active.name, text };
+}
+
 /** The mail server's answer to a token: 200 while its account may sign in. */
 export async function mailStatus(accessToken: string): Promise<number> {
   return (await fetch(`${JMAP_URL}/session`, { headers: { authorization: `Bearer ${accessToken}` } })).status;

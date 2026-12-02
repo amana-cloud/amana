@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { autoReply, deliver, expect, PREFIX, signIn, test } from './stack';
+import { activeScript, deliver, expect, PREFIX, signIn, test } from './stack';
 
 const openSettings = async (page: Page) => {
   await page.getByRole('complementary').getByRole('button', { name: 'Paramètres' }).click();
@@ -30,7 +30,7 @@ test('a signature is kept by the mail server and signs a new message', async ({ 
   }
 });
 
-test('the automatic reply set in the settings is the one the mail server sends', async ({ page }) => {
+test('the automatic reply set in the settings is the one the mail server runs', async ({ page }) => {
   await signIn(page, 'camille');
   const text = `${PREFIX} absente ${Date.now()}`;
   const settings = await openSettings(page);
@@ -41,7 +41,10 @@ test('the automatic reply set in the settings is the one the mail server sends',
     await section.getByLabel('Message').fill(text);
     await section.getByRole('button', { name: 'Enregistrer' }).click();
     await expect(section.getByRole('status')).toHaveText('Réponse automatique enregistrée.');
-    expect(await autoReply('camille')).toMatchObject({ isEnabled: true, textBody: text });
+    // In Amana's own Sieve script, the one that runs.
+    const script = await activeScript('camille');
+    expect(script?.name).toBe('amana');
+    expect(script?.text).toContain(`vacation :days 1 "${text}";`);
   } finally {
     if (await toggle.isChecked()) {
       await toggle.uncheck();
@@ -49,7 +52,7 @@ test('the automatic reply set in the settings is the one the mail server sends',
       await expect(section.getByRole('status')).toBeVisible();
     }
   }
-  expect(await autoReply('camille')).toMatchObject({ isEnabled: false });
+  expect(await activeScript('camille')).toBeNull();
 });
 
 test('a message arriving while the page is in the background is notified; the notification opens it', async ({

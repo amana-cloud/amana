@@ -30,6 +30,7 @@ import type {
   Delegate,
   DemoEmail,
   Email,
+  FilterRule,
   Label,
   MailAccount,
   NewCalendarEvent,
@@ -44,6 +45,7 @@ import {
   AdminError,
   type CalendarApi,
   type ContactsApi,
+  type FiltersApi,
   type ListQuery,
   type MailSource,
   type PersonalApi,
@@ -123,6 +125,7 @@ export function createDemoSource(): MailSource {
     contacts: createDemoContacts(organization),
     signatures: new Map(),
     vacation: createDemoVacation(),
+    filters: createDemoFilters(),
   };
   const open = async (id: string) => {
     let source = sources.get(id);
@@ -146,6 +149,18 @@ interface Shared {
   /** Signatures by address, set during the visit. */
   signatures: Map<string, string>;
   vacation: VacationApi;
+  filters: FiltersApi;
+}
+
+/** The person's filters, kept for the visit: none to begin with. */
+function createDemoFilters(): FiltersApi {
+  let rules: FilterRule[] = [];
+  return {
+    list: async () => structuredClone(rules),
+    save: async (next) => {
+      rules = structuredClone(next);
+    },
+  };
 }
 
 /** The person's automatic reply, kept for the visit: off to begin with. */
@@ -162,7 +177,7 @@ function createDemoVacation(): VacationApi {
 function createMailbox(
   accountId: string,
   openAccount: (id: string) => Promise<MailSource>,
-  { admin, personal, calendars, contacts, signatures, vacation }: Shared,
+  { admin, personal, calendars, contacts, signatures, vacation, filters }: Shared,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -259,6 +274,8 @@ function createMailbox(
       signatures.set(identity.email.toLowerCase(), signature);
     },
     vacation,
+    // Filters sort the person's own mail: offered from their own mailbox only.
+    filters: accountId === 'own' ? filters : undefined,
     admin,
     personal,
     exportPersonal: async () => {

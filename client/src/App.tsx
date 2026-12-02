@@ -1027,6 +1027,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               setIdentities((list) => list.map((i) => (sameAddress(i, identity) ? { ...i, signature } : i)));
             }}
             vacation={source.vacation}
+            filters={source.filters}
+            labels={labels}
             onClose={closeDialog}
           />
         )}

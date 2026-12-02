@@ -1,10 +1,11 @@
 import { type CSSProperties, type ReactNode, useEffect, useId, useState } from 'react';
 import { cx } from '../cx';
 import { LANGUAGES, type Lang, useI18n } from '../i18n';
-import type { PersonalApi, VacationApi } from '../mail/source';
+import type { FiltersApi, PersonalApi, VacationApi } from '../mail/source';
 import type { Settings, Theme } from '../settings';
-import type { Contact, Delegate, Identity, PersonalSettings } from '../types';
+import type { Contact, Delegate, Identity, Label, PersonalSettings } from '../types';
 import { DelegationEditor } from './DelegationEditor';
+import { FilterSettings } from './FilterSettings';
 import { Modal, ModalHeader } from './Modal';
 import { SignatureSettings } from './SignatureSettings';
 import { Switch } from './Switch';
@@ -20,10 +21,24 @@ interface Props {
   onSignature: (identity: Contact, signature: string) => Promise<void>;
   /** Absent when the server sends no automatic replies. */
   vacation?: VacationApi;
+  /** Absent in another's mailbox, or when the server runs none. */
+  filters?: FiltersApi;
+  /** The labels a filter may add. */
+  labels: Label[];
   onClose: () => void;
 }
 
-export function SettingsDialog({ settings, onChange, personal, identities, onSignature, vacation, onClose }: Props) {
+export function SettingsDialog({
+  settings,
+  onChange,
+  personal,
+  identities,
+  onSignature,
+  vacation,
+  filters,
+  labels,
+  onClose,
+}: Props) {
   const { t, lang, setLang } = useI18n();
   const [blocked, setBlocked] = useState(() => 'Notification' in window && Notification.permission === 'denied');
   /** Turned on while the person acts: the browser asks them then, and refuses to ask otherwise. */
@@ -72,6 +87,12 @@ export function SettingsDialog({ settings, onChange, personal, identities, onSig
           <p className="text-fg-muted m-0 text-sm">{t.signatureHint}</p>
           <SignatureSettings identities={identities} onSave={onSignature} />
         </Section>
+        {filters && (
+          <Section title={t.sectionFilters}>
+            <p className="text-fg-muted m-0 text-sm">{t.filtersHint}</p>
+            <FilterSettings api={filters} labels={labels} />
+          </Section>
+        )}
         {vacation && (
           <Section title={t.sectionVacation}>
             <p className="text-fg-muted m-0 text-sm">{t.vacationHint}</p>

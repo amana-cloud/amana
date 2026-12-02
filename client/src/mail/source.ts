@@ -13,6 +13,7 @@ import type {
   Delegate,
   DeparturePlan,
   Email,
+  FilterRule,
   Identity,
   Label,
   MailAccount,
@@ -127,6 +128,8 @@ export interface MailSource {
   setSignature(identity: Contact, signature: string): Promise<void>;
   /** The automatic reply of the person's own mailbox; absent when the server sends none. */
   vacation?: VacationApi;
+  /** The filters of the person's own mailbox; absent in another mailbox, or when the server runs none. */
+  filters?: FiltersApi;
   /** Their calendars; absent when the server keeps none. */
   calendars?: CalendarApi;
   /** Their address book, and the organization's directory; absent when the server keeps no contacts. */
@@ -208,6 +211,12 @@ export interface ContactsApi {
   remove(card: ContactCard): Promise<void>;
   /** The organization's people and shared mailboxes, through Amana's backend. */
   directory(): Promise<OrganizationDirectory>;
+}
+
+export interface FiltersApi {
+  list(): Promise<FilterRule[]>;
+  /** Replaces them all, in their order. */
+  save(rules: FilterRule[]): Promise<void>;
 }
 
 export interface VacationApi {
