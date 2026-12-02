@@ -267,7 +267,11 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
                         )}
                         onClick={() => setSelected({ section, id: entry.id })}
                       >
-                        <Avatar contact={{ name, email }} size={34} />
+                        <Portrait
+                          contact={{ name, email }}
+                          photo={'photo' in entry ? entry.photo : undefined}
+                          size={34}
+                        />
                         <span className="flex min-w-0 flex-col">
                           <span className="truncate font-medium">{name}</span>
                           {sub && <span className="text-fg-muted truncate text-sm">{sub}</span>}
@@ -353,13 +357,38 @@ function lineOf(entry: ContactCard | DirectoryEntry): { name: string; email: str
   return { name: entry.name, email: entry.email, sub: entry.email };
 }
 
-function Header({ contact, sub, onBack }: { contact: Contact; sub?: string; onBack: () => void }) {
+/** A card's photo when it has one, its initials otherwise. */
+function Portrait({ contact, photo, size }: { contact: Contact; photo?: string; size: number }) {
+  if (!photo) return <Avatar contact={contact} size={size} />;
+  return (
+    <img
+      src={photo}
+      alt=""
+      width={size}
+      height={size}
+      className="flex-none rounded-full object-cover"
+      style={{ width: size, height: size }}
+    />
+  );
+}
+
+function Header({
+  contact,
+  photo,
+  sub,
+  onBack,
+}: {
+  contact: Contact;
+  photo?: string;
+  sub?: string;
+  onBack: () => void;
+}) {
   const { t } = useI18n();
   return (
     <>
       <IconButton icon={ArrowLeft} label={t.backToList} className="mb-2 hidden max-lg:inline-grid" onClick={onBack} />
       <div className="flex items-center gap-4">
-        <Avatar contact={contact} size={64} />
+        <Portrait contact={contact} photo={photo} size={64} />
         <div className="min-w-0">
           <h2 className="m-0 text-2xl font-semibold tracking-[-0.02em] wrap-anywhere">{contact.name}</h2>
           {sub && <p className="text-fg-muted mt-0.5">{sub}</p>}
@@ -397,7 +426,7 @@ function CardDetails({
   const first = card.emails[0];
   return (
     <article aria-label={card.name} className="flex max-w-2xl flex-col gap-6 p-6 max-lg:p-4">
-      <Header contact={{ name: card.name, email: first ?? card.name }} sub={work} onBack={onBack} />
+      <Header contact={{ name: card.name, email: first ?? card.name }} photo={card.photo} sub={work} onBack={onBack} />
       <div className="flex flex-wrap gap-2">
         {first && (
           <button type="button" className="btn btn-primary" onClick={() => onWrite({ name: card.name, email: first })}>

@@ -157,6 +157,15 @@ interface JmapCard {
   organizations?: Record<string, { name?: string }> | null;
   titles?: Record<string, { name: string }> | null;
   notes?: Record<string, { note: string }> | null;
+  media?: Record<string, { kind?: string; uri?: string; mediaType?: string; pref?: number }> | null;
+}
+
+/** A card's photo (RFC 9553 §2.6.4, media of kind photo), the preferred one: shown only from data or https. */
+function photoOf(media: JmapCard['media']): string | undefined {
+  const photos = Object.values(media ?? {})
+    .filter((m) => m.kind === 'photo' && m.uri && /^(data:image\/|https:)/i.test(m.uri))
+    .sort((a, b) => (a.pref ?? 100) - (b.pref ?? 100));
+  return photos[0]?.uri;
 }
 
 /** A card as the app shows it. */
@@ -173,6 +182,7 @@ function cardOf(raw: JmapCard): ContactCard {
     organization: values(raw.organizations)[0]?.name ?? '',
     title: values(raw.titles)[0]?.name ?? '',
     note: values(raw.notes)[0]?.note ?? '',
+    photo: photoOf(raw.media),
   };
   return { ...card, name: cardName(card) };
 }
@@ -238,7 +248,7 @@ function jmapCardOf(next: NewContactCard, previous: JmapCard | null = null): Omi
   };
 }
 
-const CARD_PROPERTIES = ['id', 'name', 'emails', 'phones', 'organizations', 'titles', 'notes'];
+const CARD_PROPERTIES = ['id', 'name', 'emails', 'phones', 'organizations', 'titles', 'notes', 'media'];
 
 interface Principal {
   type: string;

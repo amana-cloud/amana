@@ -144,6 +144,25 @@ test('writing to a contact opens a message to them, and the composer suggests th
   await expect(composer.getByRole('option', { name: /hugo@amana\.test/ })).toBeVisible();
 });
 
+test('a contact’s photo is shown in the list and on their card, their initials otherwise', async ({
+  mailbox,
+  page,
+}) => {
+  await openContacts(mailbox);
+  const nora = list(page).getByRole('button', { name: /Nora Chevalier/ });
+  await expect(nora.locator('img')).toHaveAttribute('src', /^data:image\/svg/);
+  await expect(
+    list(page)
+      .getByRole('button', { name: /Thomas Petit/ })
+      .locator('img'),
+  ).toHaveCount(0);
+  await nora.click();
+  await expect(page.getByRole('article', { name: 'Nora Chevalier' }).locator('img')).toHaveAttribute(
+    'src',
+    /^data:image\/svg/,
+  );
+});
+
 test('a sender is added to the contacts from their message, once', async ({ mailbox, page }) => {
   await mailbox.openConversation("Point d'équipe de jeudi");
   const add = mailbox.reader.getByRole('button', { name: /^Ajouter Camille Laurent à mes contacts$/ });

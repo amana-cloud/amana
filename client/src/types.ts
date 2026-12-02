@@ -280,6 +280,8 @@ export interface ContactCard {
   organization: string;
   title: string;
   note: string;
+  /** Their photo, as an image's address (a data: URI, or https:); absent when none. */
+  photo?: string;
 }
 
 /** A card as the form fills it in. */

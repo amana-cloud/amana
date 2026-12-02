@@ -1031,6 +1031,10 @@ function createDemoContacts(organization: () => OrganizationDirectory): Contacts
       phones: ['+33 6 12 34 56 78'],
       organization: 'Chevalier & Associés',
       title: 'Directrice financière',
+      // Her photo, as a card from another app may carry one.
+      photo: `data:image/svg+xml,${encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#c7d2fe"/><circle cx="32" cy="25" r="12" fill="#4338ca"/><path d="M10 60c4-14 14-20 22-20s18 6 22 20z" fill="#4338ca"/></svg>',
+      )}`,
     }),
     make({
       ...blank,
