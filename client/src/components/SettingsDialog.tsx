@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useId, useState } from '
 import { cx } from '../cx';
 import { LANGUAGES, type Lang, useI18n } from '../i18n';
 import type { FiltersApi, PersonalApi, VacationApi } from '../mail/source';
-import type { Settings, Theme } from '../settings';
+import { type Settings, type Theme, UNDO_SEND, type UndoSend } from '../settings';
 import type { Contact, Delegate, Identity, Label, PersonalSettings } from '../types';
 import { DelegationEditor } from './DelegationEditor';
 import { FilterSettings } from './FilterSettings';
@@ -81,6 +81,14 @@ export function SettingsDialog({
             hint={t.sortTabsHint}
             checked={settings.categories}
             onChange={(categories) => onChange({ categories })}
+          />
+        </Section>
+        <Section title={t.sectionWriting}>
+          <Choice
+            legend={t.undoSend}
+            value={String(settings.undoSend)}
+            options={UNDO_SEND.map((n) => [String(n), n ? t.seconds(n) : t.undoSendOff])}
+            onChange={(value) => onChange({ undoSend: Number(value) as UndoSend })}
           />
         </Section>
         <Section title={t.sectionSignature}>

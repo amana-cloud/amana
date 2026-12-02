@@ -17,7 +17,10 @@ export type PersistDraft = (
 interface Options {
   persist: PersistDraft;
   storeAs: (draft: Draft, folder: 'drafts' | 'sent') => Email;
-  notify: (text: string, undo?: () => void) => void;
+  /** Shows a toast; resolves with its id. */
+  notify: (text: string, undo?: () => void) => number;
+  /** The toast's "Undo" no longer applies (it is too late). */
+  expire: (toast: number) => void;
   /** A save or a send the server refused (or the session ended). */
   onError: (error: unknown, folder: 'drafts' | 'sent') => void;
   texts: { draftSaved: string; draftDeleted: string; sent: string };
@@ -66,6 +69,8 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   const busy = useRef(0);
   /** The next save while writing. */
   const timer = useRef<number | undefined>(undefined);
+  /** Messages sent, waiting for their "Undo" delay to pass. */
+  const waiting = useRef(0);
 
   /** Runs after everything asked before it. */
   const enqueue = (task: () => Promise<void>) => {
@@ -80,7 +85,7 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   // Leaving the page while what is written is not on the server yet asks first.
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (busy.current === 0 && !(open.current && changed(open.current))) return;
+      if (busy.current === 0 && waiting.current === 0 && !(open.current && changed(open.current))) return;
       event.preventDefault();
       // Older browsers ask only when a value is set.
       event.returnValue = '';
@@ -177,19 +182,60 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     return leave(() => {});
   };
 
-  const send = (draft: Draft) => {
+  /** Shows a draft again (undone, or refused), the one being written kept in Drafts first. */
+  const bringBack = async (entry: Open) => {
+    const other = take();
+    if (other && !(await putAway(other))) return show(other.value, { id: other.id, dirty: true });
+    show(entry.value, { id: entry.id, dirty: changed(entry) });
+  };
+
+  /** Sends the message, in place of its draft; it comes back to the composer if the server refuses it. */
+  const submit = async (entry: Open, announce: boolean) => {
+    const { persist, storeAs, notify, onError, texts } = current.current;
+    try {
+      const { complete } = await persist(entry.id, storeAs(entry.value, 'sent'));
+      if (complete && announce) notify(texts.sent);
+    } catch (error) {
+      onError(error, 'sent');
+      entry.saved = '';
+      await bringBack(entry);
+    }
+  };
+
+  /**
+   * Sends the message after `delay` ms, during which the toast's "Undo" brings it back to the
+   * composer. It waits in Drafts meanwhile: closing the page loses no text.
+   */
+  const send = (draft: Draft, delay = 0) => {
     report(draft);
     return enqueue(async () => {
       const entry = take();
       if (!entry) return;
-      const { persist, storeAs, notify, onError, texts } = current.current;
-      try {
-        const { complete } = await persist(entry.id, storeAs(entry.value, 'sent'));
-        if (complete) notify(texts.sent);
-      } catch (error) {
-        onError(error, 'sent');
-        show(entry.value, { id: entry.id, dirty: true });
+      if (delay <= 0) return submit(entry, true);
+      if (!entry.id || changed(entry)) {
+        try {
+          await store(entry);
+        } catch (error) {
+          // Sent all the same when the time comes; the error shows then if it lasts.
+          console.warn('Draft not saved before sending', error);
+        }
       }
+      waiting.current++;
+      let undone = false;
+      const toast = current.current.notify(current.current.texts.sent, () => {
+        if (undone) return;
+        undone = true;
+        window.clearTimeout(timeout);
+        waiting.current--;
+        void enqueue(() => bringBack(entry));
+      });
+      const timeout = window.setTimeout(() => {
+        undone = true;
+        current.current.expire(toast);
+        void enqueue(() => submit(entry, false)).finally(() => {
+          waiting.current--;
+        });
+      }, delay);
     });
   };
 

@@ -14,7 +14,12 @@ export interface Settings {
   categories: boolean;
   /** A browser notification for each message arriving while the app is not in front. */
   notifyNewMail: boolean;
+  /** Seconds a message waits before it leaves, for "Undo" to take it back; 0 sends it at once. */
+  undoSend: UndoSend;
 }
+
+export const UNDO_SEND = [0, 5, 10, 20, 30] as const;
+export type UndoSend = (typeof UNDO_SEND)[number];
 
 const STORAGE_KEY = 'amana-settings';
 
@@ -43,6 +48,7 @@ export function loadSettings(): Settings {
     readingPane: oneOf(stored.readingPane, ['right', 'off'], 'right'),
     categories: oneOf(stored.categories, [true, false], true),
     notifyNewMail: oneOf(stored.notifyNewMail, [true, false], false),
+    undoSend: oneOf(stored.undoSend, UNDO_SEND, 5),
   };
 }
 

@@ -209,7 +209,16 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const composer = useComposer(initialDraft, {
     persist: persistDraft,
     storeAs: (value, folder) => storeAs(value, folder),
-    notify: (text, undo) => notify(text, undo),
+    notify: (text, undo) =>
+      notify(
+        text,
+        undo &&
+          (() => {
+            undo();
+            setToast(null);
+          }),
+      ),
+    expire: (id) => setToast((shown) => (shown?.id === id ? { ...shown, undo: undefined } : shown)),
     onError: (error, folder) => {
       if (error instanceof AuthError) return onSignOut(true);
       console.error(error);
@@ -423,7 +432,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const counts = unread?.views ?? {};
   const categoryUnread = unread?.categories ?? noUnread();
 
-  const notify = (text: string, undo?: () => void) => setToast({ id: Date.now(), text, undo });
+  const notify = (text: string, undo?: () => void) => {
+    const id = Date.now();
+    setToast({ id, text, undo });
+    return id;
+  };
 
   // Said once per search: the results shown are still those found in the list.
   useEffect(() => {
@@ -1209,7 +1222,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             identities={identities}
             contacts={contacts}
             onChange={composer.report}
-            onSend={composer.send}
+            onSend={(value) => composer.send(value, settings.undoSend * 1000)}
             onClose={composer.close}
             onDiscard={composer.discard}
           />

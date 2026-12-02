@@ -72,6 +72,32 @@ test('a file dropped on the minimized composer is attached, not opened by the br
   await expect(page).toHaveURL(/\/$/);
 });
 
+test('a message sent waits a few seconds, during which "Undo" brings it back', async ({ mailbox, page }) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+  await composer.getByLabel('Objet').fill('Repris à temps');
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  await expect(composer).toBeHidden();
+  await expect(mailbox.toast).toContainText('Message envoyé');
+  await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
+  await expect(composer.getByLabel('Objet')).toHaveValue('Repris à temps');
+  await expect(composer.getByTitle('camille@amana.test')).toBeVisible();
+
+  // Without a delay (a setting), it leaves at once.
+  await composer.getByRole('button', { name: 'Fermer et enregistrer' }).click();
+  await (await mailbox.sidebarButton('Paramètres')).click();
+  const settings = page.getByRole('dialog', { name: 'Paramètres' });
+  await settings.getByRole('group', { name: 'Délai d’annulation de l’envoi' }).getByText('Aucun').click();
+  await page.keyboard.press('Escape');
+  await mailbox.goTo('Brouillons');
+  await mailbox.openConversation('Repris à temps');
+  await mailbox.reader.getByRole('button', { name: 'Reprendre le brouillon' }).click();
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  await expect(mailbox.toast).toContainText('Message envoyé');
+  await expect(mailbox.toast.getByRole('button', { name: 'Annuler' })).toHaveCount(0);
+  await expect(mailbox.row('Repris à temps')).toHaveCount(0);
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
