@@ -227,6 +227,36 @@ export interface Draft {
   references?: string[];
 }
 
+/** A card of the person's address book. */
+export interface ContactCard {
+  id: string;
+  givenName: string;
+  surname: string;
+  /** Who it is, as shown: the name, else the organization or the first address. */
+  name: string;
+  emails: string[];
+  phones: string[];
+  organization: string;
+  title: string;
+  note: string;
+}
+
+/** A card as the form fills it in. */
+export type NewContactCard = Omit<ContactCard, 'id' | 'name'>;
+
+/** A person or a shared mailbox of the organization, as everyone in it may see them. */
+export interface DirectoryEntry {
+  id: string;
+  name: string;
+  email: string;
+}
+
+/** Who everyone may write to in the organization: the people still there, and the groups' shared mailboxes. */
+export interface OrganizationDirectory {
+  people: DirectoryEntry[];
+  groups: DirectoryEntry[];
+}
+
 /** A calendar the person can see: one of their own, or one shared with them. */
 export interface Calendar {
   id: string;

@@ -1,3 +1,4 @@
+import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
 import {
@@ -25,12 +26,15 @@ import type {
   Calendar,
   CalendarEvent,
   Contact,
+  ContactCard,
   Delegate,
   DemoEmail,
   Email,
   Label,
   MailAccount,
   NewCalendarEvent,
+  NewContactCard,
+  OrganizationDirectory,
   ParticipationStatus,
 } from '../types';
 import { toMbox } from './mbox';
@@ -38,6 +42,7 @@ import {
   type AdminApi,
   AdminError,
   type CalendarApi,
+  type ContactsApi,
   type ListQuery,
   type MailSource,
   type PersonalApi,
@@ -108,27 +113,33 @@ const CONTENT: Record<string, { emails: DemoEmail[]; labels: Label[]; me: Contac
 export function createDemoSource(): MailSource {
   const sources = new Map<string, MailSource>();
   // One organization for every mailbox of the session.
-  const { admin, personal } = createDemoOrganization();
-  const calendars = createDemoCalendars();
+  const { admin, personal, organization } = createDemoOrganization();
+  const shared = { admin, personal, calendars: createDemoCalendars(), contacts: createDemoContacts(organization) };
   const open = async (id: string) => {
     let source = sources.get(id);
     if (!source) {
-      source = createMailbox(id, open, admin, personal, calendars);
+      source = createMailbox(id, open, shared);
       sources.set(id, source);
     }
     return source;
   };
-  const own = createMailbox('own', open, admin, personal, calendars);
+  const own = createMailbox('own', open, shared);
   sources.set('own', own);
   return own;
+}
+
+/** What every mailbox of the session shares: the organization, the person's calendars and address book. */
+interface Shared {
+  admin: AdminApi;
+  personal: PersonalApi;
+  calendars: CalendarApi;
+  contacts: ContactsApi;
 }
 
 function createMailbox(
   accountId: string,
   openAccount: (id: string) => Promise<MailSource>,
-  admin: AdminApi,
-  personal: PersonalApi,
-  calendars: CalendarApi,
+  { admin, personal, calendars, contacts }: Shared,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -220,6 +231,7 @@ function createMailbox(
     }),
     openAccount,
     calendars,
+    contacts,
     admin,
     personal,
     exportPersonal: async () => {
@@ -557,7 +569,77 @@ function createDemoCalendars(): CalendarApi {
   };
 }
 
-function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
+/** The person's address book, kept for the visit: a few people they deal with outside the organization. */
+function createDemoContacts(organization: () => OrganizationDirectory): ContactsApi {
+  let next = 1;
+  const make = (fields: NewContactCard): ContactCard => {
+    const card = { id: `card${next++}`, ...fields };
+    return { ...card, name: cardName(card) };
+  };
+  const blank = { phones: [], organization: '', title: '', note: '' };
+  let cards: ContactCard[] = [
+    make({
+      ...blank,
+      givenName: 'Nora',
+      surname: 'Chevalier',
+      emails: ['nora.chevalier@client.example'],
+      phones: ['+33 6 12 34 56 78'],
+      organization: 'Chevalier & Associés',
+      title: 'Directrice financière',
+    }),
+    make({
+      ...blank,
+      givenName: 'Thomas',
+      surname: 'Petit',
+      emails: ['thomas.petit@example.org'],
+      note: 'Rencontré au salon de Lyon.',
+    }),
+    make({
+      ...blank,
+      givenName: 'Léa',
+      surname: 'Martin',
+      emails: ['lea@studio-martin.example'],
+      organization: 'Studio Martin',
+      title: 'Graphiste',
+    }),
+    make({
+      ...blank,
+      givenName: '',
+      surname: '',
+      emails: ['bonjour@librairie-du-coin.example'],
+      phones: ['04 78 00 00 00'],
+      organization: 'Librairie du Coin',
+    }),
+  ];
+  const find = (card: ContactCard) => {
+    if (!cards.some((c) => c.id === card.id)) throw new Error(`No card ${card.id}`);
+  };
+  return {
+    list: async () => sortCards(structuredClone(cards)),
+    create: async (fields) => {
+      const card = make(structuredClone(fields));
+      cards = [...cards, card];
+      return structuredClone(card);
+    },
+    update: async (card, fields) => {
+      find(card);
+      const updated = { id: card.id, ...structuredClone(fields), name: cardName(fields) };
+      cards = cards.map((c) => (c.id === card.id ? updated : c));
+      return structuredClone(updated);
+    },
+    remove: async (card) => {
+      find(card);
+      cards = cards.filter((c) => c.id !== card.id);
+    },
+    directory: async () => withGroupNames(organization()),
+  };
+}
+
+function createDemoOrganization(): {
+  admin: AdminApi;
+  personal: PersonalApi;
+  organization: () => OrganizationDirectory;
+} {
   const directory = structuredClone(DEMO_DIRECTORY);
   /** Automatic replies set on departed people's mailboxes. */
   const replies = new Map<string, string | null>();
@@ -754,5 +836,22 @@ function createDemoOrganization(): { admin: AdminApi; personal: PersonalApi } {
       for (const user of directory.users) user.groups = user.groups.filter((g) => g !== groupId);
     },
   };
-  return { admin, personal };
+  /** Who everyone may write to, as Amana's backend lists them: the people still there, the groups' mailboxes. */
+  const organization = (): OrganizationDirectory => {
+    const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+    return {
+      people: directory.users
+        .filter((u) => u.enabled)
+        .map((u) => ({
+          id: u.id,
+          name: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.username,
+          email: `${u.username}@${directory.domain}`,
+        }))
+        .sort(byName),
+      groups: directory.groups
+        .map((g) => ({ id: g.id, name: g.name, email: `${g.name}@${directory.domain}` }))
+        .sort(byName),
+    };
+  };
+  return { admin, personal, organization };
 }

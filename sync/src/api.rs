@@ -23,9 +23,10 @@
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
 //!   GET    /api/me                                   the person's colleagues and delegates
+//!   GET    /api/directory                            the organization's people and shared mailboxes, with their address
 //!   PUT    /api/me/delegates                         who may open their own mailbox
 //!
-//! The /api/me routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
+//! The /api/me and /api/directory routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
 
 use std::collections::HashMap;
@@ -282,6 +283,15 @@ impl Api {
                     Err(denied) => denied,
                 };
             }
+            ["api", "directory"] => {
+                if *method != Method::GET {
+                    return not_allowed(&[Method::GET]);
+                }
+                return match self.signed_in(authorization, now) {
+                    Ok(_) => self.organization(),
+                    Err(denied) => denied,
+                };
+            }
             ["api", "me", "delegates"] => {
                 if *method != Method::PUT {
                     return not_allowed(&[Method::PUT]);
@@ -392,6 +402,34 @@ impl Api {
                 "delegates": delegates_json(&me.delegates),
             }),
         )
+    }
+
+    /// Who everyone may write to: the people still here and the groups' shared mailboxes, each with its
+    /// address, sorted by name. Nothing else of the directory (no roles, delegates or departures).
+    fn organization(&mut self) -> Reply {
+        let directory = match self.directory.directory() {
+            Ok(directory) => directory,
+            Err(error) => return provider_failed(error),
+        };
+        let domain = &self.domain;
+        let address = |name: &str| mailbox_name(name).map(|local| format!("{local}@{domain}"));
+        let entry = |id: &str, name: String, email: String| json!({ "id": id, "name": name, "email": email });
+        let mut people: Vec<Value> = directory
+            .users
+            .iter()
+            .filter(|u| u.enabled)
+            .filter_map(|u| {
+                let name = [u.first_name.as_deref(), u.last_name.as_deref()].into_iter().flatten().collect::<Vec<_>>();
+                let name = if name.is_empty() { u.username.clone() } else { name.join(" ") };
+                Some(entry(&u.id, name, address(&u.username)?))
+            })
+            .collect();
+        let mut groups: Vec<Value> =
+            directory.groups.iter().filter_map(|g| Some(entry(&g.id, g.name.clone(), address(&g.name)?))).collect();
+        let by_name = |a: &Value, b: &Value| a["name"].as_str().cmp(&b["name"].as_str());
+        people.sort_by(by_name);
+        groups.sort_by(by_name);
+        (200, json!({ "people": people, "groups": groups }))
     }
 
     /// A person leaves: access cut at once, their mail handed to a successor until the purge, an
@@ -1448,6 +1486,36 @@ mod tests {
         assert_eq!(call(Method::POST, "/api/me", Value::Null).0, 405);
         assert_eq!(setup.api.respond(&Method::GET, "/api/me", None, b"", NOW).0, 401);
         assert_eq!(setup.changes(), ["delegates u2 =u1"]);
+    }
+
+    #[test]
+    fn everyone_sees_who_they_may_write_to_in_the_organization() {
+        let mut directory = directory();
+        directory.users[1].first_name = Some("Camille".into());
+        directory.users[1].last_name = Some("Laurent".into());
+        let mut gone = user("u3", "hugo", &["g1"]);
+        gone.enabled = false;
+        directory.users.push(gone);
+        let mut setup = Setup::new(Some(directory));
+        let token = bearer(&setup.signer, &[]);
+        let (status, body) = setup.api.respond(&Method::GET, "/api/directory", Some(&token), b"", NOW);
+        assert_eq!(status, 200);
+        assert_eq!(
+            body,
+            json!({
+                "people": [
+                    { "id": "u1", "name": "Camille Laurent", "email": "camille@amana.test" },
+                    { "id": "u2", "name": "moi", "email": "moi@amana.test" },
+                ],
+                "groups": [
+                    { "id": "g1", "name": "direction", "email": "direction@amana.test" },
+                    { "id": "g2", "name": "support", "email": "support@amana.test" },
+                ],
+            })
+        );
+        assert_eq!(setup.api.respond(&Method::GET, "/api/directory", None, b"", NOW).0, 401);
+        assert_eq!(setup.api.respond(&Method::POST, "/api/directory", Some(&token), b"", NOW).0, 405);
+        assert!(setup.changes().is_empty());
     }
 
     #[test]

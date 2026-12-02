@@ -1,4 +1,5 @@
 import {
+  BookUser,
   CalendarDays,
   Inbox,
   Keyboard,
@@ -13,6 +14,8 @@ import {
   Tag,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { suggestable } from './addressbook/cards';
+import { useAddressBook } from './addressbook/useAddressBook';
 import { Reminders } from './calendar/Reminders';
 import { CATEGORIES, type Category } from './categories';
 import { BulkBar } from './components/BulkBar';
@@ -62,6 +65,8 @@ import type { Attachment, Contact, Draft, Email, FolderId, StorageFolder, View }
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
 /** Downloaded when the calendar is first opened. */
 const CalendarApp = lazy(() => import('./calendar/CalendarApp'));
+/** Downloaded when the address book is first opened. */
+const ContactsApp = lazy(() => import('./addressbook/ContactsApp'));
 
 import { useAdminRoute } from './admin/route';
 import { useApp } from './apps';
@@ -135,6 +140,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   /** The app shown: the mail stays mounted under the calendar, a draft and the list as they were. */
   const [app, goApp] = useApp();
   const calendarOpen = app === 'calendar';
+  const contactsOpen = app === 'contacts';
   /** Conversations a label created from the "Labels" menu gets applied to. */
   const [labelTargets, setLabelTargets] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -276,9 +282,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const targets = checkedConversations.length > 0 ? checkedConversations : selected ? [selected] : [];
 
   const composing = draft !== null;
+  // Who to suggest while writing a message or an invitation: the address book, the organization,
+  // then whoever the mailbox wrote with.
+  const { cards, directory } = useAddressBook(source.contacts, composing || calendarOpen);
   const contacts = useMemo(
-    () => (composing || calendarOpen ? collectContacts(emails, me) : []),
-    [composing, calendarOpen, emails, me],
+    () => (composing || calendarOpen ? suggestable(cards, directory, collectContacts(emails, me), me) : []),
+    [composing, calendarOpen, cards, directory, emails, me],
   );
 
   // Unread badges, counted by the server: again whenever its state is read again.
@@ -701,7 +710,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const onKeyDown = (e: KeyboardEvent) => {
       // The administration has keys of its own; the mail's wait until it closes, and while the
       // calendar is shown.
-      if (adminOpen || calendarOpen) return;
+      if (adminOpen || calendarOpen || contactsOpen) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setDialog((d) => (d === 'palette' ? null : 'palette'));
@@ -756,6 +765,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         label: t.appNames.calendar,
         icon: CalendarDays,
         run: () => goApp('calendar'),
+      },
+      {
+        id: 'go:contacts',
+        group: t.goTo,
+        label: t.appNames.contacts,
+        icon: BookUser,
+        run: () => goApp('contacts'),
       },
       { id: 'new-label', group: t.actions, label: t.newLabel, icon: Plus, run: () => openLabelDialog() },
       {
@@ -816,7 +832,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   return (
     <>
       <div
-        hidden={calendarOpen}
+        hidden={calendarOpen || contactsOpen}
         className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]"
       >
         <Sidebar
@@ -1008,6 +1024,20 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
             calendars={source.calendars}
             contacts={contacts}
+          />
+        </Suspense>
+      )}
+      {contactsOpen && (
+        <Suspense fallback={null}>
+          <ContactsApp
+            onSwitchApp={goApp}
+            loadAccount={source.account}
+            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+            contacts={source.contacts}
+            onWrite={(to) => {
+              goApp('mail');
+              compose({ ...emptyDraft, to: [to] });
+            }}
           />
         </Suspense>
       )}

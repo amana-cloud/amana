@@ -19,11 +19,12 @@ configures.
 
 ## The parts
 
-**Web app** (`client/`). A single-page React app: mail, calendar and the administration. It signs
-people in with the identity provider (authorization code with PKCE) and keeps their access token in
-the browser. It speaks JMAP to the mail server for mail and calendars, and calls Amana's
-backend API for what JMAP does not cover (the administration, delegation). It also runs entirely
-in the browser on generated demo data, with no server at all.
+**Web app** (`client/`). A single-page React app: mail, calendar, contacts and the administration.
+It signs people in with the identity provider (authorization code with PKCE) and keeps their access
+token in the browser. It speaks JMAP to the mail server for mail, calendars and contacts, and calls
+Amana's backend API for what JMAP does not cover (the administration, delegation, the
+organization's directory). It also runs entirely in the browser on generated demo data, with no
+server at all.
 
 **Sync service** (`sync/`). One Rust binary with three jobs:
 
@@ -33,9 +34,11 @@ in the browser on generated demo data, with no server at all.
    every `SYNC_INTERVAL` seconds as a safety net. It also sets up the mail server once: the mail
    domain, the OpenID Connect directory the mail server checks tokens against, the antivirus milter,
    the limit on the messages each account sends in an hour.
-2. *Backend API* (`/api`). The administration and the person's own delegation settings. Admin
-   routes check the person's token and the admin role, then act with the sync service's own rights
-   on the identity provider: a person's token never reaches the provider's admin API.
+2. *Backend API* (`/api`). The administration, the person's own delegation settings, and the
+   organization's directory everyone may write to (the people still there and the shared mailboxes,
+   with their addresses: nothing else of the identity provider). Admin routes check the person's
+   token and the admin role, then act with the sync service's own rights on the identity provider:
+   a person's token never reaches the provider's admin API.
 3. *Relay* (`/jmap`). The mail server's only way in over HTTP. Requests go through as they came,
    streamed, with the person's own token; the relay reads no message and holds no rights of its
    own. It refuses passwords, so the mail server's administration, which shares the JMAP endpoint,
@@ -46,7 +49,7 @@ in the browser on generated demo data, with no server at all.
 (`crates/identity/src/directory.rs`), implemented for each (`issuerd.rs`, `keycloak.rs`): another provider can
 be added by implementing that trait.
 
-**Mail server** (Stalwart). Stores the mail and calendars, sends and receives over SMTP,
+**Mail server** (Stalwart). Stores the mail, calendars and contacts, sends and receives over SMTP,
 serves JMAP, and checks every request's token itself. Amana relies on its management API (JMAP,
 `urn:stalwart:jmap`) to set accounts up, so it cannot be swapped for another server today.
 
@@ -79,7 +82,7 @@ Adding a person from the administration:
 | Data | Kept by |
 | --- | --- |
 | People, groups, admin role, delegations, planned departures | Identity provider |
-| Mail, folders, calendars, storage limits, aliases, automatic replies | Mail server |
+| Mail, folders, calendars, contacts, storage limits, aliases, automatic replies | Mail server |
 | The "personal" mark on a folder | Mail server (folder metadata, written by the web app) |
 | Reading settings, sender rules, reminders already shown | The browser (local storage) |
 

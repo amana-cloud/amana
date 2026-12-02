@@ -9,6 +9,7 @@ import type {
   Calendar,
   CalendarEvent,
   Contact,
+  ContactCard,
   Delegate,
   DeparturePlan,
   Email,
@@ -16,6 +17,8 @@ import type {
   MailAccount,
   NewAdminUser,
   NewCalendarEvent,
+  NewContactCard,
+  OrganizationDirectory,
   ParticipationStatus,
   PersonalSettings,
 } from '../types';
@@ -120,6 +123,8 @@ export interface MailSource {
   personal: PersonalApi;
   /** Their calendars; absent when the server keeps none. */
   calendars?: CalendarApi;
+  /** Their address book, and the organization's directory; absent when the server keeps no contacts. */
+  contacts?: ContactsApi;
   /**
    * Ends the session on the server (token revoked). With `endSession`, also at
    * the identity provider, which may leave the page and come back signed out.
@@ -186,6 +191,18 @@ export interface CalendarApi {
 export type EventScope = 'occurrence' | 'series';
 
 export type CalendarPatch = Partial<Pick<Calendar, 'name' | 'color' | 'visible'>>;
+
+/** The person's own address book, and who is in their organization. */
+export interface ContactsApi {
+  /** Every card, sorted by name. */
+  list(): Promise<ContactCard[]>;
+  create(card: NewContactCard): Promise<ContactCard>;
+  /** Changes what the form shows; what another app keeps on the card (labels, other fields) stays. */
+  update(card: ContactCard, next: NewContactCard): Promise<ContactCard>;
+  remove(card: ContactCard): Promise<void>;
+  /** The organization's people and shared mailboxes, through Amana's backend. */
+  directory(): Promise<OrganizationDirectory>;
+}
 
 export interface PersonalApi {
   settings(): Promise<PersonalSettings>;
