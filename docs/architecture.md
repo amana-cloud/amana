@@ -82,7 +82,8 @@ Adding a person from the administration:
 | Data | Kept by |
 | --- | --- |
 | People, groups, admin role, delegations, planned departures | Identity provider |
-| Mail, folders, calendars, contacts, signatures, storage limits, aliases, automatic replies | Mail server |
+| Mail, folders, calendars, contacts, signatures, storage limits, aliases | Mail server |
+| The person's filters and automatic reply | Mail server (one Sieve script, `amana`, written by the web app) |
 | The "personal" mark on a folder | Mail server (folder metadata, written by the web app) |
 | Reading settings, new mail notifications on or off, sender rules, reminders already shown | The browser (local storage) |
 
