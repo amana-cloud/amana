@@ -905,47 +905,58 @@ export function organizedElsewhere(
 
 /**
  * JSCalendar participants of an event the person organizes: them, then those invited. Those
- * already invited keep their key and answer; new ones are asked for one. None: no participants.
+ * already invited are kept as they were (their key, answer, roles, kind, comment, delegation…),
+ * only their answer asked again when the event moved; new ones are asked for one. None: no participants.
  */
 export function participantsFor(
   invited: Contact[],
   organizer: Contact,
-  previous: EventParticipant[],
+  previous: Record<string, Participant> | null | undefined,
   /** The event moved: their answers were for another time, they are asked again. */
   moved = false,
 ): { participants: Record<string, Participant> | null; replyTo: { imip: string } | null } {
   if (invited.length === 0) return { participants: null, replyTo: null };
   const address = (email: string) => `mailto:${email}`;
-  const taken = new Set(previous.map((p) => p.key));
+  const kept = Object.entries(previous ?? {});
+  const find = (email: string) => kept.find(([, p]) => emailOf(p) === email);
+  const taken = new Set(kept.map(([key]) => key));
   let n = 0;
   const freshKey = () => {
     while (taken.has(`p${++n}`));
     return `p${n}`;
   };
   const own = addressOf(organizer.email);
+  const self = find(own);
   const participants: Record<string, Participant> = {
-    [previous.find((p) => p.email === own)?.key ?? 'organizer']: {
-      '@type': 'Participant',
-      name: organizer.name,
-      calendarAddress: address(own),
-      sendTo: { imip: address(own) },
-      roles: { owner: true, attendee: true },
+    [self?.[0] ?? 'organizer']: {
       participationStatus: 'accepted',
+      ...self?.[1],
+      '@type': 'Participant',
+      name: self?.[1].name || organizer.name,
+      calendarAddress: self?.[1].calendarAddress ?? address(own),
+      sendTo: self?.[1].sendTo ?? { imip: address(own) },
+      roles: { attendee: true, ...self?.[1].roles, owner: true },
     },
   };
   for (const contact of invited) {
     const email = addressOf(contact.email);
     if (email === own) continue;
-    const before = previous.find((p) => p.email === email);
-    participants[before?.key ?? freshKey()] = {
-      '@type': 'Participant',
-      name: contact.name || email,
-      calendarAddress: address(email),
-      sendTo: { imip: address(email) },
-      roles: { attendee: true },
-      participationStatus: (!moved && before?.status) || 'needs-action',
-      expectReply: true,
-    };
+    const before = find(email);
+    participants[before?.[0] ?? freshKey()] = before
+      ? {
+          ...before[1],
+          name: before[1].name || contact.name || email,
+          ...(moved ? { participationStatus: 'needs-action', expectReply: true } : {}),
+        }
+      : {
+          '@type': 'Participant',
+          name: contact.name || email,
+          calendarAddress: address(email),
+          sendTo: { imip: address(email) },
+          roles: { attendee: true },
+          participationStatus: 'needs-action',
+          expectReply: true,
+        };
   }
   return { participants, replyTo: { imip: address(own) } };
 }

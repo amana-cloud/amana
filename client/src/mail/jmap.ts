@@ -18,6 +18,7 @@ import {
   occurrenceChanged,
   occurrencesOfAll,
   overridesAfter,
+  type Participant,
   participantsFor,
   rescheduled,
   rulesFor,
@@ -45,7 +46,6 @@ import type {
   Contact,
   ContactCard,
   Email,
-  EventParticipant,
   Identity,
   Label,
   MailAccount,
@@ -284,7 +284,7 @@ type JmapEvent = JsEvent;
 function jmapEventOf(
   next: NewCalendarEvent,
   organizer: Contact,
-  previous: EventParticipant[] = [],
+  previous: Record<string, Participant> | null = null,
   moved = false,
   /** The alerts it has: those the form cannot show are kept. */
   previousAlerts: Record<string, Alert> | null = null,
@@ -2036,7 +2036,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       const moved = rescheduled(before, { ...timing, rules });
       const patch: Args = {
         calendarIds: { [next.calendar.id]: true },
-        ...jmapEventOf(next, own, event.participants, moved, current.useDefaultAlerts ? null : current.alerts),
+        ...jmapEventOf(next, own, current.participants, moved, current.useDefaultAlerts ? null : current.alerts),
       };
       // A new version for those invited (RFC 5546 §2.1.4), whether or not the server counts it itself.
       if (moved && patch.participants) patch.sequence = (current.sequence ?? 0) + 1;

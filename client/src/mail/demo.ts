@@ -11,7 +11,6 @@ import {
   occurrenceChanged,
   occurrencesOfAll,
   overridesAfter,
-  participantList,
   participantsFor,
   rescheduled,
   rulesFor,
@@ -705,7 +704,7 @@ function createDemoCalendars(): CalendarApi {
   const camille = { name: 'Camille Laurent', email: 'camille@amana.test' };
   /** Invited by the person, with the answers given: as the server would keep them. */
   const invites = (contacts: Contact[], answers: ParticipationStatus[]) => {
-    const { participants } = participantsFor(contacts, me, []);
+    const { participants } = participantsFor(contacts, me, null);
     for (const [i, p] of Object.values(participants ?? {})
       .slice(1)
       .entries())
@@ -921,9 +920,8 @@ function createDemoCalendars(): CalendarApi {
       : {},
     alerts: alertsFor(next.reminders, previous?.alerts) ?? {},
     ...(() => {
-      const before = previous ? participantList(previous.participants, previous.organizer) : [];
       const moved = !!previous && rescheduled(previous, { ...timingOf(next), rules: rulesFor(next) ?? previous.rules });
-      const { participants } = participantsFor(next.participants, me, before, moved);
+      const { participants } = participantsFor(next.participants, me, previous?.participants, moved);
       return {
         participants,
         organizer: participants ? me.email : null,
