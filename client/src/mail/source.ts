@@ -84,6 +84,12 @@ export type Change =
   | { type: 'create'; email: Email }
   | { type: 'destroy'; id: string };
 
+/** A file on the server, ready to be attached. */
+export interface Uploaded {
+  blobId: string;
+  type: string;
+}
+
 /** HTML body of a message, with its inline images. */
 export interface MessageHtml {
   html: string;
@@ -144,6 +150,13 @@ export interface MailSource {
   exportPersonal(): Promise<Blob>;
   /** Content of an attachment; absent when attachments have none (demo). */
   download?(attachment: Attachment): Promise<Blob>;
+  /**
+   * Puts a file attached in the composer on the server, saying how far it got (0 to 1); a message
+   * then refers to it. Absent when attachments carry no content.
+   */
+  upload?(file: File, progress: (done: number) => void, signal: AbortSignal): Promise<Uploaded>;
+  /** What the server accepts, in bytes: a file, and all the files of a message. */
+  limits: { file: number; message: number };
   /** Role, shared mailboxes and storage, read when the account panel opens (always current). */
   account(): Promise<AccountDetails>;
   /** The same session on another of `Mailbox.accounts`. */

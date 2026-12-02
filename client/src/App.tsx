@@ -1253,6 +1253,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             identities={identities}
             contacts={contacts}
             onChange={composer.report}
+            upload={source.upload}
+            limits={source.limits}
             onSend={(value) => composer.send(value, settings.undoSend * 1000)}
             schedule={
               source.scheduling && {

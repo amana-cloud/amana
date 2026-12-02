@@ -82,6 +82,7 @@ import {
   type PushOptions,
   SendLimitError,
   UnavailableError,
+  type Uploaded,
   type VacationApi,
 } from './source';
 import { type Unsubscribe, unsubscribeFrom } from './unsubscribe';
@@ -530,6 +531,13 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   const hasMetadata = METADATA in raw.capabilities;
   const hasPrincipals = PRINCIPALS in raw.capabilities;
   const hasQuota = QUOTA in raw.capabilities;
+  /** The largest file the server takes, and all the files of a message (RFC 8620, RFC 8621). */
+  const limits = {
+    file: raw.capabilities[CORE]?.maxSizeUpload ?? 50_000_000,
+    message:
+      raw.accounts[openAccountId ?? raw.primaryAccounts[MAIL]]?.accountCapabilities?.[MAIL]
+        ?.maxSizeAttachmentsPerEmail ?? 50_000_000,
+  };
   /** How far ahead the server holds a message back (FUTURERELEASE), in seconds; 0 when it does not. */
   const maxDelayedSend: number =
     raw.accounts[openAccountId ?? raw.primaryAccounts[MAIL]]?.accountCapabilities?.[SUBMISSION]?.maxDelayedSend ?? 0;
@@ -1413,6 +1421,36 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     });
     if (!res.ok) throw new Error(`Upload ${file.name}: ${res.status}`);
     return res.json();
+  }
+
+  /** An upload that says how far it got: fetch cannot, XMLHttpRequest can. */
+  async function uploadWithProgress(
+    file: File,
+    progress: (done: number) => void,
+    signal: AbortSignal,
+    retry = true,
+  ): Promise<Uploaded> {
+    const authorization = await auth.authorization();
+    const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', session.uploadUrl.replace('{accountId}', accountId));
+      xhr.setRequestHeader('authorization', authorization);
+      xhr.setRequestHeader('content-type', file.type || 'application/octet-stream');
+      xhr.upload.onprogress = (event) => event.lengthComputable && progress(event.loaded / event.total);
+      xhr.onload = () => resolve({ status: xhr.status, body: xhr.responseText });
+      xhr.onerror = () => reject(new Error(`Upload ${file.name}: network error`));
+      xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+      signal.addEventListener('abort', () => xhr.abort(), { once: true });
+      xhr.send(file);
+    });
+    if (response.status === 401 && retry) {
+      await auth.renew();
+      return uploadWithProgress(file, progress, signal, false);
+    }
+    if (response.status === 401 || response.status === 403) throw new AuthError();
+    if (response.status < 200 || response.status >= 300) throw new Error(`Upload ${file.name}: ${response.status}`);
+    progress(1);
+    return JSON.parse(response.body);
   }
 
   async function download(attachment: Attachment): Promise<Blob> {
@@ -2610,6 +2648,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     unsubscribeOptions,
     unsubscribe,
     download,
+    upload: uploadWithProgress,
+    limits,
     account,
     signOut: auth.signOut,
   };

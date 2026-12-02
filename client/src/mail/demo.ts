@@ -488,6 +488,22 @@ function createMailbox(
     unsubscribeOptions: async (email) => demoUnsubscribe[email.id] ?? null,
     unsubscribe: async () => {},
     html: async (email) => ({ html: demoHtml(email.id) ?? '', inline: {}, unverified: demoUnverified.has(email.id) }),
+    // Nothing goes anywhere: the time an upload takes, for the composer to show it.
+    upload: (file, progress, signal) =>
+      new Promise((resolve, reject) => {
+        let step = 0;
+        const timer = window.setInterval(() => {
+          progress(++step / 4);
+          if (step < 4) return;
+          window.clearInterval(timer);
+          resolve({ blobId: `demo-${crypto.randomUUID()}`, type: file.type });
+        }, 400);
+        signal.addEventListener('abort', () => {
+          window.clearInterval(timer);
+          reject(new DOMException('Upload cancelled', 'AbortError'));
+        });
+      }),
+    limits: { file: 25 * 1024 ** 2, message: 25 * 1024 ** 2 },
     // Everything the panel can show, so the demo shows all of it.
     account: async () => ({
       admin: true,

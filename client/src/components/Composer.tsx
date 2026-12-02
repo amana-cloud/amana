@@ -6,6 +6,7 @@ import { isValidEmail, parseAddresses } from '../contacts';
 import { cx } from '../cx';
 import { sameAddress } from '../format';
 import { useI18n } from '../i18n';
+import type { MailSource } from '../mail/source';
 import { resigned, signed } from '../signature';
 import type { Contact, Draft, Identity } from '../types';
 import { IconButton } from './IconButton';
@@ -26,6 +27,10 @@ interface Props {
   /** What the message holds, on every change (addresses being typed included). */
   onChange: (draft: Draft) => void;
   onSend: (draft: Draft) => void;
+  /** Puts a file attached on the server at once; absent when attachments carry no content. */
+  upload?: MailSource['upload'];
+  /** What the server takes, in bytes: a file, and all the files of a message. */
+  limits: MailSource['limits'];
   /** Sending at a time chosen (ISO 8601), no further ahead than `maxDelay` seconds; absent when the server cannot. */
   schedule?: { maxDelay: number; send: (draft: Draft, at: string) => void };
   onClose: (draft: Draft) => void;
@@ -105,6 +110,8 @@ export function Composer({
   contacts,
   onChange,
   onSend,
+  upload,
+  limits,
   schedule,
   onClose,
   onDiscard,
@@ -122,6 +129,13 @@ export function Composer({
   /** Cc and Bcc show once asked for, or when the draft has some. */
   const [shownFields, setShownFields] = useState({ cc: initial.cc.length > 0, bcc: initial.bcc.length > 0 });
   const [dragging, setDragging] = useState(false);
+  /** Files being put on the server: how far each got (0 to 1). */
+  const [uploads, setUploads] = useState<Map<File, number>>(() => new Map());
+  const aborts = useRef(new Map<File, AbortController>());
+  /** A file refused or that failed to upload, said under the message. */
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Closed while files were still uploading: it closes once they are on the server. */
+  const [closing, setClosing] = useState(false);
   /** What to ask before sending ("Send anyway?"), and how it then goes. */
   const [confirm, setConfirm] = useState<{ issues: string[]; go: () => void } | null>(null);
   /** "Send later" open: the time picked, as a datetime-local value. */
@@ -158,20 +172,96 @@ export function Composer({
   const complete: Draft = { ...draft, to: withPending('to'), cc: withPending('cc'), bcc: withPending('bcc') };
   const recipients = [...complete.to, ...complete.cc, ...complete.bcc];
   const invalid = recipients.some((c) => !isValidEmail(c.email));
-  const canSend = recipients.length > 0 && !invalid;
+  const uploading = uploads.size > 0;
+  const canSend = recipients.length > 0 && !invalid && !uploading;
 
   // Whoever keeps the draft knows it as it is, should the composer give way to something else.
   const changed = useRef(onChange);
   changed.current = onChange;
+  // A file still uploading is left out until it is on the server: saved, the draft refers to it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `complete` is derived from these.
-  useEffect(() => changed.current(complete), [draft, pending]);
+  useEffect(
+    () =>
+      changed.current({
+        ...complete,
+        attachments: complete.attachments.filter((a) => !(a.file && uploads.has(a.file))),
+      }),
+    [draft, pending, uploads],
+  );
+
+  // Uploads stop with the composer (what it held is saved without them).
+  useEffect(() => {
+    const running = aborts.current;
+    return () => {
+      for (const controller of running.values()) controller.abort();
+    };
+  }, []);
+
+  const close = () => (uploading ? setClosing(true) : onClose(complete));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closes once, when the last upload ends.
+  useEffect(() => {
+    if (closing && !uploading) onClose(complete);
+  }, [closing, uploading]);
 
   const set = <K extends keyof Draft>(field: K, value: Draft[K]) => setDraft((d) => ({ ...d, [field]: value }));
 
-  const attach = (files: FileList | null) => {
-    if (!files?.length) return;
-    const added = [...files].map((file) => ({ name: file.name, size: file.size, type: file.type, file }));
+  /** Puts a file on the server, its progress shown on its chip; one that fails is taken off. */
+  const start = (send: NonNullable<typeof upload>, file: File) => {
+    const controller = new AbortController();
+    aborts.current.set(file, controller);
+    setUploads((map) => new Map(map).set(file, 0));
+    const progress = (done: number) => setUploads((map) => (map.has(file) ? new Map(map).set(file, done) : map));
+    send(file, progress, controller.signal)
+      .then(
+        ({ blobId, type }) =>
+          setDraft((d) => ({
+            ...d,
+            attachments: d.attachments.map((a) => (a.file === file ? { ...a, blobId, type: type || a.type } : a)),
+          })),
+        (error) => {
+          if (controller.signal.aborted) return;
+          console.error(error);
+          setNotice(t.uploadFailed(file.name));
+          setDraft((d) => ({ ...d, attachments: d.attachments.filter((a) => a.file !== file) }));
+        },
+      )
+      .finally(() => {
+        aborts.current.delete(file);
+        setUploads((map) => {
+          const next = new Map(map);
+          next.delete(file);
+          return next;
+        });
+      });
+  };
+
+  /** Attaches files within the server's limits, said at once for those past them. */
+  const attach = (list: FileList | File[] | null) => {
+    const files = [...(list ?? [])];
+    if (files.length === 0) return;
+    setNotice(null);
+    let total = draft.attachments.reduce((sum, a) => sum + a.size, 0);
+    const accepted: File[] = [];
+    for (const file of files) {
+      if (file.size > limits.file) {
+        setNotice(t.fileTooLarge(file.name, formatSize(limits.file)));
+      } else if (total + file.size > limits.message) {
+        setNotice(t.attachmentsTooLarge(formatSize(limits.message)));
+      } else {
+        total += file.size;
+        accepted.push(file);
+      }
+    }
+    if (accepted.length === 0) return;
+    const added = accepted.map((file) => ({ name: file.name, size: file.size, type: file.type, file }));
     setDraft((d) => ({ ...d, attachments: [...d.attachments, ...added] }));
+    if (upload) for (const file of accepted) start(upload, file);
+  };
+
+  const removeAttachment = (index: number) => {
+    const file = draft.attachments[index].file;
+    if (file) aborts.current.get(file)?.abort();
+    set('attachments', draft.attachments.toSpliced(index, 1));
   };
 
   /** Sends, once the person confirmed what looks like an oversight: no subject, a file mentioned but missing. */
@@ -193,7 +283,7 @@ export function Composer({
       send();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      onClose(complete);
+      close();
     }
   };
 
@@ -268,13 +358,7 @@ export function Composer({
           className={ON_GREEN}
           onClick={() => setMinimized((m) => !m)}
         />
-        <IconButton
-          icon={X}
-          label={t.closeAndSave}
-          shortcut={t.escapeKey}
-          className={ON_GREEN}
-          onClick={() => onClose(complete)}
-        />
+        <IconButton icon={X} label={t.closeAndSave} shortcut={t.escapeKey} className={ON_GREEN} onClick={close} />
       </header>
 
       {!minimized && (
@@ -320,7 +404,23 @@ export function Composer({
             value={draft.body}
             placeholder={t.bodyPlaceholder}
             onChange={(e) => set('body', e.target.value)}
+            onPaste={(e) => {
+              // A picture pasted in the text comes along as an attachment.
+              const images = [...e.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+              if (images.length === 0) return;
+              e.preventDefault();
+              attach(images);
+            }}
           />
+
+          {(notice || closing) && (
+            <p
+              role={notice ? 'alert' : 'status'}
+              className={cx('mx-4 my-1 text-sm', notice ? 'text-fg-danger' : 'text-fg-muted')}
+            >
+              {notice ?? t.closingAfterUploads}
+            </p>
+          )}
 
           {draft.attachments.length > 0 && (
             <ul
@@ -335,12 +435,21 @@ export function Composer({
                 >
                   <FileText size={16} strokeWidth={1.5} />
                   <span className="text-fg truncate">{file.name}</span>
-                  <span className="text-fg-muted flex-none text-xs">{formatSize(file.size)}</span>
+                  {file.file && uploads.has(file.file) ? (
+                    <progress
+                      className="accent-accent-emphasis h-1.5 w-14 flex-none"
+                      value={uploads.get(file.file)}
+                      max={1}
+                      aria-label={t.uploadProgress(file.name)}
+                    />
+                  ) : (
+                    <span className="text-fg-muted flex-none text-xs">{formatSize(file.size)}</span>
+                  )}
                   <button
                     type="button"
                     className="text-fg-muted hover:bg-hover hover:text-fg grid size-6 flex-none place-items-center rounded-sm border-0 bg-transparent p-0"
                     aria-label={t.removeAttachment(file.name)}
-                    onClick={() => set('attachments', draft.attachments.toSpliced(i, 1))}
+                    onClick={() => removeAttachment(i)}
                   >
                     <X size={14} />
                   </button>
@@ -362,7 +471,7 @@ export function Composer({
               type="button"
               className="btn btn-primary"
               disabled={!canSend}
-              title={invalid ? t.fixInvalidAddresses : undefined}
+              title={invalid ? t.fixInvalidAddresses : uploading ? t.uploadingFiles : undefined}
               onClick={send}
             >
               <Send size={16} />

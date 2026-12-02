@@ -274,6 +274,50 @@ test('a message replied to or forwarded says so in the list, once the reply has 
   });
 });
 
+test('a file past the server’s limit is refused when attached, saying why', async ({ mailbox }) => {
+  const composer = await newMessage(mailbox);
+  await composer.locator('input[type=file]').setInputFiles({
+    name: 'video.mp4',
+    mimeType: 'video/mp4',
+    buffer: Buffer.alloc(26 * 1024 * 1024),
+  });
+  await expect(composer.getByRole('alert')).toHaveText(
+    'video.mp4 n’est pas joint : un fichier ne peut dépasser 25 Mo.',
+  );
+  await expect(composer.getByRole('list', { name: 'Pièces jointes' })).toHaveCount(0);
+});
+
+test('a file uploads as soon as it is attached, closing waits for it, and a pasted picture is attached too', async ({
+  mailbox,
+  isMobile,
+}) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByLabel('Objet').fill('Avec le compte rendu');
+  await composer.locator('input[type=file]').setInputFiles({
+    name: 'compte-rendu.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Relevé de décisions'),
+  });
+  await expect(composer.getByRole('progressbar', { name: 'Envoi de compte-rendu.txt' })).toBeVisible();
+  await expect(composer.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
+  await composer.getByRole('button', { name: 'Fermer et enregistrer' }).click();
+  await expect(composer.getByRole('status')).toContainText('dès que ses pièces jointes sont envoyées');
+  await expect(composer).toBeHidden();
+
+  await mailbox.goTo('Brouillons');
+  await mailbox.openConversation('Avec le compte rendu');
+  await expect(mailbox.reader).toContainText('compte-rendu.txt');
+  if (isMobile) return;
+  // A picture pasted in the text is attached.
+  await mailbox.reader.getByRole('button', { name: 'Reprendre le brouillon' }).click();
+  await composer.getByPlaceholder('Votre message…').evaluate((body) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' }));
+    body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(composer.getByRole('list', { name: 'Pièces jointes' })).toContainText('image.png');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');
