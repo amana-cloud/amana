@@ -1,6 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isEmptyDraft } from './compose';
 import type { Draft, Email } from './types';
+
+/** Pause in writing before the draft is saved, in ms. */
+const AUTOSAVE_DELAY = 2000;
 
 /**
  * Saves `message` in place of the version `previousId` (deleted once it is accepted); null only
@@ -44,6 +47,9 @@ function signature({ id: _, ...draft }: Draft): string {
   return JSON.stringify({ ...draft, attachments });
 }
 
+/** Holds something the server does not have yet. */
+const changed = (entry: Open) => entry.saved !== signature(entry.value);
+
 /**
  * The message being written, one at a time, kept on the server as a draft. Every step (opening
  * another, closing, sending, discarding) runs after the previous one: a draft is saved before the
@@ -56,13 +62,32 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   const [shown, setShown] = useState(first);
   const open = useRef<Open | null>(first && { key: first.key, value: first.draft, id: first.draft.id, saved: null });
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  /** Steps asked for and not done yet. */
+  const busy = useRef(0);
+  /** The next save while writing. */
+  const timer = useRef<number | undefined>(undefined);
 
   /** Runs after everything asked before it. */
   const enqueue = (task: () => Promise<void>) => {
-    const run = queue.current.then(task);
+    busy.current++;
+    const run = queue.current.then(task).finally(() => {
+      busy.current--;
+    });
     queue.current = run.catch((error) => console.error(error));
     return run;
   };
+
+  // Leaving the page while what is written is not on the server yet asks first.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (busy.current === 0 && !(open.current && changed(open.current))) return;
+      event.preventDefault();
+      // Older browsers ask only when a value is set.
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
 
   /** `dirty`: what it shows is not on the server (it was refused). */
   const show = (draft: Draft, { id = draft.id, dirty = false, fresh = false } = {}) => {
@@ -74,12 +99,11 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   /** Takes the open composer off the screen, for what comes next to keep or send its draft. */
   const take = (): Open | null => {
     const entry = open.current;
+    window.clearTimeout(timer.current);
     open.current = null;
     setShown(null);
     return entry;
   };
-
-  const changed = (entry: Open) => entry.saved !== signature(entry.value);
 
   /** Saves the draft as it is now, in place of its previous version. */
   const store = async (entry: Open) => {
@@ -103,12 +127,26 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     }
   };
 
-  /** What the composer holds now: called on every change. */
+  /** Saves the draft while it is being written; a failure waits for the next change, or the close. */
+  const autosave = (entry: Open) =>
+    enqueue(async () => {
+      // Closed, sent or saved meanwhile; a message not begun is not kept.
+      if (open.current !== entry || !changed(entry) || (!entry.id && isEmptyDraft(entry.value))) return;
+      try {
+        await store(entry);
+      } catch (error) {
+        console.warn('Draft not saved yet', error);
+      }
+    });
+
+  /** What the composer holds now: called on every change. A pause in writing saves it. */
   const report = (draft: Draft) => {
     const entry = open.current;
     if (!entry) return;
     entry.value = draft;
     if (entry.saved === null) entry.saved = signature(draft);
+    window.clearTimeout(timer.current);
+    if (changed(entry)) timer.current = window.setTimeout(() => void autosave(entry), AUTOSAVE_DELAY);
   };
 
   /**

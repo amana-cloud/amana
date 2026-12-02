@@ -32,3 +32,26 @@ test('opening another message keeps the one being written in Drafts', async ({ m
   await mailbox.openConversation('Premier jet');
   await expect(mailbox.reader).toContainText('À ne pas perdre.');
 });
+
+test('the message being written is saved as it goes, and leaving before warns', async ({ mailbox, page, isMobile }) => {
+  test.skip(isMobile, 'the composer covers the list on small screens');
+  await mailbox.goTo('Brouillons');
+  const composer = await newMessage(mailbox);
+  await composer.getByLabel('Objet').fill('Enregistré en cours de route');
+
+  // Not saved yet: leaving the page asks first.
+  const asked = page.waitForEvent('dialog');
+  // Kept on the page: the reload never ends.
+  page.reload().catch(() => {});
+  const dialog = await asked;
+  expect(dialog.type()).toBe('beforeunload');
+  await dialog.dismiss();
+
+  // A pause in typing saves it, the composer still open; then nothing is left to lose.
+  await expect(mailbox.row('Enregistré en cours de route')).toBeVisible();
+  await expect(composer).toBeVisible();
+  await composer.getByPlaceholder('Votre message…').fill('Suite');
+  await expect(mailbox.list.getByText('Suite')).toBeVisible();
+  // Each save replaces the previous one.
+  await expect(mailbox.row('Enregistré en cours de route')).toHaveCount(1);
+});
