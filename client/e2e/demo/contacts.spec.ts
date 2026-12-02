@@ -163,6 +163,90 @@ test('a contact’s photo is shown in the list and on their card, their initials
   );
 });
 
+/** Imports a file from the side panel (on small screens, opened from the menu first). */
+async function importFile(page: Page, name: string, mimeType: string, text: string) {
+  const menu = page.getByRole('button', { name: 'Menu' });
+  if (await menu.isVisible()) await menu.click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Importer (vCard, CSV)' }).click();
+  await (await chooser).setFiles({ name, mimeType, buffer: Buffer.from(text) });
+}
+
+test('a vCard file is imported, a card of an address already kept merged into it', async ({ mailbox, page }) => {
+  await openContacts(mailbox);
+  await importFile(
+    page,
+    'contacts.vcf',
+    'text/vcard',
+    [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'FN:Paul Morel',
+      'N:Morel;Paul;;;',
+      'EMAIL;TYPE=INTERNET:paul.morel@example.org',
+      'TEL;TYPE=CELL:+33 6 11 22 33 44',
+      'ORG:Atelier Morel',
+      'NOTE:Rencontré à Lyon\\, en mars.',
+      'END:VCARD',
+      // Nora, already kept: her new number joins her card.
+      'BEGIN:VCARD',
+      'VERSION:4.0',
+      'FN:Nora Chevalier',
+      'EMAIL:nora.chevalier@client.example',
+      'TEL:+33 1 40 00 00 00',
+      'END:VCARD',
+      '',
+    ].join('\r\n'),
+  );
+  await expect(mailbox.toast).toContainText('1 contact ajouté, 1 fusionné avec un contact existant');
+  await list(page)
+    .getByRole('button', { name: /Paul Morel/ })
+    .click();
+  const paul = page.getByRole('article', { name: 'Paul Morel' });
+  await expect(paul.getByText('+33 6 11 22 33 44')).toBeVisible();
+  await expect(paul.getByText('Rencontré à Lyon, en mars.')).toBeVisible();
+  await list(page)
+    .getByRole('button', { name: /Nora Chevalier/ })
+    .click();
+  const nora = page.getByRole('article', { name: 'Nora Chevalier' });
+  await expect(nora.getByText('+33 6 12 34 56 78')).toBeVisible();
+  await expect(nora.getByText('+33 1 40 00 00 00')).toBeVisible();
+});
+
+test('a CSV export of Outlook or Gmail is imported', async ({ mailbox, page }) => {
+  await openContacts(mailbox);
+  await importFile(
+    page,
+    'outlook.csv',
+    'text/csv',
+    [
+      'First Name,Last Name,E-mail Address,Mobile Phone,Company,Job Title',
+      'Inès,Garnier,ines.garnier@example.org,06 22 33 44 55,"Garnier, Fils et Cie",Architecte',
+    ].join('\r\n'),
+  );
+  await expect(mailbox.toast).toContainText('1 contact ajouté');
+  await list(page)
+    .getByRole('button', { name: /Inès Garnier/ })
+    .click();
+  await expect(
+    page.getByRole('article', { name: 'Inès Garnier' }).getByText('Architecte · Garnier, Fils et Cie'),
+  ).toBeVisible();
+});
+
+test('the address book is exported as a vCard file', async ({ mailbox, page }) => {
+  await openContacts(mailbox);
+  const menu = page.getByRole('button', { name: 'Menu' });
+  if (await menu.isVisible()) await menu.click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exporter en vCard' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('contacts.vcf');
+  const text = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
+  expect(text).toContain('FN:Nora Chevalier');
+  expect(text).toContain('EMAIL:thomas.petit@example.org');
+  expect(text.match(/BEGIN:VCARD/g)).toHaveLength(4);
+});
+
 test('a sender is added to the contacts from their message, once', async ({ mailbox, page }) => {
   await mailbox.openConversation("Point d'équipe de jeudi");
   const add = mailbox.reader.getByRole('button', { name: /^Ajouter Camille Laurent à mes contacts$/ });

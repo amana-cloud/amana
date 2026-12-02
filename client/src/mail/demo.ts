@@ -1070,6 +1070,9 @@ function createDemoContacts(organization: () => OrganizationDirectory): Contacts
       cards = [...cards, card];
       return structuredClone(card);
     },
+    createMany: async (list) => {
+      cards = [...cards, ...list.map((fields) => make(structuredClone(fields)))];
+    },
     update: async (card, fields) => {
       find(card);
       const updated = { id: card.id, ...structuredClone(fields), name: cardName(fields) };

@@ -245,6 +245,8 @@ export interface ContactsApi {
   /** Every card, sorted by name. */
   list(): Promise<ContactCard[]>;
   create(card: NewContactCard): Promise<ContactCard>;
+  /** Many at once (an address book imported), in as few requests as the server allows. */
+  createMany(cards: NewContactCard[]): Promise<void>;
   /** Changes what the form shows; what another app keeps on the card (labels, other fields) stays. */
   update(card: ContactCard, next: NewContactCard): Promise<ContactCard>;
   remove(card: ContactCard): Promise<void>;

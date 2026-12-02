@@ -718,6 +718,17 @@ export const fr = {
   pickContact: 'Choisissez quelqu’un pour voir sa fiche.',
   contactsUnavailable: 'Les contacts n’ont pas pu être chargés.',
   directoryUnavailable: 'L’annuaire de l’organisation n’a pas pu être chargé.',
+  importContacts: 'Importer (vCard, CSV)',
+  exportContacts: 'Exporter en vCard',
+  nothingToImport: 'Aucun contact trouvé dans ce fichier.',
+  contactsImported: (added: number, merged: number) =>
+    [
+      added === 1 ? '1 contact ajouté' : `${added} contacts ajoutés`,
+      ...(merged
+        ? [merged === 1 ? '1 fusionné avec un contact existant' : `${merged} fusionnés avec des contacts existants`]
+        : []),
+    ].join(', '),
+  contactsNotImported: 'L’import n’a pas abouti : une partie des contacts n’a pas été ajoutée.',
   contactNotSaved: 'Le contact n’a pas pu être enregistré.',
   givenName: 'Prénom',
   surname: 'Nom',

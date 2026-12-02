@@ -1,5 +1,5 @@
-import { ArrowLeft, BookUser, Building2, Mail, Menu, Phone, Plus, Search, Users } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, BookUser, Building2, Download, Mail, Menu, Phone, Plus, Search, Upload, Users } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppSwitcher } from '../components/AppSwitcher';
 import { Avatar } from '../components/Avatar';
@@ -19,6 +19,7 @@ import type {
 } from '../types';
 import { ContactDialog } from './ContactDialog';
 import { emptyCard, searchCards, sortCards } from './cards';
+import { importPlan, parseContacts, serializeVCards } from './exchange';
 import { addressBookChanged } from './useAddressBook';
 
 interface Props {
@@ -111,6 +112,42 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
     });
   };
 
+  /** A vCard or CSV file's cards added; those of an address already kept merged into its card. */
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const importFile = async (file: File) => {
+    if (!api || !cards) return;
+    const incoming = parseContacts(await file.text());
+    if (incoming.length === 0) {
+      setNotice(t.nothingToImport);
+      return;
+    }
+    const { create, update } = importPlan(incoming, cards);
+    setImporting(true);
+    try {
+      if (create.length > 0) await api.createMany(create);
+      for (const { card, next } of update) await api.update(card, next);
+      setNotice(t.contactsImported(create.length, update.length));
+    } catch (error) {
+      console.error(error);
+      setNotice(t.contactsNotImported);
+    } finally {
+      setImporting(false);
+      // What the server has now, whatever it took.
+      api.list().then(setCards, console.error);
+      addressBookChanged();
+    }
+  };
+  /** The person's cards, as a vCard file other apps read. */
+  const exportCards = () => {
+    const url = URL.createObjectURL(new Blob([serializeVCards(cards ?? [])], { type: 'text/vcard' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'contacts.vcf';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const entries: (ContactCard | DirectoryEntry)[] = useMemo(() => {
     if (section === 'mine') return searchCards(cards ?? [], query);
     const list = (section === 'people' ? directory?.people : directory?.groups) ?? [];
@@ -197,6 +234,40 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
             </div>
           ))}
         </nav>
+        {api && (
+          <div className="mt-auto flex flex-col gap-0.5 pt-4">
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".vcf,.vcard,.csv,text/vcard,text/csv"
+              className="hidden"
+              aria-label={t.importContacts}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void importFile(file);
+              }}
+            />
+            <button
+              type="button"
+              disabled={importing || !cards}
+              className="hover:bg-sidebar-hover hover:text-sidebar-fg-active flex h-9 w-full items-center gap-3 rounded-md px-3 text-left transition-colors disabled:opacity-60"
+              onClick={() => fileInput.current?.click()}
+            >
+              <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+              {t.importContacts}
+            </button>
+            <button
+              type="button"
+              disabled={!cards?.length}
+              className="hover:bg-sidebar-hover hover:text-sidebar-fg-active flex h-9 w-full items-center gap-3 rounded-md px-3 text-left transition-colors disabled:opacity-60"
+              onClick={exportCards}
+            >
+              <Download size={16} strokeWidth={1.75} aria-hidden="true" />
+              {t.exportContacts}
+            </button>
+          </div>
+        )}
       </aside>
       {menuOpen && (
         <button

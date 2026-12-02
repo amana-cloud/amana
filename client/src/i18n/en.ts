@@ -673,6 +673,17 @@ export const en: Messages = {
   pickContact: 'Choose someone to see their card.',
   contactsUnavailable: 'Your contacts could not be loaded.',
   directoryUnavailable: 'The organization’s directory could not be loaded.',
+  importContacts: 'Import (vCard, CSV)',
+  exportContacts: 'Export as vCard',
+  nothingToImport: 'No contact found in this file.',
+  contactsImported: (added: number, merged: number) =>
+    [
+      added === 1 ? '1 contact added' : `${added} contacts added`,
+      ...(merged
+        ? [merged === 1 ? '1 merged with an existing contact' : `${merged} merged with existing contacts`]
+        : []),
+    ].join(', '),
+  contactsNotImported: 'The import did not finish: some contacts were not added.',
   contactNotSaved: 'The contact could not be saved.',
   givenName: 'First name',
   surname: 'Last name',

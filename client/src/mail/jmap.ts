@@ -2210,6 +2210,18 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       for (const card of cards) rawCards.set(card.id, card);
       return sortCards(cards.map(cardOf));
     },
+    async createMany(list) {
+      const book = await defaultAddressBook(account);
+      // A hundred a call: well within what servers take in one /set.
+      for (const batch of chunks(list, 100)) {
+        const create = Object.fromEntries(
+          batch.map((next, i) => [`c${i}`, { addressBookIds: { [book]: true }, ...jmapCardOf(next) }]),
+        );
+        const result = await setCard(account, { create });
+        if (result.notCreated && Object.keys(result.notCreated as object).length > 0)
+          throw new Error('Some cards were refused');
+      }
+    },
     async create(next) {
       const card = { addressBookIds: { [await defaultAddressBook(account)]: true }, ...jmapCardOf(next) };
       const result = await setCard(account, { create: { c: card } });
