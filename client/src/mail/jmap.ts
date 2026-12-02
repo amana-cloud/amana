@@ -1,25 +1,19 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { addDays, isoDate } from '../calendar/dates';
+import { invitationOf, type JsEvent, seriesOf } from '../calendar/jscalendar';
 import {
-  type Alert,
   addressOf,
   alertsOf,
-  type EventSeries,
+  answered,
   locationsOf,
-  meOf,
-  type Override,
-  occurrences,
   occurrencesOfAll,
-  organizedElsewhere,
   overrideOf,
   overridesAfter,
-  type Participant,
   participantsFor,
   type RecurrenceRule,
   rulesFor,
   timingOf,
 } from '../calendar/recurrence';
-import { type CustomZone, zoneOfDefinition } from '../calendar/zone';
 import {
   CATEGORIES,
   CATEGORY_KEYWORDS,
@@ -275,25 +269,7 @@ interface JmapCalendar {
  * JSCalendar event (RFC 8984) as JMAP for Calendars serves it. Read whole: Stalwart leaves
  * recurrenceRules out when it is asked for by name.
  */
-interface JmapEvent {
-  id: string;
-  calendarIds?: Record<string, boolean>;
-  title?: string;
-  showWithoutTime?: boolean;
-  start: string;
-  timeZone?: string | null;
-  timeZones?: Record<string, CustomZone> | null;
-  duration?: string;
-  description?: string | null;
-  locations?: Record<string, { name?: string | null }> | null;
-  recurrenceRules?: RecurrenceRule[] | null;
-  recurrenceOverrides?: Record<string, Override> | null;
-  alerts?: Record<string, Alert> | null;
-  participants?: Record<string, Participant> | null;
-  organizerCalendarAddress?: string | null;
-  replyTo?: { imip?: string } | null;
-  status?: string | null;
-}
+type JmapEvent = JsEvent;
 
 /** What the app writes of an event: what it is, when, where, and how it repeats ("custom" rules kept). */
 function jmapEventOf(next: NewCalendarEvent, organizer: Contact, previous: EventParticipant[] = []): Args {
@@ -1816,32 +1792,6 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     .filter(([, account]) => CALENDARS in account.accountCapabilities)
     .map(([id, account]) => ({ id, name: account.name, own: id === ownCalendarsId }));
 
-  const seriesOf = (e: JmapEvent, calendar: Calendar, mine: string[]): EventSeries => {
-    const organizer = e.participants ? addressOf(e.organizerCalendarAddress ?? e.replyTo?.imip) || null : null;
-    return {
-      id: e.id,
-      accountId: calendar.accountId,
-      calendarId: calendar.id,
-      title: e.title ?? '',
-      locations: e.locations ?? null,
-      description: e.description ?? '',
-      allDay: e.showWithoutTime ?? false,
-      start: e.start,
-      // A zone the event defines itself (iCalendar's VTIMEZONE, Outlook's own names): read from it.
-      timeZone:
-        (e.timeZone && e.timeZones?.[e.timeZone] && zoneOfDefinition(e.timeZones[e.timeZone])) || e.timeZone || null,
-      duration: e.duration ?? 'PT0S',
-      rules: e.recurrenceRules ?? [],
-      overrides: e.recurrenceOverrides ?? {},
-      alerts: e.alerts ?? {},
-      participants: e.participants ?? null,
-      organizer,
-      me: meOf(e.participants, organizer, mine),
-      organizedElsewhere: organizedElsewhere(e.participants, organizer, mine),
-      cancelled: e.status === 'cancelled',
-    };
-  };
-
   /** The person's addresses as a participant, the default one first: fetched once. */
   let participantAddresses: Promise<Contact[]> | null = null;
   const participantIdentities = () => {
@@ -2027,9 +1977,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         [CALENDARS, CALENDARS_PARSE],
         [['CalendarEvent/parse', { accountId, blobIds: [part.blobId] }, 'p']],
       );
-      const [invited] = ((parsed.parsed as Record<string, { uid?: string }[]> | null)?.[part.blobId] ?? []) as {
-        uid?: string;
-      }[];
+      const [invited] = ((parsed.parsed as Record<string, JmapEvent[]> | null)?.[part.blobId] ?? []) as JmapEvent[];
       if (!invited?.uid) return null;
       // The server put the invitation in the person's own calendar: found there by its UID.
       const [, got] = await request(
@@ -2050,14 +1998,16 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       );
       if (!calendar) return null;
       const mine = (await participantIdentities()).map((p) => p.email);
-      const series = seriesOf(event, calendar, mine);
-      // Its first time: a repeating event is answered for the whole series.
-      const start = new Date(`${event.start.slice(0, 10)}T00:00:00Z`);
-      const [first] = occurrences(series, addDays(start, -1), addDays(start, 2), floatingZone);
-      return first ?? null;
+      return invitationOf(invited, seriesOf(event, calendar, mine), mine, floatingZone);
     },
-    async respond(event, status) {
+    async respond(event, status, scope) {
       if (!event.me) return;
+      if (event.occurrence && scope === 'occurrence') {
+        const overrides = await overridesOf(event);
+        overrides[event.occurrence] = answered(overrides[event.occurrence] ?? {}, event.me, status);
+        await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
+        return;
+      }
       await setEvent(event.accountId, {
         update: { [event.id]: { [`participants/${event.me}/participationStatus`]: status } },
       });

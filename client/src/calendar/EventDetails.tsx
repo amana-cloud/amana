@@ -17,8 +17,8 @@ interface Props {
   zone: string;
   onEdit: (scope: EventScope) => void;
   onDelete: (scope: EventScope) => void;
-  /** The person's answer to an invitation. */
-  onRespond: (status: ParticipationStatus) => void;
+  /** The person's answer to an invitation: of a repeating one, for this occurrence or the series. */
+  onRespond: (status: ParticipationStatus, scope: EventScope) => void;
   onClose: () => void;
 }
 
@@ -41,6 +41,8 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onRespon
   const { t, lang } = useI18n();
   /** Of a repeating event, which change waits for its scope; of another, the deletion waiting to be confirmed. */
   const [pending, setPending] = useState<'edit' | 'delete' | null>(null);
+  /** Of a repeating event, the answer waiting for its scope. */
+  const [answer, setAnswer] = useState<ParticipationStatus | null>(null);
   const repeating = event.occurrence !== null;
   const title = event.title || t.untitledEvent;
   const ownCalendar = calendar?.editable ?? false;
@@ -158,13 +160,36 @@ export function EventDetails({ event, calendar, zone, onEdit, onDelete, onRespon
                   type="button"
                   aria-pressed={mine.status === status}
                   className={cx('btn', mine.status === status ? 'btn-primary' : 'btn-secondary')}
-                  onClick={() => onRespond(status)}
+                  onClick={() => (repeating ? setAnswer(status) : onRespond(status, 'series'))}
                 >
                   {t[label]}
                 </button>
               ))}
             </span>
           </fieldset>
+        )}
+        {answer && (
+          <div role="alert" className="bg-canvas-muted flex flex-col gap-3 rounded-md p-3">
+            <p>{t.answerWhich}</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" className="btn btn-secondary" onClick={() => setAnswer(null)}>
+                {t.cancel}
+              </button>
+              {(['occurrence', 'series'] as const).map((scope) => (
+                <button
+                  key={scope}
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setAnswer(null);
+                    onRespond(answer, scope);
+                  }}
+                >
+                  {scope === 'occurrence' ? t.thisOccurrence : t.wholeSeries}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         {deletable && !changeable && !pending && (

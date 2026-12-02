@@ -46,7 +46,14 @@ import type { Forms } from './i18n/fr';
 import { adjustCounts } from './mail/counts';
 import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
 import { saveFile } from './mail/mbox';
-import { AuthError, type ListQuery, type Mailbox, type MailSource, SendLimitError } from './mail/source';
+import {
+  AuthError,
+  type EventScope,
+  type ListQuery,
+  type Mailbox,
+  type MailSource,
+  SendLimitError,
+} from './mail/source';
 import { type ForgetLists, useList } from './mail/useList';
 import { DESTROY_DELAY, useMailbox } from './mail/useMailbox';
 import { useNewMailNotifications } from './mail/useNewMailNotifications';
@@ -335,8 +342,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return {
       zone,
       load: (email: Email) => api.fromMessage(email, zone),
-      respond: (event: CalendarEvent, status: ParticipationStatus) =>
-        api.respond(event, status).then(() => void calendarChanged()),
+      respond: (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) =>
+        api.respond(event, status, scope).then(() => void calendarChanged()),
     };
   }, [source]);
   // Who to suggest while writing a message or an invitation: the address book, the organization,

@@ -17,9 +17,18 @@ import { useEffect, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { excerpt, sameAddress } from '../format';
 import { useI18n } from '../i18n';
-import type { MessageHtml } from '../mail/source';
+import type { EventScope, MessageHtml } from '../mail/source';
 import { type Conversation, replyTarget as findReplyTarget, type Scope, splitQuote } from '../threads';
-import type { Attachment, CalendarEvent, Contact, Draft, Email, Label, ParticipationStatus } from '../types';
+import type {
+  Attachment,
+  CalendarEvent,
+  Contact,
+  Draft,
+  Email,
+  Invitation,
+  Label,
+  ParticipationStatus,
+} from '../types';
 import { Avatar } from './Avatar';
 import { ConversationActions, type ConversationHandlers } from './ConversationActions';
 import { IconButton } from './IconButton';
@@ -75,8 +84,8 @@ interface Props extends ConversationHandlers {
 /** How a message's invitation is read and answered. */
 export interface Invitations {
   zone: string;
-  load: (email: Email) => Promise<CalendarEvent | null>;
-  respond: (event: CalendarEvent, status: ParticipationStatus) => Promise<void>;
+  load: (email: Email) => Promise<Invitation | null>;
+  respond: (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) => Promise<void>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */

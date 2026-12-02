@@ -1,0 +1,122 @@
+import type { Calendar, CalendarEvent, Invitation } from '../types';
+import { addDays } from './dates';
+import {
+  type Alert,
+  addressOf,
+  type EventSeries,
+  meOf,
+  type Override,
+  occurrences,
+  organizedElsewhere,
+  type Participant,
+  type RecurrenceRule,
+} from './recurrence';
+import { type CustomZone, instantOf, wallClock, zoneOfDefinition } from './zone';
+
+/**
+ * A JSCalendar event (RFC 8984) as JMAP for Calendars serves it, or as CalendarEvent/parse reads
+ * one from a message (an iTIP one, RFC 5546, with its method): the fields the app reads.
+ */
+export interface JsEvent {
+  id: string;
+  uid?: string;
+  /** iTIP: what the message does with the event (request, reply, cancel…), lower-cased. */
+  method?: string | null;
+  sequence?: number;
+  /** Of an occurrence sent on its own: which one, in recurrenceIdTimeZone (or its own zone). */
+  recurrenceId?: string | null;
+  recurrenceIdTimeZone?: string | null;
+  calendarIds?: Record<string, boolean>;
+  title?: string;
+  showWithoutTime?: boolean;
+  start: string;
+  timeZone?: string | null;
+  timeZones?: Record<string, CustomZone> | null;
+  duration?: string;
+  description?: string | null;
+  locations?: Record<string, { name?: string | null }> | null;
+  recurrenceRules?: RecurrenceRule[] | null;
+  recurrenceOverrides?: Record<string, Override> | null;
+  alerts?: Record<string, Alert> | null;
+  useDefaultAlerts?: boolean;
+  participants?: Record<string, Participant> | null;
+  organizerCalendarAddress?: string | null;
+  replyTo?: { imip?: string } | null;
+  status?: string | null;
+}
+
+/** An event as the calendar computes its occurrences, in this calendar; the person's addresses tell theirs apart. */
+export function seriesOf(e: JsEvent, calendar: Pick<Calendar, 'id' | 'accountId'>, mine: string[]): EventSeries {
+  const organizer = e.participants ? addressOf(e.organizerCalendarAddress ?? e.replyTo?.imip) || null : null;
+  return {
+    id: e.id,
+    accountId: calendar.accountId,
+    calendarId: calendar.id,
+    title: e.title ?? '',
+    locations: e.locations ?? null,
+    description: e.description ?? '',
+    allDay: e.showWithoutTime ?? false,
+    start: e.start,
+    // A zone the event defines itself (iCalendar's VTIMEZONE, Outlook's own names): read from it.
+    timeZone:
+      (e.timeZone && e.timeZones?.[e.timeZone] && zoneOfDefinition(e.timeZones[e.timeZone])) || e.timeZone || null,
+    duration: e.duration ?? 'PT0S',
+    rules: e.recurrenceRules ?? [],
+    overrides: e.recurrenceOverrides ?? {},
+    alerts: e.alerts ?? {},
+    participants: e.participants ?? null,
+    organizer,
+    me: meOf(e.participants, organizer, mine),
+    organizedElsewhere: organizedElsewhere(e.participants, organizer, mine),
+    cancelled: e.status === 'cancelled',
+  };
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** The occurrence an iTIP message is about, as its series keys it: its RECURRENCE-ID, in the series' zone. */
+export function occurrenceOf(parsed: JsEvent, series: EventSeries): string | null {
+  if (!parsed.recurrenceId) return null;
+  const id = parsed.recurrenceId.length === 10 ? `${parsed.recurrenceId}T00:00:00` : parsed.recurrenceId;
+  const zone = parsed.recurrenceIdTimeZone ?? parsed.timeZone ?? null;
+  if (series.allDay || !zone || !series.timeZone || zone === series.timeZone) return id.slice(0, 19);
+  const there = wallClock(instantOf(id.slice(0, 16), zone), series.timeZone);
+  return `${there.getFullYear()}-${pad(there.getMonth() + 1)}-${pad(there.getDate())}T${pad(there.getHours())}:${pad(there.getMinutes())}:${id.slice(17, 19) || '00'}`;
+}
+
+/** An occurrence of a series, by its key; or its first, for none. null when it is not there (removed). */
+export function occurrenceAt(series: EventSeries, id: string | null, floatingZone: string): CalendarEvent | null {
+  const at = id ?? series.start;
+  const moved = id ? series.overrides[id]?.start : undefined;
+  // Around its date, or the date it was moved to, wide enough for any zone.
+  const days = [at, moved ?? at].map((d) => new Date(`${d.slice(0, 10)}T00:00:00Z`).getTime());
+  const from = addDays(new Date(Math.min(...days)), -2);
+  const to = addDays(new Date(Math.max(...days)), 3);
+  const list = occurrences(series, from, to, floatingZone);
+  if (!id) return list.find((e) => e.occurrence === null || e.occurrence === series.start) ?? list[0] ?? null;
+  return list.find((e) => e.occurrence === id) ?? null;
+}
+
+/**
+ * What an invitation's message shows: the event as the calendar keeps it (`stored`), the occurrence
+ * it is about when it is about one, called off when the message cancels it.
+ */
+export function invitationOf(
+  parsed: JsEvent,
+  stored: EventSeries | null,
+  mine: string[],
+  floatingZone: string,
+): Invitation | null {
+  const method = (parsed.method ?? 'publish').toLowerCase();
+  const series = stored ?? seriesOf(parsed, { id: '', accountId: '' }, mine);
+  const occurrence = stored ? occurrenceOf(parsed, stored) : null;
+  // Of an occurrence the calendar no longer has (cancelled and removed), the message's own.
+  const own = { ...seriesOf(parsed, { id: series.calendarId, accountId: series.accountId }, mine), id: series.id };
+  const event = occurrenceAt(series, occurrence, floatingZone) ?? occurrenceAt(own, null, floatingZone);
+  if (!event) return null;
+  return {
+    method,
+    occurrence,
+    event: method === 'cancel' ? { ...event, cancelled: true } : event,
+  };
+}

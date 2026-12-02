@@ -1,11 +1,12 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
+import { invitationOf, type JsEvent } from '../calendar/jscalendar';
 import {
   alertsOf,
+  answered,
   type EventSeries,
   locationsOf,
-  occurrences,
   occurrencesOfAll,
   overrideOf,
   overridesAfter,
@@ -757,6 +758,27 @@ function createDemoCalendars(): CalendarApi {
       me: 'me',
       organizedElsewhere: true,
     }),
+    // Every Tuesday, Léa's: one of the next ones moved, another called off, each by its own message.
+    timed('committee', personal, 'Comité de lecture', -6, '11:00', 'PT1H', {
+      rules: rulesOf('weekly'),
+      participants: {
+        lea: {
+          name: lea.name,
+          calendarAddress: `mailto:${lea.email}`,
+          roles: { owner: true },
+          participationStatus: 'accepted',
+        },
+        me: {
+          name: me.name,
+          calendarAddress: `mailto:${me.email}`,
+          roles: { attendee: true },
+          participationStatus: 'accepted',
+        },
+      },
+      organizer: lea.email,
+      me: 'me',
+      organizedElsewhere: true,
+    }),
     // Forwarded by a colleague: Léa organizes it, the person is not among those she invited.
     timed('launch', personal, 'Lancement du site', 4, '17:00', 'PT1H', {
       participants: {
@@ -789,6 +811,35 @@ function createDemoCalendars(): CalendarApi {
     },
   ];
   const find = (event: CalendarEvent) => series.find((e) => e.id === event.id && e.accountId === event.accountId);
+  /**
+   * The calendar parts of the demo's messages, by their blob, as the server parses them: the
+   * events they are about (by UID, the demo's ids), and what they do with them.
+   */
+  const messages: Record<string, () => JsEvent> = {
+    'invitation:workshop': () => ({ id: '', uid: 'workshop', method: 'request', start: `${day(3)}T10:00:00` }),
+    // The Tuesday committee of next week, moved to the afternoon: answered for that day alone.
+    'invitation:committee-moved': () => ({
+      id: '',
+      uid: 'committee',
+      method: 'request',
+      recurrenceId: `${day(8)}T11:00:00`,
+      start: `${day(8)}T15:00:00`,
+      timeZone: zone,
+    }),
+    // The one of the week after, called off.
+    'invitation:committee-cancelled': () => ({
+      id: '',
+      uid: 'committee',
+      method: 'cancel',
+      recurrenceId: `${day(15)}T11:00:00`,
+      start: `${day(15)}T11:00:00`,
+      timeZone: zone,
+      status: 'cancelled',
+    }),
+  };
+  // As the server would have it already: the committee moved, from the message that moved it.
+  const committee = series.find((e) => e.id === 'committee');
+  if (committee) committee.overrides[`${day(8)}T11:00:00`] = { start: `${day(8)}T15:00:00` };
   const fromForm = (id: string, next: NewCalendarEvent, previous?: EventSeries): EventSeries => ({
     id,
     accountId: next.calendar.accountId,
@@ -840,17 +891,22 @@ function createDemoCalendars(): CalendarApi {
       }
       series.splice(series.indexOf(found), 1, fromForm(found.id, form, found));
     },
-    respond: async (event, status) => {
-      const mine = event.me ? find(event)?.participants?.[event.me] : undefined;
-      if (mine) mine.participationStatus = status;
+    respond: async (event, status, scope) => {
+      const found = find(event);
+      if (!found || !event.me) return;
+      if (event.occurrence && scope === 'occurrence')
+        found.overrides[event.occurrence] = answered(found.overrides[event.occurrence] ?? {}, event.me, status);
+      else {
+        const mine = found.participants?.[event.me];
+        if (mine) mine.participationStatus = status;
+      }
     },
-    // The demo's invitations name their event by its id ("invitation:workshop").
     fromMessage: async (email, floatingZone) => {
       const part = email.attachments?.find((a) => a.type === 'text/calendar');
-      const found = series.find((e) => part?.blobId === `invitation:${e.id}`);
-      if (!found) return null;
-      const start = new Date(`${found.start.slice(0, 10)}T00:00:00Z`);
-      return occurrences(found, addDays(start, -1), addDays(start, 2), floatingZone)[0] ?? null;
+      const parsed = part?.blobId ? messages[part.blobId]?.() : undefined;
+      if (!parsed) return null;
+      const stored = series.find((e) => e.id === parsed.uid) ?? null;
+      return invitationOf(parsed, stored, [me.email], floatingZone);
     },
     deleteEvent: async (event, scope) => {
       const found = find(event);

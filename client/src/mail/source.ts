@@ -15,6 +15,7 @@ import type {
   Email,
   FilterRule,
   Identity,
+  Invitation,
   Label,
   MailAccount,
   NewAdminUser,
@@ -218,13 +219,16 @@ export interface CalendarApi {
   updateEvent(event: CalendarEvent, next: NewCalendarEvent, scope: EventScope): Promise<void>;
   /** Gone for good, on the server: the event, or of a repeating one, this occurrence or the series. */
   deleteEvent(event: CalendarEvent, scope: EventScope): Promise<void>;
-  /** The person's answer to an invitation (`event.me`), for the whole series; its organizer is told. */
-  respond(event: CalendarEvent, status: ParticipationStatus): Promise<void>;
   /**
-   * The event a message invites the person to (its calendar part), as their calendar keeps it; null
-   * when it carries none, or the event is not in their calendars (any more).
+   * The person's answer to an invitation (`event.me`): of a repeating one, for this occurrence alone
+   * or the whole series. Its organizer is told.
    */
-  fromMessage(email: Email, floatingZone: string): Promise<CalendarEvent | null>;
+  respond(event: CalendarEvent, status: ParticipationStatus, scope: EventScope): Promise<void>;
+  /**
+   * The event a message is about (its calendar part), as their calendar keeps it; null when it
+   * carries none, or the event is not in their calendars (any more).
+   */
+  fromMessage(email: Email, floatingZone: string): Promise<Invitation | null>;
 }
 
 /** Of a repeating event, what a change is for. */

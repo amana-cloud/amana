@@ -648,6 +648,19 @@ export function overrideOf(next: NewCalendarEvent, seriesZone: string | null): O
   };
 }
 
+/**
+ * An occurrence's override once the person answered for it alone: their answer on top of what it
+ * changes already (its own participants whole, or by paths).
+ */
+export function answered(override: Override, me: string, status: ParticipationStatus): Override {
+  const next = structuredClone(override);
+  delete next.excluded;
+  const whole = next.participants as Record<string, Participant> | null | undefined;
+  if (whole?.[me]) whole[me] = { ...whole[me], participationStatus: status };
+  else next[`participants/${me}/participationStatus`] = status;
+  return next;
+}
+
 /** A rule the form edits: every N days, weeks (on some days), months (on a date or a weekday), or years; until when. */
 export interface CustomRule {
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';

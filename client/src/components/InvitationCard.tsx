@@ -3,13 +3,14 @@ import { useEffect, useState } from 'react';
 import { addDays } from '../calendar/dates';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { CalendarEvent, Email, ParticipationStatus } from '../types';
+import type { EventScope } from '../mail/source';
+import type { CalendarEvent, Email, Invitation, ParticipationStatus } from '../types';
 
 interface Props {
   email: Email;
   zone: string;
-  load: (email: Email) => Promise<CalendarEvent | null>;
-  respond: (event: CalendarEvent, status: ParticipationStatus) => Promise<void>;
+  load: (email: Email) => Promise<Invitation | null>;
+  respond: (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) => Promise<void>;
 }
 
 const ANSWERS = [
@@ -20,17 +21,23 @@ const ANSWERS = [
 
 /**
  * The event a message invites the person to, as their calendar has it, answered from here: the
- * same answer as in the calendar, sent to the organizer by the mail server.
+ * same answer as in the calendar, sent to the organizer by the mail server. A message about one
+ * occurrence of a repeating event shows it, and is answered for it alone.
  */
 export function InvitationCard({ email, zone, load, respond }: Props) {
   const { t, lang } = useI18n();
+  const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [event, setEvent] = useState<CalendarEvent | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let current = true;
     load(email).then(
-      (found) => current && setEvent(found),
+      (found) => {
+        if (!current) return;
+        setInvitation(found);
+        setEvent(found?.event ?? null);
+      },
       (error) => console.warn('Invitation unavailable', error),
     );
     return () => {
@@ -38,7 +45,8 @@ export function InvitationCard({ email, zone, load, respond }: Props) {
     };
   }, [email, load]);
 
-  if (!event) return null;
+  if (!event || !invitation) return null;
+  const scope: EventScope = invitation.occurrence ? 'occurrence' : 'series';
   const mine = event.participants.find((p) => p.key === event.me);
   const when = event.allDay
     ? new Intl.DateTimeFormat(lang, { dateStyle: 'full' }).formatRange(
@@ -58,7 +66,7 @@ export function InvitationCard({ email, zone, load, respond }: Props) {
     });
     setEvent(answered(event));
     setFailed(false);
-    respond(event, status).catch((error) => {
+    respond(event, status, scope).catch((error) => {
       console.error(error);
       setEvent(before);
       setFailed(true);
@@ -75,6 +83,7 @@ export function InvitationCard({ email, zone, load, respond }: Props) {
         <div className="flex flex-col gap-0.5">
           <span className="text-base font-semibold">{event.title || t.untitledEvent}</span>
           <span className="text-fg-muted">{when}</span>
+          {invitation.occurrence && <span className="text-fg-muted">{t.oneOccurrenceOnly}</span>}
         </div>
       </div>
       {event.cancelled ? (

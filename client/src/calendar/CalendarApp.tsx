@@ -211,15 +211,15 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
     );
   };
 
-  /** The person's answer, shown at once on every occurrence; back as it was if the server refuses. */
-  const respond = (event: CalendarEvent, status: ParticipationStatus) => {
+  /** The person's answer, shown at once (on every occurrence, for the series); back as it was if the server refuses. */
+  const respond = (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) => {
+    const concerned =
+      scope === 'series' ? (e: CalendarEvent) => e.id === event.id && e.accountId === event.accountId : isEvent(event);
     const answered = (e: CalendarEvent): CalendarEvent =>
-      e.id === event.id && e.accountId === event.accountId
-        ? { ...e, participants: e.participants.map((p) => (p.key === event.me ? { ...p, status } : p)) }
-        : e;
+      concerned(e) ? { ...e, participants: e.participants.map((p) => (p.key === event.me ? { ...p, status } : p)) } : e;
     setEvents((list) => list.map(answered));
     setOpened((open) => open && answered(open));
-    api?.respond(event, status).then(
+    api?.respond(event, status, scope).then(
       () => {
         reload();
         calendarChanged();
@@ -391,7 +391,7 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
             setEditor({ draft: draftOf(opened, zone, scope), event: opened, scope });
           }}
           onDelete={(scope) => remove(opened, scope)}
-          onRespond={(status) => respond(opened, status)}
+          onRespond={(status, scope) => respond(opened, status, scope)}
           onClose={() => setOpened(null)}
         />
       )}

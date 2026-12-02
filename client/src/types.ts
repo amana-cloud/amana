@@ -383,6 +383,16 @@ export type CalendarEvent = {
     }
 );
 
+/** An event a message is about (its calendar part, iTIP: RFC 5546), as the message shows it. */
+export interface Invitation {
+  /** What the message does: request (invites, or changes), cancel, reply, counter, publish… */
+  method: string;
+  /** The event as the person's calendar keeps it: the occurrence the message is about, if one. */
+  event: CalendarEvent;
+  /** Of a repeating event, the occurrence the message is about alone (answered alone); null for the series. */
+  occurrence: string | null;
+}
+
 /** How an event repeats, among the app's choices; "custom" for rules made elsewhere, kept as they are. */
 export type Repeat = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 
