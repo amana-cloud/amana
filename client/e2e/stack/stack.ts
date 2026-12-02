@@ -409,6 +409,13 @@ export async function fileAlsoIn(username: string, id: string, role: string) {
   await jmap([['Email/set', { accountId, update: { [id]: { [`mailboxIds/${query.ids[0]}`]: true } } }, 's']]);
 }
 
+/** Moves a message to the mailbox with this role, out of all others, as another mail client may. */
+export async function moveTo(username: string, id: string, role: string) {
+  const { accountId, jmap } = await asUser(username);
+  const [[, query]] = await jmap([['Mailbox/query', { accountId, filter: { role } }, 'q']]);
+  await jmap([['Email/set', { accountId, update: { [id]: { mailboxIds: { [query.ids[0]]: true } } } }, 's']]);
+}
+
 /** Deletes the messages tests sent, from every listed user's mailboxes, shared ones included. */
 export async function cleanUp(usernames: string[]) {
   for (const username of usernames) {

@@ -11,6 +11,7 @@ import {
   keywordsOf,
   mailAccounts,
   mailStatus,
+  moveTo,
   PREFIX,
   removeGroup,
   removeUser,
@@ -282,6 +283,22 @@ Au sommaire cette semaine.
   await list.getByRole('tab', { name: /^Newsletters/ }).click();
   await expect(list.getByText(subject, { exact: true })).toBeVisible();
   await expect.poll(() => keywordsOf('moi', id)).toMatchObject({ $newsletters: true, '$amana-sorted': true });
+});
+
+test('a message another client moves back into the inbox shows there, though it was never loaded', async ({ page }) => {
+  const subject = `${PREFIX} Moved back ${Date.now()}`;
+  const id = await deliver(
+    'moi',
+    `From: Alix <alix@example.com>\nTo: moi@amana.test\nSubject: ${subject}\nMessage-ID: <moved-${Date.now()}@amana.test>\n\nFiled away, then back.\n`,
+  );
+  await moveTo('moi', id, 'archive');
+  await signIn(page, 'moi');
+  const list = page.getByRole('region', { name: 'Conversations' });
+  await expect(list.getByText('Bienvenue sur Amana', { exact: true })).toBeVisible();
+  await expect(list.getByText(subject)).toHaveCount(0);
+
+  await moveTo('moi', id, 'inbox');
+  await expect(list.getByText(subject)).toBeVisible();
 });
 
 test('reading a message filed in two places by a mail client leaves it in both', async ({ page }) => {

@@ -890,6 +890,32 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     }
     const created = result.created as string[];
     const updated = (result.updated as string[]).filter((id) => cache.has(id));
+    const unloaded = (result.updated as string[]).filter((id) => !cache.has(id));
+    await applyLoaded(created, updated);
+    await loadMoved(unloaded);
+  }
+
+  /**
+   * Messages changed elsewhere that were never loaded here: one another client moved back into the
+   * inbox, say. Those as recent as what is loaded may now show in a list, and come with their
+   * conversation; older ones would be past the end of every list, and are read when a list gets there.
+   */
+  async function loadMoved(ids: string[]) {
+    const missing = ids.filter((id) => !cache.has(id));
+    if (missing.length === 0 || cache.size === 0) return;
+    let oldest = '';
+    for (const email of cache.values()) if (!oldest || email.receivedAt < oldest) oldest = email.receivedAt;
+    const found = await getMany<{ threadId: string; receivedAt: string }>(missing, {
+      properties: ['threadId', 'receivedAt'],
+    });
+    await loadThreads(
+      found.filter((e) => e.receivedAt >= oldest).map((e) => e.threadId),
+      true,
+    );
+  }
+
+  /** The new messages with the rest of their conversation, and the loaded ones that changed. */
+  async function applyLoaded(created: string[], updated: string[]) {
     if (created.length === 0 && updated.length === 0) return;
     const calls: Invocation[] = [];
     if (created.length > 0) {
