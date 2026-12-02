@@ -630,6 +630,8 @@ export const en: Messages = {
   writeToAddress: (address: string) => `Write to ${address}`,
   callNumber: (number: string) => `Call ${number}`,
   addToContacts: 'Add to my contacts',
+  addSenderToContacts: (name) => `Add ${name} to my contacts`,
+  contactAdded: 'Added to your contacts',
   inContacts: 'In your contacts',
   editContactAction: 'Edit',
   deleteContact: 'Delete',

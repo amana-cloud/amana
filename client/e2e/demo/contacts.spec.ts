@@ -143,3 +143,24 @@ test('writing to a contact opens a message to them, and the composer suggests th
   await to.fill('hugo');
   await expect(composer.getByRole('option', { name: /hugo@amana\.test/ })).toBeVisible();
 });
+
+test('a sender is added to the contacts from their message, once', async ({ mailbox, page }) => {
+  await mailbox.openConversation("Point d'équipe de jeudi");
+  const add = mailbox.reader.getByRole('button', { name: /^Ajouter Camille Laurent à mes contacts$/ });
+  await add.click();
+  const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+  await expect(form.getByLabel('Prénom')).toHaveValue('Camille');
+  await expect(form.getByLabel('Nom', { exact: true })).toHaveValue('Laurent');
+  await expect(form.getByLabel('Adresse e-mail 1')).toHaveValue(/@/);
+  await form.getByRole('button', { name: 'Créer' }).click();
+  await expect(mailbox.toast).toContainText('Ajouté à vos contacts');
+  // Kept now: no more offer.
+  await expect(add).toBeHidden();
+
+  // A sender already in the address book is offered nothing. (On small screens, back to the list first.)
+  const back = mailbox.reader.getByRole('button', { name: 'Retour' });
+  if (await back.isVisible()) await back.click();
+  await mailbox.list.getByRole('searchbox').fill('optionnelle');
+  await mailbox.openConversation('Proposition de devis');
+  await expect(mailbox.reader.getByRole('button', { name: /^Ajouter Léa Martin/ })).toHaveCount(0);
+});

@@ -11,10 +11,11 @@ import {
   Reply,
   ReplyAll,
   Star,
+  UserPlus,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cx } from '../cx';
-import { excerpt } from '../format';
+import { excerpt, sameAddress } from '../format';
 import { useI18n } from '../i18n';
 import type { MessageHtml } from '../mail/source';
 import { type Conversation, replyTarget as findReplyTarget, type Scope, splitQuote } from '../threads';
@@ -50,6 +51,10 @@ interface Props extends ConversationHandlers {
   loadHtml: (email: Email) => Promise<MessageHtml>;
   /** Whole texts of messages, by id (lists only carry previews). */
   loadTexts: (emails: Email[]) => Promise<Record<string, string>>;
+  /** Adds a sender to the person's address book; absent when the server keeps none. */
+  onAddContact?: (contact: Contact) => void;
+  /** Whether an address is on one of the person's cards already. */
+  isContact: (address: string) => boolean;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -98,6 +103,8 @@ function Thread({
   onDownload,
   loadHtml,
   loadTexts,
+  onAddContact,
+  isContact,
   ...handlers
 }: Props & { conversation: Conversation }) {
   const { t, plural, displayName } = useI18n();
@@ -148,6 +155,10 @@ function Thread({
       onToggle={() => toggle(m)}
       onEditDraft={onEditDraft}
       onDownload={onDownload}
+      // One's own messages, and senders already kept, need no card.
+      onAddContact={
+        onAddContact && !sameAddress(m.from, me) && !isContact(m.from.email) ? () => onAddContact(m.from) : undefined
+      }
       loadHtml={loadHtml}
       text={texts === 'failed' ? undefined : texts?.[m.id]}
       textFailed={texts === 'failed'}
@@ -278,6 +289,8 @@ interface CardProps {
   /** Resumes a draft; absent in a colleague's delegated mailbox, whose drafts stay theirs. */
   onEditDraft?: (email: Email) => void;
   onDownload?: (attachment: Attachment) => void;
+  /** Adds its sender to the person's address book; absent when there is no need. */
+  onAddContact?: () => void;
   loadHtml: (email: Email) => Promise<MessageHtml>;
   /** Whole text, once loaded: until then, the preview stands in. */
   text: string | undefined;
@@ -292,6 +305,7 @@ function MessageCard({
   onToggle,
   onEditDraft,
   onDownload,
+  onAddContact,
   loadHtml,
   text,
   textFailed,
@@ -397,8 +411,21 @@ function MessageCard({
       ) : (
         <div className="flex items-center gap-3 pt-5 @max-[560px]/reader:flex-wrap">{header}</div>
       )}
-      <div className="pt-0.5 pl-[52px] @max-[560px]/reader:pl-0">
-        <Recipients me={me} to={email.to} cc={email.cc} />
+      <div className="flex items-start gap-3 pt-0.5 pl-[52px] @max-[560px]/reader:pl-0">
+        <div className="min-w-0 flex-1">
+          <Recipients me={me} to={email.to} cc={email.cc} />
+        </div>
+        {onAddContact && (
+          <button
+            type="button"
+            className="text-fg-accent inline-flex flex-none items-center gap-1 text-xs hover:underline"
+            aria-label={t.addSenderToContacts(senderName)}
+            onClick={onAddContact}
+          >
+            <UserPlus size={14} aria-hidden="true" />
+            {t.addToContacts}
+          </button>
+        )}
       </div>
 
       {email.hasHtml ? (

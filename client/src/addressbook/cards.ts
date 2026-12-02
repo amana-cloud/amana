@@ -11,6 +11,13 @@ export const emptyCard: NewContactCard = {
   note: '',
 };
 
+/** A card for someone met in the mail: their name split in two, their address. */
+export function cardFor(contact: Contact): NewContactCard {
+  const named = contact.name.trim() && contact.name.trim().toLowerCase() !== contact.email.toLowerCase();
+  const [givenName = '', ...rest] = named ? contact.name.trim().split(/\s+/) : [];
+  return { ...emptyCard, givenName, surname: rest.join(' '), emails: [contact.email] };
+}
+
 /** Who a card is, as shown: its name, else its organization, else its first address. */
 export function cardName(card: Pick<ContactCard, 'givenName' | 'surname' | 'emails' | 'organization'>): string {
   return (
