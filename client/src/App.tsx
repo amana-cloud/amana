@@ -189,7 +189,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           to: email.to,
           cc: email.cc ?? [],
           bcc: email.bcc ?? [],
-          subject: email.subject === t.noSubject ? '' : email.subject,
+          subject: email.subject,
           // Created here: the text is known.
           body: email.body ?? '',
           attachments: email.attachments ?? [],
@@ -815,7 +815,8 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       to: value.to,
       cc: value.cc,
       bcc: value.bcc.length > 0 ? value.bcc : undefined,
-      subject: value.subject.trim() || t.noSubject,
+      // "(No subject)" is only what the app shows: the message goes without one.
+      subject: value.subject.trim(),
       body: value.body,
       preview: previewOf(value.body),
       date: new Date().toISOString(),

@@ -429,7 +429,7 @@ export function MessageList({
                         <span
                           className={cx('truncate', conversation.unread ? 'font-semibold text-fg' : 'text-fg-muted')}
                         >
-                          <Highlight text={conversation.subject} terms={terms} />
+                          <Highlight text={conversation.subject || t.noSubject} terms={terms} />
                         </span>
                         {latest.scheduled && (
                           <span className="text-fg-accent flex flex-none items-center gap-1 text-xs font-medium">
@@ -456,7 +456,7 @@ export function MessageList({
                     type="checkbox"
                     checked={isChecked}
                     readOnly
-                    aria-label={t.select(conversation.subject)}
+                    aria-label={t.select(conversation.subject || t.noSubject)}
                     className={cx(
                       'absolute left-4 grid size-9 cursor-pointer appearance-none place-items-center rounded-full border-2 border-line-emphasis bg-canvas opacity-0 transition-opacity checked:border-accent-emphasis checked:bg-accent-emphasis checked:after:-mt-[3px] checked:after:h-[13px] checked:after:w-[7px] checked:after:rotate-45 checked:after:border-r-[2.5px] checked:after:border-b-[2.5px] checked:after:border-fg-on-emphasis hover:border-accent-emphasis focus-visible:opacity-100 group-hover/row:opacity-100',
                       compact ? 'top-2' : 'top-3',

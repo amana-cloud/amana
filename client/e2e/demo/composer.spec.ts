@@ -194,6 +194,46 @@ test('replies and forwards recognize the prefixes of other languages, and never 
   await expect(composer.getByLabel('Objet')).toHaveValue('TR : Planning des congés');
 });
 
+test('a message without a subject goes without one: "(Sans objet)" is only what the app shows', async ({
+  mailbox,
+  page,
+}) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+  await composer.getByPlaceholder('Votre message…').fill('Rien à signaler.');
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Envoyer quand même ?' })
+    .getByRole('button', { name: 'Envoyer quand même' })
+    .click();
+  await expect(composer).toBeHidden();
+
+  await mailbox.goTo('Envoyés');
+  await mailbox.openConversation('(Sans objet)');
+  await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
+  await expect(composer.getByLabel('Objet')).toHaveValue('Re: ');
+});
+
+test('sending asks first when the subject is empty or a file is mentioned but missing', async ({ mailbox, page }) => {
+  const composer = await newMessage(mailbox);
+  await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test');
+  await composer.getByPlaceholder('Votre message…').fill('Voici le devis en pièce-jointe.');
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  const question = page.getByRole('dialog', { name: 'Envoyer quand même ?' });
+  await expect(question).toContainText('Ce message n’a pas d’objet.');
+  await expect(question).toContainText('aucun fichier n’est joint');
+  await question.getByRole('button', { name: 'Revenir au message' }).click();
+  await expect(question).toBeHidden();
+
+  // With a subject, only the missing file is said.
+  await composer.getByLabel('Objet').fill('Devis');
+  await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
+  await expect(question).not.toContainText('objet');
+  await question.getByRole('button', { name: 'Envoyer quand même' }).click();
+  await expect(composer).toBeHidden();
+  await expect(mailbox.toast).toContainText('Message envoyé');
+});
+
 test('a blind copy is sent, kept in Sent, and a reply to all of it keeps it blind', async ({ mailbox }) => {
   const composer = await newMessage(mailbox);
   await composer.getByRole('combobox', { name: 'À' }).fill('camille@amana.test, hugo@amana.test,');

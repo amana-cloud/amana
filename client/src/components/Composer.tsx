@@ -1,6 +1,7 @@
 import { Clock, FileText, Maximize2, Minus, Paperclip, Send, Trash2, X } from 'lucide-react';
 import { type DragEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { mentionsAttachment } from '../compose';
 import { isValidEmail, parseAddresses } from '../contacts';
 import { cx } from '../cx';
 import { sameAddress } from '../format';
@@ -8,6 +9,7 @@ import { useI18n } from '../i18n';
 import { resigned, signed } from '../signature';
 import type { Contact, Draft, Identity } from '../types';
 import { IconButton } from './IconButton';
+import { Modal, ModalHeader } from './Modal';
 import { RecipientField } from './RecipientField';
 
 /** Header buttons, on the sidebar's green. */
@@ -120,6 +122,8 @@ export function Composer({
   /** Cc and Bcc show once asked for, or when the draft has some. */
   const [shownFields, setShownFields] = useState({ cc: initial.cc.length > 0, bcc: initial.bcc.length > 0 });
   const [dragging, setDragging] = useState(false);
+  /** What to ask before sending ("Send anyway?"), and how it then goes. */
+  const [confirm, setConfirm] = useState<{ issues: string[]; go: () => void } | null>(null);
   /** "Send later" open: the time picked, as a datetime-local value. */
   const [later, setLater] = useState<string | null>(null);
   const toRef = useRef<HTMLInputElement>(null);
@@ -170,10 +174,23 @@ export function Composer({
     setDraft((d) => ({ ...d, attachments: [...d.attachments, ...added] }));
   };
 
+  /** Sends, once the person confirmed what looks like an oversight: no subject, a file mentioned but missing. */
+  const checked = (go: (draft: Draft) => void) => () => {
+    const issues = [
+      ...(complete.subject.trim() ? [] : [t.noSubjectWarning]),
+      ...(complete.attachments.length === 0 && mentionsAttachment(complete.body) ? [t.noAttachmentWarning] : []),
+    ];
+    if (issues.length === 0) go(complete);
+    else setConfirm({ issues, go: () => go(complete) });
+  };
+  const send = checked(onSend);
+
   const onKeyDown = (e: KeyboardEvent) => {
+    // The question asked before sending handles its own keys.
+    if (e.target instanceof Element && e.target.closest('dialog')) return;
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSend) {
       e.preventDefault();
-      onSend(complete);
+      send();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       onClose(complete);
@@ -337,7 +354,7 @@ export function Composer({
               value={later}
               maxDelay={schedule.maxDelay}
               onChange={setLater}
-              onSchedule={(at) => schedule.send(complete, at)}
+              onSchedule={(at) => checked((draft) => schedule.send(draft, at))()}
             />
           )}
           <footer className="border-line flex items-center gap-3 border-t px-4 py-3">
@@ -346,7 +363,7 @@ export function Composer({
               className="btn btn-primary"
               disabled={!canSend}
               title={invalid ? t.fixInvalidAddresses : undefined}
-              onClick={() => onSend(complete)}
+              onClick={send}
             >
               <Send size={16} />
               {t.send}
@@ -387,6 +404,34 @@ export function Composer({
             />
           </footer>
 
+          {confirm && (
+            <Modal label={t.sendAnywayTitle} onClose={() => setConfirm(null)}>
+              <ModalHeader title={t.sendAnywayTitle} onClose={() => setConfirm(null)} />
+              <div className="flex flex-col gap-4 px-6 pt-2 pb-6">
+                {confirm.issues.map((issue) => (
+                  <p key={issue} className="m-0">
+                    {issue}
+                  </p>
+                ))}
+                <div className="flex justify-end gap-2">
+                  <button type="button" className="btn btn-secondary" onClick={() => setConfirm(null)}>
+                    {t.backToMessage}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    data-autofocus
+                    onClick={() => {
+                      setConfirm(null);
+                      confirm.go();
+                    }}
+                  >
+                    {t.sendAnyway}
+                  </button>
+                </div>
+              </div>
+            </Modal>
+          )}
           {dragging && (
             // Shown while files are dragged over the composer.
             <div

@@ -1,3 +1,4 @@
+import { stripAccents } from './format';
 import type { Messages } from './i18n/fr';
 import type { Contact, Draft, Email } from './types';
 
@@ -73,6 +74,18 @@ export function formatSubject(subject: string, kind: 'reply' | 'forward'): strin
 
 /** A subject without the reply and forward prefixes before it: what a conversation is called. */
 export const bareSubject = (subject: string) => subject.replace(ALL, '') || subject;
+
+/**
+ * Words saying a file comes with the message, in French and English: in what the person wrote,
+ * not in the message quoted or forwarded below, nor in their signature.
+ */
+const MENTIONS =
+  /\b(pieces?[\s-]+jointes?|pj|ci[\s-]+joint(e|s|es)?|je (te |vous )?joins|attach(ed|ing|ment|ments)?|enclosed)\b/i;
+
+export function mentionsAttachment(body: string): boolean {
+  const written = body.split(/\n-- \n|\n\n\n/)[0];
+  return MENTIONS.test(stripAccents(written));
+}
 
 /** An address as a header shows it: "Camille Laurent <camille@example.org>". */
 export const formatAddress = (contact: Contact) =>
