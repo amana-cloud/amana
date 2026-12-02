@@ -1,6 +1,13 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { addDays, isoDate } from '../calendar/dates';
-import { eventToAdd, invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
+import {
+  counterAccepted,
+  eventToAdd,
+  invitationOf,
+  isCalendarPart,
+  type JsEvent,
+  seriesOf,
+} from '../calendar/jscalendar';
 import {
   addressOf,
   alertsOf,
@@ -1850,6 +1857,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return ((parsed.parsed as Record<string, JmapEvent[]> | null)?.[part.blobId] ?? [])[0] ?? null;
   };
 
+  /** The event of this UID in the person's own calendars (where the server puts invitations), if there. */
+  const storedOf = async (uid: string): Promise<JmapEvent | undefined> => {
+    if (!ownCalendarsId) return undefined;
+    const [, got] = await request(
+      [CALENDARS],
+      [
+        ['CalendarEvent/query', { accountId: ownCalendarsId, filter: { uid } }, 'q'],
+        [
+          'CalendarEvent/get',
+          { accountId: ownCalendarsId, '#ids': { resultOf: 'q', name: 'CalendarEvent/query', path: '/ids' } },
+          'g',
+        ],
+      ],
+    );
+    return (got.list as JmapEvent[])[0];
+  };
+
   const calendars: CalendarApi = {
     async list() {
       const results = await getEach(
@@ -1999,23 +2023,21 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       if (!invited?.uid || !ownCalendarsId) return null;
       const mine = (await participantIdentities()).map((p) => p.email);
       // The server put the invitation in the person's own calendar: found there by its UID.
-      const [, got] = await request(
-        [CALENDARS],
-        [
-          ['CalendarEvent/query', { accountId: ownCalendarsId, filter: { uid: invited.uid } }, 'q'],
-          [
-            'CalendarEvent/get',
-            { accountId: ownCalendarsId, '#ids': { resultOf: 'q', name: 'CalendarEvent/query', path: '/ids' } },
-            'g',
-          ],
-        ],
-      );
-      const [event] = got.list as JmapEvent[];
+      const event = await storedOf(invited.uid);
       const calendar =
         event && (await calendars.list()).find((c) => c.accountId === ownCalendarsId && event.calendarIds?.[c.id]);
       // Not in the person's calendars: as the message has it, to be added.
       const stored = event && calendar ? seriesOf(event, calendar, mine) : null;
       return invitationOf(invited, stored, mine, floatingZone);
+    },
+    async acceptCounter(email) {
+      const parsed = await parsedOf(email);
+      if (!parsed?.uid) throw new Error('No proposal');
+      const stored = await storedOf(parsed.uid);
+      if (!stored || !ownCalendarsId) throw new Error('The event is gone');
+      const mine = (await participantIdentities()).map((p) => p.email);
+      // Those invited hear of the new time.
+      await setEvent(ownCalendarsId, { update: { [stored.id]: counterAccepted(parsed, stored, mine) } });
     },
     async addFromMessage(email) {
       const parsed = await parsedOf(email);

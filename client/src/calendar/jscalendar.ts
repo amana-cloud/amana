@@ -9,6 +9,7 @@ import {
   occurrences,
   organizedElsewhere,
   type Participant,
+  participantList,
   type RecurrenceRule,
 } from './recurrence';
 import { type CustomZone, instantOf, wallClock, zoneOfDefinition } from './zone';
@@ -69,6 +70,7 @@ export function seriesOf(e: JsEvent, calendar: Pick<Calendar, 'id' | 'accountId'
     me: meOf(e.participants, organizer, mine),
     organizedElsewhere: organizedElsewhere(e.participants, organizer, mine),
     cancelled: e.status === 'cancelled',
+    sequence: e.sequence ?? 0,
   };
 }
 
@@ -114,12 +116,46 @@ export function invitationOf(
   const own = { ...seriesOf(parsed, { id: series.calendarId, accountId: series.accountId }, mine), id: series.id };
   const event = occurrenceAt(series, occurrence, floatingZone) ?? occurrenceAt(own, null, floatingZone);
   if (!event) return null;
+  // Sent to the organizer: who answered what (a reply), or which time they would rather have (a counter).
+  const answers =
+    method === 'reply' || method === 'counter'
+      ? participantList(parsed.participants, own.organizer).filter((p) => !p.organizer && !mine.includes(p.email))
+      : [];
+  const proposal = method === 'counter' ? occurrenceAt(own, null, floatingZone) : null;
   return {
     method,
     occurrence,
     stored: stored !== null,
+    // An invitation the organizer changed since (RFC 5546 §2.1.5): the calendar has a later one.
+    outdated:
+      stored !== null && (method === 'request' || method === 'add') && (parsed.sequence ?? 0) < (stored.sequence ?? 0),
+    answers,
+    proposed: proposal && { allDay: proposal.allDay, start: proposal.start, end: proposal.end },
     event: method === 'cancel' ? { ...event, cancelled: true } : event,
   };
+}
+
+/**
+ * The change accepting a counter-proposal makes to the event it is about: the time proposed, for
+ * the occurrence it is about or the series; a new version, those invited asked again (the one
+ * proposing it keeps their answer).
+ */
+export function counterAccepted(parsed: JsEvent, stored: JsEvent, mine: string[]): Record<string, unknown> {
+  const series = seriesOf(stored, { id: '', accountId: '' }, mine);
+  const occurrence = occurrenceOf(parsed, series);
+  const proposer = addressOf(Object.values(parsed.participants ?? {}).find((p) => !p.roles?.owner)?.calendarAddress);
+  const participants = structuredClone(stored.participants ?? {});
+  for (const p of Object.values(participants))
+    if (!p.roles?.owner && addressOf(p.calendarAddress ?? p.sendTo?.imip ?? p.email) !== proposer)
+      p.participationStatus = 'needs-action';
+  const timing = { start: parsed.start, duration: parsed.duration ?? stored.duration ?? 'PT0S' };
+  const sequence = (stored.sequence ?? 0) + 1;
+  if (occurrence) {
+    const overrides = structuredClone(stored.recurrenceOverrides ?? {});
+    overrides[occurrence] = { ...overrides[occurrence], ...timing };
+    return { recurrenceOverrides: overrides, participants, sequence };
+  }
+  return { ...timing, ...(parsed.timeZone ? { timeZone: parsed.timeZone } : {}), participants, sequence };
 }
 
 /** A message's calendar part: an invitation, or an event sent to be added (.ics). */

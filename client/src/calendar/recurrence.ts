@@ -90,6 +90,8 @@ export interface EventSeries {
   /** Someone else organizes it: only they change it, the person at most answers. */
   organizedElsewhere: boolean;
   cancelled: boolean;
+  /** Its version (iCalendar's SEQUENCE): a message of an earlier one is out of date. */
+  sequence?: number;
 }
 
 /** Past this many occurrences, a rule stops being expanded: a guard against endless ones. */

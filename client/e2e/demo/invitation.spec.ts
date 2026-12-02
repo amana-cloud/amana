@@ -107,6 +107,37 @@ test('an event sent to be added is shown as the message has it, then added to th
   );
 });
 
+test('an invitation changed since says so, with nothing to answer', async ({ mailbox }) => {
+  await mailbox.list.getByRole('searchbox').fill('atelier design');
+  await mailbox.openConversation('Invitation : Atelier design system (première version)');
+  const card = mailbox.reader.getByRole('region', { name: 'Atelier design system' });
+  await expect(card.getByText('Cette invitation a été modifiée depuis')).toBeVisible();
+  // As the calendar has it now: two hours, not the one first sent.
+  await expect(card.getByText(/10:00.*12:00/)).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Oui' })).toHaveCount(0);
+});
+
+test('the organizer reads who answered what from a reply', async ({ mailbox }) => {
+  await mailbox.list.getByRole('searchbox').fill('revue de la maquette');
+  await mailbox.openConversation('Refusé : Revue de la maquette avec Léa');
+  const card = mailbox.reader.getByRole('region', { name: 'Revue de la maquette avec Léa' });
+  await expect(card.getByText('Léa Martin a refusé')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Oui' })).toHaveCount(0);
+});
+
+test('the organizer accepts the time someone invited proposes', async ({ mailbox, page }) => {
+  await mailbox.list.getByRole('searchbox').fill('revue de la maquette');
+  await mailbox.openConversation('Nouvel horaire proposé : Revue de la maquette avec Léa');
+  const card = mailbox.reader.getByRole('region', { name: 'Revue de la maquette avec Léa' });
+  await expect(card.getByText('Léa Martin propose un autre horaire :')).toBeVisible();
+  await expect(card.getByText(/16:00.*17:30/)).toBeVisible();
+  await card.getByRole('button', { name: 'Accepter cet horaire' }).click();
+  await expect(card.getByText('Horaire accepté')).toBeVisible();
+
+  await openCalendar(mailbox, page);
+  await expect(page.getByRole('main').getByRole('button', { name: /^Revue de la maquette/ })).toContainText('16:00');
+});
+
 test('a message without an invitation shows none', async ({ mailbox }) => {
   await mailbox.openConversation("Point d'équipe de jeudi");
   await expect(mailbox.reader.getByText('Vous participez ?')).toHaveCount(0);

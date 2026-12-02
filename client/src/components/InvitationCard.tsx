@@ -12,6 +12,8 @@ interface Props {
   load: (email: Email) => Promise<Invitation | null>;
   respond: (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) => Promise<void>;
   add: (email: Email) => Promise<void>;
+  /** Of an event the person organizes, moves it to the time the message proposes. */
+  acceptCounter: (email: Email) => Promise<void>;
 }
 
 const ANSWERS = [
@@ -23,9 +25,10 @@ const ANSWERS = [
 /**
  * The event a message invites the person to, as their calendar has it, answered from here: the
  * same answer as in the calendar, sent to the organizer by the mail server. A message about one
- * occurrence of a repeating event shows it, and is answered for it alone.
+ * occurrence of a repeating event shows it, and is answered for it alone. To the organizer, what
+ * a message from someone invited says: their answer, or the time they propose instead.
  */
-export function InvitationCard({ email, zone, load, respond, add }: Props) {
+export function InvitationCard({ email, zone, load, respond, add, acceptCounter }: Props) {
   const { t, lang } = useI18n();
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [event, setEvent] = useState<CalendarEvent | null>(null);
@@ -33,6 +36,7 @@ export function InvitationCard({ email, zone, load, respond, add }: Props) {
   /** Bumped once the event is added: read again, as the calendar keeps it now. */
   const [version, setVersion] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [proposalAccepted, setProposalAccepted] = useState(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again once added (version).
   useEffect(() => {
@@ -53,15 +57,18 @@ export function InvitationCard({ email, zone, load, respond, add }: Props) {
   if (!event || !invitation) return null;
   const scope: EventScope = invitation.occurrence ? 'occurrence' : 'series';
   const mine = event.participants.find((p) => p.key === event.me);
-  const when = event.allDay
-    ? new Intl.DateTimeFormat(lang, { dateStyle: 'full' }).formatRange(
-        new Date(`${event.start}T00:00`),
-        addDays(new Date(`${event.end}T00:00`), -1),
-      )
-    : new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeStyle: 'short', timeZone: zone }).formatRange(
-        new Date(event.start),
-        new Date(event.end),
-      );
+  const timeOf = (times: { allDay: boolean; start: string; end: string }) =>
+    times.allDay
+      ? new Intl.DateTimeFormat(lang, { dateStyle: 'full' }).formatRange(
+          new Date(`${times.start}T00:00`),
+          addDays(new Date(`${times.end}T00:00`), -1),
+        )
+      : new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeStyle: 'short', timeZone: zone }).formatRange(
+          new Date(times.start),
+          new Date(times.end),
+        );
+  const when = timeOf(event);
+  const proposer = invitation.answers[0];
 
   const answer = (status: ParticipationStatus) => {
     const before = event;
@@ -76,6 +83,18 @@ export function InvitationCard({ email, zone, load, respond, add }: Props) {
       setEvent(before);
       setFailed(t.answerNotSent);
     });
+  };
+
+  const acceptProposal = () => {
+    setAdding(true);
+    setFailed(null);
+    acceptCounter(email)
+      .then(() => setProposalAccepted(true))
+      .catch((error) => {
+        console.error(error);
+        setFailed(t.proposalNotAccepted);
+      })
+      .finally(() => setAdding(false));
   };
 
   const addToCalendar = () => {
@@ -104,7 +123,33 @@ export function InvitationCard({ email, zone, load, respond, add }: Props) {
           {invitation.occurrence && <span className="text-fg-muted">{t.oneOccurrenceOnly}</span>}
         </div>
       </div>
-      {event.cancelled ? (
+      {invitation.method === 'reply' &&
+        invitation.answers.map((p) => (
+          <p key={p.key} className="m-0 font-semibold">
+            {t.answeredBy(p.name, p.status)}
+          </p>
+        ))}
+      {invitation.method === 'counter' && invitation.proposed && (
+        <div className="flex flex-col gap-2">
+          <p className="m-0">
+            <span className="font-semibold">{t.proposedBy(proposer?.name ?? '')}</span>
+            <span className="block">{timeOf(invitation.proposed)}</span>
+          </p>
+          {proposalAccepted ? (
+            <p className="m-0">{t.proposalAccepted}</p>
+          ) : (
+            invitation.stored && (
+              <div className="flex justify-end">
+                <button type="button" className="btn btn-sm btn-primary" disabled={adding} onClick={acceptProposal}>
+                  {t.acceptProposal}
+                </button>
+              </div>
+            )
+          )}
+        </div>
+      )}
+      {invitation.outdated && !event.cancelled && <p className="m-0">{t.invitationOutdated}</p>}
+      {invitation.method === 'reply' || invitation.method === 'counter' ? null : event.cancelled ? (
         <p className="text-fg-danger m-0 font-semibold">{t.eventCancelled}</p>
       ) : !invitation.stored ? (
         // In none of the person's calendars (sent to be added, or not kept there): theirs to add.
@@ -114,7 +159,8 @@ export function InvitationCard({ email, zone, load, respond, add }: Props) {
           </button>
         </div>
       ) : (
-        mine && (
+        mine &&
+        !invitation.outdated && (
           <fieldset className="m-0 flex flex-wrap items-center justify-between gap-2 border-0 p-0">
             <legend className="float-left font-semibold">{t.attending}</legend>
             <span className="flex gap-1">

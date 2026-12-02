@@ -1,7 +1,7 @@
 import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
-import { invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
+import { counterAccepted, invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
 import {
   alertsOf,
   answered,
@@ -758,6 +758,8 @@ function createDemoCalendars(): CalendarApi {
       organizer: lea.email,
       me: 'me',
       organizedElsewhere: true,
+      // Changed once since she first sent it.
+      sequence: 1,
     }),
     // Every Thursday with Léa, the person's: she cannot come this week.
     timed('weekly-lea', work, 'Point hebdo avec Léa', -4, '09:00', 'PT30M', {
@@ -823,7 +825,46 @@ function createDemoCalendars(): CalendarApi {
    * events they are about (by UID, the demo's ids), and what they do with them.
    */
   const messages: Record<string, () => JsEvent> = {
-    'invitation:workshop': () => ({ id: '', uid: 'workshop', method: 'request', start: `${day(3)}T10:00:00` }),
+    'invitation:workshop': () => ({
+      id: '',
+      uid: 'workshop',
+      method: 'request',
+      sequence: 1,
+      start: `${day(3)}T10:00:00`,
+    }),
+    // Its first version, an hour long: changed since.
+    'invitation:workshop-first': () => ({
+      id: '',
+      uid: 'workshop',
+      method: 'request',
+      sequence: 0,
+      start: `${day(3)}T10:00:00`,
+      duration: 'PT1H',
+    }),
+    // Léa's answers to the person's review: first she declines, then she proposes 16:00.
+    'invitation:review-reply': () => ({
+      id: '',
+      uid: 'review',
+      method: 'reply',
+      start: `${day(1)}T14:00:00`,
+      timeZone: zone,
+      organizerCalendarAddress: `mailto:${me.email}`,
+      participants: {
+        lea: { name: lea.name, calendarAddress: `mailto:${lea.email}`, participationStatus: 'declined' },
+      },
+    }),
+    'invitation:review-counter': () => ({
+      id: '',
+      uid: 'review',
+      method: 'counter',
+      start: `${day(1)}T16:00:00`,
+      timeZone: zone,
+      duration: 'PT1H30M',
+      organizerCalendarAddress: `mailto:${me.email}`,
+      participants: {
+        lea: { name: lea.name, calendarAddress: `mailto:${lea.email}`, participationStatus: 'tentative' },
+      },
+    }),
     // The Tuesday committee of next week, moved to the afternoon: answered for that day alone.
     'invitation:committee-moved': () => ({
       id: '',
@@ -929,6 +970,20 @@ function createDemoCalendars(): CalendarApi {
       if (!parsed) return null;
       const stored = series.find((e) => e.id === parsed.uid) ?? null;
       return invitationOf(parsed, stored, [me.email], floatingZone);
+    },
+    acceptCounter: async (email) => {
+      const parsed = parsedOf(email);
+      const found = series.find((e) => e.id === parsed?.uid);
+      if (!parsed || !found) throw new Error('No proposal');
+      const raw = { ...found, recurrenceRules: found.rules, recurrenceOverrides: found.overrides };
+      const patch = counterAccepted(parsed, raw, [me.email]) as Partial<JsEvent>;
+      Object.assign(found, {
+        start: patch.start ?? found.start,
+        duration: patch.duration ?? found.duration,
+        participants: patch.participants ?? found.participants,
+        overrides: patch.recurrenceOverrides ?? found.overrides,
+        sequence: patch.sequence,
+      });
     },
     addFromMessage: async (email) => {
       const parsed = parsedOf(email);

@@ -393,6 +393,12 @@ export interface Invitation {
   occurrence: string | null;
   /** In the person's calendar; otherwise shown as the message has it, to be added. */
   stored: boolean;
+  /** Of an invitation, changed by its organizer since: not to be answered any more. */
+  outdated: boolean;
+  /** Of a reply or a counter-proposal sent to the person, who answered what. */
+  answers: EventParticipant[];
+  /** Of a counter-proposal, the time proposed instead. */
+  proposed: { allDay: boolean; start: string; end: string } | null;
 }
 
 /** How an event repeats, among the app's choices; "custom" for rules made elsewhere, kept as they are. */

@@ -1,3 +1,4 @@
+import type { ParticipationStatus } from '../types';
 import type { Messages } from './fr';
 
 /** 1st, 2nd, 3rd, 4th, 5th. */
@@ -364,6 +365,19 @@ export const en: Messages = {
   invitedBy: (name: string) => `Invited by ${name}`,
   organizedBy: (name: string) => `Organized by ${name}`,
   oneOccurrenceOnly: 'This event only, not the whole series',
+  answeredBy: (name: string, status: ParticipationStatus) =>
+    ({
+      accepted: `${name} accepted`,
+      tentative: `${name} answered maybe`,
+      declined: `${name} declined`,
+      delegated: `${name} delegated`,
+      'needs-action': `${name} has not answered yet`,
+    })[status],
+  proposedBy: (name: string) => `${name} proposes another time:`,
+  acceptProposal: 'Accept this time',
+  proposalAccepted: 'Time accepted: the participants are told.',
+  proposalNotAccepted: 'The time could not be accepted.',
+  invitationOutdated: 'This invitation was changed since: the event is shown as it is now.',
   addToCalendar: 'Add to calendar',
   eventNotAdded: 'The event could not be added.',
   reminders: 'Reminders',

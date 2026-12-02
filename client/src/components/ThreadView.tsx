@@ -89,6 +89,7 @@ export interface Invitations {
   respond: (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) => Promise<void>;
   /** Adds the event the message carries to the person's calendar. */
   add: (email: Email) => Promise<void>;
+  acceptCounter: (email: Email) => Promise<void>;
 }
 
 /** True when replying to all would reach more people than the sender alone. */
@@ -500,6 +501,7 @@ function MessageCard({
           load={invitations.load}
           respond={invitations.respond}
           add={invitations.add}
+          acceptCounter={invitations.acceptCounter}
         />
       )}
 
