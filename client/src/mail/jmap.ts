@@ -48,7 +48,7 @@ import type {
   Vacation,
 } from '../types';
 import { failedAuthentication } from './authentication';
-import { samePlace } from './diff';
+import { type EmailPatch, patchOf } from './diff';
 import { toMbox } from './mbox';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
 import { buildScript, NO_VACATION, readScript, SCRIPT_NAME, type SieveState, zoneOffset } from './sieve';
@@ -1184,12 +1184,31 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     if (!res.ok) throw new Error(`Unsubscribe: ${res.status}`);
   }
 
-  function mailboxIdsOf(email: Email): Record<string, boolean> {
-    const folder = roleMailbox(email.folder);
-    if (!folder) throw new Error(`No mailbox for ${email.folder}`);
-    // Alone in it: a label is a folder too, which a delegate may open.
-    if (email.folder === 'personal') return { [folder]: true };
-    return Object.fromEntries([folder, ...email.labels].map((id) => [id, true]));
+  /**
+   * An update as a JMAP patch (RFC 8620 §5.3): only the keywords and mailboxes it changes, so what
+   * another client changed meanwhile stays.
+   */
+  function jmapPatch(patch: EmailPatch): Args {
+    const update: Args = {};
+    if (patch.read !== undefined) update['keywords/$seen'] = patch.read || null;
+    if (patch.starred !== undefined) update['keywords/$flagged'] = patch.starred || null;
+    if (patch.folder?.to === 'personal') {
+      const personal = roleMailbox('personal');
+      if (!personal) throw new Error('No mailbox for personal');
+      // Alone in it: a label is a folder too, which a delegate may open.
+      update.mailboxIds = { [personal]: true };
+      return update;
+    }
+    if (patch.folder) {
+      const from = roleMailbox(patch.folder.from);
+      const to = roleMailbox(patch.folder.to);
+      if (!to) throw new Error(`No mailbox for ${patch.folder.to}`);
+      if (from && from !== to) update[`mailboxIds/${from}`] = null;
+      update[`mailboxIds/${to}`] = true;
+    }
+    for (const id of patch.labels?.add ?? []) update[`mailboxIds/${id}`] = true;
+    for (const id of patch.labels?.remove ?? []) update[`mailboxIds/${id}`] = null;
+    return update;
   }
 
   /** A draft or a message to send, as a JMAP Email (always created as a draft first). */
@@ -1229,13 +1248,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       if (change.type === 'destroy') {
         destroy.push(change.id);
       } else if (change.type === 'update') {
-        const { email, before } = change;
-        update[email.id] = {
-          // Only when it moved: other mailboxes it is in (filed there by a mail client) stay.
-          ...(!samePlace(email, before) && { mailboxIds: mailboxIdsOf(email) }),
-          'keywords/$seen': email.read || null,
-          'keywords/$flagged': email.starred || null,
-        };
+        update[change.email.id] = jmapPatch(patchOf(change.before, change.email));
       } else {
         const key = `new${i}`;
         create[key] = await toJmap(change.email);

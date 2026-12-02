@@ -1,4 +1,12 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import type { DemoControls } from '../../src/mail/demo';
+
+declare global {
+  interface Window {
+    /** The demo's "server", as another client changes it (src/mail/demo.ts). */
+    amanaDemo: DemoControls;
+  }
+}
 
 /** The app, opened on its demo data (generated with a fixed seed: same mailbox every run). */
 export class Mailbox {

@@ -51,6 +51,7 @@ import type {
   ParticipationStatus,
   Vacation,
 } from '../types';
+import { applyPatch, type EmailPatch, patchOf } from './diff';
 import { toMbox } from './mbox';
 import {
   type AdminApi,
@@ -131,6 +132,7 @@ export function createDemoSource(): MailSource {
   // One organization for every mailbox of the session.
   const { admin, personal, organization } = createDemoOrganization();
   const shared: Shared = {
+    stores: new Map(),
     admin,
     personal,
     calendars: createDemoCalendars(),
@@ -149,11 +151,49 @@ export function createDemoSource(): MailSource {
   };
   const own = createMailbox('own', open, shared);
   sources.set('own', own);
+  (globalThis as { amanaDemo?: DemoControls }).amanaDemo = demoControls(shared.stores);
   return own;
+}
+
+/** One mailbox's store, as the tests reach it. */
+interface Store {
+  emails: Map<string, Email>;
+  /** Tells the app the server state changed, as the push would. */
+  notify(): void;
+}
+
+/**
+ * What the browser tests do to the demo's "server", from the page (`window.amanaDemo`): what another
+ * client does meanwhile. On the person's own mailbox.
+ */
+export interface DemoControls {
+  /** The messages with this subject, as the server has them now. */
+  find(subject: string): Email[];
+  /** Changes the messages with this subject, as another client would; `notify: false` for a tab not told. */
+  change(subject: string, patch: EmailPatch, options?: { notify?: boolean }): void;
+}
+
+function demoControls(stores: Map<string, Store>): DemoControls {
+  const store = () => {
+    const found = stores.get('own');
+    if (!found) throw new Error('No demo mailbox');
+    return found;
+  };
+  const find = (subject: string) => [...store().emails.values()].filter((e) => e.subject === subject);
+  return {
+    find: (subject) => find(subject).map(listed),
+    change: (subject, patch, { notify = true } = {}) => {
+      const { emails, notify: tell } = store();
+      for (const email of find(subject)) emails.set(email.id, applyPatch(email, patch));
+      if (notify) tell();
+    },
+  };
 }
 
 /** What every mailbox of the session shares: the organization, the person's calendars and address book. */
 interface Shared {
+  /** Each mailbox's store, for the tests' controls. */
+  stores: Map<string, Store>;
   admin: AdminApi;
   personal: PersonalApi;
   calendars: CalendarApi;
@@ -189,7 +229,7 @@ function createDemoVacation(): VacationApi {
 function createMailbox(
   accountId: string,
   openAccount: (id: string) => Promise<MailSource>,
-  { admin, personal, calendars, contacts, signatures, vacation, filters }: Shared,
+  { stores, admin, personal, calendars, contacts, signatures, vacation, filters }: Shared,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -198,6 +238,12 @@ function createMailbox(
   /** What the client has loaded: it is kept current with it (load). */
   const known = new Set<string>();
   const subscribers = new Set<() => void>();
+  // As the server would, after its state changed.
+  const notify = () =>
+    window.setTimeout(() => {
+      for (const subscriber of subscribers) subscriber();
+    });
+  stores.set(accountId, { emails, notify });
 
   return {
     kind: 'demo',
@@ -245,15 +291,17 @@ function createMailbox(
           emails.delete(change.id);
           continue;
         }
-        // Updates come from lists, without the text: the stored one stays.
+        if (change.type === 'update') {
+          // Only what changed, as the mail server patches it: what another client did stays.
+          const stored = emails.get(change.email.id);
+          if (stored) emails.set(stored.id, applyPatch(stored, patchOf(change.before, change.email)));
+          continue;
+        }
         const body = change.email.body ?? emails.get(change.email.id)?.body ?? '';
         emails.set(change.email.id, withPreview({ ...change.email, body }));
         known.add(change.email.id);
       }
-      // As the server would, after its state changed.
-      window.setTimeout(() => {
-        for (const notify of subscribers) notify();
-      });
+      notify();
     },
     texts: async (ids) =>
       Object.fromEntries(

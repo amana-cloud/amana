@@ -43,7 +43,7 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
-import { restore } from './mail/diff';
+import { type Edit, revert } from './mail/diff';
 import { saveFile } from './mail/mbox';
 import { AuthError, type ListQuery, type Mailbox, type MailSource, SendLimitError } from './mail/source';
 import { useList } from './mail/useList';
@@ -371,12 +371,20 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   // ---------- Conversation actions (all take a list: one conversation or a selection) ----------
 
-  /** Applies a per-conversation change to every message of those conversations. */
+  /**
+   * Applies a per-conversation change to every message of those conversations. Returns what it
+   * changed, as the list was shown: what an "Undo" takes back.
+   */
   const updateConversations = (
     targets: Conversation[],
     change: (conversation: Conversation) => (email: Email) => Email | null,
-  ) => {
+  ): Edit[] => {
     const changes = new Map(targets.map((c) => [c.id, change(c)]));
+    const edits = emails.flatMap((email) => {
+      const apply = changes.get(threadOf(email));
+      const after = apply ? apply(email) : email;
+      return after === email ? [] : [{ before: email, after }];
+    });
     setEmails((list) =>
       list.flatMap((email) => {
         const apply = changes.get(threadOf(email));
@@ -385,6 +393,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         return next ? [next] : [];
       }),
     );
+    return edits;
   };
 
   const open = (id: string) => {
@@ -420,12 +429,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   ) => {
     if (targets.length === 0) return;
     const ids = new Set(targets.map((c) => c.id));
-    // Only these conversations' messages, as they were: mail loaded or received since stays.
-    const before = emails.filter((email) => ids.has(threadOf(email)));
-    notifyUndo(plural(targets.length, text), () => setEmails((list) => restore(list, before)));
     if (selectedId && ids.has(selectedId)) openNeighbour(ids);
     setChecked(new Set());
-    updateConversations(targets, change);
+    const edits = updateConversations(targets, change);
+    // Only what this change did is taken back: mail received since, and what another client
+    // changed meanwhile (a star, a label), stay.
+    notifyUndo(plural(targets.length, text), () => setEmails((list) => revert(list, edits)));
   };
 
   const trash = (targets: Conversation[]) => {
