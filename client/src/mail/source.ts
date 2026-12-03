@@ -134,7 +134,8 @@ export interface MailSource {
   push(changes: Change[], options?: PushOptions): Promise<Record<string, string>>;
   /**
    * Changes every message of a list on the server, those never loaded too ("select all"), or these
-   * messages; null deletes them for good. Returns the messages changed, for an undo.
+   * messages; null deletes them for good. Returns the messages changed, for an undo; a
+   * PartlyRefusedError, with those changed, when the server kept refusing some.
    */
   bulk(target: ListQuery | string[], patch: EmailPatch | null): Promise<string[]>;
   createLabel(name: string, hue: number): Promise<Label>;
@@ -362,7 +363,11 @@ export class UnavailableError extends Error {
 
 /** The server turned down the changes of these messages; the others went through. */
 export class PartlyRefusedError extends Error {
-  constructor(readonly ids: string[]) {
+  /** `changed`: of a change to many messages (bulk), those the server took. */
+  constructor(
+    readonly ids: string[],
+    readonly changed: string[] = [],
+  ) {
     super(`Changes refused for ${ids.join(', ')}`);
     this.name = 'PartlyRefusedError';
   }

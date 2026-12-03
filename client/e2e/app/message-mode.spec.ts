@@ -169,17 +169,11 @@ async function deleteWholeArchive(page: Page, person: Person) {
   return { mailbox, archived, before };
 }
 
-// Sometimes (2 full runs out of about 10, on desktop and on mobile) only the 50 loaded messages
-// move, while the notice says all 124 did; it passed 5 times out of 5 on its own.
-test.fixme('every message of a folder can be selected and moved, those not loaded too', async ({ page, person }) => {
+test('every message of a folder can be selected and moved, those not loaded too', async ({ page, person }) => {
   await deleteWholeArchive(page, person);
 });
 
-// "Annuler" brings back only the messages the list had loaded (50 of 124): the others stay in the trash.
-test.fixme('moving every message of a folder is undone for all of them, those not loaded too', async ({
-  page,
-  person,
-}) => {
+test('moving every message of a folder is undone for all of them, those not loaded too', async ({ page, person }) => {
   const { mailbox, archived, before } = await deleteWholeArchive(page, person);
   await mailbox.toast.getByRole('button', { name: 'Annuler' }).click();
   await expect.poll(archived).toBe(before);
