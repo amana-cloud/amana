@@ -20,7 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppMenu, AppRail, type MenuMode } from '../components/AppRail';
 import { Avatar } from '../components/Avatar';
@@ -29,7 +29,7 @@ import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { MailSource } from '../mail/source';
 import type { Colleague, Contact } from '../types';
-import { type Conversation, nextPage } from './api';
+import { type Conversation, nextPage, type TimuEvent } from './api';
 import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import type { Mentionable } from './mentions';
@@ -51,6 +51,36 @@ interface Props {
 
 const colleagueName = (person: Colleague) =>
   [person.firstName, person.lastName].filter(Boolean).join(' ') || person.username;
+
+/** How often the list and the unread counts are read again without being told of a change. */
+const FALLBACK = 60_000;
+
+/** What a change makes stale: read again if shown, when next shown otherwise. */
+function refresh(client: QueryClient, event: TimuEvent) {
+  switch (event.kind) {
+    case 'message':
+      void client.invalidateQueries({ queryKey: ['messages', event.conversation_id] });
+      // A reply changes its thread, and the count shown on the message it answers.
+      if (event.parent_id)
+        void client.invalidateQueries({ queryKey: ['replies', event.conversation_id, event.parent_id] });
+      void client.invalidateQueries({ queryKey: ['unread'] });
+      break;
+    case 'reaction':
+      void client.invalidateQueries({ queryKey: ['messages', event.conversation_id] });
+      void client.invalidateQueries({ queryKey: ['replies', event.conversation_id] });
+      break;
+    case 'conversation':
+      void client.invalidateQueries({ queryKey: ['conversations'] });
+      void client.invalidateQueries({ queryKey: ['publicChannels'] });
+      break;
+    case 'read':
+      void client.invalidateQueries({ queryKey: ['unread'] });
+      break;
+    case 'resync':
+      void client.invalidateQueries();
+      break;
+  }
+}
 
 export default function TimuApp(props: Props) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }));
@@ -76,15 +106,17 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
   /** The thread open beside the conversation: the message it answers. */
   const [thread, setThread] = useState<string | null>(null);
   const people = useQuery({ queryKey: ['people'], queryFn: () => source.personal.settings(), staleTime: 60_000 });
-  const unread = useQuery({ queryKey: ['unread'], queryFn: () => source.timu.unread(), refetchInterval: 15_000 });
+  // Read again as Timu tells of changes; now and then too, should its events not get through.
+  const unread = useQuery({ queryKey: ['unread'], queryFn: () => source.timu.unread(), refetchInterval: FALLBACK });
   const unreadOf = (row: Conversation) => unread.data?.find((u) => u.conversation_id === row.id);
   const list = useInfiniteQuery({
     queryKey: ['conversations'],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => source.timu.list(pageParam),
     getNextPageParam: nextPage,
-    refetchInterval: 15_000,
+    refetchInterval: FALLBACK,
   });
+  useEffect(() => source.timu.subscribe((event) => refresh(client, event)), [source.timu, client]);
   const rows = list.data?.pages.flat() ?? [];
   const active = rows.find((row) => row.id === selected?.id) ?? selected;
   if (active === undefined && list.isSuccess) setActive(rows[0] ?? null);

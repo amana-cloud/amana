@@ -73,6 +73,17 @@ export interface TimuNotification {
   read: boolean;
 }
 
+/**
+ * What changed in Timu, as it happens: the identifiers of what to read again through the API.
+ * `resync`: something may have been missed, everything is to be read again.
+ */
+export type TimuEvent =
+  | { kind: 'message'; conversation_id: string; message_id: string; parent_id?: string }
+  | { kind: 'reaction'; conversation_id: string; message_id: string }
+  | { kind: 'conversation'; conversation_id: string }
+  | { kind: 'read'; conversation_id?: string }
+  | { kind: 'resync' };
+
 export interface TimuApi {
   list(before?: string): Promise<Conversation[]>;
   discover(before?: string): Promise<{ id: string; name: string }[]>;
@@ -100,6 +111,8 @@ export interface TimuApi {
   notifications(): Promise<TimuNotification[]>;
   /** Those notifications are read; all of them without ids. */
   readNotifications(ids?: string[]): Promise<void>;
+  /** Calls back on each change, until the returned function is called. One stream serves every listener. */
+  subscribe(listener: (event: TimuEvent) => void): () => void;
 }
 
 export const PAGE_SIZE = 50;
@@ -108,7 +121,103 @@ export function nextPage(rows: { id: string }[]) {
   return rows.length === PAGE_SIZE ? rows.at(-1)?.id : undefined;
 }
 
+/** The server pings a quiet stream this often. */
+const PING_SECONDS = 20;
+const EVENT_KINDS = new Set(['message', 'reaction', 'conversation', 'read', 'resync']);
+
+/**
+ * Timu's server-sent events, read with fetch since EventSource can't send a token. The stream is
+ * watched: silent for more than two pings, it is taken as dead and opened again. The server ends
+ * it every few minutes to check the token again; it is opened again at once, and after a failure
+ * later each time. Once open again, the listener is told to read everything: what changed in
+ * between was never told.
+ */
+function eventStream(
+  authFetch: (url: string, init?: RequestInit) => Promise<Response>,
+  emit: (event: TimuEvent) => void,
+): () => void {
+  let stopped = false;
+  let controller = new AbortController();
+  let retry: number | undefined;
+  let watchdog: number | undefined;
+  let failures = 0;
+  let connectedBefore = false;
+
+  const connect = async () => {
+    window.clearTimeout(retry);
+    retry = undefined;
+    controller = new AbortController();
+    const { signal } = controller;
+    const watch = () => {
+      window.clearTimeout(watchdog);
+      watchdog = window.setTimeout(() => controller.abort(), 2 * PING_SECONDS * 1000 + 5000);
+    };
+    let ended = false;
+    try {
+      watch();
+      const res = await authFetch('/timu/events', { headers: { accept: 'text/event-stream' }, signal });
+      if (!res.ok || !res.body) throw new Error(`Timu events: ${res.status}`);
+      failures = 0;
+      if (connectedBefore) emit({ kind: 'resync' });
+      connectedBefore = true;
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        // Anything, a ping included, shows the stream is alive.
+        watch();
+        buffer += value.replaceAll('\r', '');
+        let end = buffer.indexOf('\n\n');
+        while (end !== -1) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          end = buffer.indexOf('\n\n');
+          const kind = /^event:\s*(.*)$/m.exec(frame)?.[1];
+          if (!kind || !EVENT_KINDS.has(kind)) continue;
+          const data = frame
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim())
+            .join('\n');
+          try {
+            emit(kind === 'resync' ? { kind } : { ...JSON.parse(data), kind });
+          } catch {
+            emit({ kind: 'resync' });
+          }
+        }
+      }
+      ended = !signal.aborted;
+    } catch {
+      // Network error, silence or abort: tried again below unless unsubscribed.
+    }
+    window.clearTimeout(watchdog);
+    if (stopped) return;
+    if (!ended) failures++;
+    // A second, doubling up to a minute, with some jitter: tabs cut off together don't come back together.
+    const delay = (failures ? Math.min(1000 * 2 ** (failures - 1), 60_000) : 0) + Math.random() * 1000;
+    retry = window.setTimeout(connect, delay);
+  };
+  connect();
+
+  // Back online: no need to wait for the next try.
+  const reconnect = () => {
+    if (retry !== undefined) connect();
+  };
+  window.addEventListener('online', reconnect);
+
+  return () => {
+    stopped = true;
+    controller.abort();
+    window.clearTimeout(retry);
+    window.clearTimeout(watchdog);
+    window.removeEventListener('online', reconnect);
+  };
+}
+
 export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Promise<Response>): TimuApi {
+  const listeners = new Set<(event: TimuEvent) => void>();
+  let close: (() => void) | undefined;
   async function request<T>(path: string, data?: object, method = 'POST'): Promise<T> {
     const response = await authFetch(
       `/timu/conversations${path}`,
@@ -171,6 +280,19 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
         body: JSON.stringify(ids ? { ids } : {}),
       });
       if (!response.ok) throw new Error(`Timu ${response.status}`);
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      close ??= eventStream(authFetch, (event) => {
+        for (const each of listeners) each(event);
+      });
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          close?.();
+          close = undefined;
+        }
+      };
     },
   };
 }

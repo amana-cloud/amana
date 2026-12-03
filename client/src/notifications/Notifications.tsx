@@ -44,7 +44,8 @@ export const reminderShown = (items: ReminderNotice[]) =>
 
 const SEEN_KEY = 'amana:notifications-seen';
 const REMINDERS_KEY = 'amana:notifications-reminders';
-const POLL = 15_000;
+/** Timu tells of its changes as they come; this is in case its events don't get through. */
+const POLL = 60_000;
 const HEALTH = 5 * 60_000;
 const KEPT = 7 * 864e5;
 
@@ -110,11 +111,13 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       .catch(() => {});
   }, [names]);
 
-  // Timu's activity, while its service answers: polled, and again as soon as Timu reads something.
+  // Timu's activity, while its service answers: read again as Timu tells of a message or of
+  // something read, as soon as this tab reads something, and now and then.
   useEffect(() => {
     let cancelled = false;
     let available = false;
     let checkedAt = 0;
+    let unsubscribe: (() => void) | undefined;
     const refresh = async () => {
       if (Date.now() - checkedAt > HEALTH) {
         checkedAt = Date.now();
@@ -126,6 +129,9 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
         }
       }
       if (!available || cancelled) return;
+      unsubscribe ??= timu.subscribe((event) => {
+        if (event.kind !== 'reaction' && event.kind !== 'conversation') void refresh();
+      });
       try {
         const rows = await timu.notifications();
         if (!cancelled) setActivity(rows);
@@ -140,6 +146,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
+      unsubscribe?.();
       window.clearInterval(timer);
       window.removeEventListener(TIMU_READ, refresh);
       document.removeEventListener('visibilitychange', onVisible);

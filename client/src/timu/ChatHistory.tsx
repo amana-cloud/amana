@@ -64,13 +64,11 @@ export function ChatHistory({
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => api.history(id, pageParam),
     getNextPageParam: nextPage,
-    refetchInterval: 5000,
     enabled: !thread,
   });
   const replies = useQuery({
     queryKey: ['replies', id, thread],
     queryFn: () => api.replies(id, thread ?? ''),
-    refetchInterval: 5000,
     enabled: !!thread,
   });
   const loaded = thread ? replies : history;
