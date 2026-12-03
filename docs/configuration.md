@@ -78,6 +78,17 @@ database adds itself there and waits for `postgres-setup` to complete. On a serv
 the same databases and roles once, by hand or with `postgres/setup.sh` (it reads `DATABASES`, and the
 usual `PGHOST`, `PGUSER` and `PGPASSWORD`).
 
+## Object storage
+
+Amana needs an S3-compatible object storage for files, of your choosing in production; the
+development stack runs [RustFS](https://github.com/rustfs/rustfs). Each service that stores files
+has a bucket of its own.
+
+In the development stack, `rustfs-setup` makes the buckets at every start, from `BUCKETS`
+(space-separated names), with the credentials in `S3_ACCESS_KEY` and `S3_SECRET_KEY` and the
+storage at `S3_URL`: what exists is kept, what is missing is created. On a storage of your own, make
+the same buckets once, by hand or with `rustfs/setup.sh`.
+
 ## Mail server storage
 
 `stalwart/config.json` tells the mail server where its data lives: the `stalwart` database, which

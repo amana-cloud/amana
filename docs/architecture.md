@@ -61,6 +61,9 @@ needs one: issuerd, [Timu](../timu/README.md) and the mail server, which keeps a
 (messages, attachments, search index, settings). A service reaches its own database only, and never
 reads another's tables.
 
+**Object storage** (S3: RustFS in development). The files, one bucket for each service that stores
+some.
+
 ## A request, end to end
 
 Opening a conversation:
