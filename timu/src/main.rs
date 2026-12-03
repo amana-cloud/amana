@@ -1,74 +1,101 @@
-use std::{env, io, time::Duration};
+mod conversations;
 
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use std::{env, time::Duration};
+
+use axum::extract::FromRequestParts;
+use axum::http::{StatusCode, header, request::Parts};
 use axum::{Json, Router, routing::get};
 use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use ureq::Agent;
 
 #[derive(Clone)]
-struct Sync {
+struct App {
     me_url: String,
     agent: Agent,
+    db: PgPool,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Person {
     id: String,
+    #[serde(default, skip_serializing)]
+    colleagues: Vec<Colleague>,
 }
 
-async fn me(State(sync): State<Sync>, headers: HeaderMap) -> Result<Json<Person>, StatusCode> {
-    let (scheme, token) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split_once(' '))
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if !scheme.eq_ignore_ascii_case("bearer") || token.trim().is_empty() {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    let bearer = format!("Bearer {token}");
-    tokio::task::spawn_blocking(move || {
-        let mut response = sync
-            .agent
-            .get(&sync.me_url)
-            .header("Authorization", bearer)
-            .call()
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        match response.status() {
-            StatusCode::OK => response.body_mut().read_json::<Person>().map(Json).map_err(|_| StatusCode::BAD_GATEWAY),
-            StatusCode::UNAUTHORIZED => Err(StatusCode::UNAUTHORIZED),
-            StatusCode::FORBIDDEN => Err(StatusCode::FORBIDDEN),
-            _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+#[derive(Deserialize)]
+struct Colleague {
+    id: String,
+}
+
+impl FromRequestParts<App> for Person {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(parts: &mut Parts, state: &App) -> Result<Self, StatusCode> {
+        let headers = &parts.headers;
+        let agent = state.agent.clone();
+        let me_url = state.me_url.clone();
+        let (scheme, token) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split_once(' '))
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        if !scheme.eq_ignore_ascii_case("bearer") || token.trim().is_empty() {
+            return Err(StatusCode::UNAUTHORIZED);
         }
-    })
-    .await
-    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        let bearer = format!("Bearer {token}");
+        tokio::task::spawn_blocking(move || {
+            let mut response = agent
+                .get(&me_url)
+                .header("Authorization", bearer)
+                .call()
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            match response.status() {
+                StatusCode::OK => response.body_mut().read_json::<Person>().map_err(|_| StatusCode::BAD_GATEWAY),
+                StatusCode::UNAUTHORIZED => Err(StatusCode::UNAUTHORIZED),
+                StatusCode::FORBIDDEN => Err(StatusCode::FORBIDDEN),
+                _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+            }
+        })
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    }
 }
 
-fn router(sync_url: &str) -> Router {
+async fn me(person: Person) -> Json<Person> {
+    Json(person)
+}
+
+fn router(sync_url: &str, db: PgPool) -> Router {
     let agent = Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();
-    let sync = Sync { me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent };
-    Router::new().route("/timu/health", get(|| async { StatusCode::OK })).route("/timu/me", get(me)).with_state(sync)
+    let state = App { me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db };
+    Router::new()
+        .route("/timu/health", get(|| async { StatusCode::OK }))
+        .route("/timu/me", get(me))
+        .route("/timu/conversations", get(conversations::list).post(conversations::open))
+        .with_state(state)
 }
 
 #[tokio::main]
-async fn main() -> io::Result<()> {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listen = env::var("TIMU_LISTEN").unwrap_or_else(|_| "127.0.0.1:8591".into());
     let sync = env::var("SYNC_URL").unwrap_or_else(|_| "http://127.0.0.1:8590".into());
+    let url = env::var("TIMU_DATABASE_URL").unwrap_or_else(|_| "postgresql:///timu?user=timu".into());
+    let db = PgPoolOptions::new().connect_lazy(&url)?;
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("Timu listening on {}", listener.local_addr()?);
-    axum::serve(listener, router(&sync)).await
+    Ok(axum::serve(listener, router(&sync, db)).await?)
 }
 
 #[cfg(test)]
 mod tests {
     use axum::body::{Body, to_bytes};
-    use axum::http::Request;
+    use axum::http::{HeaderMap, Request};
     use tower::ServiceExt;
 
     use super::*;
@@ -86,7 +113,8 @@ mod tests {
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let app = router(&format!("http://{}", listener.local_addr().unwrap()));
+        let db = PgPoolOptions::new().connect_lazy("postgresql:///timu").unwrap();
+        let app = router(&format!("http://{}", listener.local_addr().unwrap()), db);
         let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
         let call = |path, token: Option<&str>| {
             let mut request = Request::get(path);
@@ -111,3 +139,6 @@ mod tests {
         assert_eq!(call("/timu/me", Some("Bearer active")).await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }
+
+#[cfg(test)]
+mod api_tests;

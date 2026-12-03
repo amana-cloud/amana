@@ -6,7 +6,7 @@
 #   - sync:     sets up the mail server, then gives every issuerd user and group a mail account,
 #               told of each change by issuerd's webhooks; also Amana's backend API on http://localhost:8590
 #   - certs:    makes the certificate the sync service receives webhooks with (issuerd sends over HTTPS only)
-#   - postgres: the database server, one database and role per service that needs one (issuerd),
+#   - postgres: the database server, one database and role per service that needs one (issuerd and Timu),
 #               made by postgres-setup at each start (see docs/configuration.md#database)
 services:
   certs:
@@ -40,7 +40,7 @@ services:
       PGUSER: postgres
       PGPASSWORD: amana-dev
       # name:password, space-separated (development-only passwords).
-      DATABASES: issuerd:amana-dev-issuerd
+      DATABASES: issuerd:amana-dev-issuerd timu:amana-dev-timu
     volumes:
       - ./postgres/setup.sh:/setup.sh:ro
     depends_on:
@@ -116,16 +116,34 @@ services:
       postgres-setup:
         condition: service_completed_successfully
 
+  timu-setup:
+    image: postgres:18-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: timu
+      PGPASSWORD: amana-dev-timu
+    volumes:
+      - ./timu/setup.sql:/timu/setup.sql:ro
+      - ./timu/migrations:/timu/migrations:ro
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/timu/setup.sql"]
+    depends_on:
+      postgres-setup:
+        condition: service_completed_successfully
+
   timu:
     build:
       context: .
       dockerfile: timu/Dockerfile
     init: true
     environment:
+      TIMU_DATABASE_URL: postgres://timu:amana-dev-timu@postgres/timu
       SYNC_URL: http://sync:8590
       TIMU_LISTEN: 0.0.0.0:8591
     ports:
       - "127.0.0.1:8591:8591"
+    depends_on:
+      timu-setup:
+        condition: service_completed_successfully
 
   sync:
     # Built from the Rust workspace at the root: the sync service and the crates it shares.

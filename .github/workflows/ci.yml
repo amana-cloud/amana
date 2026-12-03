@@ -69,6 +69,14 @@ jobs:
       matrix:
         service: ${{ fromJSON(needs.changes.outputs.rust) }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: ${{ matrix.service == 'timu' && 'postgres:18-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: timu-test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       # Pinned to a commit: the toolchain is named here, not read from the reference.
@@ -86,6 +94,11 @@ jobs:
           cargo fmt "${packages[@]}" --check
           cargo clippy --locked "${packages[@]}" --all-targets -- -D warnings
           cargo test --locked "${packages[@]}"
+      - name: Exercise the Timu HTTP API
+        if: matrix.service == 'timu'
+        env:
+          TIMU_TEST_DATABASE_URL: postgres://postgres:timu-test@127.0.0.1/postgres
+        run: cargo test --locked -p amana-timu -- --ignored
 
   model:
     needs: changes
@@ -104,7 +117,7 @@ jobs:
       - name: Check the Timu data model
         env:
           PGPASSWORD: model-test
-        run: cat timu/migrations/*.sql timu/tests/model.sql | psql -h localhost -U postgres -v ON_ERROR_STOP=1
+        run: psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f timu/setup.sql -f timu/setup.sql -f timu/tests/model.sql
 
   stack:
     needs: changes

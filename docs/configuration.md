@@ -67,7 +67,7 @@ service on port 8590; in production, the TLS proxy does.
 ## Database
 
 Amana needs a PostgreSQL server (tested with PostgreSQL 18). Each service that stores data has a
-database and a role of its own on it, and reaches no other: issuerd today.
+database and a role of its own on it, and reaches no other: issuerd and [Timu](../timu/README.md).
 
 In the development stack (`docker-compose.yml`), `postgres-setup` makes them at every start, from
 `DATABASES`: `name:password`
