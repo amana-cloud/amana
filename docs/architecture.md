@@ -57,7 +57,7 @@ serves JMAP, and checks every request's token itself. Amana relies on its manage
 or sent from the web app.
 
 **Database** (PostgreSQL). One server, with a database and a role of its own for each service that
-needs one: issuerd today. A service reaches its own database only, and never reads another's
+needs one: issuerd and [Timu](../timu/README.md). A service reaches its own database only, and never reads another's
 tables. The mail server keeps its own storage.
 
 ## A request, end to end
