@@ -25,7 +25,17 @@ pub(crate) struct Message {
     body: String,
     parent_id: Option<Uuid>,
     created_at_ms: i64,
+    /// Of a message with a thread: how many replies, and when the last one came.
+    reply_count: i64,
+    last_reply_at_ms: Option<i64>,
 }
+
+/// The columns of a message as the API shows it, from `m`, its thread counted.
+const MESSAGE: &str = "m.id, m.conversation_id, m.author_subject, convert_from(m.body, 'UTF8') AS body, m.parent_id,
+    floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms,
+    (SELECT count(*) FROM message r WHERE r.parent_id = m.id) AS reply_count,
+    (SELECT floor(extract(epoch FROM max(r.created_at)) * 1000)::bigint FROM message r WHERE r.parent_id = m.id)
+        AS last_reply_at_ms";
 
 pub(crate) async fn send(
     person: Person,
@@ -39,27 +49,36 @@ pub(crate) async fn send(
     if input.mentions.len() > 100 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    // One statement: the message, a notification for each member it concerns (named with @, or
-    // in a direct conversation), and the author's own read marker.
+    // One statement: the message, a notification for each member it concerns (named with @, in
+    // the thread it answers, or in a direct conversation), and the author's own read marker.
     let row = sqlx::query_as(
-        "WITH sent AS (
+        "WITH thread AS (
+             -- Who wrote in the thread a reply goes to: its author and those who answered.
+             SELECT author_subject AS subject FROM message
+             WHERE $4::uuid IS NOT NULL AND conversation_id = $1 AND (id = $4 OR parent_id = $4)
+         ), sent AS (
              INSERT INTO message (conversation_id, author_subject, body, parent_id)
              SELECT conversation_id, subject, $3, $4 FROM conversation_member WHERE conversation_id=$1 AND subject=$2
              RETURNING id, conversation_id, author_subject, body, parent_id, created_at
          ), notified AS (
              INSERT INTO notification (recipient, kind, conversation_id, message_id)
-             SELECT cm.subject, CASE WHEN cm.subject = ANY($5) THEN 'mention' ELSE 'direct' END,
+             SELECT cm.subject,
+                    CASE WHEN cm.subject = ANY($5) THEN 'mention'
+                         WHEN cm.subject IN (SELECT subject FROM thread) THEN 'reply'
+                         ELSE 'direct' END,
                     sent.conversation_id, sent.id
              FROM sent
              JOIN conversation c ON c.id = sent.conversation_id
              JOIN conversation_member cm ON cm.conversation_id = sent.conversation_id
-             WHERE cm.subject <> $2 AND (cm.subject = ANY($5) OR c.kind = 'direct')
+             WHERE cm.subject <> $2
+               AND (cm.subject = ANY($5) OR c.kind = 'direct' OR cm.subject IN (SELECT subject FROM thread))
          ), seen AS (
              UPDATE conversation_member SET last_read = (SELECT id FROM sent)
              WHERE conversation_id=$1 AND subject=$2 AND EXISTS (SELECT FROM sent)
          )
          SELECT id, conversation_id, author_subject, convert_from(body, 'UTF8') AS body, parent_id,
-                floor(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms FROM sent",
+                floor(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms,
+                0::bigint AS reply_count, NULL::bigint AS last_reply_at_ms FROM sent",
     )
     .bind(id)
     .bind(&person.id)
@@ -86,13 +105,13 @@ pub(crate) async fn history(
     Path(id): Path<Uuid>,
     Query(page): Query<Page>,
 ) -> Result<Json<Vec<Message>>, StatusCode> {
-    let rows = sqlx::query_as(
-        "SELECT m.id, m.conversation_id, m.author_subject, convert_from(m.body, 'UTF8') AS body, m.parent_id,
-                floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms
+    // The conversation itself: replies stay in their threads, counted on the message they answer.
+    let rows = sqlx::query_as(&format!(
+        "SELECT {MESSAGE}
          FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id
-         WHERE cm.subject=$1 AND m.conversation_id=$2 AND ($3::uuid IS NULL OR m.id < $3)
-         ORDER BY m.id DESC LIMIT 50",
-    )
+         WHERE cm.subject=$1 AND m.conversation_id=$2 AND m.parent_id IS NULL AND ($3::uuid IS NULL OR m.id < $3)
+         ORDER BY m.id DESC LIMIT 50"
+    ))
     .bind(&person.id)
     .bind(id)
     .bind(page.before)
@@ -140,6 +159,8 @@ pub(crate) async fn read(
              UPDATE notification SET read_at = now()
              WHERE recipient=$2 AND conversation_id=$1 AND message_id <= $3 AND read_at IS NULL
                AND EXISTS (SELECT FROM marked)
+               -- A thread's replies are read in the thread.
+               AND message_id IN (SELECT id FROM message WHERE conversation_id=$1 AND parent_id IS NULL)
          )
          SELECT member FROM marked",
     )
@@ -169,7 +190,7 @@ pub(crate) async fn unread(person: Person, State(state): State<App>) -> Result<J
                     SELECT FROM notification
                     WHERE message_id=m.id AND recipient=$1 AND kind='mention')) AS mentions
          FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id AND cm.subject=$1
-         WHERE m.author_subject<>$1 AND (cm.last_read IS NULL OR m.id > cm.last_read)
+         WHERE m.author_subject<>$1 AND m.parent_id IS NULL AND (cm.last_read IS NULL OR m.id > cm.last_read)
          GROUP BY m.conversation_id",
     )
     .bind(person.id)
@@ -189,6 +210,8 @@ pub(crate) struct Notification {
     conversation_kind: String,
     name: Option<String>,
     message_id: Uuid,
+    /// The message the thread answers, for a reply: where to open it.
+    thread_id: Option<Uuid>,
     author_subject: String,
     /// The start of the message, enough to show.
     body: String,
@@ -204,7 +227,7 @@ pub(crate) async fn notifications(
 ) -> Result<Json<Vec<Notification>>, StatusCode> {
     let rows = sqlx::query_as(
         "SELECT n.id, n.kind, n.conversation_id, c.kind AS conversation_kind, c.name, n.message_id,
-                m.author_subject, left(convert_from(m.body, 'UTF8'), 200) AS body,
+                m.parent_id AS thread_id, m.author_subject, left(convert_from(m.body, 'UTF8'), 200) AS body,
                 floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms,
                 n.read_at IS NOT NULL AS read
          FROM notification n
@@ -241,6 +264,61 @@ pub(crate) async fn read_notifications(
     )
     .bind(person.id)
     .bind(input.ids)
+    .execute(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A thread: the message, then its replies, oldest first.
+pub(crate) async fn replies(
+    person: Person,
+    State(state): State<App>,
+    Path((id, root)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<Message>>, StatusCode> {
+    let rows: Vec<Message> = sqlx::query_as(&format!(
+        "SELECT {MESSAGE}
+         FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id AND cm.subject=$1
+         WHERE m.conversation_id=$2 AND (m.id=$3 OR m.parent_id=$3)
+           AND EXISTS (SELECT FROM message WHERE id=$3 AND conversation_id=$2 AND parent_id IS NULL)
+         ORDER BY m.id LIMIT 500"
+    ))
+    .bind(person.id)
+    .bind(id)
+    .bind(root)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    if rows.is_empty() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(Json(rows))
+}
+
+/// The thread was seen: its notifications are read (the conversation's marker stays where it is).
+pub(crate) async fn read_thread(
+    person: Person,
+    State(state): State<App>,
+    Path((id, root)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, StatusCode> {
+    let member: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
+            .bind(id)
+            .bind(&person.id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(db_error)?;
+    if !member {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    sqlx::query(
+        "UPDATE notification SET read_at = now()
+         WHERE recipient=$1 AND conversation_id=$2 AND read_at IS NULL
+           AND message_id IN (SELECT id FROM message WHERE conversation_id=$2 AND (id=$3 OR parent_id=$3))",
+    )
+    .bind(person.id)
+    .bind(id)
+    .bind(root)
     .execute(&state.db)
     .await
     .map_err(db_error)?;

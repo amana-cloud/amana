@@ -46,7 +46,7 @@ interface Props {
   /** The account menu, its avatar alone in the rail. */
   account: (compact: boolean) => ReactNode;
   /** A conversation to show, asked from outside (a notification): `at` tells two asks apart. */
-  focus?: { id: string; at: number };
+  focus?: { id: string; thread?: string; at: number };
 }
 
 const colleagueName = (person: Colleague) =>
@@ -73,6 +73,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
   /** The colleagues chosen for a new conversation: one for a direct message, more for a group. */
   const [recipients, setRecipients] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** The thread open beside the conversation: the message it answers. */
+  const [thread, setThread] = useState<string | null>(null);
   const people = useQuery({ queryKey: ['people'], queryFn: () => source.personal.settings(), staleTime: 60_000 });
   const unread = useQuery({ queryKey: ['unread'], queryFn: () => source.timu.unread(), refetchInterval: 15_000 });
   const unreadOf = (row: Conversation) => unread.data?.find((u) => u.conversation_id === row.id);
@@ -99,9 +101,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
     if (row) {
       focused.current = focus.at;
       setActive(row);
+      setThread(focus.thread ?? null);
       setShowPane(true);
     }
   }
+  const self = people.data ? { id: people.data.id, name: me.name, username: me.email.split('@')[0] } : undefined;
   const title = (row: Conversation) =>
     row.name ??
     row.members
@@ -110,6 +114,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
       .join(', ');
   const select = (row: Conversation) => {
     setActive(row);
+    if (row.id !== active?.id) setThread(null);
     if (!window.matchMedia('(min-width: 1200px)').matches) setMembersOpen(false);
     setShowPane(true);
   };
@@ -357,8 +362,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
               className="timu-members-toggle"
               aria-label={t.participants}
               aria-controls="timu-members"
-              aria-expanded={membersOpen}
-              onClick={() => setMembersOpen(!membersOpen)}
+              aria-expanded={membersOpen && !thread}
+              onClick={() => {
+                setThread(null);
+                setMembersOpen(!membersOpen || !!thread);
+              }}
             >
               <Users size={16} aria-hidden="true" />
               {active.members.length}
@@ -370,7 +378,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
         </header>
         {active ? (
           <div className="timu-room-layout">
-            <div className={cx('timu-thread', membersOpen && 'timu-with-members')}>
+            <div className={cx('timu-thread', (membersOpen || thread) && 'timu-with-members')}>
               <ChatHistory
                 key={active.id}
                 api={source.timu}
@@ -382,10 +390,38 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
                 body={drafts[active.id] ?? ''}
                 setBody={(value) => setDrafts((previous) => ({ ...previous, [active.id]: value }))}
                 members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
-                me={people.data ? { id: people.data.id, name: me.name, username: me.email.split('@')[0] } : undefined}
+                me={self}
+                onReply={(message) => {
+                  setThread(message.id);
+                  setMembersOpen(false);
+                }}
               />
             </div>
-            {membersOpen && (
+            {thread && (
+              <aside className="timu-side timu-thread-panel" aria-label={t.timuThread}>
+                <div className="timu-side-heading">
+                  <h3>
+                    {t.timuThread} <span>{active.name ? `#${active.name}` : title(active)}</span>
+                  </h3>
+                  <IconButton icon={X} label={t.timuCloseThread} onClick={() => setThread(null)} />
+                </div>
+                <ChatHistory
+                  key={`${active.id}:${thread}`}
+                  api={source.timu}
+                  id={active.id}
+                  thread={thread}
+                  title={title(active)}
+                  placeholder={t.timuReplyPlaceholder}
+                  badge={null}
+                  person={person}
+                  body={drafts[`${active.id}:${thread}`] ?? ''}
+                  setBody={(value) => setDrafts((previous) => ({ ...previous, [`${active.id}:${thread}`]: value }))}
+                  members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
+                  me={self}
+                />
+              </aside>
+            )}
+            {membersOpen && !thread && (
               <aside id="timu-members" className="timu-members">
                 <div className="timu-members-heading">
                   <h3>

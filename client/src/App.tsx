@@ -1029,12 +1029,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         }),
     [emails, identities, t, me, displayName],
   );
-  const [timuFocus, setTimuFocus] = useState<{ id: string; at: number }>();
+  const [timuFocus, setTimuFocus] = useState<{ id: string; thread?: string; at: number }>();
   const openTimu = useCallback(
-    (id: string) => {
+    (id: string, thread?: string) => {
       goAdmin(null);
       goApp('timu');
-      setTimuFocus({ id, at: Date.now() });
+      setTimuFocus({ id, thread, at: Date.now() });
     },
     [goApp, goAdmin],
   );

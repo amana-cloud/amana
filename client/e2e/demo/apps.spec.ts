@@ -330,3 +330,25 @@ test('the bell gathers a Timu mention, opens it, and @ names a member as you typ
     page.getByRole('list', { name: 'Historique de la discussion' }).locator('.timu-mention', { hasText: '@camille' }),
   ).toBeVisible();
 });
+
+test('a Timu message is answered in its thread, the conversation counting the replies', async ({ mailbox, page }) => {
+  await page.route('**/timu/health', (route) => route.fulfill({ status: 200, body: '' }));
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('link', { name: 'Timu' }).click();
+  await page.getByRole('button', { name: 'produit' }).click();
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  const review = history.getByRole('listitem').filter({ hasText: 'Les maquettes sont prêtes' });
+  await review.getByRole('button', { name: '2 réponses' }).click();
+  const thread = page.getByRole('complementary', { name: 'Fil' });
+  await expect(thread.getByText('Je regarde le parcours d’inscription ce soir.')).toBeVisible();
+  const input = thread.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.fill('Je m’occupe des écrans de réglages.');
+  await input.press('Enter');
+  await expect(thread.getByText('Je m’occupe des écrans de réglages.')).toBeVisible();
+  await expect(thread.getByText('3 réponses')).toBeVisible();
+  await thread.getByRole('button', { name: 'Fermer le fil' }).click();
+  await expect(review.getByRole('button', { name: '3 réponses' })).toBeVisible();
+  // Replying from the message itself opens its thread too.
+  await review.getByRole('button', { name: 'Répondre à Camille Laurent' }).click();
+  await expect(thread.getByText('Je m’occupe des écrans de réglages.')).toBeVisible();
+});

@@ -525,6 +525,7 @@
   margin-top: 10px;
 }
 .timu-message {
+  position: relative;
   display: flex;
   gap: 12px;
   margin-inline: -10px;
@@ -571,6 +572,98 @@
 }
 .timu-message:hover .timu-gutter time {
   opacity: 1;
+}
+
+/* Replying: an action on the message, the thread's summary under it, and the thread beside. */
+.timu-message-actions {
+  position: absolute;
+  top: -12px;
+  right: 10px;
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-resting-small);
+  opacity: 0;
+}
+.timu-message:hover .timu-message-actions,
+.timu-message-actions:focus-within {
+  opacity: 1;
+}
+.timu-message-actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border-radius: var(--borderRadius-small);
+  color: var(--fgColor-muted);
+}
+.timu-message-actions button:hover {
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+}
+.timu-thread-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 2px -6px;
+  padding: 3px 8px 3px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--borderRadius-medium);
+  font-size: 13px;
+  color: var(--fgColor-muted);
+}
+.timu-thread-link strong {
+  color: var(--fgColor-accent);
+  font-weight: 600;
+}
+.timu-thread-link:hover {
+  border-color: var(--borderColor-default);
+  background: var(--bgColor-default);
+}
+.timu-thread-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 4px;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.timu-thread-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--borderColor-default);
+}
+.timu-side {
+  display: flex;
+  flex-direction: column;
+  width: clamp(320px, 30vw, 440px);
+  min-height: 0;
+  border-left: 1px solid var(--borderColor-default);
+}
+.timu-side-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--borderColor-default);
+}
+.timu-side-heading h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 650;
+}
+.timu-side-heading h3 span {
+  margin-left: 6px;
+  color: var(--fgColor-muted);
+  font-weight: 500;
 }
 
 /* The composer. */
@@ -720,11 +813,20 @@
   margin-top: 6px;
 }
 
+/* The thread beside the conversation: narrower margins, no shortcut line. */
+.timu-side .timu-stream,
+.timu-side .timu-compose {
+  padding-inline: 14px;
+}
+.timu-side .timu-shortcuts {
+  display: none;
+}
 @media (max-width: 900px) {
   .timu-with-members {
     display: none;
   }
-  .timu-members {
+  .timu-members,
+  .timu-side {
     width: 100%;
     border-left: 0;
   }

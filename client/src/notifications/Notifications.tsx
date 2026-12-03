@@ -1,4 +1,4 @@
-import { AtSign, Bell, CalendarClock, CalendarPlus, Mail, MessagesSquare } from 'lucide-react';
+import { AtSign, Bell, CalendarClock, CalendarPlus, Mail, MessagesSquare, Reply } from 'lucide-react';
 import {
   createContext,
   type KeyboardEvent,
@@ -19,7 +19,7 @@ import { TIMU_READ } from '../timu/ChatHistory';
 /** Something for the person, from one of Amana's apps. */
 export interface Notice {
   id: string;
-  kind: 'mention' | 'direct' | 'mail' | 'invitation' | 'reminder';
+  kind: 'mention' | 'reply' | 'direct' | 'mail' | 'invitation' | 'reminder';
   title: string;
   body: string;
   /** When it happened (Unix milliseconds). */
@@ -85,7 +85,8 @@ interface Props {
   mail: Notice[];
   /** A system notification for Timu messages while Amana is not in front (the settings). */
   notifyChat: boolean;
-  onOpenTimu: (conversationId: string) => void;
+  /** A conversation, and the thread in it when the notification is about a reply. */
+  onOpenTimu: (conversationId: string, threadId?: string) => void;
   onOpenCalendar: () => void;
   children: ReactNode;
 }
@@ -169,7 +170,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       const notification = new Notification(title, { body, tag: `amana:timu:${a.id}` });
       notification.onclick = () => {
         window.focus();
-        onOpenTimu(a.conversation_id);
+        onOpenTimu(a.conversation_id, a.thread_id ?? undefined);
         notification.close();
       };
     }
@@ -216,7 +217,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       unread: !a.read,
       open: () => {
         if (!a.read) void timu.readNotifications([a.id]).then(refreshTimu, () => {});
-        onOpenTimu(a.conversation_id);
+        onOpenTimu(a.conversation_id, a.thread_id ?? undefined);
       },
     }));
     const calendar: Notice[] = reminders.map((r) => ({
@@ -259,13 +260,15 @@ type Strings = ReturnType<typeof useI18n>['t'];
 
 function textOf(a: TimuNotification, who: Map<string, string>, t: Strings) {
   const author = who.get(a.author_subject) ?? a.author_subject;
-  if (a.kind === 'mention')
-    return { title: t.notifMention(author, a.name ? `#${a.name}` : t.notifConversation), body: a.body };
+  const where = a.name ? `#${a.name}` : t.notifConversation;
+  if (a.kind === 'reply') return { title: t.notifReply(author, where), body: a.body };
+  if (a.kind === 'mention') return { title: t.notifMention(author, where), body: a.body };
   return { title: author, body: a.body };
 }
 
 const ICONS = {
   mention: AtSign,
+  reply: Reply,
   direct: MessagesSquare,
   mail: Mail,
   invitation: CalendarPlus,

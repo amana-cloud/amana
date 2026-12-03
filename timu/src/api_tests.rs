@@ -84,9 +84,20 @@ async fn conversations_are_private_to_their_members() {
     let (status, reply) = request(&app, "POST", &messages, "lea", json!({"body":"Salut","parent_id":root["id"]})).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(reply["parent_id"], root["id"]);
-    assert_eq!(request(&app, "GET", &messages, "lea", Value::Null).await.1, json!([reply, root]));
-    let older = format!("{messages}?before={}", reply["id"].as_str().unwrap());
-    assert_eq!(request(&app, "GET", &older, "alice", Value::Null).await.1, json!([root]));
+    // The conversation shows the message, its reply counted; the reply is in the thread.
+    let history = request(&app, "GET", &messages, "lea", Value::Null).await.1;
+    assert_eq!(history.as_array().unwrap().len(), 1);
+    assert_eq!((&history[0]["id"], &history[0]["reply_count"]), (&root["id"], &json!(1)));
+    assert_eq!(history[0]["last_reply_at_ms"], reply["created_at_ms"]);
+    let older = format!("{messages}?before={}", root["id"].as_str().unwrap());
+    assert_eq!(request(&app, "GET", &older, "alice", Value::Null).await.1, json!([]));
+    let thread = format!("{messages}/{}/replies", root["id"].as_str().unwrap());
+    let replies = request(&app, "GET", &thread, "alice", Value::Null).await.1;
+    let ids: Vec<_> = replies.as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
+    assert_eq!(ids, [root["id"].clone(), reply["id"].clone()]);
+    let not_a_thread = format!("{messages}/{}/replies", reply["id"].as_str().unwrap());
+    assert_eq!(request(&app, "GET", &not_a_thread, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(request(&app, "GET", &thread, "paul", Value::Null).await.0, StatusCode::NOT_FOUND);
     for denied in [("GET", Value::Null), ("POST", json!({"body":"Hi"}))] {
         assert_eq!(request(&app, denied.0, &messages, "paul", denied.1).await.0, StatusCode::NOT_FOUND);
     }
@@ -151,6 +162,18 @@ async fn conversations_are_private_to_their_members() {
         let app = app.clone();
         async move { request(&app, "GET", "/timu/notifications", user, Value::Null).await.1 }
     };
+    // A reply notifies who wrote in the thread, and the thread's read clears it.
+    let alice = notifications("alice").await;
+    let answered = alice.as_array().unwrap().iter().find(|n| n["message_id"] == reply["id"]).unwrap();
+    assert_eq!(
+        (&answered["kind"], &answered["thread_id"], &answered["read"]),
+        (&json!("reply"), &root["id"], &json!(false))
+    );
+    let thread_read = format!("{messages}/{}/read", root["id"].as_str().unwrap());
+    assert_eq!(request(&app, "POST", &thread_read, "alice", Value::Null).await.0, StatusCode::NO_CONTENT);
+    let alice = notifications("alice").await;
+    assert!(alice.as_array().unwrap().iter().filter(|n| n["message_id"] == reply["id"]).all(|n| n["read"] == true));
+    assert_eq!(request(&app, "POST", &thread_read, "paul", Value::Null).await.0, StatusCode::NOT_FOUND);
     let lea = notifications("lea").await;
     assert_eq!(lea[0]["message_id"], sent["id"]);
     assert_eq!((&lea[0]["kind"], &lea[0]["conversation_kind"]), (&json!("mention"), &json!("channel")));

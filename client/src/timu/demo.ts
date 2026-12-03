@@ -33,8 +33,20 @@ export function createDemoChat(you: string, designer: string, engineer: string):
   const now = Date.now();
   /** Who each message names with @. */
   const mentions = new Map<string, string[]>();
-  function sample(author: string, minutesAgo: number, body: string, named: string[] = []): ChatMessage {
-    const message = { id: crypto.randomUUID(), author_subject: author, created_at_ms: now - minutesAgo * 60_000, body };
+  function sample(
+    author: string,
+    minutesAgo: number,
+    body: string,
+    named: string[] = [],
+    parent: string | null = null,
+  ): ChatMessage {
+    const message = {
+      id: crypto.randomUUID(),
+      author_subject: author,
+      created_at_ms: now - minutesAgo * 60_000,
+      body,
+      parent_id: parent,
+    };
     mentions.set(message.id, named);
     return message;
   }
@@ -46,6 +58,21 @@ export function createDemoChat(you: string, designer: string, engineer: string):
     (messages.get(row.id) ?? []).filter(
       (m) => m.author_subject !== you && m.created_at_ms > (readUntil.get(row.id) ?? 0),
     );
+  const review = sample(designer, 24 * 60, 'Les maquettes sont prêtes pour la revue de demain.');
+  /** The replies to a message, oldest first, by the message they answer. */
+  const threads = new Map<string, ChatMessage[]>([
+    [
+      review.id,
+      [
+        sample(engineer, 23 * 60, 'Je regarde le parcours d’inscription ce soir.', [], review.id),
+        sample(designer, 20, 'La version mobile est dans le même dossier.', [], review.id),
+      ],
+    ],
+  ]);
+  const withThread = (m: ChatMessage): ChatMessage => {
+    const replies = threads.get(m.id) ?? [];
+    return { ...m, reply_count: replies.length, last_reply_at_ms: replies.at(-1)?.created_at_ms ?? null };
+  };
   const messages = new Map<string, ChatMessage[]>([
     [general.id, []],
     [design.id, [sample(designer, 40, 'Je garde ici les variantes pour la revue.')]],
@@ -57,13 +84,44 @@ export function createDemoChat(you: string, designer: string, engineer: string):
         sample(designer, 4, 'Parfait, je passe avec les deux versions de la navigation.'),
         sample(you, 12, 'Oui, on se retrouve après le point équipe.'),
         sample(engineer, 18, 'On peut regarder le parcours sur mobile ensemble ce matin ?'),
-        sample(designer, 24 * 60, 'Les maquettes sont prêtes pour la revue de demain.'),
+        review,
       ],
     ],
   ]);
   function page<T extends { id: string }>(items: T[], before?: string) {
     const start = before ? items.findIndex((item) => item.id === before) + 1 : 0;
     return items.slice(start, start + PAGE_SIZE);
+  }
+  /** Replies for the person: naming them, or in a thread they wrote in. */
+  function threadNotices(): TimuNotification[] {
+    return conversations
+      .filter((row) => row.members.includes(you))
+      .flatMap((row) =>
+        (messages.get(row.id) ?? []).flatMap((root) => {
+          const replies = threads.get(root.id) ?? [];
+          return replies.flatMap((m, i): TimuNotification[] => {
+            const before = [root, ...replies.slice(0, i)];
+            const mention = !!mentions.get(m.id)?.includes(you);
+            const involved = before.some((other) => other.author_subject === you);
+            if (m.author_subject === you || (!mention && !involved)) return [];
+            return [
+              {
+                id: `n-${m.id}`,
+                kind: mention ? 'mention' : 'reply',
+                conversation_id: row.id,
+                conversation_kind: row.name ? 'channel' : 'direct',
+                name: row.name,
+                message_id: m.id,
+                thread_id: root.id,
+                author_subject: m.author_subject,
+                body: m.body.slice(0, 200),
+                created_at_ms: m.created_at_ms,
+                read: readNotices.has(m.id),
+              },
+            ];
+          });
+        }),
+      );
   }
   return {
     list: async (before) =>
@@ -114,15 +172,28 @@ export function createDemoChat(you: string, designer: string, engineer: string):
       messages.set(row.id, []);
       return row;
     },
-    history: async (id, before) => page(messages.get(id) ?? [], before),
-    send: async (id, body, named = []) => {
+    history: async (id, before) => page(messages.get(id) ?? [], before).map(withThread),
+    send: async (id, body, named = [], parent) => {
       const history = messages.get(id);
       if (!history) throw new Error('Unknown conversation');
       const message = { id: crypto.randomUUID(), author_subject: you, created_at_ms: Date.now(), body };
-      history.unshift(message);
       mentions.set(message.id, named);
+      if (parent) {
+        if (!history.some((m) => m.id === parent)) throw new Error('Unknown thread');
+        threads.set(parent, [...(threads.get(parent) ?? []), { ...message, parent_id: parent }]);
+        return { ...message, parent_id: parent };
+      }
+      history.unshift(message);
       readUntil.set(id, message.created_at_ms);
       return message;
+    },
+    replies: async (id, root) => {
+      const message = messages.get(id)?.find((m) => m.id === root);
+      if (!message) throw new Error('Unknown thread');
+      return [withThread(message), ...(threads.get(root) ?? [])];
+    },
+    readThread: async (_id, root) => {
+      for (const reply of threads.get(root) ?? []) readNotices.add(reply.id);
     },
     markRead: async (id, messageId) => {
       const message = messages.get(id)?.find((m) => m.id === messageId);
@@ -156,6 +227,7 @@ export function createDemoChat(you: string, designer: string, engineer: string):
                 conversation_kind: row.name ? 'channel' : 'direct',
                 name: row.name,
                 message_id: m.id,
+                thread_id: null,
                 author_subject: m.author_subject,
                 body: m.body.slice(0, 200),
                 created_at_ms: m.created_at_ms,
@@ -164,10 +236,11 @@ export function createDemoChat(you: string, designer: string, engineer: string):
             ];
           }),
         )
+        .concat(threadNotices())
         .sort((a, b) => b.created_at_ms - a.created_at_ms)
         .slice(0, 50),
     readNotifications: async (ids) => {
-      for (const history of messages.values()) {
+      for (const history of [...messages.values(), ...threads.values()]) {
         for (const m of history) if (!ids || ids.includes(`n-${m.id}`)) readNotices.add(m.id);
       }
     },

@@ -1,11 +1,11 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Send, Smile } from 'lucide-react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MessageSquareText, Reply, Send, Smile } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
-import { nextPage, type TimuApi } from './api';
+import { type ChatMessage, nextPage, type TimuApi } from './api';
 import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
 
 /** Tells the rest of Amana (the notification center) that Timu messages were read. */
@@ -24,9 +24,26 @@ interface Props {
   members: Mentionable[];
   /** The person, whose mentions stand out. */
   me?: Mentionable;
+  /** Shows a thread instead of the conversation: the message it answers, then the replies. */
+  thread?: string;
+  /** Opens a message's thread (the conversation only). */
+  onReply?: (message: ChatMessage) => void;
 }
 
-export function ChatHistory({ api, id, title, placeholder, badge, person, body, setBody, members, me }: Props) {
+export function ChatHistory({
+  api,
+  id,
+  title,
+  placeholder,
+  badge,
+  person,
+  body,
+  setBody,
+  members,
+  me,
+  thread,
+  onReply,
+}: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
   const scroll = useRef<HTMLDivElement>(null);
@@ -44,8 +61,16 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
     queryFn: ({ pageParam }) => api.history(id, pageParam),
     getNextPageParam: nextPage,
     refetchInterval: 5000,
+    enabled: !thread,
   });
-  const messages = history.data?.pages.flat().reverse() ?? [];
+  const replies = useQuery({
+    queryKey: ['replies', id, thread],
+    queryFn: () => api.replies(id, thread ?? ''),
+    refetchInterval: 5000,
+    enabled: !!thread,
+  });
+  const loaded = thread ? replies : history;
+  const messages = thread ? (replies.data ?? []) : (history.data?.pages.flat().reverse() ?? []);
   const latest = messages.at(-1)?.id;
   useLayoutEffect(() => {
     if (latest && nearEnd.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
@@ -55,8 +80,7 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
     if (!latest) return;
     const read = () => {
       if (document.visibilityState !== 'visible') return;
-      api
-        .markRead(id, latest)
+      (thread ? api.readThread(id, thread) : api.markRead(id, latest))
         .then(() => {
           void client.invalidateQueries({ queryKey: ['unread'] });
           window.dispatchEvent(new Event(TIMU_READ));
@@ -66,7 +90,7 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
     read();
     document.addEventListener('visibilitychange', read);
     return () => document.removeEventListener('visibilitychange', read);
-  }, [api, id, latest, client]);
+  }, [api, id, thread, latest, client]);
   const candidates = suggest
     ? members.filter((p) => fold(`${p.name} ${p.username}`).includes(fold(suggest.query))).slice(0, 6)
     : [];
@@ -90,11 +114,12 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
   };
   const people = me ? [...members, me] : members;
   const send = useMutation({
-    mutationFn: (text: string) => api.send(id, text, mentionsIn(text, members)),
+    mutationFn: (text: string) => api.send(id, text, mentionsIn(text, members), thread),
     onSuccess: () => {
       setBody('');
       nearEnd.current = true;
       void client.invalidateQueries({ queryKey: ['messages', id] });
+      if (thread) void client.invalidateQueries({ queryKey: ['replies', id, thread] });
     },
   });
   const tooLong = new TextEncoder().encode(body).length > 16 * 1024;
@@ -110,7 +135,7 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
         className="min-h-0 flex-1 overflow-y-auto"
       >
         <div className="timu-stream">
-          {history.hasNextPage && (
+          {!thread && history.hasNextPage && (
             <button
               type="button"
               className="btn btn-secondary btn-sm mx-auto mb-2 flex"
@@ -120,20 +145,20 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
               {t.timuOlder}
             </button>
           )}
-          {history.isError && (
+          {loaded.isError && (
             <p role="alert">
               {t.timuUnavailable}{' '}
-              <button type="button" className="underline" onClick={() => void history.refetch()}>
+              <button type="button" className="underline" onClick={() => void loaded.refetch()}>
                 {t.retry}
               </button>
             </p>
           )}
-          {history.isPending && (
+          {loaded.isPending && (
             <p role="status" className="timu-note">
               {t.loadingList}
             </p>
           )}
-          {history.isSuccess && !messages.length && (
+          {!thread && history.isSuccess && !messages.length && (
             <div className="timu-first">
               {badge}
               <h3>{title}</h3>
@@ -147,6 +172,8 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
               const newDay = !prev || time.toDateString() !== new Date(prev.created_at_ms).toDateString();
               const grouped =
                 !newDay &&
+                // A thread's first reply starts under the message it answers.
+                !(thread && index === 1) &&
                 prev.author_subject === m.author_subject &&
                 m.created_at_ms - prev.created_at_ms < 5 * 60_000;
               const author = person(m.author_subject);
@@ -162,7 +189,22 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
                       </time>
                     </div>
                   )}
+                  {thread && index === 1 && (
+                    <div className="timu-thread-divider">{t.timuReplyCount(messages.length - 1)}</div>
+                  )}
                   <div className={cx('timu-message', forMe && 'timu-for-me')}>
+                    {onReply && (
+                      <div className="timu-message-actions">
+                        <button
+                          type="button"
+                          aria-label={t.timuReplyTo(author.name)}
+                          title={t.timuReply}
+                          onClick={() => onReply(m)}
+                        >
+                          <Reply size={15} aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
                     <div className="timu-gutter">
                       {grouped ? (
                         <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
@@ -197,6 +239,28 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
                           ),
                         )}
                       </p>
+                      {!thread && !!m.reply_count && onReply && (
+                        <button type="button" className="timu-thread-link" onClick={() => onReply(m)}>
+                          <MessageSquareText size={14} aria-hidden="true" />
+                          <strong>{t.timuReplyCount(m.reply_count)}</strong>
+                          {m.last_reply_at_ms && (
+                            <span>
+                              {t.timuLastReply(
+                                new Date(m.last_reply_at_ms).toDateString() === today
+                                  ? new Date(m.last_reply_at_ms).toLocaleTimeString(lang, {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : new Date(m.last_reply_at_ms).toLocaleDateString(lang, {
+                                      day: 'numeric',
+                                      month: 'short',
+                                    }),
+                                new Date(m.last_reply_at_ms).toDateString() === today,
+                              )}
+                            </span>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </li>
