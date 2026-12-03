@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::attachments::MAX_PER_MESSAGE;
 use crate::conversations::{Page, db_error};
 use crate::{App, Person};
 
@@ -15,6 +16,9 @@ pub(crate) struct NewMessage {
     /// The members the message names with @. Others, and the author, are ignored.
     #[serde(default)]
     mentions: Vec<String>,
+    /// Files the author sent to the conversation and no message carries yet.
+    #[serde(default)]
+    attachments: Vec<Uuid>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -30,6 +34,8 @@ pub(crate) struct Message {
     last_reply_at_ms: Option<i64>,
     /// `[{"emoji":"👍","subjects":["…"]}]`, in the order the emojis were first put.
     reactions: serde_json::Value,
+    /// `[{"id","name","content_type","size"}]`, in the order they were sent.
+    attachments: serde_json::Value,
 }
 
 /// The columns of a message as the API shows it, from `m`, its thread counted.
@@ -42,23 +48,50 @@ const MESSAGE: &str = "m.id, m.conversation_id, m.author_subject, convert_from(m
         SELECT json_agg(json_build_object('emoji', emoji, 'subjects', subjects) ORDER BY first)
         FROM (SELECT emoji, array_agg(subject ORDER BY created_at) AS subjects, min(created_at) AS first
               FROM reaction WHERE message_id = m.id GROUP BY emoji) g
-    ), '[]'::json) AS reactions";
+    ), '[]'::json) AS reactions,
+    coalesce((
+        SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'content_type', a.content_type, 'size', a.size)
+                        ORDER BY a.id)
+        FROM attachment a WHERE a.message_id = m.id
+    ), '[]'::json) AS attachments";
 
 pub(crate) async fn send(
     person: Person,
     State(state): State<App>,
     Path(id): Path<Uuid>,
-    Json(input): Json<NewMessage>,
+    Json(mut input): Json<NewMessage>,
 ) -> Result<(StatusCode, Json<Message>), StatusCode> {
-    if input.body.trim().is_empty() || input.body.len() > 16 * 1024 || input.body.contains('\0') {
+    input.attachments.sort();
+    input.attachments.dedup();
+    // Text, files, or both.
+    let empty = input.body.trim().is_empty() && input.attachments.is_empty();
+    if empty || input.body.len() > 16 * 1024 || input.body.contains('\0') {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if input.mentions.len() > 100 {
+    if input.mentions.len() > 100 || input.attachments.len() > MAX_PER_MESSAGE {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    if !input.attachments.is_empty() {
+        // The author's own files, sent to this conversation and carried by no message yet.
+        let free: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM attachment
+             WHERE id = ANY($1) AND conversation_id = $2 AND uploader_subject = $3 AND message_id IS NULL
+             FOR UPDATE",
+        )
+        .bind(&input.attachments)
+        .bind(id)
+        .bind(&person.id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        if free.len() != input.attachments.len() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
     }
     // One statement: the message, a notification for each member it concerns (named with @, in
     // the thread it answers, or in a direct conversation), and the author's own read marker.
-    let row = sqlx::query_as(
+    let sent: Uuid = sqlx::query_scalar(
         "WITH thread AS (
              -- Who wrote in the thread a reply goes to: its author and those who answered.
              SELECT author_subject AS subject FROM message
@@ -66,7 +99,7 @@ pub(crate) async fn send(
          ), sent AS (
              INSERT INTO message (conversation_id, author_subject, body, parent_id)
              SELECT conversation_id, subject, $3, $4 FROM conversation_member WHERE conversation_id=$1 AND subject=$2
-             RETURNING id, conversation_id, author_subject, body, parent_id, created_at
+             RETURNING id, conversation_id
          ), notified AS (
              INSERT INTO notification (recipient, kind, conversation_id, message_id)
              SELECT cm.subject,
@@ -82,17 +115,19 @@ pub(crate) async fn send(
          ), seen AS (
              UPDATE conversation_member SET last_read = (SELECT id FROM sent)
              WHERE conversation_id=$1 AND subject=$2 AND EXISTS (SELECT FROM sent)
+         ), carried AS (
+             UPDATE attachment SET message_id = (SELECT id FROM sent)
+             WHERE id = ANY($6) AND EXISTS (SELECT FROM sent)
          )
-         SELECT id, conversation_id, author_subject, convert_from(body, 'UTF8') AS body, parent_id,
-                floor(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms,
-                0::bigint AS reply_count, NULL::bigint AS last_reply_at_ms, '[]'::json AS reactions FROM sent",
+         SELECT id FROM sent",
     )
     .bind(id)
     .bind(&person.id)
     .bind(input.body.as_bytes())
     .bind(input.parent_id)
     .bind(&input.mentions)
-    .fetch_optional(&state.db)
+    .bind(&input.attachments)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|error| {
         if error.as_database_error().is_some_and(|e| e.is_foreign_key_violation()) {
@@ -103,7 +138,13 @@ pub(crate) async fn send(
         }
     })?
     .ok_or(StatusCode::NOT_FOUND)?;
-    Ok((StatusCode::CREATED, Json(row)))
+    let message = sqlx::query_as(&format!("SELECT {MESSAGE} FROM message m WHERE m.id = $1"))
+        .bind(sent)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    Ok((StatusCode::CREATED, Json(message)))
 }
 
 pub(crate) async fn history(

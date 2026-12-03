@@ -10,7 +10,7 @@
 #               and the mail server, which keeps its mailboxes, search index and settings there),
 #               made by postgres-setup at each start (see docs/configuration.md#database)
 #   - rustfs:   S3 object storage, one bucket per service that stores files (the mail server's
-#               messages, attachments included),
+#               messages, attachments included, and Timu's attachments),
 #               made by rustfs-setup at each start (see docs/configuration.md#object-storage)
 services:
   certs:
@@ -79,7 +79,7 @@ services:
       S3_URL: http://rustfs:9000
       S3_ACCESS_KEY: amana-dev
       S3_SECRET_KEY: amana-dev-rustfs
-      BUCKETS: stalwart
+      BUCKETS: stalwart timu
     volumes:
       - ./rustfs/setup.sh:/setup.sh:ro
     entrypoint: ["/setup.sh"]
@@ -201,10 +201,18 @@ services:
       TIMU_DATABASE_URL: postgres://timu:amana-dev-timu@postgres/timu
       SYNC_URL: http://sync:8590
       TIMU_LISTEN: 0.0.0.0:8591
+      # Attachments: kept in their bucket, scanned by the antivirus first.
+      TIMU_S3_URL: http://rustfs:9000
+      TIMU_S3_BUCKET: timu
+      TIMU_S3_ACCESS_KEY: amana-dev
+      TIMU_S3_SECRET_KEY: amana-dev-rustfs
+      TIMU_CLAMD: clamav:3310
     ports:
       - "127.0.0.1:8591:8591"
     depends_on:
       timu-setup:
+        condition: service_completed_successfully
+      rustfs-setup:
         condition: service_completed_successfully
 
   sync:

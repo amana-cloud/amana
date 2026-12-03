@@ -11,7 +11,9 @@ Use the Amana bearer token for every route except `GET /timu/health`.
 | GET /timu/conversations/public | Lists public channels the caller can join, with ID and name. |
 | POST /timu/conversations/{id}/join | Join a public channel. Repeated joins return the same membership. |
 | PATCH /timu/conversations/{id} | The creator can change `visibility` and add colleagues with `add_members`. Both fields are optional. |
-| POST /timu/conversations/{id}/messages | Send UTF-8 text with `{"body":"Salut Léa"}`. Add `"parent_id":"019ac8cc-7467-7de1-87e3-f137ebdf0c64"` to reply to a top-level message in this conversation. Returns the stored message with status 201. |
+| POST /timu/conversations/{id}/messages | Send UTF-8 text with `{"body":"Salut Léa"}`. Add `"parent_id":"019ac8cc-7467-7de1-87e3-f137ebdf0c64"` to reply to a top-level message in this conversation. Add `"attachments":["…"]` to carry files sent with the route below; the text may then be empty. Returns the stored message with status 201. |
+| POST /timu/conversations/{id}/attachments?name=devis.pdf | Sends a file to the conversation: the request's body, of its `Content-Type`. Returns `{"id","name","content_type","size"}` with status 201, 413 over 25 MB, 422 when the antivirus finds a threat. |
+| GET /timu/conversations/{id}/attachments/{attachment} | A file of the conversation, to its members. PNG, JPEG, GIF and WebP images are served to be shown, other files to be downloaded, none of them run on the page's origin. |
 | GET /timu/conversations/{id}/messages | Lists the conversation's top-level messages. Each includes the author's subject, the timestamp in Unix milliseconds (`created_at_ms`), and its thread's `reply_count` and `last_reply_at_ms`. |
 | GET /timu/conversations/{id}/messages/{root}/replies | The thread: the top-level message, then its replies, oldest first. |
 | POST /timu/conversations/{id}/messages/{root}/read | The thread was seen: clears the caller's notifications of its replies. Returns 204. |
@@ -26,6 +28,10 @@ A reply gives a `reply` notification to the thread's author and to those who rep
 In a direct conversation, every other member gets a `direct` notification of each message.
 Someone who joins a conversation starts with its history read.
 
+Messages are limited to 16 KiB of UTF-8 text and 10 attachments. An attachment is the uploader's
+alone until a message carries it, and is removed after a day if none does. Messages list theirs as
+`attachments`.
+
 Messages are limited to 16 KiB of UTF-8 text. Only members can read or post in a conversation.
 Channels default to `private`. A `public` channel is discoverable by anyone signed in to the organization.
 Joining grants access to the full history. Making a channel private keeps its current members.
@@ -38,6 +44,10 @@ Compose sets up Timu's PostgreSQL database for development. For a separate deplo
 `psql -X -v ON_ERROR_STOP=1 -f timu/setup.sql` as Timu's role in its own database, then point
 `TIMU_DATABASE_URL` at that database. The API listens on `TIMU_LISTEN` (default `127.0.0.1:8591`)
 and uses `SYNC_URL` (default `http://127.0.0.1:8590`).
+
+Attachments are kept in an S3 bucket: `TIMU_S3_URL`, `TIMU_S3_BUCKET`, `TIMU_S3_REGION` (default
+`us-east-1`), `TIMU_S3_ACCESS_KEY` and `TIMU_S3_SECRET_KEY`. Without `TIMU_S3_BUCKET`, attachments are
+refused. With `TIMU_CLAMD` (clamd's `host:port`), every file is scanned before it is stored.
 
 From the repository root, run `python3 scripts/seed-timu.py` to populate the local development accounts
 with five public and private channels and their message histories.

@@ -19,6 +19,27 @@ async fn request(app: &Router, method: &str, path: &str, user: &str, input: Valu
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+/// A file sent as the request's body, as the web app sends it.
+async fn upload(app: &Router, path: &str, user: &str, content_type: &str, data: &'static [u8]) -> (StatusCode, Value) {
+    let request = Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {user}"))
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(data))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 2_000_000).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn download(app: &Router, path: &str, user: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let request =
+        Request::get(path).header(header::AUTHORIZATION, format!("Bearer {user}")).body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let (status, headers) = (response.status(), response.headers().clone());
+    (status, headers, to_bytes(response.into_body(), 2_000_000).await.unwrap().to_vec())
+}
+
 #[tokio::test]
 #[ignore = "requires an empty, disposable TIMU_TEST_DATABASE_URL"]
 async fn conversations_are_private_to_their_members() {
@@ -27,6 +48,7 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0002_channel_visibility.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0003_notifications.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0004_reactions.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0005_attachments.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -41,7 +63,8 @@ async fn conversations_are_private_to_their_members() {
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let app = router(&format!("http://{}", listener.local_addr().unwrap()), db);
+    let files = attachments::Files { store: Arc::new(object_store::memory::InMemory::new()), clamd: None };
+    let app = router(&format!("http://{}", listener.local_addr().unwrap()), db, Some(files));
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
 
     let path = "/timu/conversations";
@@ -240,5 +263,63 @@ async fn conversations_are_private_to_their_members() {
     request(&app, "PATCH", &later_path, "alice", json!({"add_members":["paul"]})).await;
     let paul_unread = request(&app, "GET", "/timu/unread", "paul", Value::Null).await.1;
     assert!(paul_unread.as_array().unwrap().iter().all(|row| row["conversation_id"] != later["id"]));
+
+    // Attachments: sent to the conversation, then carried by a message, read by its members only.
+    let dm_path = format!("{path}/{}", dm["id"].as_str().unwrap());
+    let files = format!("{dm_path}/attachments");
+    let (status, file) =
+        upload(&app, &format!("{files}?name=Devis%20%C3%A9t%C3%A9.pdf"), "alice", "application/pdf", b"%PDF-1.7").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        (&file["name"], &file["content_type"], &file["size"]),
+        (&json!("Devis été.pdf"), &json!("application/pdf"), &json!(8))
+    );
+    let (_, image) = upload(&app, &format!("{files}?name=photo.png"), "alice", "image/png", b"\x89PNG").await;
+    let file_path = format!("{files}/{}", file["id"].as_str().unwrap());
+    // Not sent yet: its uploader's alone.
+    assert_eq!(download(&app, &file_path, "alice").await.0, StatusCode::OK);
+    assert_eq!(download(&app, &file_path, "lea").await.0, StatusCode::NOT_FOUND);
+    for refused in [("paul", "?name=a.txt"), ("alice", "?name=%2E%2E"), ("alice", "")] {
+        assert_ne!(
+            upload(&app, &format!("{files}{}", refused.1), refused.0, "text/plain", b"x").await.0,
+            StatusCode::CREATED
+        );
+    }
+    assert_eq!(
+        upload(&app, &format!("{files}?name=vide.txt"), "alice", "text/plain", b"").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // Only its uploader sends it, once, in its own conversation.
+    let dm_messages = format!("{dm_path}/messages");
+    let carried = json!({"body":"", "attachments":[file["id"], image["id"]]});
+    assert_eq!(request(&app, "POST", &dm_messages, "lea", carried.clone()).await.0, StatusCode::BAD_REQUEST);
+    let notes_messages = format!("{path}/{}/messages", notes_id.as_str().unwrap());
+    assert_eq!(request(&app, "POST", &notes_messages, "alice", carried.clone()).await.0, StatusCode::BAD_REQUEST);
+    let (status, message) = request(&app, "POST", &dm_messages, "alice", carried.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(message["body"], "");
+    let names: Vec<_> = message["attachments"].as_array().unwrap().iter().map(|a| a["name"].clone()).collect();
+    assert_eq!(names, [json!("Devis été.pdf"), json!("photo.png")]);
+    assert_eq!(request(&app, "POST", &dm_messages, "alice", carried).await.0, StatusCode::BAD_REQUEST);
+    let history = request(&app, "GET", &dm_messages, "lea", Value::Null).await.1;
+    assert_eq!(history[0]["attachments"], message["attachments"]);
+    // Read by the members: a document downloaded, an image shown; nobody else.
+    let (status, headers, body) = download(&app, &file_path, "lea").await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, &b"%PDF-1.7"[..]));
+    assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"Devis _t_.pdf\"; filename*=UTF-8''Devis%20%C3%A9t%C3%A9.pdf"
+    );
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let image_path = format!("{files}/{}", image["id"].as_str().unwrap());
+    let (_, headers, _) = download(&app, &image_path, "lea").await;
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert!(headers[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("inline;"));
+    assert_eq!(download(&app, &file_path, "paul").await.0, StatusCode::NOT_FOUND);
+    let elsewhere = format!("{path}/{}/attachments/{}", notes_id.as_str().unwrap(), file["id"].as_str().unwrap());
+    assert_eq!(download(&app, &elsewhere, "alice").await.0, StatusCode::NOT_FOUND);
+    // Nothing at all: refused.
+    assert_eq!(request(&app, "POST", &dm_messages, "alice", json!({"body":" "})).await.0, StatusCode::BAD_REQUEST);
     server.abort();
 }
