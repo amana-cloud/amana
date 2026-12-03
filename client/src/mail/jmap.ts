@@ -167,7 +167,7 @@ interface JmapCard {
   organizations?: Record<string, { name?: string }> | null;
   titles?: Record<string, { name: string }> | null;
   notes?: Record<string, { note: string }> | null;
-  media?: Record<string, { kind?: string; uri?: string; mediaType?: string; pref?: number }> | null;
+  media?: Record<string, { kind?: string; uri?: string; blobId?: string; mediaType?: string; pref?: number }> | null;
 }
 
 /** A card's photo (RFC 9553 §2.6.4, media of kind photo), the preferred one: shown only from data or https. */
@@ -176,6 +176,18 @@ function photoOf(media: JmapCard['media']): string | undefined {
     .filter((m) => m.kind === 'photo' && m.uri && /^(data:image\/|https:)/i.test(m.uri))
     .sort((a, b) => (a.pref ?? 100) - (b.pref ?? 100));
   return photos[0]?.uri;
+}
+
+/**
+ * The photo a card keeps on the server rather than in a link (a picture added by another client,
+ * that the server stored as a blob, RFC 9610 §3.1): its blob, the preferred one, when no link shows.
+ */
+function photoBlobOf(media: JmapCard['media']): string | undefined {
+  if (photoOf(media)) return undefined;
+  const photos = Object.values(media ?? {})
+    .filter((m) => m.kind === 'photo' && m.blobId && /^image\//i.test(m.mediaType ?? 'image/'))
+    .sort((a, b) => (a.pref ?? 100) - (b.pref ?? 100));
+  return photos[0]?.blobId;
 }
 
 /** A card as the app shows it; a group's members as the ids of the cards with their uid. */
@@ -2568,6 +2580,30 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       members: Object.fromEntries([...kept, ...chosen].map((uid) => [uid, true])),
     };
   };
+  /** The card with its photo read from the server when it keeps it as a blob: shown as data, as the page may not fetch it. */
+  async function withStoredPhoto(account: string, card: ContactCard, raw: JmapCard): Promise<ContactCard> {
+    const blobId = photoBlobOf(raw.media);
+    if (!blobId) return card;
+    try {
+      const url = session.downloadUrl
+        .replace('{accountId}', encodeURIComponent(account))
+        .replace('{blobId}', encodeURIComponent(blobId))
+        .replace('{name}', 'photo')
+        .replace('{type}', encodeURIComponent('application/octet-stream'));
+      const res = await authFetch(url);
+      if (!res.ok) return card;
+      const blob = await res.blob();
+      const type = Object.values(raw.media ?? {}).find((m) => m.blobId === blobId)?.mediaType ?? blob.type;
+      if (!/^image\//i.test(type)) return card;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { ...card, photo: `data:${type};base64,${btoa(binary)}` };
+    } catch {
+      // Without its photo: the initials show.
+      return card;
+    }
+  }
   /** A new card's uid, made here: a group may name it at once. */
   const newUid = () => `urn:uuid:${crypto.randomUUID()}`;
 
@@ -2582,7 +2618,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       rawCards.clear();
       for (const card of cards) rawCards.set(card.id, card);
       const idOfUid = idsOfUids();
-      return sortCards(cards.map((card) => cardOf(card, idOfUid)));
+      return sortCards(await Promise.all(cards.map((card) => withStoredPhoto(account, cardOf(card, idOfUid), card))));
     },
     async createMany(list) {
       const book = await defaultAddressBook(account);
