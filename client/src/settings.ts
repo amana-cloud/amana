@@ -17,6 +17,8 @@ export interface Settings {
   conversations: boolean;
   /** A browser notification for each message arriving while the app is not in front. */
   notifyNewMail: boolean;
+  /** A browser notification for each Timu message for the person (mention, direct) while the app is not in front. */
+  notifyChat: boolean;
   /** Seconds a message waits before it leaves, for "Undo" to take it back; 0 sends it at once. */
   undoSend: UndoSend;
   /** New messages are written with formats (bold, lists, links) rather than as plain text. */
@@ -58,6 +60,7 @@ export function loadSettings(): Settings {
     categories: oneOf(stored.categories, [true, false], true),
     conversations: oneOf(stored.conversations, [true, false], true),
     notifyNewMail: oneOf(stored.notifyNewMail, [true, false], false),
+    notifyChat: oneOf(stored.notifyChat, [true, false], false),
     undoSend: oneOf(stored.undoSend, UNDO_SEND, 5),
     richText: oneOf(stored.richText, [true, false], false),
     mailMenu: oneOf(stored.mailMenu, ['full', 'rail'], 'full'),

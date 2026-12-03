@@ -11,3 +11,7 @@ SELECT NOT EXISTS (
 \if :needs_visibility
 \ir migrations/0002_channel_visibility.sql
 \endif
+SELECT to_regclass('public.notification') IS NULL AS needs_notifications \gset
+\if :needs_notifications
+\ir migrations/0003_notifications.sql
+\endif

@@ -193,6 +193,30 @@
 :where(.timu-room[aria-current]) > svg {
   color: var(--fgColor-accent);
 }
+/* Unread: the name in bold, and how many beside it (mentions in the accent color). */
+.timu-room:has(.timu-unread) {
+  color: var(--fgColor-default);
+  font-weight: 650;
+}
+.timu-unread {
+  margin-left: auto;
+  flex: none;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+}
+.timu-unread-mention {
+  background: var(--bgColor-accent-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
 .timu-room-quiet {
   font-size: 13px;
 }
@@ -553,7 +577,55 @@
 .timu-compose {
   padding-bottom: max(12px, env(safe-area-inset-bottom));
 }
+/* Mentions: a name in a message, the person's own standing out, and the message naming them. */
+.timu-mention {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+  font-weight: 600;
+}
+.timu-mention-me {
+  background: color-mix(in srgb, var(--fgColor-attention) 22%, transparent);
+  color: var(--fgColor-default);
+}
+.timu-message.timu-for-me {
+  background: color-mix(in srgb, var(--fgColor-attention) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--fgColor-attention);
+}
+.timu-mentions {
+  position: absolute;
+  left: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  width: min(300px, calc(100% - 16px));
+  padding: 4px;
+  background: var(--bgColor-default);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  box-shadow: var(--shadow-floating-large);
+}
+.timu-mentions [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--borderRadius-medium);
+  cursor: pointer;
+  font-size: 14px;
+}
+.timu-mentions [role="option"] strong {
+  font-weight: 600;
+}
+.timu-mentions [role="option"] small {
+  color: var(--fgColor-muted);
+  font-size: 12px;
+}
+.timu-mentions [aria-selected="true"] {
+  background: var(--bgColor-accent-muted);
+}
 .timu-compose-box {
+  position: relative;
   border: 1px solid var(--borderColor-emphasis);
   border-radius: var(--borderRadius-large);
   background: var(--bgColor-default);

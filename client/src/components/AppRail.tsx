@@ -4,6 +4,7 @@ import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 import { APPS, type AppId } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
+import { NotificationBell } from '../notifications/Notifications';
 import type { AccountDetails } from '../types';
 import { AppSwitcher } from './AppSwitcher';
 import { Wordmark } from './Logo';
@@ -110,6 +111,9 @@ export function AppRail({
       )}
     >
       <AppSwitcher current={current} onSwitch={onSwitch} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+      <div className="mt-1">
+        <NotificationBell compact />
+      </div>
       <nav className="border-sidebar-line mt-3 grid gap-1.5 border-t pt-3" aria-label={t.apps}>
         {apps.map(({ id, path, icon: Icon }) => (
           <a
@@ -182,7 +186,10 @@ export function AppMenu({
     >
       <div className="mt-1 mb-5 flex items-center justify-between gap-2">
         <Wordmark className="text-sidebar-fg-active h-10 px-2" />
-        <AppSwitcher current={current} onSwitch={onSwitch} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+        <div className="flex items-center gap-0.5">
+          <NotificationBell />
+          <AppSwitcher current={current} onSwitch={onSwitch} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+        </div>
       </div>
       {action}
       <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto" aria-label={t.apps}>

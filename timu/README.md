@@ -13,6 +13,14 @@ Use the Amana bearer token for every route except `GET /timu/health`.
 | PATCH /timu/conversations/{id} | The creator can change `visibility` and add colleagues with `add_members`. Both fields are optional. |
 | POST /timu/conversations/{id}/messages | Send UTF-8 text with `{"body":"Salut Léa"}`. Add `"parent_id":"019ac8cc-7467-7de1-87e3-f137ebdf0c64"` to reply to a top-level message in this conversation. Returns the stored message with status 201. |
 | GET /timu/conversations/{id}/messages | Lists the conversation's messages. Each includes the author's subject and the timestamp in Unix milliseconds (`created_at_ms`). |
+| POST /timu/conversations/{id}/read | `{"message_id":"…"}` marks the conversation read up to that message, and clears the caller's notifications it covers. Returns 204. |
+| GET /timu/unread | The caller's conversations with unread messages: `{"conversation_id","unread","mentions"}`. |
+| GET /timu/notifications | The caller's notifications, newest first (50, `?before=` for more), read ones included. |
+| POST /timu/notifications/read | `{"ids":["…"]}` marks those notifications read, `{}` all of them. Returns 204. |
+
+A message can name members with `"mentions":["user-id"]`: each gets a `mention` notification.
+In a direct conversation, every other member gets a `direct` notification of each message.
+Someone who joins a conversation starts with its history read.
 
 Messages are limited to 16 KiB of UTF-8 text. Only members can read or post in a conversation.
 Channels default to `private`. A `public` channel is discoverable by anyone signed in to the organization.

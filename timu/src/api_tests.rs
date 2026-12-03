@@ -25,6 +25,7 @@ async fn conversations_are_private_to_their_members() {
     let db = PgPool::connect(&env::var("TIMU_TEST_DATABASE_URL").unwrap()).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0001_conversations.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0002_channel_visibility.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0003_notifications.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -128,5 +129,67 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(request(&app, "PATCH", &planning, "alice", private).await.1["members"], json!(["alice", "paul"]));
     assert_eq!(request(&app, "GET", &browse, "lea", Value::Null).await.1, json!([]));
     assert_eq!(request(&app, "POST", &format!("{planning}/join"), "lea", Value::Null).await.0, StatusCode::NOT_FOUND);
+
+    // Unread messages and mentions, per member.
+    let notes =
+        request(&app, "POST", path, "alice", json!({"kind":"channel","name":"Notes","members":["lea","paul"]})).await;
+    let notes_id = notes.1["id"].clone();
+    let notes_messages = format!("{path}/{}/messages", notes_id.as_str().unwrap());
+    let mention = json!({"body":"@lea tu regardes ?","mentions":["lea","alice","outsider"]});
+    let (status, sent) = request(&app, "POST", &notes_messages, "alice", mention).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let unread_in =
+        |rows: Value| rows.as_array().unwrap().iter().find(|row| row["conversation_id"] == notes_id).cloned();
+    let unread = |user: &'static str| {
+        let app = app.clone();
+        async move { unread_in(request(&app, "GET", "/timu/unread", user, Value::Null).await.1) }
+    };
+    assert_eq!(unread("lea").await, Some(json!({"conversation_id":notes_id,"unread":1,"mentions":1})));
+    assert_eq!(unread("paul").await, Some(json!({"conversation_id":notes_id,"unread":1,"mentions":0})));
+    assert_eq!(unread("alice").await, None);
+    let notifications = |user: &'static str| {
+        let app = app.clone();
+        async move { request(&app, "GET", "/timu/notifications", user, Value::Null).await.1 }
+    };
+    let lea = notifications("lea").await;
+    assert_eq!(lea[0]["message_id"], sent["id"]);
+    assert_eq!((&lea[0]["kind"], &lea[0]["conversation_kind"]), (&json!("mention"), &json!("channel")));
+    assert_eq!(
+        (&lea[0]["name"], &lea[0]["author_subject"], &lea[0]["read"]),
+        (&json!("Notes"), &json!("alice"), &json!(false))
+    );
+    // A direct conversation notifies its other members of every message.
+    assert!(lea.as_array().unwrap().iter().any(|n| n["message_id"] == root["id"] && n["kind"] == "direct"));
+    // A channel message without a mention, and one's own messages, notify no one.
+    assert!(notifications("paul").await.as_array().unwrap().iter().all(|n| n["message_id"] != sent["id"]));
+    assert!(notifications("alice").await.as_array().unwrap().iter().all(|n| n["message_id"] != sent["id"]));
+    let read = format!("{path}/{}/read", notes_id.as_str().unwrap());
+    let seen = json!({"message_id":sent["id"]});
+    assert_eq!(request(&app, "POST", &read, "lea", seen.clone()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(unread("lea").await, None);
+    assert_eq!(notifications("lea").await[0]["read"], true);
+    let direct = notifications("lea").await.as_array().unwrap().iter().find(|n| n["read"] == false).cloned().unwrap();
+    let mark = json!({"ids":[direct["id"]]});
+    assert_eq!(request(&app, "POST", "/timu/notifications/read", "lea", mark).await.0, StatusCode::NO_CONTENT);
+    assert!(
+        notifications("lea")
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["id"] == direct["id"])
+            .all(|n| n["read"] == true)
+    );
+    assert_eq!(request(&app, "POST", "/timu/notifications/read", "lea", json!({})).await.0, StatusCode::NO_CONTENT);
+    assert!(notifications("lea").await.as_array().unwrap().iter().all(|n| n["read"] == true));
+    let elsewhere = json!({"message_id":root["id"]});
+    assert_eq!(request(&app, "POST", &read, "lea", elsewhere).await.0, StatusCode::NOT_FOUND);
+    // Someone added later starts with the history read.
+    let (_, later) = request(&app, "POST", path, "alice", json!({"kind":"channel","name":"Later"})).await;
+    let later_path = format!("{path}/{}", later["id"].as_str().unwrap());
+    request(&app, "POST", &format!("{later_path}/messages"), "alice", json!({"body":"Avant Paul"})).await;
+    request(&app, "PATCH", &later_path, "alice", json!({"add_members":["paul"]})).await;
+    let paul_unread = request(&app, "GET", "/timu/unread", "paul", Value::Null).await.1;
+    assert!(paul_unread.as_array().unwrap().iter().all(|row| row["conversation_id"] != later["id"]));
     server.abort();
 }

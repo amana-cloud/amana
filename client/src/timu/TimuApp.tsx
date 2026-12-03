@@ -32,6 +32,7 @@ import type { Colleague, Contact } from '../types';
 import { type Conversation, nextPage } from './api';
 import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
+import type { Mentionable } from './mentions';
 import './timu.css';
 
 interface Props {
@@ -44,6 +45,8 @@ interface Props {
   onMenu: (menu: MenuMode) => void;
   /** The account menu, its avatar alone in the rail. */
   account: (compact: boolean) => ReactNode;
+  /** A conversation to show, asked from outside (a notification): `at` tells two asks apart. */
+  focus?: { id: string; at: number };
 }
 
 const colleagueName = (person: Colleague) =>
@@ -58,7 +61,7 @@ export default function TimuApp(props: Props) {
   );
 }
 
-function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Props) {
+function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus }: Props) {
   const { t } = useI18n();
   const client = useQueryClient();
   const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
@@ -71,6 +74,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
   const [recipients, setRecipients] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const people = useQuery({ queryKey: ['people'], queryFn: () => source.personal.settings(), staleTime: 60_000 });
+  const unread = useQuery({ queryKey: ['unread'], queryFn: () => source.timu.unread(), refetchInterval: 15_000 });
+  const unreadOf = (row: Conversation) => unread.data?.find((u) => u.conversation_id === row.id);
   const list = useInfiniteQuery({
     queryKey: ['conversations'],
     initialPageParam: undefined as string | undefined,
@@ -83,6 +88,20 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
   if (active === undefined && list.isSuccess) setActive(rows[0] ?? null);
   const contacts = new Map(people.data?.colleagues.map((p) => [p.id, { name: colleagueName(p), email: p.username }]));
   const person = (id: string): Contact => (id === people.data?.id ? me : (contacts.get(id) ?? { name: id, email: id }));
+  const mentionable = (id: string): Mentionable => {
+    const colleague = people.data?.colleagues.find((p) => p.id === id);
+    return { id, name: person(id).name, username: colleague?.username ?? id };
+  };
+  // A conversation asked from a notification: shown as soon as the list has it.
+  const focused = useRef<number | null>(null);
+  if (focus && focused.current !== focus.at && list.isSuccess) {
+    const row = rows.find((r) => r.id === focus.id);
+    if (row) {
+      focused.current = focus.at;
+      setActive(row);
+      setShowPane(true);
+    }
+  }
   const title = (row: Conversation) =>
     row.name ??
     row.members
@@ -156,6 +175,21 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
         <Avatar contact={person(peerId(row))} size={22} />
       )}
       <span>{title(row)}</span>
+      {(() => {
+        const counts = row.id === active?.id ? undefined : unreadOf(row);
+        if (!counts) return null;
+        return (
+          <b
+            className={cx('timu-unread', counts.mentions > 0 && 'timu-unread-mention')}
+            title={counts.mentions ? t.timuMentionsUnread(counts.mentions) : t.timuUnreadCount(counts.unread)}
+          >
+            {counts.mentions > 0 ? `@${counts.mentions}` : counts.unread}
+            <span className="sr-only">
+              {counts.mentions ? t.timuMentionsUnread(counts.mentions) : t.timuUnreadCount(counts.unread)}
+            </span>
+          </b>
+        );
+      })()}
     </button>
   );
   function directory() {
@@ -347,6 +381,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
                 person={person}
                 body={drafts[active.id] ?? ''}
                 setBody={(value) => setDrafts((previous) => ({ ...previous, [active.id]: value }))}
+                members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
+                me={people.data ? { id: people.data.id, name: me.name, username: me.email.split('@')[0] } : undefined}
               />
             </div>
             {membersOpen && (

@@ -22,6 +22,7 @@ import { Toast } from '../components/Toast';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { ContactsApi } from '../mail/source';
+import { NotificationBell } from '../notifications/Notifications';
 import type {
   AccountDetails,
   Contact,
@@ -235,7 +236,10 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   };
 
   const switcher = (
-    <AppSwitcher current="contacts" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+    <div className="flex items-center gap-0.5">
+      <NotificationBell />
+      <AppSwitcher current="contacts" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+    </div>
   );
   const sections: { id: Section; icon: typeof BookUser; label: string; count?: number }[] = [
     { id: 'mine', icon: BookUser, label: t.myContacts, count: cards ? people.length : undefined },

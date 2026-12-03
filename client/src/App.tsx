@@ -102,6 +102,8 @@ const ContactsApp = lazy(() => import('./addressbook/ContactsApp'));
 
 import { useAdminRoute } from './admin/route';
 import { useApp } from './apps';
+import { isCalendarPart } from './calendar/jscalendar';
+import { type Notice, NotificationProvider } from './notifications/Notifications';
 
 interface ToastState {
   id: number;
@@ -978,6 +980,17 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     setSidebarOpen(false);
   };
 
+  /** A message shown from a notification, wherever the person was. */
+  const openFromNotice = (email: Email) => {
+    goApp('mail');
+    goAdmin(null);
+    changeView('inbox');
+    if (settings.categories) setCategory(categoryOf(email, senderRules));
+    open(row(email));
+  };
+  const openNotice = useRef(openFromNotice);
+  openNotice.current = openFromNotice;
+
   // New mail while the page is in the background: a notification each, which opens it.
   useNewMailNotifications({
     emails,
@@ -985,14 +998,57 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     isMine: (email) => isMine(email.from),
     textOf: (email) => ({ title: displayName(email.from, me), body: email.subject || t.noSubject }),
     many: t.newMessages,
-    onOpen: (email) => {
-      goApp('mail');
-      goAdmin(null);
-      changeView('inbox');
-      if (settings.categories) setCategory(categoryOf(email, senderRules));
-      open(row(email));
-    },
+    onOpen: openFromNotice,
   });
+
+  // The mail's part of the notification center: unread messages of the last week in the inbox,
+  // an invitation told apart. Reading the message clears it.
+  const mailNotices = useMemo<Notice[]>(
+    () =>
+      emails
+        .filter(
+          (e) =>
+            e.folder === 'inbox' &&
+            !e.read &&
+            !identities.some((i) => sameAddress(i, e.from)) &&
+            Date.parse(e.date) > Date.now() - 7 * 864e5,
+        )
+        .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+        .slice(0, 15)
+        .map((e) => {
+          const invitation = !!e.attachments?.some(isCalendarPart);
+          return {
+            id: `mail:${e.id}`,
+            kind: invitation ? 'invitation' : 'mail',
+            title: invitation ? t.notifInvitation(displayName(e.from, me)) : displayName(e.from, me),
+            body: e.subject || t.noSubject,
+            at: Date.parse(e.date),
+            unread: true,
+            open: () => openNotice.current(e),
+          };
+        }),
+    [emails, identities, t, me, displayName],
+  );
+  const [timuFocus, setTimuFocus] = useState<{ id: string; at: number }>();
+  const openTimu = useCallback(
+    (id: string) => {
+      goAdmin(null);
+      goApp('timu');
+      setTimuFocus({ id, at: Date.now() });
+    },
+    [goApp, goAdmin],
+  );
+  const openCalendar = useCallback(() => goApp('calendar'), [goApp]);
+  const colleagueNames = useCallback(
+    () =>
+      source.personal
+        .settings()
+        .then(
+          (s) =>
+            new Map(s.colleagues.map((p) => [p.id, [p.firstName, p.lastName].filter(Boolean).join(' ') || p.username])),
+        ),
+    [source],
+  );
 
   const changeCategory = (next: Category) => {
     setCategory(next);
@@ -1220,348 +1276,373 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   return (
     <I18nOverride t={t}>
-      <div
-        hidden={app !== 'mail'}
-        className={cx(
-          'bg-sidebar grid h-dvh max-lg:grid-cols-[minmax(0,1fr)]',
-          settings.mailMenu === 'rail'
-            ? 'grid-cols-[3.5rem_minmax(0,1fr)]'
-            : 'grid-cols-[var(--sidebar-width)_minmax(0,1fr)]',
-        )}
+      <NotificationProvider
+        timu={source.timu}
+        names={colleagueNames}
+        mail={mailNotices}
+        notifyChat={settings.notifyChat}
+        onOpenTimu={openTimu}
+        onOpenCalendar={openCalendar}
       >
-        {settings.mailMenu === 'rail' && (
-          <MailRail
+        <div
+          hidden={app !== 'mail'}
+          className={cx(
+            'bg-sidebar grid h-dvh max-lg:grid-cols-[minmax(0,1fr)]',
+            settings.mailMenu === 'rail'
+              ? 'grid-cols-[3.5rem_minmax(0,1fr)]'
+              : 'grid-cols-[var(--sidebar-width)_minmax(0,1fr)]',
+          )}
+        >
+          {settings.mailMenu === 'rail' && (
+            <MailRail
+              view={view}
+              labels={labels}
+              counts={counts}
+              onSelect={changeView}
+              onCompose={compose}
+              onOpenSettings={() => setDialog('settings')}
+              me={me}
+              accounts={accounts}
+              accountId={accountId}
+              onOpenAccount={(id) => composer.leave(() => onOpenAccount(id))}
+              demo={source.kind === 'demo'}
+              loadAccount={source.account}
+              onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+              onSwitchApp={goApp}
+              onSignOut={() => onSignOut()}
+              onExpand={() => updateSettings({ mailMenu: 'full' })}
+            />
+          )}
+          <Sidebar
+            railed={settings.mailMenu === 'rail'}
+            onCollapse={() => updateSettings({ mailMenu: 'rail' })}
             view={view}
             labels={labels}
             counts={counts}
+            open={sidebarOpen}
             onSelect={changeView}
-            onCompose={compose}
+            onCompose={() => {
+              setSidebarOpen(false);
+              compose();
+            }}
             onOpenSettings={() => setDialog('settings')}
+            onOpenShortcuts={() => setDialog('shortcuts')}
+            onOpenPalette={() => setDialog('palette')}
             me={me}
             accounts={accounts}
             accountId={accountId}
-            onOpenAccount={(id) => composer.leave(() => onOpenAccount(id))}
+            onOpenAccount={(id) => {
+              setSidebarOpen(false);
+              // The message being written stays in this mailbox's Drafts.
+              composer.leave(() => onOpenAccount(id));
+            }}
             demo={source.kind === 'demo'}
             loadAccount={source.account}
-            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-            onSwitchApp={goApp}
+            onOpenAdmin={() => {
+              setSidebarOpen(false);
+              goAdmin({ section: 'users', dialog: null });
+            }}
+            onSwitchApp={(next) => {
+              setSidebarOpen(false);
+              goApp(next);
+            }}
             onSignOut={() => onSignOut()}
-            onExpand={() => updateSettings({ mailMenu: 'full' })}
+            onCreateLabel={() => openLabelDialog()}
           />
-        )}
-        <Sidebar
-          railed={settings.mailMenu === 'rail'}
-          onCollapse={() => updateSettings({ mailMenu: 'rail' })}
-          view={view}
-          labels={labels}
-          counts={counts}
-          open={sidebarOpen}
-          onSelect={changeView}
-          onCompose={() => {
-            setSidebarOpen(false);
-            compose();
-          }}
-          onOpenSettings={() => setDialog('settings')}
-          onOpenShortcuts={() => setDialog('shortcuts')}
-          onOpenPalette={() => setDialog('palette')}
-          me={me}
-          accounts={accounts}
-          accountId={accountId}
-          onOpenAccount={(id) => {
-            setSidebarOpen(false);
-            // The message being written stays in this mailbox's Drafts.
-            composer.leave(() => onOpenAccount(id));
-          }}
-          demo={source.kind === 'demo'}
-          loadAccount={source.account}
-          onOpenAdmin={() => {
-            setSidebarOpen(false);
-            goAdmin({ section: 'users', dialog: null });
-          }}
-          onSwitchApp={(next) => {
-            setSidebarOpen(false);
-            goApp(next);
-          }}
-          onSignOut={() => onSignOut()}
-          onCreateLabel={() => openLabelDialog()}
-        />
-        {sidebarOpen && (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={t.closeMenu}
-            className="max-lg:bg-backdrop hidden max-lg:fixed max-lg:inset-0 max-lg:z-25 max-lg:block max-lg:cursor-default"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
+          {sidebarOpen && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t.closeMenu}
+              className="max-lg:bg-backdrop hidden max-lg:fixed max-lg:inset-0 max-lg:z-25 max-lg:block max-lg:cursor-default"
+              onClick={() => setSidebarOpen(false)}
+            />
+          )}
 
-        <main className="bg-canvas mt-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:rounded-none">
-          <MailSearch
-            account={JSON.stringify([me.email, accountId])}
-            query={query}
-            onQuery={changeQuery}
-            onCommit={() => {
-              editingQuery.current = false;
-            }}
-            onFocus={() => setSearchFocused(true)}
-            inputRef={searchRef}
-            contacts={contacts}
-            labels={labels}
-            matches={query.trim() === deferredQuery ? conversations : []}
-            onOpen={open}
-            onFilter={
-              source.filters &&
-              ((q) => {
-                setFilterQuery(q);
-                setDialog('settings');
-              })
-            }
-          />
-          <div
-            className={cx(
-              'grid min-h-0 flex-1 overflow-hidden',
-              // Reading pane off (and on small screens): the list takes the whole panel, a conversation
-              // replaces it. Both stay laid out in the same cell (visibility, not display: none) so the
-              // virtualized list keeps its row measurements and scroll position.
-              settings.readingPane === 'off'
-                ? cx('grid-cols-[minmax(0,1fr)] *:[grid-area:1/1]', selected ? '*:first:invisible' : '*:last:invisible')
-                : cx(
-                    'grid-cols-[minmax(320px,400px)_minmax(0,1fr)] max-xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:*:[grid-area:1/1]',
-                    selected ? 'max-md:*:first:invisible' : 'max-md:*:last:invisible',
-                  ),
-            )}
-          >
-            <MessageList
-              title={title}
-              notice={
-                openAccount?.delegated
-                  ? t.delegatedNotice(openAccount.name)
-                  : scope === 'personal'
-                    ? t.personalHint
-                    : undefined
-              }
-              noticeAction={
-                scope === 'personal' ? { label: t.exportPersonal, onClick: () => exportPersonal() } : undefined
-              }
-              conversations={conversations}
-              selectedId={selected?.id ?? null}
-              checked={visibleChecked}
-              labelsById={labelsById}
-              showRecipient={scope === 'sent' || scope === 'drafts'}
-              density={settings.density}
-              resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}|${settings.conversations}`}
-              loading={listLoading}
-              totals={listCounts ?? null}
-              onEndReached={list.loadMore}
-              failed={Boolean(list.window?.failed)}
-              onRetry={list.retry}
+          <main className="bg-canvas mt-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:rounded-none">
+            <MailSearch
+              account={JSON.stringify([me.email, accountId])}
               query={query}
-              toolbar={
-                checkedConversations.length > 0 ? (
-                  <BulkBar
-                    loadingPage={Boolean(
-                      deferredQuery && (!list.window || (list.window.loading && !list.window.hits.size)),
-                    )}
-                    count={checkedConversations.length}
-                    total={conversations.length}
-                    onToggleAll={() => {
-                      setEveryIn(null);
-                      setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)));
-                    }}
-                    every={
-                      canSelectEvery
-                        ? {
-                            loading: resolvingSearch,
-                            retry: everySearch && list.window?.failed ? list.retry : undefined,
-                            search: Boolean(deferredQuery),
-                            total: Math.max(listTotal, conversations.length),
-                            selected: selectingEvery,
-                            onSelect: () => setEveryIn(listKey),
-                          }
-                        : undefined
-                    }
-                  >
-                    <fieldset disabled={resolvingSearch} className="flex items-center disabled:opacity-50">
-                      <ConversationActions
-                        conversations={checkedConversations}
-                        view={scope}
-                        labels={labels}
-                        {...(selectingEvery && !everySearch ? everyHandlers : handlers)}
-                      />
-                    </fieldset>
-                  </BulkBar>
-                ) : undefined
-              }
-              tabs={tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />}
-              empty={{
-                icon: label ? Tag : FOLDER_ICONS[view as FolderId],
-                ...(tabsActive ? t.emptyTab : label ? t.emptyLabel : t.empty[view as FolderId]),
-              }}
-              me={me}
               onQuery={changeQuery}
-              onSelect={open}
-              onCheck={check}
-              onToggleStar={(c) => toggleStar([c])}
-              onOpenMenu={() => setSidebarOpen(true)}
-              rowActions={(c) => <QuickActions conversation={c} view={scope} {...handlers} />}
-              swipe={{
-                ...primaryAction(scope, archiveTarget(scope, []), t),
-                run: (c) => handlers.onMove([c], archiveTarget(scope, [c])),
+              onCommit={() => {
+                editingQuery.current = false;
+              }}
+              onFocus={() => setSearchFocused(true)}
+              inputRef={searchRef}
+              contacts={contacts}
+              labels={labels}
+              matches={query.trim() === deferredQuery ? conversations : []}
+              onOpen={open}
+              onFilter={
+                source.filters &&
+                ((q) => {
+                  setFilterQuery(q);
+                  setDialog('settings');
+                })
+              }
+            />
+            <div
+              className={cx(
+                'grid min-h-0 flex-1 overflow-hidden',
+                // Reading pane off (and on small screens): the list takes the whole panel, a conversation
+                // replaces it. Both stay laid out in the same cell (visibility, not display: none) so the
+                // virtualized list keeps its row measurements and scroll position.
+                settings.readingPane === 'off'
+                  ? cx(
+                      'grid-cols-[minmax(0,1fr)] *:[grid-area:1/1]',
+                      selected ? '*:first:invisible' : '*:last:invisible',
+                    )
+                  : cx(
+                      'grid-cols-[minmax(320px,400px)_minmax(0,1fr)] max-xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] max-md:grid-cols-[minmax(0,1fr)] max-md:*:[grid-area:1/1]',
+                      selected ? 'max-md:*:first:invisible' : 'max-md:*:last:invisible',
+                    ),
+              )}
+            >
+              <MessageList
+                title={title}
+                notice={
+                  openAccount?.delegated
+                    ? t.delegatedNotice(openAccount.name)
+                    : scope === 'personal'
+                      ? t.personalHint
+                      : undefined
+                }
+                noticeAction={
+                  scope === 'personal' ? { label: t.exportPersonal, onClick: () => exportPersonal() } : undefined
+                }
+                conversations={conversations}
+                selectedId={selected?.id ?? null}
+                checked={visibleChecked}
+                labelsById={labelsById}
+                showRecipient={scope === 'sent' || scope === 'drafts'}
+                density={settings.density}
+                resetKey={`${view}|${tabsActive ? category : ''}|${deferredQuery}|${settings.conversations}`}
+                loading={listLoading}
+                totals={listCounts ?? null}
+                onEndReached={list.loadMore}
+                failed={Boolean(list.window?.failed)}
+                onRetry={list.retry}
+                query={query}
+                toolbar={
+                  checkedConversations.length > 0 ? (
+                    <BulkBar
+                      loadingPage={Boolean(
+                        deferredQuery && (!list.window || (list.window.loading && !list.window.hits.size)),
+                      )}
+                      count={checkedConversations.length}
+                      total={conversations.length}
+                      onToggleAll={() => {
+                        setEveryIn(null);
+                        setChecked(allChecked ? new Set() : new Set(conversations.map((c) => c.id)));
+                      }}
+                      every={
+                        canSelectEvery
+                          ? {
+                              loading: resolvingSearch,
+                              retry: everySearch && list.window?.failed ? list.retry : undefined,
+                              search: Boolean(deferredQuery),
+                              total: Math.max(listTotal, conversations.length),
+                              selected: selectingEvery,
+                              onSelect: () => setEveryIn(listKey),
+                            }
+                          : undefined
+                      }
+                    >
+                      <fieldset disabled={resolvingSearch} className="flex items-center disabled:opacity-50">
+                        <ConversationActions
+                          conversations={checkedConversations}
+                          view={scope}
+                          labels={labels}
+                          {...(selectingEvery && !everySearch ? everyHandlers : handlers)}
+                        />
+                      </fieldset>
+                    </BulkBar>
+                  ) : undefined
+                }
+                tabs={
+                  tabsActive && <CategoryTabs current={category} unread={categoryUnread} onChange={changeCategory} />
+                }
+                empty={{
+                  icon: label ? Tag : FOLDER_ICONS[view as FolderId],
+                  ...(tabsActive ? t.emptyTab : label ? t.emptyLabel : t.empty[view as FolderId]),
+                }}
+                me={me}
+                onQuery={changeQuery}
+                onSelect={open}
+                onCheck={check}
+                onToggleStar={(c) => toggleStar([c])}
+                onOpenMenu={() => setSidebarOpen(true)}
+                rowActions={(c) => <QuickActions conversation={c} view={scope} {...handlers} />}
+                swipe={{
+                  ...primaryAction(scope, archiveTarget(scope, []), t),
+                  run: (c) => handlers.onMove([c], archiveTarget(scope, [c])),
+                }}
+              />
+              <ThreadView
+                conversation={selected}
+                whole={whole}
+                view={scope}
+                me={me}
+                labels={labels}
+                labelsById={labelsById}
+                canMoveToPrimary={tabsActive && category !== 'primary'}
+                showBack={settings.readingPane === 'off'}
+                onBack={() => setSelectedId(null)}
+                onToggleStar={(c) => toggleStar([c])}
+                onMoveToPrimary={moveToPrimary}
+                onReply={reply}
+                onReplyAll={replyAll}
+                onForward={forward}
+                onCompose={(value) => compose({ ...emptyDraft, ...value })}
+                // A colleague's draft cannot move to one's own mailbox: it would be written and sent from there.
+                onEditDraft={openAccount?.delegated ? undefined : editDraft}
+                onCancelSchedule={source.scheduling && cancelSchedule}
+                onDownload={download}
+                loadHtml={source.html}
+                loadImage={source.image}
+                unsubscribing={{ options: source.unsubscribeOptions, oneClick: source.unsubscribe }}
+                loadOriginal={source.original}
+                loadTexts={texts}
+                onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
+                isContact={isContact}
+                invitations={invitations}
+                {...handlers}
+              />
+            </div>
+          </main>
+
+          {/* Small screens: writing is one tap away, not behind the menu. */}
+          {!draft && !selected && (
+            <button
+              type="button"
+              className="bg-primary text-on-primary fixed right-4 bottom-4 z-10 hidden size-14 place-items-center rounded-[18px] shadow-lg max-lg:grid"
+              aria-label={t.compose}
+              title={t.compose}
+              onClick={() => compose()}
+            >
+              <Pencil size={22} />
+            </button>
+          )}
+          {draft && (
+            <Composer
+              key={draft.key}
+              initial={draft.draft}
+              fresh={draft.fresh}
+              identities={identities}
+              contacts={contacts}
+              onChange={composer.report}
+              rich={settings.richText}
+              upload={source.upload}
+              limits={source.limits}
+              onSend={(value) => composer.send(value, settings.undoSend * 1000)}
+              schedule={
+                source.scheduling && {
+                  maxDelay: source.scheduling.maxDelay,
+                  send: composer.sendLater,
+                }
+              }
+              onSave={composer.save}
+              onClose={composer.close}
+              onDiscard={composer.discard}
+            />
+          )}
+          {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
+
+          {dialog === 'settings' && (
+            <SettingsDialog
+              settings={settings}
+              onChange={changeSettings}
+              personal={source.personal}
+              identities={identities}
+              onSignature={async (identity, signature) => {
+                await source.setSignature(identity, signature);
+                setIdentities((list) => list.map((i) => (sameAddress(i, identity) ? { ...i, signature } : i)));
+              }}
+              vacation={source.vacation}
+              filterQuery={filterQuery}
+              filters={source.filters}
+              labels={labels}
+              onClose={closeDialog}
+            />
+          )}
+          {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+          {newContact && (
+            <ContactDialog
+              initial={newContact}
+              editing={false}
+              onSave={addContact}
+              onClose={() => setNewContact(null)}
+            />
+          )}
+          {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
+          {dialog === 'palette' && (
+            <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
+          )}
+          {adminRoute && (
+            <Suspense fallback={null}>
+              <AdminConsole
+                admin={source.admin}
+                route={adminRoute}
+                onNavigate={goAdmin}
+                onClose={() => goAdmin(null)}
+              />
+            </Suspense>
+          )}
+        </div>
+        {app === 'timu' && (
+          <Suspense fallback={null}>
+            <TimuApp
+              me={me}
+              source={source}
+              onSwitch={goApp}
+              onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+              focus={timuFocus}
+              menu={settings.timuMenu}
+              onMenu={(timuMenu) => updateSettings({ timuMenu })}
+              account={(compact) => {
+                const own = accounts.find((a) => !a.shared);
+                return (
+                  <AccountMenu
+                    compact={compact}
+                    me={own ? { name: own.name, email: own.email } : me}
+                    demo={source.kind === 'demo'}
+                    loadDetails={source.account}
+                    onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+                    onSignOut={() => onSignOut()}
+                  />
+                );
               }}
             />
-            <ThreadView
-              conversation={selected}
-              whole={whole}
-              view={scope}
-              me={me}
-              labels={labels}
-              labelsById={labelsById}
-              canMoveToPrimary={tabsActive && category !== 'primary'}
-              showBack={settings.readingPane === 'off'}
-              onBack={() => setSelectedId(null)}
-              onToggleStar={(c) => toggleStar([c])}
-              onMoveToPrimary={moveToPrimary}
-              onReply={reply}
-              onReplyAll={replyAll}
-              onForward={forward}
-              onCompose={(value) => compose({ ...emptyDraft, ...value })}
-              // A colleague's draft cannot move to one's own mailbox: it would be written and sent from there.
-              onEditDraft={openAccount?.delegated ? undefined : editDraft}
-              onCancelSchedule={source.scheduling && cancelSchedule}
-              onDownload={download}
-              loadHtml={source.html}
-              loadImage={source.image}
-              unsubscribing={{ options: source.unsubscribeOptions, oneClick: source.unsubscribe }}
-              loadOriginal={source.original}
-              loadTexts={texts}
-              onAddContact={source.contacts ? (contact) => setNewContact(cardFor(contact)) : undefined}
-              isContact={isContact}
-              invitations={invitations}
-              {...handlers}
-            />
-          </div>
-        </main>
-
-        {/* Small screens: writing is one tap away, not behind the menu. */}
-        {!draft && !selected && (
-          <button
-            type="button"
-            className="bg-primary text-on-primary fixed right-4 bottom-4 z-10 hidden size-14 place-items-center rounded-[18px] shadow-lg max-lg:grid"
-            aria-label={t.compose}
-            title={t.compose}
-            onClick={() => compose()}
-          >
-            <Pencil size={22} />
-          </button>
-        )}
-        {draft && (
-          <Composer
-            key={draft.key}
-            initial={draft.draft}
-            fresh={draft.fresh}
-            identities={identities}
-            contacts={contacts}
-            onChange={composer.report}
-            rich={settings.richText}
-            upload={source.upload}
-            limits={source.limits}
-            onSend={(value) => composer.send(value, settings.undoSend * 1000)}
-            schedule={
-              source.scheduling && {
-                maxDelay: source.scheduling.maxDelay,
-                send: composer.sendLater,
-              }
-            }
-            onSave={composer.save}
-            onClose={composer.close}
-            onDiscard={composer.discard}
-          />
-        )}
-        {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
-
-        {dialog === 'settings' && (
-          <SettingsDialog
-            settings={settings}
-            onChange={changeSettings}
-            personal={source.personal}
-            identities={identities}
-            onSignature={async (identity, signature) => {
-              await source.setSignature(identity, signature);
-              setIdentities((list) => list.map((i) => (sameAddress(i, identity) ? { ...i, signature } : i)));
-            }}
-            vacation={source.vacation}
-            filterQuery={filterQuery}
-            filters={source.filters}
-            labels={labels}
-            onClose={closeDialog}
-          />
-        )}
-        {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
-        {newContact && (
-          <ContactDialog initial={newContact} editing={false} onSave={addContact} onClose={() => setNewContact(null)} />
-        )}
-        {dialog === 'label' && <LabelDialog labels={labels} onCreate={createLabel} onClose={closeDialog} />}
-        {dialog === 'palette' && (
-          <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
-        )}
-        {adminRoute && (
-          <Suspense fallback={null}>
-            <AdminConsole admin={source.admin} route={adminRoute} onNavigate={goAdmin} onClose={() => goAdmin(null)} />
           </Suspense>
         )}
-      </div>
-      {app === 'timu' && (
-        <Suspense fallback={null}>
-          <TimuApp
-            me={me}
-            source={source}
-            onSwitch={goApp}
-            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-            menu={settings.timuMenu}
-            onMenu={(timuMenu) => updateSettings({ timuMenu })}
-            account={(compact) => {
-              const own = accounts.find((a) => !a.shared);
-              return (
-                <AccountMenu
-                  compact={compact}
-                  me={own ? { name: own.name, email: own.email } : me}
-                  demo={source.kind === 'demo'}
-                  loadDetails={source.account}
-                  onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-                  onSignOut={() => onSignOut()}
-                />
-              );
-            }}
-          />
-        </Suspense>
-      )}
-      {calendarOpen && (
-        <Suspense fallback={null}>
-          <CalendarApp
-            onSwitchApp={goApp}
-            loadAccount={source.account}
-            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-            calendars={source.calendars}
-            contacts={contacts}
-          />
-        </Suspense>
-      )}
-      {contactsOpen && (
-        <Suspense fallback={null}>
-          <ContactsApp
-            onSwitchApp={goApp}
-            loadAccount={source.account}
-            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-            contacts={source.contacts}
-            onWrite={(to) => {
-              goApp('mail');
-              compose({ ...emptyDraft, to: Array.isArray(to) ? to : [to] });
-            }}
-          />
-        </Suspense>
-      )}
-      {/* Outside the mail, hidden while the calendar shows: due wherever the person is. */}
-      {source.calendars && <Reminders api={source.calendars} />}
+        {calendarOpen && (
+          <Suspense fallback={null}>
+            <CalendarApp
+              onSwitchApp={goApp}
+              loadAccount={source.account}
+              onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+              calendars={source.calendars}
+              contacts={contacts}
+            />
+          </Suspense>
+        )}
+        {contactsOpen && (
+          <Suspense fallback={null}>
+            <ContactsApp
+              onSwitchApp={goApp}
+              loadAccount={source.account}
+              onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+              contacts={source.contacts}
+              onWrite={(to) => {
+                goApp('mail');
+                compose({ ...emptyDraft, to: Array.isArray(to) ? to : [to] });
+              }}
+            />
+          </Suspense>
+        )}
+        {/* Outside the mail, hidden while the calendar shows: due wherever the person is. */}
+        {source.calendars && <Reminders api={source.calendars} />}
+      </NotificationProvider>
     </I18nOverride>
   );
 }

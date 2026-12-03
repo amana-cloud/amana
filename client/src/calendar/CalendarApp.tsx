@@ -9,6 +9,7 @@ import { Toast } from '../components/Toast';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { CalendarApi, CalendarPatch, EventScope } from '../mail/source';
+import { NotificationBell } from '../notifications/Notifications';
 import type { AccountDetails, Calendar, CalendarEvent, Contact, NewCalendarEvent, ParticipationStatus } from '../types';
 import { CalendarList } from './CalendarList';
 import { colorOf } from './colors';
@@ -307,7 +308,10 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
         : new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric' }).format(day);
 
   const switcher = (
-    <AppSwitcher current="calendar" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+    <div className="flex items-center gap-0.5">
+      <NotificationBell />
+      <AppSwitcher current="calendar" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+    </div>
   );
 
   return (

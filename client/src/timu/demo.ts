@@ -1,4 +1,4 @@
-import { type ChatMessage, type Conversation, PAGE_SIZE, type TimuApi } from './api';
+import { type ChatMessage, type Conversation, PAGE_SIZE, type TimuApi, type TimuNotification } from './api';
 
 export function createDemoChat(you: string, designer: string, engineer: string): TimuApi {
   const product: Conversation = {
@@ -31,9 +31,21 @@ export function createDemoChat(you: string, designer: string, engineer: string):
   };
   const conversations = [product, design, direct, general];
   const now = Date.now();
-  function sample(author: string, minutesAgo: number, body: string): ChatMessage {
-    return { id: crypto.randomUUID(), author_subject: author, created_at_ms: now - minutesAgo * 60_000, body };
+  /** Who each message names with @. */
+  const mentions = new Map<string, string[]>();
+  function sample(author: string, minutesAgo: number, body: string, named: string[] = []): ChatMessage {
+    const message = { id: crypto.randomUUID(), author_subject: author, created_at_ms: now - minutesAgo * 60_000, body };
+    mentions.set(message.id, named);
+    return message;
   }
+  /** Notifications marked read on their own, by message. */
+  const readNotices = new Set<string>();
+  /** When the person last read each conversation: what is newer, and not theirs, is unread. */
+  const readUntil = new Map<string, number>([[product.id, now - 3 * 60_000]]);
+  const unreadIn = (row: Conversation) =>
+    (messages.get(row.id) ?? []).filter(
+      (m) => m.author_subject !== you && m.created_at_ms > (readUntil.get(row.id) ?? 0),
+    );
   const messages = new Map<string, ChatMessage[]>([
     [general.id, []],
     [design.id, [sample(designer, 40, 'Je garde ici les variantes pour la revue.')]],
@@ -41,6 +53,7 @@ export function createDemoChat(you: string, designer: string, engineer: string):
     [
       product.id,
       [
+        sample(designer, 2, '@moi tu peux valider la version mobile avant midi ?', [you]),
         sample(designer, 4, 'Parfait, je passe avec les deux versions de la navigation.'),
         sample(you, 12, 'Oui, on se retrouve après le point équipe.'),
         sample(engineer, 18, 'On peut regarder le parcours sur mobile ensemble ce matin ?'),
@@ -102,12 +115,61 @@ export function createDemoChat(you: string, designer: string, engineer: string):
       return row;
     },
     history: async (id, before) => page(messages.get(id) ?? [], before),
-    send: async (id, body) => {
+    send: async (id, body, named = []) => {
       const history = messages.get(id);
       if (!history) throw new Error('Unknown conversation');
       const message = { id: crypto.randomUUID(), author_subject: you, created_at_ms: Date.now(), body };
       history.unshift(message);
+      mentions.set(message.id, named);
+      readUntil.set(id, message.created_at_ms);
       return message;
+    },
+    markRead: async (id, messageId) => {
+      const message = messages.get(id)?.find((m) => m.id === messageId);
+      if (!message) throw new Error('Unknown message');
+      readUntil.set(id, Math.max(readUntil.get(id) ?? 0, message.created_at_ms));
+    },
+    unread: async () =>
+      conversations
+        .filter((row) => row.members.includes(you))
+        .map((row) => {
+          const fresh = unreadIn(row);
+          return {
+            conversation_id: row.id,
+            unread: fresh.length,
+            mentions: fresh.filter((m) => mentions.get(m.id)?.includes(you)).length,
+          };
+        })
+        .filter((row) => row.unread > 0),
+    notifications: async () =>
+      conversations
+        .filter((row) => row.members.includes(you))
+        .flatMap((row) =>
+          (messages.get(row.id) ?? []).flatMap((m): TimuNotification[] => {
+            const mention = !!mentions.get(m.id)?.includes(you);
+            if (m.author_subject === you || (row.name && !mention)) return [];
+            return [
+              {
+                id: `n-${m.id}`,
+                kind: mention ? 'mention' : 'direct',
+                conversation_id: row.id,
+                conversation_kind: row.name ? 'channel' : 'direct',
+                name: row.name,
+                message_id: m.id,
+                author_subject: m.author_subject,
+                body: m.body.slice(0, 200),
+                created_at_ms: m.created_at_ms,
+                read: readNotices.has(m.id) || m.created_at_ms <= (readUntil.get(row.id) ?? 0),
+              },
+            ];
+          }),
+        )
+        .sort((a, b) => b.created_at_ms - a.created_at_ms)
+        .slice(0, 50),
+    readNotifications: async (ids) => {
+      for (const history of messages.values()) {
+        for (const m of history) if (!ids || ids.includes(`n-${m.id}`)) readNotices.add(m.id);
+      }
     },
   };
 }

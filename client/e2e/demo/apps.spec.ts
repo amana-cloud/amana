@@ -303,3 +303,30 @@ test('Timu creates a private channel, changes its visibility and joins a public 
   await expect(page.getByRole('heading', { name: 'général', level: 2 })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Paramètres du canal' })).toHaveCount(0);
 });
+
+test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, 'the bell sits in the menu, a drawer on small screens');
+  await page.route('**/timu/health', (route) => route.fulfill({ status: 200, body: '' }));
+  // The center asks for Timu when it starts: once the service answers.
+  await page.reload();
+  await expect(mailbox.list.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
+  const bell = page.getByRole('button', { name: /^Notifications, \d+ nouvel/ });
+  await bell.click();
+  const center = page.getByRole('dialog', { name: 'Notifications' });
+  await center.getByRole('button', { name: /vous a mentionné dans #produit/ }).click();
+  await expect(page.getByRole('heading', { name: 'produit', level: 2 })).toBeVisible();
+  await expect(page.locator('.timu-mention-me')).toHaveText('@moi');
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.fill('Merci @cam');
+  await expect(page.getByRole('option', { name: /Camille Laurent/ })).toBeVisible();
+  await input.press('Enter');
+  await expect(input).toHaveValue('Merci @camille ');
+  await input.press('Enter');
+  await expect(
+    page.getByRole('list', { name: 'Historique de la discussion' }).locator('.timu-mention', { hasText: '@camille' }),
+  ).toBeVisible();
+});

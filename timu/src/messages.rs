@@ -12,6 +12,9 @@ use crate::{App, Person};
 pub(crate) struct NewMessage {
     body: String,
     parent_id: Option<Uuid>,
+    /// The members the message names with @. Others, and the author, are ignored.
+    #[serde(default)]
+    mentions: Vec<String>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -33,16 +36,36 @@ pub(crate) async fn send(
     if input.body.trim().is_empty() || input.body.len() > 16 * 1024 || input.body.contains('\0') {
         return Err(StatusCode::BAD_REQUEST);
     }
+    if input.mentions.len() > 100 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // One statement: the message, a notification for each member it concerns (named with @, or
+    // in a direct conversation), and the author's own read marker.
     let row = sqlx::query_as(
-        "INSERT INTO message (conversation_id, author_subject, body, parent_id)
-         SELECT conversation_id, subject, $3, $4 FROM conversation_member WHERE conversation_id=$1 AND subject=$2
-         RETURNING id, conversation_id, author_subject, convert_from(body, 'UTF8') AS body, parent_id,
-                   floor(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms",
+        "WITH sent AS (
+             INSERT INTO message (conversation_id, author_subject, body, parent_id)
+             SELECT conversation_id, subject, $3, $4 FROM conversation_member WHERE conversation_id=$1 AND subject=$2
+             RETURNING id, conversation_id, author_subject, body, parent_id, created_at
+         ), notified AS (
+             INSERT INTO notification (recipient, kind, conversation_id, message_id)
+             SELECT cm.subject, CASE WHEN cm.subject = ANY($5) THEN 'mention' ELSE 'direct' END,
+                    sent.conversation_id, sent.id
+             FROM sent
+             JOIN conversation c ON c.id = sent.conversation_id
+             JOIN conversation_member cm ON cm.conversation_id = sent.conversation_id
+             WHERE cm.subject <> $2 AND (cm.subject = ANY($5) OR c.kind = 'direct')
+         ), seen AS (
+             UPDATE conversation_member SET last_read = (SELECT id FROM sent)
+             WHERE conversation_id=$1 AND subject=$2 AND EXISTS (SELECT FROM sent)
+         )
+         SELECT id, conversation_id, author_subject, convert_from(body, 'UTF8') AS body, parent_id,
+                floor(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms FROM sent",
     )
     .bind(id)
-    .bind(person.id)
+    .bind(&person.id)
     .bind(input.body.as_bytes())
     .bind(input.parent_id)
+    .bind(&input.mentions)
     .fetch_optional(&state.db)
     .await
     .map_err(|error| {
@@ -90,4 +113,136 @@ pub(crate) async fn history(
         }
     }
     Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Read {
+    /// The latest message seen: the marker only moves forward.
+    message_id: Uuid,
+}
+
+pub(crate) async fn read(
+    person: Person,
+    State(state): State<App>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Read>,
+) -> Result<StatusCode, StatusCode> {
+    // The marker moves forward, and what it now covers is no longer news.
+    let member: Option<bool> = sqlx::query_scalar(
+        "WITH marked AS (
+             UPDATE conversation_member SET last_read = CASE
+                 WHEN last_read IS NULL OR last_read < $3 THEN $3 ELSE last_read END
+             WHERE conversation_id=$1 AND subject=$2
+               AND EXISTS (SELECT FROM message WHERE id=$3 AND conversation_id=$1)
+             RETURNING true AS member
+         ), cleared AS (
+             UPDATE notification SET read_at = now()
+             WHERE recipient=$2 AND conversation_id=$1 AND message_id <= $3 AND read_at IS NULL
+               AND EXISTS (SELECT FROM marked)
+         )
+         SELECT member FROM marked",
+    )
+    .bind(id)
+    .bind(person.id)
+    .bind(input.message_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    member.map(|_| StatusCode::NO_CONTENT).ok_or(StatusCode::NOT_FOUND)
+}
+
+#[derive(Serialize, FromRow)]
+pub(crate) struct Unread {
+    conversation_id: Uuid,
+    /// Messages from others after the read marker.
+    unread: i64,
+    /// Those of them that name the caller.
+    mentions: i64,
+}
+
+/// The conversations with something unread, and how much.
+pub(crate) async fn unread(person: Person, State(state): State<App>) -> Result<Json<Vec<Unread>>, StatusCode> {
+    let rows = sqlx::query_as(
+        "SELECT m.conversation_id, count(*) AS unread,
+                count(*) FILTER (WHERE EXISTS (
+                    SELECT FROM notification
+                    WHERE message_id=m.id AND recipient=$1 AND kind='mention')) AS mentions
+         FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id AND cm.subject=$1
+         WHERE m.author_subject<>$1 AND (cm.last_read IS NULL OR m.id > cm.last_read)
+         GROUP BY m.conversation_id",
+    )
+    .bind(person.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(rows))
+}
+
+#[derive(Serialize, FromRow)]
+pub(crate) struct Notification {
+    id: Uuid,
+    /// "mention" or "direct".
+    kind: String,
+    conversation_id: Uuid,
+    /// The conversation's own kind, "direct" or "channel", and its name.
+    conversation_kind: String,
+    name: Option<String>,
+    message_id: Uuid,
+    author_subject: String,
+    /// The start of the message, enough to show.
+    body: String,
+    created_at_ms: i64,
+    read: bool,
+}
+
+/// The caller's notifications, newest first, read ones included for the history.
+pub(crate) async fn notifications(
+    person: Person,
+    State(state): State<App>,
+    Query(page): Query<Page>,
+) -> Result<Json<Vec<Notification>>, StatusCode> {
+    let rows = sqlx::query_as(
+        "SELECT n.id, n.kind, n.conversation_id, c.kind AS conversation_kind, c.name, n.message_id,
+                m.author_subject, left(convert_from(m.body, 'UTF8'), 200) AS body,
+                floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms,
+                n.read_at IS NOT NULL AS read
+         FROM notification n
+         JOIN message m ON m.id = n.message_id
+         JOIN conversation c ON c.id = n.conversation_id
+         -- Someone who left a conversation no longer hears from it.
+         JOIN conversation_member cm ON cm.conversation_id = n.conversation_id AND cm.subject = n.recipient
+         WHERE n.recipient=$1 AND ($2::uuid IS NULL OR n.id < $2)
+         ORDER BY n.id DESC LIMIT 50",
+    )
+    .bind(person.id)
+    .bind(page.before)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReadNotifications {
+    /// Those notifications; all of the caller's when absent.
+    ids: Option<Vec<Uuid>>,
+}
+
+pub(crate) async fn read_notifications(
+    person: Person,
+    State(state): State<App>,
+    Json(input): Json<ReadNotifications>,
+) -> Result<StatusCode, StatusCode> {
+    sqlx::query(
+        "UPDATE notification SET read_at = now()
+         WHERE recipient=$1 AND read_at IS NULL AND ($2::uuid[] IS NULL OR id = ANY($2))",
+    )
+    .bind(person.id)
+    .bind(input.ids)
+    .execute(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }

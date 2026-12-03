@@ -1,10 +1,15 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Send, Smile } from 'lucide-react';
-import { type ReactNode, useId, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
+import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
 import { nextPage, type TimuApi } from './api';
+import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
+
+/** Tells the rest of Amana (the notification center) that Timu messages were read. */
+export const TIMU_READ = 'amana:timu-read';
 
 interface Props {
   api: TimuApi;
@@ -15,9 +20,13 @@ interface Props {
   body: string;
   setBody: (text: string) => void;
   person: (id: string) => Contact;
+  /** The other members, who can be named with @. */
+  members: Mentionable[];
+  /** The person, whose mentions stand out. */
+  me?: Mentionable;
 }
 
-export function ChatHistory({ api, id, title, placeholder, badge, person, body, setBody }: Props) {
+export function ChatHistory({ api, id, title, placeholder, badge, person, body, setBody, members, me }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
   const scroll = useRef<HTMLDivElement>(null);
@@ -25,6 +34,10 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
   const emojiMenu = useRef<HTMLFieldSetElement>(null);
   const emojiId = useId();
   const nearEnd = useRef(true);
+  const suggestId = useId();
+  /** The @ being typed, and the suggestion picked with the arrows. */
+  const [suggest, setSuggest] = useState<{ start: number; query: string } | null>(null);
+  const [picked, setPicked] = useState(0);
   const history = useInfiniteQuery({
     queryKey: ['messages', id],
     initialPageParam: undefined as string | undefined,
@@ -37,8 +50,47 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
   useLayoutEffect(() => {
     if (latest && nearEnd.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [latest]);
+  // What is on screen is read: up to the latest message, once the page is in sight.
+  useEffect(() => {
+    if (!latest) return;
+    const read = () => {
+      if (document.visibilityState !== 'visible') return;
+      api
+        .markRead(id, latest)
+        .then(() => {
+          void client.invalidateQueries({ queryKey: ['unread'] });
+          window.dispatchEvent(new Event(TIMU_READ));
+        })
+        .catch((error) => console.warn('Timu read marker not saved', error));
+    };
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [api, id, latest, client]);
+  const candidates = suggest
+    ? members.filter((p) => fold(`${p.name} ${p.username}`).includes(fold(suggest.query))).slice(0, 6)
+    : [];
+  const choose = (person: Mentionable) => {
+    const field = input.current;
+    if (!field || !suggest) return;
+    const caret = field.selectionStart;
+    const inserted = `@${person.username} `;
+    setBody(body.slice(0, suggest.start) + inserted + body.slice(caret));
+    setSuggest(null);
+    const at = suggest.start + inserted.length;
+    requestAnimationFrame(() => {
+      field.focus();
+      field.setSelectionRange(at, at);
+    });
+  };
+  const follow = (field: HTMLTextAreaElement) => {
+    const next = mentionAt(field.value, field.selectionStart);
+    setSuggest(next);
+    if (next?.query !== suggest?.query) setPicked(0);
+  };
+  const people = me ? [...members, me] : members;
   const send = useMutation({
-    mutationFn: (text: string) => api.send(id, text),
+    mutationFn: (text: string) => api.send(id, text, mentionsIn(text, members)),
     onSuccess: () => {
       setBody('');
       nearEnd.current = true;
@@ -98,6 +150,8 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
                 prev.author_subject === m.author_subject &&
                 m.created_at_ms - prev.created_at_ms < 5 * 60_000;
               const author = person(m.author_subject);
+              const parts = splitMentions(m.body, people);
+              const forMe = !!me && m.author_subject !== me.id && mentionsIn(m.body, [me]).length > 0;
               const clock = time.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
               return (
                 <li key={m.id} className={grouped ? undefined : 'timu-first-of-group'}>
@@ -108,7 +162,7 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
                       </time>
                     </div>
                   )}
-                  <div className="timu-message">
+                  <div className={cx('timu-message', forMe && 'timu-for-me')}>
                     <div className="timu-gutter">
                       {grouped ? (
                         <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
@@ -127,7 +181,22 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
                           </time>
                         </div>
                       )}
-                      <p className="timu-body wrap-anywhere whitespace-pre-wrap">{m.body}</p>
+                      <p className="timu-body wrap-anywhere whitespace-pre-wrap">
+                        {parts.map((part, i) =>
+                          typeof part === 'string' ? (
+                            part
+                          ) : (
+                            <span
+                              // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text.
+                              key={i}
+                              className={cx('timu-mention', part.person.id === me?.id && 'timu-mention-me')}
+                              title={part.person.name}
+                            >
+                              {part.text}
+                            </span>
+                          ),
+                        )}
+                      </p>
                     </div>
                   </div>
                 </li>
@@ -154,6 +223,27 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
           </p>
         )}
         <div className="timu-compose-box">
+          {!!candidates.length && (
+            <div id={suggestId} role="listbox" aria-label={t.timuMentionSomeone} className="timu-mentions">
+              {candidates.map((p, i) => (
+                <div
+                  key={p.id}
+                  id={`${suggestId}-${i}`}
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={i === picked}
+                  // Keeps the focus in the text: the click lands, and the typing goes on.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(p)}
+                  onKeyDown={() => {}}
+                >
+                  <Avatar contact={person(p.id)} size={24} />
+                  <strong>{p.name}</strong>
+                  <small>@{p.username}</small>
+                </div>
+              ))}
+            </div>
+          )}
           <textarea
             ref={input}
             rows={1}
@@ -161,9 +251,36 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
             placeholder={placeholder}
             readOnly={send.isPending}
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            aria-autocomplete="list"
+            aria-controls={candidates.length ? suggestId : undefined}
+            aria-activedescendant={candidates.length ? `${suggestId}-${picked}` : undefined}
+            onChange={(e) => {
+              setBody(e.target.value);
+              follow(e.target);
+            }}
+            onSelect={(e) => follow(e.currentTarget)}
+            onBlur={() => setSuggest(null)}
             className="timu-input"
             onKeyDown={(e) => {
+              if (candidates.length) {
+                const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+                if (step) {
+                  e.preventDefault();
+                  setPicked((picked + step + candidates.length) % candidates.length);
+                  return;
+                }
+                if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  choose(candidates[Math.min(picked, candidates.length - 1)]);
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSuggest(null);
+                  return;
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();

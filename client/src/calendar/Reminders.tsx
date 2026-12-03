@@ -2,6 +2,7 @@ import { Bell, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { CalendarApi } from '../mail/source';
+import { reminderShown } from '../notifications/Notifications';
 import { addDays } from './dates';
 import { type Due, dueReminders, endOf, startOf } from './reminders';
 import { deviceZone, instantOf, savedZone } from './zone';
@@ -91,6 +92,14 @@ export function Reminders({ api }: { api: CalendarApi }) {
       (d) => d.at <= now && d.at > now - GRACE && shown[d.key] !== d.at && endOf(d.event, zone) > now,
     );
     if (due.length === 0) return;
+    reminderShown(
+      due.map((d) => ({
+        key: `${d.key}:${d.at}`,
+        title: d.event.title || t.untitledEvent,
+        body: whenOf(d, zone, now, lang),
+        at: d.at,
+      })),
+    );
     for (const d of due) {
       markShown(d);
       if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {

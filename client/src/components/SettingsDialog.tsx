@@ -44,13 +44,13 @@ export function SettingsDialog({
   const { t, lang, setLang } = useI18n();
   const [blocked, setBlocked] = useState(() => 'Notification' in window && Notification.permission === 'denied');
   /** Turned on while the person acts: the browser asks them then, and refuses to ask otherwise. */
-  const notify = async (on: boolean) => {
+  const notify = async (on: boolean, key: 'notifyNewMail' | 'notifyChat' = 'notifyNewMail') => {
     if (on && 'Notification' in window && Notification.permission === 'default') {
       const answer = await Notification.requestPermission();
       setBlocked(answer === 'denied');
       if (answer !== 'granted') return;
     }
-    onChange({ notifyNewMail: on });
+    onChange({ [key]: on });
   };
   return (
     <Modal label={t.settings} onClose={onClose}>
@@ -130,7 +130,13 @@ export function SettingsDialog({
               label={t.notifyNewMail}
               hint={t.notifyNewMailHint}
               checked={settings.notifyNewMail && !blocked}
-              onChange={notify}
+              onChange={(on) => notify(on)}
+            />
+            <Switch
+              label={t.notifyChat}
+              hint={t.notifyChatHint}
+              checked={settings.notifyChat && !blocked}
+              onChange={(on) => notify(on, 'notifyChat')}
             />
             {blocked && <p className="text-fg-danger m-0 text-sm">{t.notificationsDenied}</p>}
           </Section>

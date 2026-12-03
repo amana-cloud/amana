@@ -4,6 +4,7 @@ import type { AppId } from '../apps';
 import { cx } from '../cx';
 import { FOLDER_ICONS, FOLDERS } from '../folders';
 import { useI18n } from '../i18n';
+import { NotificationBell } from '../notifications/Notifications';
 import type { AccountDetails, Contact, Label, MailAccount, View } from '../types';
 import { AccountMenu } from './AccountMenu';
 import { AppRail, CollapseButton, RailButton } from './AppRail';
@@ -84,7 +85,10 @@ export function Sidebar({
     >
       <div className="mt-1 mb-5 flex items-center justify-between gap-2">
         <Wordmark className="text-sidebar-fg-active h-10 px-2" />
-        <AppSwitcher current="mail" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+        <div className="flex items-center gap-0.5">
+          <NotificationBell />
+          <AppSwitcher current="mail" onSwitch={onSwitchApp} loadAccount={loadAccount} onOpenAdmin={onOpenAdmin} />
+        </div>
       </div>
 
       <button
