@@ -8,26 +8,7 @@ and in `client/.env.example` (the web app).
 Read from the environment when the service starts (`sync/src/config.rs`; the identity provider and
 the tokens in `crates/identity/src/config.rs`).
 
-### Mail server storage
-
-`stalwart/config.json` tells the mail server where its data lives: the `stalwart` database, which
-holds everything it stores (messages, attachments, the search index, accounts and settings). The rest
-of its configuration lives there too, set by the sync service at each start. On a server of your own,
-give it your database's host and the `stalwart` role's password.
-
-Its search uses PostgreSQL's full-text search, which needs `postgres/stalwart.sql` run on the
-`stalwart` database as a superuser (`postgres-setup` does it in the development stack). The mail
-server indexes a message in the language it detects in it, but searches in the one it detects in
-the query, English for most short queries: a search of a few French words would find nothing. The
-script makes every language split words the same way, without stemming, so that a search finds the
-words of a message whatever its language. A prefix search (`messag*`) finds the other forms of a
-word.
-
-An address is one word to PostgreSQL: a search finds it by the full address
-(`from:camille@amana.test`) or by a word of the name shown with it (`from:camille`), not by a part
-such as its domain (`from:amana.test`).
-
-## Identity provider
+### Identity provider
 
 issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not both.
 
@@ -96,6 +77,25 @@ what is missing is created, and each role's password is set to the one given. A 
 database adds itself there and waits for `postgres-setup` to complete. On a server of your own, make
 the same databases and roles once, by hand or with `postgres/setup.sh` (it reads `DATABASES`, and the
 usual `PGHOST`, `PGUSER` and `PGPASSWORD`).
+
+## Mail server storage
+
+`stalwart/config.json` tells the mail server where its data lives: the `stalwart` database, which
+holds everything it stores (messages, attachments, the search index, accounts and settings). The rest
+of its configuration lives there too, set by the sync service at each start. On a server of your own,
+give it your database's host and the `stalwart` role's password.
+
+Its search uses PostgreSQL's full-text search, which needs `postgres/stalwart.sql` run on the
+`stalwart` database as a superuser (`postgres-setup` does it in the development stack). The mail
+server indexes a message in the language it detects in it, but searches in the one it detects in
+the query, English for most short queries: a search of a few French words would find nothing. The
+script makes every language split words the same way, without stemming, so that a search finds the
+words of a message whatever its language. A prefix search (`messag*`) finds the other forms of a
+word.
+
+An address is one word to PostgreSQL: a search finds it by the full address
+(`from:camille@amana.test`) or by a word of the name shown with it (`from:camille`), not by a part
+such as its domain (`from:amana.test`).
 
 ## Identity provider
 
