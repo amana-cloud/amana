@@ -6,7 +6,8 @@
 #   - sync:     sets up the mail server, then gives every issuerd user and group a mail account,
 #               told of each change by issuerd's webhooks; also Amana's backend API on http://localhost:8590
 #   - certs:    makes the certificate the sync service receives webhooks with (issuerd sends over HTTPS only)
-#   - postgres: the database server, one database and role per service that needs one (issuerd and Timu),
+#   - postgres: the database server, one database and role per service that needs one (issuerd, Timu
+#               and the mail server, which keeps all its data there: messages, search index, settings),
 #               made by postgres-setup at each start (see docs/configuration.md#database)
 services:
   certs:
@@ -40,9 +41,11 @@ services:
       PGUSER: postgres
       PGPASSWORD: amana-dev
       # name:password, space-separated (development-only passwords).
-      DATABASES: issuerd:amana-dev-issuerd timu:amana-dev-timu
+      DATABASES: issuerd:amana-dev-issuerd timu:amana-dev-timu stalwart:amana-dev-stalwart
     volumes:
       - ./postgres/setup.sh:/setup.sh:ro
+      # What a database needs beyond its role, run once it exists (stalwart.sql: its text search).
+      - ./postgres/stalwart.sql:/setup.d/stalwart.sql:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -62,10 +65,13 @@ services:
       - "127.0.0.1:9930:993" # IMAP, TLS, for testing with a regular mail client (no plain 143)
     volumes:
       - stalwart-config:/etc/stalwart
-      # Where the data lives. Without it the server starts in bootstrap mode, and only
-      # leaves it once set up by hand and restarted; the sync creates the mail domain instead.
+      # Where the data lives: the stalwart database made by postgres-setup. Without it the server
+      # starts in bootstrap mode, and only leaves it once set up by hand and restarted; the sync
+      # creates the mail domain instead.
       - ./stalwart/config.json:/etc/stalwart/config.json:ro
-      - stalwart-data:/var/lib/stalwart
+    depends_on:
+      postgres-setup:
+        condition: service_completed_successfully
 
   clamav:
     image: clamav/clamav:1.4
@@ -193,5 +199,4 @@ volumes:
   postgres-data:
   certs:
   stalwart-config:
-  stalwart-data:
   clamav-data:
