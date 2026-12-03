@@ -2,11 +2,13 @@ import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { FiltersApi } from '../mail/source';
+import { filterFromSearch } from '../searchForm';
 import type { FilterCondition, FilterRule, Label } from '../types';
 import { IconButton } from './IconButton';
 import { Modal, ModalHeader } from './Modal';
 
 interface Props {
+  query?: string;
   api: FiltersApi;
   /** The labels of the person's own mailbox, which a filter may add. */
   labels: Label[];
@@ -28,11 +30,17 @@ const newRule = (): FilterRule => ({
 });
 
 /** The person's filters, in order: each change is saved at once, and put back if the server refuses it. */
-export function FilterSettings({ api, labels }: Props) {
+export function FilterSettings({ api, labels, query }: Props) {
   const { t } = useI18n();
   const [rules, setRules] = useState<FilterRule[] | 'loading' | 'failed'>('loading');
   const [error, setError] = useState(false);
-  const [editing, setEditing] = useState<FilterRule | null>(null);
+  const [seed] = useState(() => {
+    if (query === undefined) return null;
+    const rule = newRule();
+    const { conditions, match, partial } = filterFromSearch(query);
+    return { rule: { ...rule, match, conditions: conditions.length ? conditions : rule.conditions }, partial };
+  });
+  const [editing, setEditing] = useState<FilterRule | null>(seed?.rule ?? null);
 
   useEffect(() => {
     let current = true;
@@ -104,6 +112,7 @@ export function FilterSettings({ api, labels }: Props) {
       </button>
       {editing && (
         <FilterDialog
+          partial={seed?.rule.id === editing.id && seed.partial}
           initial={editing}
           labels={labels}
           isNew={!rules.some((r) => r.id === editing.id)}
@@ -141,12 +150,14 @@ function summary(rule: FilterRule, labels: Label[], t: Messages): string {
 }
 
 function FilterDialog({
+  partial,
   initial,
   labels,
   isNew,
   onSave,
   onClose,
 }: {
+  partial: boolean;
   initial: FilterRule;
   labels: Label[];
   isNew: boolean;
@@ -180,6 +191,7 @@ function FilterDialog({
     <Modal label={heading} onClose={onClose}>
       <ModalHeader title={heading} onClose={onClose} />
       <form className="flex min-h-0 flex-col gap-5 overflow-y-auto px-6 pb-6" onSubmit={submit} noValidate>
+        {partial && <p className="text-fg-muted text-sm">{t.partialFilter}</p>}
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
           <legend className="mb-2 p-0 font-medium">{t.filterWhen}</legend>
           {rule.conditions.length > 1 && (

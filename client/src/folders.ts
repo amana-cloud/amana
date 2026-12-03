@@ -21,7 +21,7 @@ export const FOLDERS: FolderId[] = ['inbox', 'drafts', 'sent', 'starred', 'archi
  * from archive, spam or trash. Search results mix folders: archive if any is in the inbox.
  */
 export function archiveTarget(scope: Scope, conversations: Conversation[]): StorageFolder {
-  if (scope === 'all') {
+  if (scope === 'all' || scope === 'anywhere' || scope === 'allExceptSpam' || scope === 'allExceptTrash') {
     return conversations.some((c) => c.messages.some((m) => m.folder === 'inbox')) ? 'archive' : 'inbox';
   }
   return scope === 'archive' || scope === 'personal' || scope === 'spam' || scope === 'trash' ? 'inbox' : 'archive';

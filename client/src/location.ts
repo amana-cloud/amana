@@ -26,10 +26,21 @@ export function usePathname(): string {
  * kept with the entry (see the administration's back handling).
  */
 export function navigate(path: string, { replace = false, state }: { replace?: boolean; state?: unknown } = {}) {
-  if (path === location.pathname) return;
+  if (path === location.pathname + location.search + location.hash) return;
   if (replace) history.replaceState(state ?? history.state, '', path);
   else history.pushState(state ?? null, '', path);
   window.dispatchEvent(new Event(NAVIGATED));
+}
+
+/** Mail search lives in the URL, including on the very first render after a reload. */
+export function useSearchQuery(): string {
+  return useSyncExternalStore(subscribe, () => new URLSearchParams(location.search).get('q') ?? '');
+}
+export function writeSearchQuery(query: string, replace: boolean) {
+  const url = new URL(location.href);
+  if (query) url.searchParams.set('q', query);
+  else url.searchParams.delete('q');
+  navigate(url.pathname + url.search + url.hash, { replace });
 }
 
 /** Steps back in history; the change arrives through popstate like the browser's own button. */

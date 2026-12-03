@@ -133,7 +133,7 @@ test('keys act on the open message alone', async ({ page, isMobile }) => {
 
 test('a search lists every message that matches, each on its row', async ({ page }) => {
   const mailbox = await byMessage(page);
-  await mailbox.list.getByRole('searchbox').fill('dîner');
+  await mailbox.search.fill('dîner');
   // Four in the inbox, and the answer sent.
   await expect(mailbox.row(DINNER)).toHaveCount(5);
 });

@@ -62,13 +62,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
     });
 
     test('search results', async ({ mailbox, page }) => {
-      await mailbox.list.getByRole('searchbox').fill('budget');
+      await mailbox.search.fill('budget');
+      await mailbox.search.press('Enter');
       await expect(mailbox.list.getByRole('heading', { name: 'Résultats de recherche' })).toBeVisible();
       await screenshot(page, `${colorScheme}-search.png`);
     });
 
     test('no results', async ({ mailbox, page }) => {
-      await mailbox.list.getByRole('searchbox').fill('introuvable');
+      await mailbox.search.fill('introuvable');
+      await mailbox.search.press('Enter');
       await expect(mailbox.list.getByText('Effacer la recherche')).toBeVisible();
       await screenshot(page, `${colorScheme}-no-results.png`);
     });

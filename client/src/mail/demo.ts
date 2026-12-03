@@ -2,7 +2,14 @@ import { cardName, sortCards, withGroupNames } from '../addressbook/cards';
 import { DOMAIN, USERNAME } from '../addresses';
 import { addDays, isoDate, weekOf } from '../calendar/dates';
 import { parseIcs, serializeIcs } from '../calendar/ics';
-import { counterAccepted, invitationOf, isCalendarPart, type JsEvent, seriesOf } from '../calendar/jscalendar';
+import {
+  counterAccepted,
+  invitationOf,
+  isCalendarPart,
+  type JsEvent,
+  occurrenceAt,
+  seriesOf,
+} from '../calendar/jscalendar';
 import {
   alertsFor,
   alertsOf,
@@ -34,7 +41,7 @@ import {
   teamEmails,
 } from '../data';
 import { previewOf, stripAccents } from '../format';
-import { parseSearch } from '../search';
+import { normalize, parseSearch } from '../search';
 import { countUnread, groupThreads, inView, rowOf, threadOf } from '../threads';
 import type {
   AdminDirectory,
@@ -73,8 +80,12 @@ import {
   type VacationApi,
 } from './source';
 
+const utf8 = new TextEncoder();
 const withPreview = (email: Omit<Email, 'preview'> & { body: string }): Email => ({
   ...email,
+  size:
+    email.size ??
+    utf8.encode(email.subject + email.body).byteLength + (email.attachments ?? []).reduce((n, a) => n + a.size, 0),
   preview: previewOf(email.body),
 });
 
@@ -94,8 +105,8 @@ function labelId(name: string, taken: Label[]): string {
 const listed = ({ body, ...email }: Email): Email => email;
 
 /** Whether a message matches the list query, like a server filter (one message at a time). */
-function matcher(query: ListQuery): (email: Email) => boolean {
-  const search = parseSearch(query.search);
+function matcher(query: ListQuery, labels: Label[]): (email: Email) => boolean {
+  const search = parseSearch(query.search, { ...query, labels });
   const { category } = query;
   return (email) =>
     inView(email, query.scope) &&
@@ -377,7 +388,7 @@ function createMailbox(
         faults.pages--;
         throw new UnavailableError('Demo: out of reach');
       }
-      const match = matcher(query);
+      const match = matcher(query, [...labels, ...created]);
       const row = rowOf(query.conversations);
       // Newest first, one message per row: of a conversation, the newest that matches.
       const seen = new Set<string>();
@@ -400,7 +411,7 @@ function createMailbox(
     },
     counts: async (rules, tabs, list) => {
       const all = [...emails.values()];
-      const match = matcher(list);
+      const match = matcher(list, [...labels, ...created]);
       const row = rowOf(list.conversations);
       const rows = groupThreads(all.filter(match), row);
       const unread = [...rows.values()].filter((messages) => messages.some((m) => !m.read)).length;
@@ -440,7 +451,9 @@ function createMailbox(
       return created;
     },
     bulk: async (target, patch) => {
-      const match = Array.isArray(target) ? (e: Email) => target.includes(e.id) : matcher(target);
+      const match = Array.isArray(target)
+        ? (e: Email) => target.includes(e.id)
+        : matcher(target, [...labels, ...created]);
       const changed = [...emails.values()].filter((e) => match(e) && !faults.refused.has(e.id));
       for (const email of changed) {
         if (patch) emails.set(email.id, applyPatch(email, patch));
@@ -991,6 +1004,17 @@ function createDemoCalendars(sent: (email: Omit<Email, 'preview'> & { body: stri
   let nextEvent = 0;
   return {
     list: async () => store.map((c) => ({ ...c })),
+    searchEvents: async (shown, query, zone) =>
+      series
+        .flatMap((s) => {
+          if (!shown.some((c) => c.id === s.calendarId && c.accountId === s.accountId)) return [];
+          const event = occurrenceAt(s, null, zone);
+          return event &&
+            normalize([event.title, event.location, event.description].join(' ')).includes(normalize(query))
+            ? [event]
+            : [];
+        })
+        .sort((a, b) => a.start.localeCompare(b.start)),
     events: async (shown, from, to, floatingZone) =>
       occurrencesOfAll(
         series.filter((e) => shown.some((c) => c.id === e.calendarId && c.accountId === e.accountId)),

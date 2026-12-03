@@ -8,6 +8,7 @@ import {
   invitationOf,
   isCalendarPart,
   type JsEvent,
+  occurrenceAt,
   rulesOfEvent,
   seriesOf,
 } from '../calendar/jscalendar';
@@ -34,9 +35,8 @@ import {
   SORTED_KEYWORD,
   sortOnArrival,
 } from '../categories';
-import { hueOf, sameAddress, stripAccents } from '../format';
+import { hueOf, sameAddress } from '../format';
 import { rasterImage, rasterType } from '../images';
-import { searchTerms, type Term } from '../search';
 import { type Counts, labelOf, type Scope } from '../threads';
 import type {
   AccountDetails,
@@ -60,6 +60,7 @@ import { failedAuthentication } from './authentication';
 import { type EmailPatch, patchOf } from './diff';
 import { toMbox } from './mbox';
 import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
+import { searchFilter } from './searchFilter';
 import { buildScript, NO_VACATION, readScript, SCRIPT_NAME, type SieveState, zoneOffset } from './sieve';
 import {
   type AdminApi,
@@ -355,6 +356,8 @@ interface JmapPart {
 const AUTHENTICATION_RESULTS = 'header:Authentication-Results:asText:all';
 
 interface JmapEmail {
+  size: number;
+  'header:List-Id:asText'?: string | null;
   id: string;
   threadId: string;
   mailboxIds: Record<string, boolean>;
@@ -399,6 +402,8 @@ export function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
 type Cached = Omit<JmapEmail, 'textBody' | 'htmlBody' | 'bodyValues'> & { hasHtml: boolean };
 
 const EMAIL_PROPERTIES = [
+  'size',
+  'header:List-Id:asText',
   'id',
   'threadId',
   'mailboxIds',
@@ -472,8 +477,6 @@ function textOf({ textBody, bodyValues }: Pick<JmapEmail, 'textBody' | 'bodyValu
     .trim();
 }
 
-const normalize = (value: string) => stripAccents(value).toLowerCase();
-
 /** The inbox tab kept in a message's keywords; undefined when not sorted yet. */
 function categoryIn(keywords: Record<string, boolean>): Category | undefined {
   if (!keywords[SORTED_KEYWORD]) return undefined;
@@ -488,6 +491,7 @@ const SORT_BATCH = 500;
 function headersOf(
   e: Pick<
     JmapEmail,
+    | 'header:List-Id:asText'
     | 'header:List-Unsubscribe:asRaw'
     | 'header:Precedence:asText'
     | 'header:Delivered-To:asAddresses:all'
@@ -502,6 +506,7 @@ function headersOf(
     .flat()
     .map((a) => a.email);
   return {
+    listId: e['header:List-Id:asText'] ?? undefined,
     listUnsubscribe: Boolean(e['header:List-Unsubscribe:asRaw']),
     precedence: precedence === 'bulk' || precedence === 'list' ? precedence : undefined,
     deliveredTo: deliveredTo.length > 0 ? deliveredTo : undefined,
@@ -1075,6 +1080,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     }));
     return {
       id: e.id,
+      size: e.size,
       threadId: e.threadId,
       folder,
       from: e.from?.[0] ? toContact(e.from[0]) : { name: '', email: '' },
@@ -1267,54 +1273,26 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return Object.fromEntries([...list, ...whole].map((email) => [email.id, textOf(email)]));
   }
 
-  /** A search term as a JMAP filter condition (RFC 8621 §4.4.1); null when nothing can match. */
-  function condition({ op, raw, value }: Term): Args | null {
-    const asText = { text: op ? `${op}:${raw}` : raw };
-    const date = Date.parse(raw);
-    switch (op) {
-      case null:
-        return asText;
-      case 'from':
-      case 'subject':
-        return { [op]: raw };
-      case 'to':
-        // Like the local search: copied recipients count too.
-        return { operator: 'OR', conditions: [{ to: raw }, { cc: raw }] };
-      case 'has':
-        return value === 'attachment' ? { hasAttachment: true } : asText;
-      case 'is':
-      case 'in': {
-        if (value === 'unread' && op === 'is') return { notKeyword: '$seen' };
-        if (value === 'read' && op === 'is') return { hasKeyword: '$seen' };
-        if (value === 'starred') return { hasKeyword: '$flagged' };
-        const folder = op === 'in' && ([...Object.keys(ROLES), 'personal'] as StorageFolder[]).find((f) => f === value);
-        if (!folder) return asText;
-        const id = roleMailbox(folder);
-        return id ? { inMailbox: id } : null;
-      }
-      case 'label': {
-        // By id (what the app's links use) or by name, accents and case aside.
-        const label = mailboxes.find((m) => isLabel(m) && (m.id === raw || normalize(m.name) === value));
-        return label ? { inMailbox: label.id } : null;
-      }
-      case 'before':
-      case 'after':
-        return Number.isNaN(date) ? asText : { [op]: new Date(date).toISOString() };
-    }
-    return asText;
-  }
-
   /** Spam and trash: left out of every list but their own. */
-  const hidden = () => [roleMailbox('trash'), roleMailbox('spam')].filter((id): id is string => Boolean(id));
+  function excludeFolders(folders: StorageFolder[]): Args {
+    const conditions = folders.flatMap((f) => {
+      const id = roleMailbox(f);
+      return id ? [{ inMailbox: id }] : [];
+    });
+    return conditions.length ? { operator: 'NOT', conditions } : {};
+  }
 
   /** The messages of a folder, label or "all mail"; null when it doesn't exist. */
   function scopeFilter(scope: Scope): Args | null {
-    if (scope === 'all') return { inMailboxOtherThan: hidden() };
+    if (scope === 'anywhere') return {};
+    if (scope === 'allExceptSpam') return excludeFolders(['spam']);
+    if (scope === 'allExceptTrash') return excludeFolders(['trash']);
+    if (scope === 'all') return excludeFolders(['spam', 'trash']);
     if (scope === 'starred') {
-      return { operator: 'AND', conditions: [{ hasKeyword: '$flagged' }, { inMailboxOtherThan: hidden() }] };
+      return { operator: 'AND', conditions: [{ hasKeyword: '$flagged' }, excludeFolders(['spam', 'trash'])] };
     }
     const label = labelOf(scope);
-    if (label) return { operator: 'AND', conditions: [{ inMailbox: label }, { inMailboxOtherThan: hidden() }] };
+    if (label) return { operator: 'AND', conditions: [{ inMailbox: label }, excludeFolders(['spam', 'trash'])] };
     const id = roleMailbox(scope as StorageFolder);
     return id ? { inMailbox: id } : null;
   }
@@ -1347,11 +1325,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
    * typed ("equipe" doesn't find "équipe"); the app adds its own
    * accent-insensitive match on what it has loaded.
    */
-  function filterOf({ scope, category, search }: ListQuery): Args | null {
+  function filterOf({ scope, category, search, rules = {}, now = Date.now() }: ListQuery): Args | null {
     const conditions = [
       scopeFilter(scope),
       ...(category ? [categoryFilter(category.id, category.rules)] : []),
-      ...searchTerms(search).map(condition),
+      ...(search
+        ? [
+            searchFilter(
+              search,
+              {
+                labels: mailboxes.filter(isLabel),
+                folder: roleMailbox,
+                category: (id) => categoryFilter(id, rules),
+              },
+              now,
+            ),
+          ]
+        : []),
     ];
     if (conditions.includes(null)) return null;
     return conditions.length === 1 ? (conditions[0] as Args) : { operator: 'AND', conditions };
@@ -2141,6 +2131,32 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return (got.list as JmapEvent[])[0];
   };
 
+  async function defaultAlerts(shown: Calendar[], accounts: string[]) {
+    const defaults = await requestAll(
+      [CALENDARS],
+      accounts.map(
+        (account): Invocation => [
+          'Calendar/get',
+          {
+            accountId: account,
+            ids: shown.filter((c) => c.accountId === account).map((c) => c.id),
+            properties: ['id', 'defaultAlertsWithTime', 'defaultAlertsWithoutTime'],
+          },
+          account,
+        ],
+      ),
+      // A server without them: the events' own alerts only, never no calendar.
+    ).catch((error) => {
+      console.warn('Default alerts unavailable', error);
+      return [] as Args[];
+    });
+    return new Map(
+      defaults.flatMap((result, n) =>
+        ((result.list ?? []) as (DefaultAlerts & { id: string })[]).map((c) => [`${accounts[n]}/${c.id}`, c]),
+      ),
+    );
+  }
+
   const calendars: CalendarApi = {
     async list() {
       const results = await getEach(
@@ -2189,6 +2205,34 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         editable: true,
       };
     },
+    async searchEvents(shown, text, zone) {
+      if (!shown.length) return [];
+      const accounts = [...new Set(shown.map((c) => c.accountId))];
+      const [mine, defaults] = await Promise.all([
+        participantIdentities().then((list) => list.map((c) => c.email)),
+        defaultAlerts(shown, accounts),
+      ]);
+      const results = await Promise.all(
+        shown.map(async (calendar) => {
+          const { accountId } = calendar;
+          const ids = await queryAll('CalendarEvent/query', [CALENDARS], {
+            accountId,
+            filter: { inCalendar: calendar.id, text },
+          });
+          const events = await getMany<JmapEvent>(
+            ids,
+            {},
+            { method: 'CalendarEvent/get', using: [CALENDARS], account: accountId },
+          );
+          return events.flatMap((raw) => {
+            const series = seriesOf(raw, calendar, mine, defaults.get(`${accountId}/${calendar.id}`));
+            const event = occurrenceAt(series, null, zone);
+            return event ? [event] : [];
+          });
+        }),
+      );
+      return results.flat().sort((a, b) => a.start.localeCompare(b.start));
+    },
     async events(shown, from, to, floatingZone) {
       if (shown.length === 0) return [];
       // The events of the period, a day wider for whole days and floating times. Stalwart matches a
@@ -2236,33 +2280,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         ),
       );
       // The calendars' own alerts, for the events that use them.
-      const [results, mine, defaults] = await Promise.all([
+      const [results, mine, alertsOfCalendar] = await Promise.all([
         requestAll([CALENDARS], gets),
         participantIdentities().then((list) => list.map((c) => c.email)),
-        requestAll(
-          [CALENDARS],
-          accounts.map(
-            (account): Invocation => [
-              'Calendar/get',
-              {
-                accountId: account,
-                ids: shown.filter((c) => c.accountId === account).map((c) => c.id),
-                properties: ['id', 'defaultAlertsWithTime', 'defaultAlertsWithoutTime'],
-              },
-              account,
-            ],
-          ),
-          // A server without them: the events' own alerts only, never no calendar.
-        ).catch((error) => {
-          console.warn('Default alerts unavailable', error);
-          return [] as Args[];
-        }),
+        defaultAlerts(shown, accounts),
       ]);
-      const alertsOfCalendar = new Map(
-        defaults.flatMap((result, n) =>
-          ((result.list ?? []) as (DefaultAlerts & { id: string })[]).map((c) => [`${accounts[n]}/${c.id}`, c]),
-        ),
-      );
       const read: Map<string, JmapEvent>[] = shown.map(() => new Map());
       results.forEach((result, n) => {
         const i = Number(gets[n][2]);

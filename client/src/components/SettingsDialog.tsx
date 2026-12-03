@@ -23,6 +23,7 @@ interface Props {
   vacation?: VacationApi;
   /** Absent in another's mailbox, or when the server runs none. */
   filters?: FiltersApi;
+  filterQuery?: string;
   /** The labels a filter may add. */
   labels: Label[];
   onClose: () => void;
@@ -36,6 +37,7 @@ export function SettingsDialog({
   onSignature,
   vacation,
   filters,
+  filterQuery,
   labels,
   onClose,
 }: Props) {
@@ -113,7 +115,7 @@ export function SettingsDialog({
         {filters && (
           <Section title={t.sectionFilters}>
             <p className="text-fg-muted m-0 text-sm">{t.filtersHint}</p>
-            <FilterSettings api={filters} labels={labels} />
+            <FilterSettings query={filterQuery} api={filters} labels={labels} />
           </Section>
         )}
         {vacation && (

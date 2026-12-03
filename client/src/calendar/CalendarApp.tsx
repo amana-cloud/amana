@@ -4,6 +4,7 @@ import type { AppId } from '../apps';
 import { AppSwitcher } from '../components/AppSwitcher';
 import { IconButton } from '../components/IconButton';
 import { Wordmark } from '../components/Logo';
+import { SearchField } from '../components/SearchField';
 import { Toast } from '../components/Toast';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -46,7 +47,8 @@ function savedView(): View {
 
 /** The calendar: a week hour by hour, or a month, with the events of the calendars ticked. */
 export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, calendars: api, contacts }: Props) {
-  const { t, lang } = useI18n();
+  const { t, lang, formatFull } = useI18n();
+  const [query, setQuery] = useState('');
   const [zone, setZoneState] = useState(() => savedZone() ?? deviceZone());
   /** The time where the person chose to see it: today, and the line marking now. */
   const now = useNow(zone);
@@ -126,6 +128,8 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   const to = instantOf(isoDate(addDays(firstDay, dayCount)), zone).getTime();
   const shown = useMemo(() => calendars?.filter((c) => c.visible) ?? [], [calendars]);
   const shownKey = shown.map(keyOf).join(',');
+  const term = query.trim();
+  const [found, setFound] = useState<{ term: string; events: CalendarEvent[]; failed?: boolean } | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   /** Bumped after a change: the period is read again (a series may touch any day of it). */
   const [version, setVersion] = useState(0);
@@ -145,6 +149,25 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
       current = false;
     };
   }, [api, shownKey, from, to, zone, version]);
+  useEffect(() => {
+    void version; // Refresh matching events after an edit.
+    if (!term || !api) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      api.searchEvents(shown, term, zone).then(
+        (events) => {
+          if (active) setFound({ term, events });
+        },
+        () => {
+          if (active) setFound({ term, events: [], failed: true });
+        },
+      );
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [term, api, shown, zone, version]);
   /** Only the calendars ticked: one unticked hides its events at once. */
   const visibleEvents = useMemo(() => {
     const keys = new Set(shown.map(keyOf));
@@ -345,6 +368,9 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
       )}
 
       <main className="bg-canvas mt-2 flex min-h-0 flex-col overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:rounded-none">
+        <div className="border-line border-b px-4 py-2">
+          <SearchField query={query} onChange={setQuery} label={t.searchEvents} />
+        </div>
         <header className="border-line flex flex-wrap items-center gap-2 border-b px-4 py-3">
           <IconButton
             icon={Menu}
@@ -390,7 +416,29 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
           </fieldset>
         </header>
 
-        {view !== 'month' ? (
+        {term ? (
+          <section aria-label={t.searchResults} className="min-h-0 flex-1 overflow-y-auto p-4">
+            {!api || failed || (found?.term === term && found.failed) ? (
+              <p role="alert">{t.eventsUnavailable}</p>
+            ) : found?.term !== term ? (
+              <p role="status">{t.searchingEvents}</p>
+            ) : found.events.length ? (
+              found.events.map((event) => (
+                <button
+                  type="button"
+                  className="border-line hover:bg-hover flex w-full flex-wrap justify-between gap-2 border-b p-3 text-left"
+                  key={eventKey(event)}
+                  onClick={() => setOpened(event)}
+                >
+                  <strong>{event.title}</strong>
+                  <time>{event.allDay ? event.start : formatFull(event.start)}</time>
+                </button>
+              ))
+            ) : (
+              <p>{t.noResults(term)}</p>
+            )}
+          </section>
+        ) : view !== 'month' ? (
           <WeekView
             key={view === 'day' ? isoDate(day) : isoDate(weekOf(day))}
             days={view === 'day' ? [day] : daysOfWeek(day)}

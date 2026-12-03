@@ -10,6 +10,7 @@ declare global {
 
 /** The app, opened on its demo data (generated with a fixed seed: same mailbox every run). */
 export class Mailbox {
+  readonly search: Locator;
   readonly list: Locator;
   readonly reader: Locator;
 
@@ -18,6 +19,7 @@ export class Mailbox {
     readonly page: Page,
     listName = 'Conversations',
   ) {
+    this.search = page.getByRole('searchbox', { name: 'Rechercher', exact: true });
     this.list = page.getByRole('region', { name: listName });
     this.reader = page.getByRole('region', { name: 'Lecture' });
   }

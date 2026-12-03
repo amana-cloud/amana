@@ -4,7 +4,7 @@ import { expect, type Mailbox, test } from './fixtures';
 const SUBJECT = 'Invitation : Atelier design system';
 
 test('an invitation is answered from its message, and the calendar has the answer', async ({ mailbox, page }) => {
-  await mailbox.list.getByRole('searchbox').fill('atelier design');
+  await mailbox.search.fill('atelier design');
   await mailbox.openConversation(SUBJECT);
   const card = mailbox.reader.getByRole('region', { name: 'Atelier design system' });
   await expect(card.getByText(/jeudi/i)).toBeVisible();
@@ -49,7 +49,7 @@ async function committeeAnswer(page: Page) {
 }
 
 test('a message about one occurrence shows that one, and is answered for it alone', async ({ mailbox, page }) => {
-  await mailbox.list.getByRole('searchbox').fill('comité de lecture');
+  await mailbox.search.fill('comité de lecture');
   await mailbox.openConversation('Invitation modifiée : Comité de lecture');
   const card = mailbox.reader.getByRole('region', { name: 'Comité de lecture' });
   await expect(card.getByText('Cet événement seulement, pas toute la série')).toBeVisible();
@@ -66,7 +66,7 @@ test('a message about one occurrence shows that one, and is answered for it alon
 });
 
 test('a message calling off an occurrence shows it called off, with nothing to answer', async ({ mailbox }) => {
-  await mailbox.list.getByRole('searchbox').fill('comité de lecture');
+  await mailbox.search.fill('comité de lecture');
   await mailbox.openConversation('Annulé : Comité de lecture');
   const card = mailbox.reader.getByRole('region', { name: 'Comité de lecture' });
   await expect(card.getByText('Annulé par l’organisateur')).toBeVisible();
@@ -93,7 +93,7 @@ test('an event sent to be added is shown as the message has it, then added to th
   mailbox,
   page,
 }) => {
-  await mailbox.list.getByRole('searchbox').fill('concert');
+  await mailbox.search.fill('concert');
   await mailbox.openConversation('Concert du conservatoire samedi');
   const card = mailbox.reader.getByRole('region', { name: 'Concert du conservatoire' });
   await expect(card.getByText(/samedi.*20:00/i)).toBeVisible();
@@ -108,7 +108,7 @@ test('an event sent to be added is shown as the message has it, then added to th
 });
 
 test('an invitation changed since says so, with nothing to answer', async ({ mailbox }) => {
-  await mailbox.list.getByRole('searchbox').fill('atelier design');
+  await mailbox.search.fill('atelier design');
   await mailbox.openConversation('Invitation : Atelier design system (première version)');
   const card = mailbox.reader.getByRole('region', { name: 'Atelier design system' });
   await expect(card.getByText('Cette invitation a été modifiée depuis')).toBeVisible();
@@ -118,7 +118,7 @@ test('an invitation changed since says so, with nothing to answer', async ({ mai
 });
 
 test('the organizer reads who answered what from a reply', async ({ mailbox }) => {
-  await mailbox.list.getByRole('searchbox').fill('revue de la maquette');
+  await mailbox.search.fill('revue de la maquette');
   await mailbox.openConversation('Refusé : Revue de la maquette avec Léa');
   const card = mailbox.reader.getByRole('region', { name: 'Revue de la maquette avec Léa' });
   await expect(card.getByText('Léa Martin a refusé')).toBeVisible();
@@ -126,7 +126,7 @@ test('the organizer reads who answered what from a reply', async ({ mailbox }) =
 });
 
 test('the organizer accepts the time someone invited proposes', async ({ mailbox, page }) => {
-  await mailbox.list.getByRole('searchbox').fill('revue de la maquette');
+  await mailbox.search.fill('revue de la maquette');
   await mailbox.openConversation('Nouvel horaire proposé : Revue de la maquette avec Léa');
   const card = mailbox.reader.getByRole('region', { name: 'Revue de la maquette avec Léa' });
   await expect(card.getByText('Léa Martin propose un autre horaire :')).toBeVisible();
@@ -139,7 +139,7 @@ test('the organizer accepts the time someone invited proposes', async ({ mailbox
 });
 
 test('the organizer declines the time someone invited proposes, keeping its own', async ({ mailbox, page }) => {
-  await mailbox.list.getByRole('searchbox').fill('revue de la maquette');
+  await mailbox.search.fill('revue de la maquette');
   await mailbox.openConversation('Nouvel horaire proposé : Revue de la maquette avec Léa');
   const card = mailbox.reader.getByRole('region', { name: 'Revue de la maquette avec Léa' });
   await card.getByRole('button', { name: 'Refuser' }).click();

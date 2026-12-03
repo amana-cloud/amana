@@ -55,6 +55,9 @@ export interface ListQuery {
   category: { id: Category; rules: SenderRules } | null;
   /** Search (search.ts syntax); empty for none. */
   search: string;
+  rules?: SenderRules;
+  /** Reference instant shared by relative date searches, including later pages. */
+  now?: number;
   /** A row per conversation (JMAP collapseThreads); false lists each message on its own. */
   conversations: boolean;
 }
@@ -237,6 +240,7 @@ export interface CalendarApi {
    * The events of these calendars overlapping [from, to) (instants), repeating ones as their
    * occurrences; floating ones placed in `floatingZone`.
    */
+  searchEvents(calendars: Calendar[], text: string, floatingZone: string): Promise<CalendarEvent[]>;
   events(calendars: Calendar[], from: Date, to: Date, floatingZone: string): Promise<CalendarEvent[]>;
   createEvent(event: NewCalendarEvent): Promise<void>;
   /** Changes an event, or of a repeating one, this occurrence or the whole series; in the same account. */

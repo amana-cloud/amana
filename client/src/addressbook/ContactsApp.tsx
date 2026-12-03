@@ -7,7 +7,6 @@ import {
   Menu,
   Phone,
   Plus,
-  Search,
   Upload,
   Users,
   UsersRound,
@@ -18,6 +17,7 @@ import { AppSwitcher } from '../components/AppSwitcher';
 import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
 import { Wordmark } from '../components/Logo';
+import { SearchField } from '../components/SearchField';
 import { Toast } from '../components/Toast';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -343,157 +343,158 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
         />
       )}
 
-      <main className="bg-canvas mt-2 grid min-h-0 grid-cols-[minmax(280px,360px)_minmax(0,1fr)] overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:grid-cols-1 max-lg:rounded-none">
-        <section
-          aria-label={title}
-          className={cx('border-line flex min-h-0 flex-col border-r max-lg:border-r-0', selected && 'max-lg:hidden')}
-        >
-          <header className="border-line flex flex-col gap-3 border-b px-4 py-3">
-            <div className="flex items-center gap-2">
-              <IconButton
-                icon={Menu}
-                label={t.menu}
-                className="hidden max-lg:inline-grid"
-                onClick={() => setMenuOpen(true)}
-              />
-              <div className="hidden max-lg:block">{switcher}</div>
-              <h1 className="mr-auto text-xl font-semibold tracking-[-0.01em]">{title}</h1>
-              {api && section === 'lists' && (
+      <main className="bg-canvas mt-2 flex min-h-0 flex-col overflow-hidden rounded-tl-xl max-lg:m-0 max-lg:rounded-none">
+        <div className="border-line border-b px-4 py-2">
+          <SearchField
+            query={query}
+            onChange={(q) => {
+              setQuery(q);
+              setSelected(null);
+            }}
+            label={t.searchContacts}
+          />
+        </div>
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(280px,360px)_minmax(0,1fr)] max-lg:grid-cols-1">
+          <section
+            aria-label={title}
+            className={cx('border-line flex min-h-0 flex-col border-r max-lg:border-r-0', selected && 'max-lg:hidden')}
+          >
+            <header className="border-line flex flex-col gap-3 border-b px-4 py-3">
+              <div className="flex items-center gap-2">
+                <IconButton
+                  icon={Menu}
+                  label={t.menu}
+                  className="hidden max-lg:inline-grid"
+                  onClick={() => setMenuOpen(true)}
+                />
+                <div className="hidden max-lg:block">{switcher}</div>
+                <h1 className="mr-auto text-xl font-semibold tracking-[-0.01em]">{title}</h1>
+                {api && section === 'lists' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => setGroupEditor({ card: null })}
+                  >
+                    <Plus size={14} />
+                    {t.newGroup}
+                  </button>
+                )}
+                {api && (
+                  <IconButton
+                    icon={Plus}
+                    label={t.newContact}
+                    className="hidden max-lg:inline-grid"
+                    onClick={() => setEditor({ card: null, initial: emptyCard })}
+                  />
+                )}
+              </div>
+            </header>
+            {section === 'mine' && doubles.length > 0 && !query.trim() && (
+              <div className="border-line bg-canvas-muted flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
+                <span>
+                  {plural(
+                    doubles.reduce((n, group) => n + group.length, 0),
+                    t.duplicateContacts,
+                  )}
+                </span>
                 <button
                   type="button"
                   className="btn btn-sm btn-secondary"
-                  onClick={() => setGroupEditor({ card: null })}
+                  disabled={importing}
+                  onClick={() => void mergeDuplicates()}
                 >
-                  <Plus size={14} />
-                  {t.newGroup}
+                  {t.mergeDuplicates}
                 </button>
-              )}
-              {api && (
-                <IconButton
-                  icon={Plus}
-                  label={t.newContact}
-                  className="hidden max-lg:inline-grid"
-                  onClick={() => setEditor({ card: null, initial: emptyCard })}
-                />
-              )}
-            </div>
-            <label className="border-line-emphasis focus-within:border-accent-emphasis flex h-9 items-center gap-2 rounded-md border px-3">
-              <Search size={16} className="text-fg-muted flex-none" aria-hidden="true" />
-              <input
-                type="search"
-                className="min-w-0 flex-1 bg-transparent outline-none"
-                placeholder={t.searchContacts}
-                aria-label={t.searchContacts}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-          </header>
-          {section === 'mine' && doubles.length > 0 && !query.trim() && (
-            <div className="border-line bg-canvas-muted flex items-center justify-between gap-3 border-b px-4 py-2 text-sm">
-              <span>
-                {plural(
-                  doubles.reduce((n, group) => n + group.length, 0),
-                  t.duplicateContacts,
-                )}
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                disabled={importing}
-                onClick={() => void mergeDuplicates()}
-              >
-                {t.mergeDuplicates}
-              </button>
-            </div>
-          )}
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {failed ? (
-              <p className="text-fg-danger p-4 text-sm" role="alert">
-                {own ? t.contactsUnavailable : t.directoryUnavailable}
-              </p>
-            ) : loading ? null : entries.length === 0 ? (
-              <p className="text-fg-muted p-4 text-sm">{query.trim() ? t.noContactMatch : t.noContacts}</p>
-            ) : (
-              <ul aria-label={title} className="m-0 list-none p-1.5">
-                {entries.map((entry) => {
-                  const { name, email, sub } = lineOf(entry);
-                  const current = selected?.section === section && selected.id === entry.id;
-                  return (
-                    <li key={entry.id}>
-                      <button
-                        type="button"
-                        aria-current={current ? 'true' : undefined}
-                        className={cx(
-                          'flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-left transition-colors',
-                          current ? 'bg-accent-muted' : 'hover:bg-hover',
-                        )}
-                        onClick={() => setSelected({ section, id: entry.id })}
-                      >
-                        <Portrait
-                          contact={{ name, email }}
-                          photo={'photo' in entry ? entry.photo : undefined}
-                          size={34}
-                        />
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium">{name}</span>
-                          {sub && <span className="text-fg-muted truncate text-sm">{sub}</span>}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              </div>
             )}
-          </div>
-          {section === 'mine' && people.length > 0 && (
-            <p className="border-line text-fg-muted border-t px-4 py-2 text-xs">
-              {plural(people.length, t.contactsCount)}
-            </p>
-          )}
-        </section>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {failed ? (
+                <p className="text-fg-danger p-4 text-sm" role="alert">
+                  {own ? t.contactsUnavailable : t.directoryUnavailable}
+                </p>
+              ) : loading ? null : entries.length === 0 ? (
+                <p className="text-fg-muted p-4 text-sm">{query.trim() ? t.noContactMatch : t.noContacts}</p>
+              ) : (
+                <ul aria-label={title} className="m-0 list-none p-1.5">
+                  {entries.map((entry) => {
+                    const { name, email, sub } = lineOf(entry);
+                    const current = selected?.section === section && selected.id === entry.id;
+                    return (
+                      <li key={entry.id}>
+                        <button
+                          type="button"
+                          aria-current={current ? 'true' : undefined}
+                          className={cx(
+                            'flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-left transition-colors',
+                            current ? 'bg-accent-muted' : 'hover:bg-hover',
+                          )}
+                          onClick={() => setSelected({ section, id: entry.id })}
+                        >
+                          <Portrait
+                            contact={{ name, email }}
+                            photo={'photo' in entry ? entry.photo : undefined}
+                            size={34}
+                          />
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate font-medium">{name}</span>
+                            {sub && <span className="text-fg-muted truncate text-sm">{sub}</span>}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            {section === 'mine' && people.length > 0 && (
+              <p className="border-line text-fg-muted border-t px-4 py-2 text-xs">
+                {plural(people.length, t.contactsCount)}
+              </p>
+            )}
+          </section>
 
-        <section className={cx('min-h-0 overflow-y-auto', !selected && 'max-lg:hidden')}>
-          {openCard?.kind === 'group' ? (
-            <GroupDetails
-              key={openCard.id}
-              group={openCard}
-              members={people.filter((c) => openCard.members?.includes(c.id))}
-              onBack={() => setSelected(null)}
-              onWrite={onWrite}
-              onOpenCard={(card) => {
-                setSection('mine');
-                setSelected({ section: 'mine', id: card.id });
-              }}
-              onEdit={() => setGroupEditor({ card: openCard })}
-              onDelete={() => remove(openCard)}
-            />
-          ) : openCard ? (
-            <CardDetails
-              key={openCard.id}
-              card={openCard}
-              onBack={() => setSelected(null)}
-              onWrite={onWrite}
-              onEdit={() => setEditor({ card: openCard, initial: openCard })}
-              onDelete={() => remove(openCard)}
-            />
-          ) : openEntry ? (
-            <EntryDetails
-              key={openEntry.id}
-              entry={openEntry}
-              card={cardWith(openEntry.email)}
-              onBack={() => setSelected(null)}
-              onWrite={onWrite}
-              onAdd={api ? () => setEditor({ card: null, initial: entryCard(openEntry) }) : null}
-              onOpenCard={(card) => {
-                setSection('mine');
-                setSelected({ section: 'mine', id: card.id });
-              }}
-            />
-          ) : (
-            <p className="text-fg-muted grid h-full place-items-center p-6 text-sm max-lg:hidden">{t.pickContact}</p>
-          )}
-        </section>
+          <section className={cx('min-h-0 overflow-y-auto', !selected && 'max-lg:hidden')}>
+            {openCard?.kind === 'group' ? (
+              <GroupDetails
+                key={openCard.id}
+                group={openCard}
+                members={people.filter((c) => openCard.members?.includes(c.id))}
+                onBack={() => setSelected(null)}
+                onWrite={onWrite}
+                onOpenCard={(card) => {
+                  setSection('mine');
+                  setSelected({ section: 'mine', id: card.id });
+                }}
+                onEdit={() => setGroupEditor({ card: openCard })}
+                onDelete={() => remove(openCard)}
+              />
+            ) : openCard ? (
+              <CardDetails
+                key={openCard.id}
+                card={openCard}
+                onBack={() => setSelected(null)}
+                onWrite={onWrite}
+                onEdit={() => setEditor({ card: openCard, initial: openCard })}
+                onDelete={() => remove(openCard)}
+              />
+            ) : openEntry ? (
+              <EntryDetails
+                key={openEntry.id}
+                entry={openEntry}
+                card={cardWith(openEntry.email)}
+                onBack={() => setSelected(null)}
+                onWrite={onWrite}
+                onAdd={api ? () => setEditor({ card: null, initial: entryCard(openEntry) }) : null}
+                onOpenCard={(card) => {
+                  setSection('mine');
+                  setSelected({ section: 'mine', id: card.id });
+                }}
+              />
+            ) : (
+              <p className="text-fg-muted grid h-full place-items-center p-6 text-sm max-lg:hidden">{t.pickContact}</p>
+            )}
+          </section>
+        </div>
       </main>
       {editor && (
         <ContactDialog
