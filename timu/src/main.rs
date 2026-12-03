@@ -1,4 +1,5 @@
 mod conversations;
+mod messages;
 
 use std::{env, time::Duration};
 
@@ -78,6 +79,7 @@ fn router(sync_url: &str, db: PgPool) -> Router {
         .route("/timu/health", get(|| async { StatusCode::OK }))
         .route("/timu/me", get(me))
         .route("/timu/conversations", get(conversations::list).post(conversations::open))
+        .route("/timu/conversations/{id}/messages", get(messages::history).post(messages::send))
         .with_state(state)
 }
 
