@@ -27,5 +27,8 @@ Compose sets up Timu's PostgreSQL database for development. For a separate deplo
 `TIMU_DATABASE_URL` at that database. The API listens on `TIMU_LISTEN` (default `127.0.0.1:8591`)
 and uses `SYNC_URL` (default `http://127.0.0.1:8590`).
 
+From the repository root, run `python3 scripts/seed-timu.py` to populate the local development accounts
+with five public and private channels and their message histories.
+
 To exercise the API against a fresh database, set `TIMU_TEST_DATABASE_URL` to an empty disposable
 PostgreSQL database and run `cargo test -p amana-timu -- --ignored`.
