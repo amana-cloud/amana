@@ -179,9 +179,12 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
           </div>
         </nav>
         <aside className="timu-sidebar">
-          <header className="timu-sidebar-header">
+          <header className="timu-cover">
+            <div className="timu-landscape" aria-hidden="true">
+              <i />
+              <b />
+            </div>
             <h1>Timu</h1>
-            <IconButton icon={SquarePen} label={t.timuNew} onClick={directory} />
           </header>
           <div className="timu-sidebar-body">
             <button type="button" className="timu-find" onClick={directory}>
@@ -219,10 +222,16 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
                   <span>{t.timuBrowse}</span>
                 </button>
               </Section>
-              {!!directs.length && <Section label={t.timuDirect}>{directs.map(room)}</Section>}
-              {list.isSuccess && !directs.length && !!people.data?.colleagues.length && (
-                <Section label={t.colleagues}>
-                  {people.data.colleagues.slice(0, 5).map((p) => (
+              <Section
+                label={t.timuDirect}
+                action={
+                  <IconButton icon={Plus} label={t.timuNew} className="timu-section-action" onClick={directory} />
+                }
+              >
+                {directs.map(room)}
+                {list.isSuccess &&
+                  !directs.length &&
+                  people.data?.colleagues.slice(0, 5).map((p) => (
                     <button
                       key={p.id}
                       type="button"
@@ -234,8 +243,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
                       <span>{colleagueName(p)}</span>
                     </button>
                   ))}
-                </Section>
-              )}
+              </Section>
               {list.hasNextPage && (
                 <button
                   type="button"

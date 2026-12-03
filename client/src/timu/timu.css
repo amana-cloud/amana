@@ -68,19 +68,72 @@
   background: var(--bgColor-muted);
   border-right: 1px solid var(--borderColor-default);
 }
-.timu-sidebar-header {
-  height: var(--room-header);
+/* Timu's own mark: a landscape at sunrise, a little deeper at night. */
+.timu-cover {
+  --cover-sky: #bdeacf;
+  --cover-ink: #142f31;
+  --cover-sun: #ef9b6b;
+  --cover-hill: #437e69;
+  --cover-ridge: #669f87;
+  --cover-ridge-light: #a6d9bb;
+  height: 100px;
   flex: none;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px 0 18px;
-  border-bottom: 1px solid var(--borderColor-default);
+  align-items: end;
+  padding: 16px 20px;
+  background: var(--cover-sky);
+  color: var(--cover-ink);
 }
-.timu-sidebar-header h1 {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+:root[data-theme="dark"] .timu-cover {
+  --cover-sky: #1d3a32;
+  --cover-ink: #d9f3e5;
+  --cover-sun: #e08a5c;
+  --cover-hill: #2f5f4f;
+  --cover-ridge: #3f7563;
+  --cover-ridge-light: #285246;
+}
+.timu-cover h1 {
+  font-size: 32px;
+  font-weight: 780;
+  letter-spacing: -0.075em;
+  line-height: 1;
+}
+.timu-landscape {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.timu-landscape::before {
+  content: "";
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  border-radius: 100%;
+  right: 27%;
+  top: 14%;
+  background: var(--cover-sun);
+}
+.timu-landscape i,
+.timu-landscape b {
+  display: block;
+  position: absolute;
+  bottom: -133px;
+  right: -50px;
+  width: 200px;
+  height: 200px;
+  border-radius: 44%;
+  background: repeating-radial-gradient(ellipse at 70% 50%, var(--cover-ridge) 0 3px, var(--cover-ridge-light) 4px 8px);
+  transform: rotate(30deg);
+}
+.timu-landscape b {
+  right: -106px;
+  bottom: -110px;
+  background: var(--cover-hill);
+  transform: rotate(-24deg);
 }
 .timu-sidebar-body {
   flex: 1;
