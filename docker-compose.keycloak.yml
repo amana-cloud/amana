@@ -1,7 +1,7 @@
 # The local stack with Keycloak as the identity provider, in place of issuerd:
 #
 #   docker compose stop     # the issuerd stack, if it runs: both use the same ports
-#   docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
+#   docker compose -f compose.yaml -f docker-compose.keycloak.yml up -d
 #
 # A project of its own, with its own mailboxes: those of the issuerd stack follow issuerd's ids,
 # which Keycloak's would clash with.

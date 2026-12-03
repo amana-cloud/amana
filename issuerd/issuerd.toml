@@ -1,4 +1,4 @@
-# Identity provider for local development (root docker-compose.yml).
+# Identity provider for local development (root compose.yaml).
 # Single node, PostgreSQL storage (its own database on the compose's server), plain HTTP.
 
 bind = "0.0.0.0"
@@ -13,7 +13,7 @@ issuer_url = "http://issuerd.localhost:8080"
 provision = "/etc/issuerd/provision.yaml"
 
 [storage.postgres]
-# Made by postgres-setup (docker-compose.yml).
+# Made by postgres-setup (compose.yaml).
 url = "postgres://issuerd:amana-dev-issuerd@postgres:5432/issuerd"
 
 [cors]
