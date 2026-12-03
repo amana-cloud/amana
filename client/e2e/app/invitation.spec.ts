@@ -85,9 +85,8 @@ test('a message calling off an occurrence shows it called off, with nothing to a
   await expect(card.getByRole('button', { name: 'Oui' })).toHaveCount(0);
 });
 
-// Fixme: answering one occurrence the organizer never changed fails: the app adds an override with
-// sendSchedulingMessages, and the mail server refuses that from an attendee ("Cannot modify property RDATE").
-test.fixme('an occurrence is answered alone from the calendar, or with its series', async ({ mailbox, page }) => {
+// One the organizer never changed: the mail server takes it from an attendee in two steps (jmap.ts, respond).
+test('an occurrence is answered alone from the calendar, or with its series', async ({ mailbox, page }) => {
   await openCalendar(mailbox, page);
   const grid = page.getByRole('main');
   await grid.getByRole('button', { name: /^Comité de lecture/ }).click();
