@@ -8,11 +8,12 @@ import { jmapAs } from './patient-jmap';
 
 const CONTACTS = 'urn:ietf:params:jmap:contacts';
 
-/**
- * Nora's photo, as a card from another app may carry one: a link. (A photo inline, a data: URI, the
- * mail server keeps as a blob of its own, which the app does not show.)
- */
+/** Nora's photo, as a card from another app may carry one: a link. */
 export const PHOTO = 'https://photos.example/nora.svg';
+
+/** Léa's, inline (a data: URI): the mail server keeps it as a blob of its own. */
+const INLINE_PHOTO =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const name = (given: string, surname: string) => ({
   components: [
@@ -41,6 +42,7 @@ const CARDS: Record<string, Record<string, unknown>> = {
     emails: { e1: { address: 'lea@studio-martin.example' } },
     organizations: { o1: { name: 'Studio Martin' } },
     titles: { t1: { name: 'Graphiste' } },
+    media: { m1: { kind: 'photo', uri: INLINE_PHOTO } },
   },
   librairie: {
     emails: { e1: { address: 'bonjour@librairie-du-coin.example' } },

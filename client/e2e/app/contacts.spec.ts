@@ -196,6 +196,12 @@ test('a contact’s photo is shown in the list and on their card, their initials
   await expect(page.getByRole('article', { name: 'Nora Chevalier' }).locator('img')).toHaveAttribute('src', PHOTO);
 });
 
+test('a photo the server keeps itself, sent inline by another client, is shown too', async ({ mailbox, page }) => {
+  await openContacts(mailbox);
+  const lea = list(page).getByRole('button', { name: /Léa Martin/ });
+  await expect(lea.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+});
+
 /** Imports a file from the side panel (on small screens, opened from the menu first). */
 async function importFile(page: Page, name: string, mimeType: string, text: string) {
   const menu = page.getByRole('button', { name: 'Menu' });
