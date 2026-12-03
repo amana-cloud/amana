@@ -4,6 +4,7 @@
 #
 # DATABASES lists "name:password" pairs, space-separated; each name is both the role and the
 # database it owns. A role reaches its own database only: connecting is revoked from everyone else.
+# When /setup.d/NAME.sql exists, it is then run on that database, as the superuser.
 set -eu
 
 for entry in $DATABASES; do
@@ -29,5 +30,8 @@ SELECT format('CREATE DATABASE %I OWNER %I', :'name', :'name')
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'name') \gexec
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'name') \gexec
 SQL
+    if [ -f "/setup.d/$name.sql" ]; then
+        psql --quiet --no-psqlrc --set ON_ERROR_STOP=1 --dbname "$name" --file "/setup.d/$name.sql"
+    fi
     echo "postgres-setup: database '$name' ready"
 done

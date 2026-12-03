@@ -38,7 +38,8 @@ Invoice
   );
   try {
     await signIn(page, 'moi');
-    const query = `{bcc:${unique} cc:${unique}} -from:missing in:anywhere larger:10 smaller:1M newer_than:7d`;
+    // An address matches whole on PostgreSQL: the full address, not a part of it.
+    const query = `{bcc:${unique}@example.org cc:${unique}@example.org} -from:missing in:anywhere larger:10 smaller:1M newer_than:7d`;
     const result = page.waitForResponse((response) => {
       const data = response.request().postData();
       return Boolean(data?.includes(unique) && data.includes('Thread/get'));
