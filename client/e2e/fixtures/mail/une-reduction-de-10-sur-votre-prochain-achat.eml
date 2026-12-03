@@ -1,0 +1,11 @@
+From: Librairie du Coin <bonjour@librairie-du-coin.example>
+To: Moi <{{me}}>
+Subject: Une réduction de 10 € sur votre prochain achat
+Message-ID: <m20@fixtures.amana.test>
+Precedence: bulk
+List-Unsubscribe: <mailto:unsubscribe@librairie-du-coin.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Merci pour votre fidélité ! Bénéficiez de 10 € de réduction dès 40 € d’achat, valable jusqu’à la fin du mois.

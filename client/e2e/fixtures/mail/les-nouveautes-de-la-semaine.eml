@@ -1,0 +1,12 @@
+From: La Lettre du Dev <hebdo@lettre-du-dev.example>
+To: Moi <{{me}}>
+Subject: Les nouveautés de la semaine
+Message-ID: <m6@fixtures.amana.test>
+List-Unsubscribe: <mailto:unsubscribe@lettre-du-dev.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Au sommaire cette semaine : les nouveautés des navigateurs, un retour d'expérience sur la migration d'une base de code vers TypeScript strict, et une sélection d'outils pour mieux tester vos interfaces.
+
+Bonne lecture !

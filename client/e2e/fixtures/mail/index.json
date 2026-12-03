@@ -1,0 +1,271 @@
+{
+  "labels": [
+    {
+      "id": "travail",
+      "name": "Travail"
+    },
+    {
+      "id": "perso",
+      "name": "Perso"
+    },
+    {
+      "id": "factures",
+      "name": "Factures"
+    },
+    {
+      "id": "voyages",
+      "name": "Voyages"
+    }
+  ],
+  "messages": [
+    {
+      "file": "compte-rendu-du-comite-de-pilotage-du-17-novembre-decisions-.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 50,
+      "labels": ["travail"]
+    },
+    {
+      "file": "invitation-atelier-design-system.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 4320,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "invitation-modifiee-comite-de-lecture.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 17280,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "invitation-atelier-design-system-premiere-version.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 5760,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "refuse-revue-de-la-maquette-avec-lea.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 20160,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "nouvel-horaire-propose-revue-de-la-maquette-avec-lea.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 20150,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "concert-du-conservatoire-samedi.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 18720,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "annule-comite-de-lecture.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 17310,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "point-d-equipe-de-jeudi.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 25,
+      "labels": ["travail"]
+    },
+    {
+      "file": "votre-releve-de-novembre-est-disponible.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 120,
+      "labels": ["factures"]
+    },
+    {
+      "file": "photos-du-week-end.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 300,
+      "keywords": ["$seen", "$flagged"],
+      "labels": ["perso"]
+    },
+    {
+      "file": "re-proposition-de-devis.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 1620,
+      "keywords": ["$seen"],
+      "labels": ["travail"]
+    },
+    {
+      "file": "votre-billet-paris-lyon.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 1800,
+      "labels": ["voyages"]
+    },
+    {
+      "file": "les-nouveautes-de-la-semaine.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 2880,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "camille-laurent-a-commente-votre-publication.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 180
+    },
+    {
+      "file": "3-nouvelles-personnes-vous-suivent.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 1560,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "black-friday-40-sur-tout-le-site.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 360
+    },
+    {
+      "file": "une-reduction-de-10-sur-votre-prochain-achat.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 3180,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "le-recap-de-la-semaine.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 480
+    },
+    {
+      "file": "diner-samedi.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 4320,
+      "keywords": ["$seen"],
+      "labels": ["perso"]
+    },
+    {
+      "file": "acces-au-depot.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 8640,
+      "keywords": ["$seen", "$flagged"],
+      "labels": ["travail"]
+    },
+    {
+      "file": "votre-facture-d-electricite.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 17280,
+      "keywords": ["$seen"],
+      "labels": ["factures"]
+    },
+    {
+      "file": "recommandation-de-livres.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 57600,
+      "keywords": ["$seen"],
+      "labels": ["perso"]
+    },
+    {
+      "file": "re-maquettes-v2.eml",
+      "mailbox": "sent",
+      "minutesAgo": 1440,
+      "keywords": ["$seen"],
+      "labels": ["travail"]
+    },
+    {
+      "file": "week-end-a-annecy.eml",
+      "mailbox": "sent",
+      "minutesAgo": 11520,
+      "keywords": ["$seen"],
+      "labels": ["voyages"]
+    },
+    {
+      "file": "notes-de-reunion.eml",
+      "mailbox": "drafts",
+      "minutesAgo": 240,
+      "keywords": ["$seen", "$draft"]
+    },
+    {
+      "file": "confirmation-d-inscription.eml",
+      "mailbox": "archive",
+      "minutesAgo": 65,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "votre-colis-est-en-route.eml",
+      "mailbox": "archive",
+      "minutesAgo": 40,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "confirmez-vos-coordonnees-bancaires.eml",
+      "mailbox": "archive",
+      "minutesAgo": 50,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "re-devis-pour-le-site.eml",
+      "mailbox": "archive",
+      "minutesAgo": 55,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "felicitations-vous-avez-gagne-un-smartphone.eml",
+      "mailbox": "spam",
+      "minutesAgo": 420
+    },
+    {
+      "file": "jusqu-a-50-ce-week-end.eml",
+      "mailbox": "trash",
+      "minutesAgo": 5760,
+      "keywords": ["$seen"]
+    },
+    {
+      "file": "proposition-de-devis.eml",
+      "mailbox": "sent",
+      "minutesAgo": 3420,
+      "keywords": ["$seen"],
+      "labels": ["travail"]
+    },
+    {
+      "file": "maquettes-v2.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 1680,
+      "keywords": ["$seen"],
+      "labels": ["travail"]
+    },
+    {
+      "file": "re-diner-samedi.eml",
+      "mailbox": "sent",
+      "minutesAgo": 4200,
+      "keywords": ["$seen"],
+      "labels": ["perso"]
+    },
+    {
+      "file": "re-diner-samedi-2.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 3180,
+      "keywords": ["$seen"],
+      "labels": ["perso"]
+    },
+    {
+      "file": "re-diner-samedi-3.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 2880,
+      "keywords": ["$seen"],
+      "labels": ["perso"]
+    },
+    {
+      "file": "re-diner-samedi-4.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 300,
+      "labels": ["perso"]
+    },
+    {
+      "file": "re-compte-rendu-du-comite-de-pilotage-du-17-novembre-decisio.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 15,
+      "labels": ["travail"]
+    },
+    {
+      "file": "inscriptions-au-salon-de-printemps.eml",
+      "mailbox": "inbox",
+      "minutesAgo": 28800,
+      "keywords": ["$seen"]
+    }
+  ]
+}

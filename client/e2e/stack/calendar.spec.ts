@@ -42,9 +42,11 @@ test('an event’s reminders are kept by the mail server, and the one due shows 
 
   // Read back from the server: both reminders; the one shown is not shown again.
   await page.reload();
+  // Late in the evening it runs past midnight: shown on both days, either opens it.
   await page
     .getByRole('main')
     .getByRole('button', { name: new RegExp(`^${title.replace(/[[\]]/g, '\\$&')}`) })
+    .first()
     .click();
   const details = page.getByRole('dialog', { name: title });
   await expect(details.getByText('15 minutes avant')).toBeVisible();

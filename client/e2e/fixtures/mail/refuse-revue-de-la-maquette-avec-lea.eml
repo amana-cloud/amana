@@ -1,0 +1,32 @@
+From: Léa Martin <lea@studio-martin.example>
+To: Moi <{{me}}>
+Subject: Refusé : Revue de la maquette avec Léa
+Message-ID: <invitation-review-reply@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_5"
+
+--=_amana_5
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Désolée, je ne suis pas disponible à 14h.
+
+Léa
+--=_amana_5
+Content-Type: text/calendar; method=REPLY; name="reply.ics"
+Content-Disposition: attachment; filename="reply.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Amana fixtures//EN
+METHOD:REPLY
+BEGIN:VEVENT
+UID:review
+DTSTAMP:20250101T000000Z
+DTSTART;TZID={{zone}}:{{day+1}}T140000
+ORGANIZER;CN=Moi:mailto:{{me}}
+ATTENDEE;CN=Léa Martin;PARTSTAT=DECLINED:mailto:lea@studio-martin.example
+END:VEVENT
+END:VCALENDAR
+--=_amana_5--

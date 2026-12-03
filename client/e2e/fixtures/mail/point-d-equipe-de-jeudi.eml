@@ -1,0 +1,20 @@
+From: Camille Laurent <camille.laurent@example.org>
+To: Moi <{{me}}>
+Subject: Point d'équipe de jeudi
+Message-ID: <m1@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Salut,
+
+Je propose qu'on décale le point d'équipe de jeudi à 14h, la matinée est déjà bien chargée pour tout le monde.
+
+Ordre du jour :
+- retour sur les maquettes v2
+- planning du sprint suivant
+- questions ouvertes sur l'API
+
+Dis-moi si ça te va.
+
+Camille

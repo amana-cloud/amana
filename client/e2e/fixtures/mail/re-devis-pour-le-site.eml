@@ -1,0 +1,29 @@
+From: Léa Martin <lea@studio-martin.example>
+To: Moi <{{me}}>
+Subject: Re: Devis pour le site
+Message-ID: <m-quote@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_amana_16"
+
+--=_amana_16
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Parfait, je lance la maquette lundi.
+
+Léa
+--=_amana_16
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<!doctype html>
+<html><body>
+  <div dir="ltr"><p>Parfait, je lance la maquette lundi.</p><p>Léa</p></div>
+  <div class="gmail_quote">
+    <div dir="ltr" class="gmail_attr">Le mar. 3 nov., Moi &lt;moi@amana.test&gt; a écrit :</div>
+    <blockquote class="gmail_quote" style="margin:0 0 0 .8ex; border-left:1px #ccc solid; padding-left:1ex">
+      <p>Bonjour Léa, le devis nous convient. Quand peux-tu commencer ?</p>
+    </blockquote>
+  </div>
+</body></html>
+--=_amana_16--

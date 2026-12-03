@@ -1,0 +1,13 @@
+From: Énergie Verte <facturation@energie-verte.example>
+To: Moi <{{me}}>
+Subject: Votre facture d'électricité
+Message-ID: <m9@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Votre facture d'un montant de 64,20 € est disponible. Elle sera prélevée le 5 du mois prochain.
+
+Merci de votre confiance.

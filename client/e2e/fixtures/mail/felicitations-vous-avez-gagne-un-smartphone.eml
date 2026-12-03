@@ -1,0 +1,23 @@
+From: Super Gagnant <win@promo-incroyable.example>
+To: Moi <{{me}}>
+Subject: Félicitations, vous avez gagné un smartphone !!!
+Message-ID: <m15@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_amana_17"
+
+--=_amana_17
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Cliquez vite pour récupérer votre lot avant minuit.
+--=_amana_17
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<!doctype html>
+<html><body style="font-family: Arial, sans-serif;">
+  <h1>Vous avez gagné !</h1>
+  <p><img src="https://promo-incroyable.example/smartphone.png" alt="Smartphone" width="200"></p>
+  <p><a href="https://promo-incroyable.example/lot">Récupérer mon lot</a></p>
+</body></html>
+--=_amana_17--

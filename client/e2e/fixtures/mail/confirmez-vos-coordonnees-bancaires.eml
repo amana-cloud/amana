@@ -1,0 +1,25 @@
+Authentication-Results: mail.amana.test; spf=fail smtp.mailfrom=banque-horizon.example; dmarc=fail header.from=banque-horizon.example
+From: Banque Horizon <securite@banque-horizon.example>
+To: Moi <{{me}}>
+Subject: Confirmez vos coordonnées bancaires
+Message-ID: <m-unverified@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_amana_15"
+
+--=_amana_15
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Votre compte sera suspendu sous 24 heures si vous ne confirmez pas vos coordonnées.
+--=_amana_15
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<!doctype html>
+<html><head><style>html, body { height: 100%; } body { padding-bottom: 24px; }</style></head>
+<body style="font-family: Arial, sans-serif;">
+  <div id="banner" style="position: fi\78 ed; top: 0; left: 0; right: 0; background: #c00; color: #fff;">Session expirée : reconnectez-vous</div>
+  <p>Votre compte sera suspendu sous 24 heures si vous ne confirmez pas vos coordonnées.</p>
+  <p><a href="https://banque-horizon.example.invalid/connexion">Confirmer mes coordonnées</a></p>
+</body></html>
+--=_amana_15--

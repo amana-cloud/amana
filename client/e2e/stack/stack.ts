@@ -7,9 +7,9 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
  * The identity provider listens on ISSUERD_PORT, as in the compose file; on KEYCLOAK_PORT
  * when the stack runs on Keycloak (docker-compose.keycloak.yml, keycloak/amana-realm.json).
  */
-const PROVIDER_URL = `http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8080}`;
+export const PROVIDER_URL = `http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8080}`;
 const TOKEN_URL = `${PROVIDER_URL}/realms/amana/protocol/openid-connect/token`;
-const JMAP_URL = 'http://127.0.0.1:8580/jmap';
+export const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';
 const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
 
@@ -78,7 +78,7 @@ export async function setAttribute(username: string, name: string, values: strin
   if (!response.ok) throw new Error(`Attribute ${name} of ${username}: ${response.status}`);
 }
 
-async function providerAdmin(): Promise<Record<string, string>> {
+export async function providerAdmin(): Promise<Record<string, string>> {
   const login = await fetch(`${PROVIDER_URL}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
     body: new URLSearchParams({
@@ -311,7 +311,7 @@ export async function api(
 }
 
 /** JMAP calls as a user, on their mail account. */
-async function asUser(username: string) {
+export async function asUser(username: string) {
   const authorization = `Bearer ${await token(username)}`;
   const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
   const accountId: string = session.primaryAccounts['urn:ietf:params:jmap:mail'];
@@ -588,23 +588,30 @@ export async function cleanUp(usernames: string[]) {
 }
 
 test.beforeAll(async () => {
+  // The tests ask far more than people do, all from this machine: the mail server's limits of 1,000
+  // requests a minute per account, and of 100 a minute per address for requests it has not
+  // authenticated yet (a bearer token included), would refuse them (429) part way through the run.
+  // Raised on the development stack only, as its administrator, before anything else.
+  const limits = { rateLimitAuthenticated: 100_000, rateLimitAnonymous: 100_000 };
+  const http = await stalwartAdmin([
+    ['x:Http/get', { ids: ['singleton'], properties: Object.keys(limits) }, 'g'],
+  ]).catch(() => {
+    throw new Error('Mail server unreachable: start the stack (docker compose up -d in the repository root)');
+  });
+  const current = http[0]?.[1]?.list?.[0] ?? {};
+  if (Object.entries(limits).some(([key, count]) => current[key]?.count !== count)) {
+    const update = Object.fromEntries(Object.entries(limits).map(([key, count]) => [key, { count, period: 60_000 }]));
+    await stalwartAdmin([
+      ['x:Http/set', { update: { singleton: update } }, 's'],
+      ['x:Action/set', { create: { r: { '@type': 'ReloadSettings' } } }, 'r'],
+    ]);
+  }
   // Fails early, and clearly, when the stack is not running or not set up yet.
   const response = await fetch(`${JMAP_URL}/session`, {
     headers: { authorization: `Bearer ${await token('moi')}` },
   }).catch(() => null);
   if (response?.status !== 200) {
     throw new Error('Mail server not ready: start the stack and wait for the sync (docker compose logs sync)');
-  }
-  // The tests make one account ask far more than a person does: the mail server's limit of 1,000
-  // requests a minute would refuse them (429) part way through the run.
-  const http = await stalwartAdmin([
-    ['x:Http/get', { ids: ['singleton'], properties: ['rateLimitAuthenticated'] }, 'g'],
-  ]);
-  if (http[0][1].list[0]?.rateLimitAuthenticated?.count !== 100_000) {
-    await stalwartAdmin([
-      ['x:Http/set', { update: { singleton: { rateLimitAuthenticated: { count: 100_000, period: 60_000 } } } }, 's'],
-      ['x:Action/set', { create: { r: { '@type': 'ReloadSettings' } } }, 'r'],
-    ]);
   }
 });
 

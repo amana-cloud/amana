@@ -1,0 +1,43 @@
+From: Hugo Bernard <hugo.bernard@example.org>
+To: Moi <{{me}}>
+Subject: Photos du week-end
+Message-ID: <m3@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_11"
+
+--=_amana_11
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hello !
+
+Voilà les photos de la rando de samedi. La lumière au sommet était incroyable, je pense qu'on en fera un tirage.
+
+À refaire très vite.
+
+Hugo
+--=_amana_11
+Content-Type: image/jpeg; name="sommet.jpg"
+Content-Disposition: attachment; filename="sommet.jpg"
+Content-Transfer-Encoding: base64
+
+/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkI
+CQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAI
+AQEAAD8A0s8g/9k=
+--=_amana_11
+Content-Type: image/jpeg; name="lac.jpg"
+Content-Disposition: attachment; filename="lac.jpg"
+Content-Transfer-Encoding: base64
+
+/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkI
+CQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAI
+AQEAAD8A0s8g/9k=
+--=_amana_11
+Content-Type: image/jpeg; name="groupe.jpg"
+Content-Disposition: attachment; filename="groupe.jpg"
+Content-Transfer-Encoding: base64
+
+/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkI
+CQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAI
+AQEAAD8A0s8g/9k=
+--=_amana_11--

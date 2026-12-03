@@ -1,0 +1,35 @@
+From: Léa Martin <lea@studio-martin.example>
+To: Moi <{{me}}>
+Subject: Re: Proposition de devis
+Message-ID: <m4@fixtures.amana.test>
+In-Reply-To: <m23@fixtures.amana.test>
+References: <m23@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_12"
+
+--=_amana_12
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Merci pour votre retour. J'ai mis à jour le devis en tenant compte de vos remarques : la phase de recherche utilisateur est désormais séparée et optionnelle.
+
+Le nouveau total est de 8 400 € HT. Je reste disponible pour en discuter cette semaine.
+
+Bien à vous,
+Léa Martin
+
+Le lundi 16 novembre 2026 à 10:12, Moi a écrit :
+> Bonjour Léa,
+>
+> Merci pour le devis. Pourriez-vous séparer la phase de recherche utilisateur, pour que nous puissions la rendre optionnelle ?
+>
+> Bien cordialement
+--=_amana_12
+Content-Type: application/pdf; name="devis-v2.pdf"
+Content-Disposition: attachment; filename="devis-v2.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSBkZXZpcy12Mi5wZGYKJSVFT0YK
+--=_amana_12--
