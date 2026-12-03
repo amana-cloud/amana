@@ -8,26 +8,6 @@ import { completeSignIn, resumeSession, type Session, startSignIn } from './mail
 import { AuthError, type Mailbox, type MailSource } from './mail/source';
 import type { Draft } from './types';
 
-/** The demo is remembered for this tab; a real session through its refresh token. */
-const DEMO_KEY = 'amana-demo';
-
-function setDemo(on: boolean) {
-  try {
-    if (on) sessionStorage.setItem(DEMO_KEY, '1');
-    else sessionStorage.removeItem(DEMO_KEY);
-  } catch {
-    // Not remembered: a reload shows the sign-in screen.
-  }
-}
-
-function isDemo(): boolean {
-  try {
-    return sessionStorage.getItem(DEMO_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 type Problem = 'signInFailed' | 'serverUnreachable' | 'sessionExpired';
 
 type State =
@@ -35,7 +15,7 @@ type State =
   | { phase: 'loading' }
   | { phase: 'ready'; source: MailSource; mailbox: Mailbox; key: number; draft?: Draft };
 
-/** Signs in (or opens the demo), loads the mailbox, then hands over to the app. */
+/** Signs in, loads the mailbox, then hands over to the app. */
 export function Root() {
   const { t, lang } = useI18n();
   const [state, setState] = useState<State>({ phase: 'loading' });
@@ -48,24 +28,17 @@ export function Root() {
       setState({ phase: 'ready', source, mailbox, key: Date.now() });
     } catch (error) {
       console.error(error);
-      setDemo(false);
       setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
     }
   }, []);
 
   const openSession = useCallback((session: Session) => open(() => connectJmap(session)), [open]);
-  const openDemo = useCallback(() => {
-    setDemo(true);
-    // Loaded on demand: its thousands of generated messages are no use to a signed-in person.
-    open(async () => (await import('./mail/demo')).createDemoSource());
-  }, [open]);
 
   // Back from the sign-in page, or a session kept from last time. Once, even under StrictMode.
   const started = useRef(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (isDemo()) return openDemo();
     (async () => {
       try {
         const session = (await completeSignIn()) ?? (await resumeSession());
@@ -76,13 +49,12 @@ export function Root() {
         setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
       }
     })();
-  }, [openDemo, openSession]);
+  }, [openSession]);
 
   const signOut = useCallback(
     (expired = false) => {
       // Expired: the provider's session is gone or about to; only an explicit sign-out ends it.
       if (state.phase === 'ready') state.source.signOut?.({ endSession: !expired });
-      setDemo(false);
       setState({ phase: 'signIn', problem: expired ? 'sessionExpired' : undefined });
     },
     [state],
@@ -178,9 +150,6 @@ export function Root() {
             }
           >
             {t.signIn}
-          </button>
-          <button type="button" className="btn btn-secondary h-11" onClick={openDemo}>
-            {t.tryDemo}
           </button>
         </div>
       </section>

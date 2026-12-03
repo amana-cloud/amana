@@ -30,7 +30,6 @@ interface Props {
   accounts: MailAccount[];
   accountId: string;
   onOpenAccount: (id: string) => void;
-  demo: boolean;
   loadAccount: () => Promise<AccountDetails>;
   onOpenAdmin: () => void;
   onSwitchApp: (app: AppId) => void;
@@ -56,7 +55,6 @@ export function Sidebar({
   accounts,
   accountId,
   onOpenAccount,
-  demo,
   loadAccount,
   onOpenAdmin,
   onSwitchApp,
@@ -190,13 +188,7 @@ export function Sidebar({
         <CollapseButton onClick={onCollapse} />
       </div>
       <div className="border-sidebar-line mt-3 border-t pt-3">
-        <AccountMenu
-          me={person}
-          demo={demo}
-          loadDetails={loadAccount}
-          onOpenAdmin={onOpenAdmin}
-          onSignOut={onSignOut}
-        />
+        <AccountMenu me={person} loadDetails={loadAccount} onOpenAdmin={onOpenAdmin} onSignOut={onSignOut} />
       </div>
     </aside>
   );
@@ -243,7 +235,6 @@ export function MailRail({
   accounts,
   accountId,
   onOpenAccount,
-  demo,
   loadAccount,
   onOpenAdmin,
   onSwitchApp,
@@ -266,14 +257,7 @@ export function MailRail({
       className="max-lg:hidden"
       footer={<RailButton icon={Settings} label={t.settings} onClick={onOpenSettings} />}
       account={
-        <AccountMenu
-          compact
-          me={person}
-          demo={demo}
-          loadDetails={loadAccount}
-          onOpenAdmin={onOpenAdmin}
-          onSignOut={onSignOut}
-        />
+        <AccountMenu compact me={person} loadDetails={loadAccount} onOpenAdmin={onOpenAdmin} onSignOut={onSignOut} />
       }
     >
       <button

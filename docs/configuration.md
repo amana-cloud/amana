@@ -59,7 +59,7 @@ Read by Vite when it builds or serves the app: in development from `client/.env.
 | `VITE_OIDC_CLIENT_ID` | The web app's client id in the realm (the sync service's `OIDC_AUDIENCE`). |
 | `VITE_OIDC_ACCOUNT_URL` | Optional: the provider's page where people change their password and see their sessions, linked from the account panel. |
 
-Without them, the demo still works, but signing in cannot reach the identity provider.
+Without them, signing in cannot reach the identity provider.
 
 The app calls `/api` and `/jmap` on its own origin. In development, Vite passes both on to the sync
 service on port 8590; in production, the TLS proxy does.

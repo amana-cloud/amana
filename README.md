@@ -109,15 +109,12 @@ KEYCLOAK_PORT=8080 bun scripts/seed-mail.ts
 cd client && KEYCLOAK_PORT=8080 bun run test:e2e:stack
 ```
 
-No stack at hand? The sign-in page offers a demo with generated mail that runs
-entirely in the browser.
-
 ## Tests
 
 ```sh
 cd client
-bun run test:e2e          # the app on demo data: Chromium, Firefox, WebKit, mobile
-bun run test:visual       # reference screenshots, light and dark, desktop and mobile
+bun run test:e2e          # what runs in the page alone: Chromium, Firefox, WebKit, mobile
+bun run test:e2e:app      # against the running stack, on the fixtures (e2e/fixtures)
 bun run test:e2e:stack    # against the running stack, with the accounts above
 ```
 
@@ -125,9 +122,10 @@ Details in [client/README.md](client/README.md#tests).
 
 The sync service and the crates it shares have their own unit tests: `cargo test --workspace`.
 
-Continuous integration (`.github/workflows/ci.yml`) runs the web app checks and build, the demo
-tests in Chromium, the Rust workspace's format, lint and tests, and the stack tests: the
-development stack without the antivirus (`docker-compose.ci.yml`), then `bun run test:e2e:stack`.
+Continuous integration (`.github/workflows/ci.yml`) runs the web app checks and build, the browser
+tests in Chromium, the Rust workspace's format, lint and tests, and the app against the development
+stack without the antivirus (`docker-compose.ci.yml`): `bun run test:e2e:app` and
+`bun run test:e2e:stack`, each on a stack of its own.
 
 ## Production
 

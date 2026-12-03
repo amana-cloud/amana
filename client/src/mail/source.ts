@@ -114,7 +114,6 @@ export interface PushOptions {
 }
 
 export interface MailSource {
-  kind: 'demo' | 'jmap';
   timu: TimuApi;
   /** The mailboxes, and what changed in the messages loaded so far. */
   load(): Promise<Mailbox>;
@@ -161,7 +160,7 @@ export interface MailSource {
   unsubscribe(url: string): Promise<void>;
   /** The Personnel folder as one mbox file, for the person to keep (before they leave). */
   exportPersonal(): Promise<Blob>;
-  /** Content of an attachment; absent when attachments have none (demo). */
+  /** Content of an attachment. */
   download?(attachment: Attachment): Promise<Blob>;
   /**
    * Puts a file attached in the composer on the server, saying how far it got (0 to 1); a message
