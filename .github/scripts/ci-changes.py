@@ -1,0 +1,57 @@
+"""Select CI jobs from paths changed by a pull request or a push to main."""
+
+import json
+import os
+import subprocess
+import sys
+from fnmatch import fnmatchcase
+
+# Playwright's stack suite exercises the client against the development services.
+# The SQL model has its own check and needs only PostgreSQL.
+rust_workspace = ("Cargo.toml", "Cargo.lock", "rustfmt.toml", ".cargo/*", "rust-toolchain*")
+paths = {
+    "client": ("client/*",),
+    "stack": (
+        "client/*", "docker-compose.yml", "docker-compose.ci.yml", ".dockerignore",
+        "certs/*", "issuerd/*", "postgres/*", "stalwart/*", "scripts/seed-mail.ts",
+        "sync/Dockerfile",
+    ),
+    "sync": ("sync/*", "crates/identity/*", *rust_workspace),
+    "timu": ("timu/*.rs", "timu/Cargo.toml", "timu/Dockerfile", *rust_workspace),
+    "model": ("timu/migrations/*", "timu/tests/*.sql"),
+}
+workflow = {".github/workflows/ci.yml", ".github/scripts/ci-changes.py"}
+
+
+def selected_jobs(files):
+    jobs = set()
+    for path in files:
+        if path in workflow:
+            return set(paths)
+        if path.endswith(".md"):
+            continue
+        for job, patterns in paths.items():
+            if any(fnmatchcase(path, pattern) for pattern in patterns):
+                jobs.add(job)
+    return jobs
+
+
+def main():
+    before, after = sys.argv[1:]
+    # A PR uses its merge base. A push compares the old and new tips of main.
+    separator = "..." if os.environ["GITHUB_EVENT_NAME"] == "pull_request" else ".."
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", before + separator + after, "--"],
+        stdout=subprocess.PIPE,
+    )
+    # A first push or a rewritten branch may not have a reachable previous tip.
+    jobs = selected_jobs(map(os.fsdecode, diff.stdout.split(b"\0"))) if diff.returncode == 0 else set(paths)
+    services = [service for service in ("sync", "timu") if service in jobs]
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print("rust=" + json.dumps(services), file=output)
+        for job in ("client", "stack", "model"):
+            print(f"{job}={str(job in jobs).lower()}", file=output)
+
+
+if __name__ == "__main__":
+    main()
