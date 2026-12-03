@@ -21,8 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { type ReactNode, useId, useRef, useState } from 'react';
-import { APPS, type AppId } from '../apps';
-import { AppSwitcher } from '../components/AppSwitcher';
+import type { AppId } from '../apps';
+import { AppMenu, AppRail, type MenuMode } from '../components/AppRail';
 import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
 import { cx } from '../cx';
@@ -39,6 +39,11 @@ interface Props {
   me: Contact;
   onSwitch: (app: AppId) => void;
   onOpenAdmin: () => void;
+  /** The menu in full, like the mail's, or reduced to the rail. */
+  menu: MenuMode;
+  onMenu: (menu: MenuMode) => void;
+  /** The account menu, its avatar alone in the rail. */
+  account: (compact: boolean) => ReactNode;
 }
 
 const colleagueName = (person: Colleague) =>
@@ -53,7 +58,7 @@ export default function TimuApp(props: Props) {
   );
 }
 
-function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
+function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Props) {
   const { t } = useI18n();
   const client = useQueryClient();
   const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
@@ -153,31 +158,36 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
   return (
     <main className={cx('timu', showPane && 'timu-pane-open')}>
       <div className="timu-navigation">
-        <nav className="timu-rail" aria-label={t.apps}>
-          <AppSwitcher current="timu" onSwitch={onSwitch} loadAccount={source.account} onOpenAdmin={onOpenAdmin} />
-          <div className="timu-apps">
-            {APPS.map(({ id, path, icon: Icon }) => (
-              <a
-                key={id}
-                href={path}
-                title={t.appNames[id]}
-                aria-label={t.appNames[id]}
-                aria-current={id === 'timu' ? 'page' : undefined}
-                onClick={(event) => {
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-                  event.preventDefault();
-                  onSwitch(id);
-                }}
+        {menu === 'full' && (
+          <AppMenu
+            className="max-lg:hidden"
+            current="timu"
+            onSwitch={onSwitch}
+            loadAccount={source.account}
+            onOpenAdmin={onOpenAdmin}
+            onCollapse={() => onMenu('rail')}
+            account={account(false)}
+            action={
+              <button
+                type="button"
+                className="btn bg-sidebar-button text-sidebar-button-fg hover:bg-sidebar-button-hover mb-5 h-11 w-full justify-start gap-3 rounded-lg px-4 font-semibold shadow-[0_1px_0_rgb(0_0_0/0.2)]"
+                onClick={directory}
               >
-                <Icon size={20} strokeWidth={1.8} />
-              </a>
-            ))}
-          </div>
-          <div className="timu-self" title={me.email}>
-            <Avatar contact={me} size={34} />
-            <span className="sr-only">{me.name}</span>
-          </div>
-        </nav>
+                <SquarePen size={16} strokeWidth={2} aria-hidden="true" />
+                {t.timuNew}
+              </button>
+            }
+          />
+        )}
+        <AppRail
+          className={menu === 'full' ? 'lg:hidden' : undefined}
+          current="timu"
+          onSwitch={onSwitch}
+          loadAccount={source.account}
+          onOpenAdmin={onOpenAdmin}
+          onExpand={() => onMenu('full')}
+          account={account(true)}
+        />
         <aside className="timu-sidebar">
           <header className="timu-cover">
             <div className="timu-landscape" aria-hidden="true">

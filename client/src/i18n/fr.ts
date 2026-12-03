@@ -47,6 +47,8 @@ export const fr = {
   // List
   menu: 'Menu',
   closeMenu: 'Fermer le menu',
+  collapseMenu: 'Réduire le menu',
+  expandMenu: 'Développer le menu',
   conversationList: 'Conversations',
   categoryNav: 'Catégories',
   advancedSearch: 'Recherche avancée',

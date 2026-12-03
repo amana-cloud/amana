@@ -6,6 +6,7 @@ import { FOLDER_ICONS, FOLDERS } from '../folders';
 import { useI18n } from '../i18n';
 import type { AccountDetails, Contact, Label, MailAccount, View } from '../types';
 import { AccountMenu } from './AccountMenu';
+import { AppRail, CollapseButton, RailButton } from './AppRail';
 import { AppSwitcher } from './AppSwitcher';
 import { Wordmark } from './Logo';
 
@@ -33,6 +34,10 @@ interface Props {
   onOpenAdmin: () => void;
   onSwitchApp: (app: AppId) => void;
   onSignOut: () => void;
+  /** Reduces the menu to a rail of icons (wide screens). */
+  onCollapse: () => void;
+  /** The rail stands in on wide screens: this full menu is the small screens' drawer only. */
+  railed: boolean;
 }
 
 export function Sidebar({
@@ -55,6 +60,8 @@ export function Sidebar({
   onOpenAdmin,
   onSwitchApp,
   onSignOut,
+  onCollapse,
+  railed,
 }: Props) {
   const { t } = useI18n();
   // The panel is about the person, whichever mailbox is open.
@@ -72,6 +79,7 @@ export function Sidebar({
         'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:w-[272px] max-lg:transition-[translate,visibility] max-lg:duration-200 max-lg:ease-[ease]',
         // Closed on small screens: off screen, and hidden so Tab and screen readers skip it too.
         open ? 'max-lg:shadow-lg' : 'max-lg:invisible max-lg:-translate-x-full',
+        railed && 'lg:hidden',
       )}
     >
       <div className="mt-1 mb-5 flex items-center justify-between gap-2">
@@ -175,6 +183,7 @@ export function Sidebar({
           <Settings size={16} />
           {t.settings}
         </button>
+        <CollapseButton onClick={onCollapse} />
       </div>
       <div className="border-sidebar-line mt-3 border-t pt-3">
         <AccountMenu
@@ -215,5 +224,110 @@ function NavItem({
       {children}
       {count ? <span className="ml-auto text-xs font-semibold tabular-nums">{count}</span> : null}
     </button>
+  );
+}
+
+/** The mail's menu reduced to a rail, as Timu shows it: the same entries, as icons named by their tooltips. */
+export function MailRail({
+  view,
+  labels,
+  counts,
+  onSelect,
+  onCompose,
+  onOpenSettings,
+  me,
+  accounts,
+  accountId,
+  onOpenAccount,
+  demo,
+  loadAccount,
+  onOpenAdmin,
+  onSwitchApp,
+  onSignOut,
+  onExpand,
+}: Omit<Props, 'open' | 'onCollapse' | 'railed' | 'onOpenShortcuts' | 'onOpenPalette' | 'onCreateLabel'> & {
+  onExpand: () => void;
+}) {
+  const { t } = useI18n();
+  const own = accounts.find((a) => !a.shared);
+  const current = accounts.find((a) => a.id === accountId);
+  const person = own ? { name: own.name, email: own.email } : me;
+  return (
+    <AppRail
+      current="mail"
+      onSwitch={onSwitchApp}
+      loadAccount={loadAccount}
+      onOpenAdmin={onOpenAdmin}
+      onExpand={onExpand}
+      className="max-lg:hidden"
+      footer={<RailButton icon={Settings} label={t.settings} onClick={onOpenSettings} />}
+      account={
+        <AccountMenu
+          compact
+          me={person}
+          demo={demo}
+          loadDetails={loadAccount}
+          onOpenAdmin={onOpenAdmin}
+          onSignOut={onSignOut}
+        />
+      }
+    >
+      <button
+        type="button"
+        className="bg-sidebar-button text-sidebar-button-fg hover:bg-sidebar-button-hover mb-2 grid size-9 flex-none place-items-center rounded-lg shadow-[0_1px_0_rgb(0_0_0/0.2)]"
+        aria-label={t.compose}
+        title={`${t.compose} (C)`}
+        onClick={onCompose}
+      >
+        <Pencil size={17} strokeWidth={2} />
+      </button>
+      {accounts.length > 1 && (
+        <nav className="border-sidebar-line mb-2 flex flex-col gap-0.5 border-b pb-2" aria-label={t.mailboxes}>
+          {accounts.map((account) => {
+            const active = account.id === accountId;
+            const label = account.shared ? account.name : t.myMailbox;
+            return (
+              <RailButton
+                key={account.id}
+                icon={account.delegated ? UserCheck : account.shared ? Users : User}
+                label={label}
+                active={active}
+                count={active ? undefined : account.unread}
+                onClick={() => !active && onOpenAccount(account.id)}
+              />
+            );
+          })}
+        </nav>
+      )}
+      <nav className="flex flex-col items-center gap-0.5" aria-label={t.folderNav}>
+        {FOLDERS.filter((id) => id !== 'personal' || !current?.shared).map((id) => (
+          <RailButton
+            key={id}
+            icon={FOLDER_ICONS[id]}
+            label={t.folders[id]}
+            active={view === id}
+            count={counts[id]}
+            onClick={() => onSelect(id)}
+          />
+        ))}
+        {labels.map((label) => {
+          const key: View = `label:${label.id}`;
+          return (
+            <RailButton
+              key={key}
+              label={label.name}
+              active={view === key}
+              count={counts[key]}
+              onClick={() => onSelect(key)}
+            >
+              <span
+                className="size-2.5 rounded-full bg-[hsl(var(--hue)_65%_62%)]"
+                style={{ '--hue': label.hue } as CSSProperties}
+              />
+            </RailButton>
+          );
+        })}
+      </nav>
+    </AppRail>
   );
 }

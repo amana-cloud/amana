@@ -41,6 +41,8 @@ export const en: Messages = {
 
   menu: 'Menu',
   closeMenu: 'Close menu',
+  collapseMenu: 'Collapse menu',
+  expandMenu: 'Expand menu',
   conversationList: 'Conversations',
   categoryNav: 'Categories',
   advancedSearch: 'Advanced search',

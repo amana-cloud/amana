@@ -20,6 +20,7 @@ import { addressBookChanged, useAddressBook } from './addressbook/useAddressBook
 import { calendarChanged, Reminders } from './calendar/Reminders';
 import { deviceZone, savedZone } from './calendar/zone';
 import { CATEGORIES, type Category, categoryOf } from './categories';
+import { AccountMenu } from './components/AccountMenu';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
 import { type Command, CommandPalette } from './components/CommandPalette';
@@ -35,7 +36,7 @@ import { MailSearch } from './components/MailSearch';
 import { MessageList } from './components/MessageList';
 import { SettingsDialog } from './components/SettingsDialog';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
-import { Sidebar } from './components/Sidebar';
+import { MailRail, Sidebar } from './components/Sidebar';
 import { ThreadView } from './components/ThreadView';
 import { Toast } from './components/Toast';
 import { emptyDraft, formatAddress, formatSubject, forwardBody } from './compose';
@@ -1221,9 +1222,36 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     <I18nOverride t={t}>
       <div
         hidden={app !== 'mail'}
-        className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]"
+        className={cx(
+          'bg-sidebar grid h-dvh max-lg:grid-cols-[minmax(0,1fr)]',
+          settings.mailMenu === 'rail'
+            ? 'grid-cols-[3.5rem_minmax(0,1fr)]'
+            : 'grid-cols-[var(--sidebar-width)_minmax(0,1fr)]',
+        )}
       >
+        {settings.mailMenu === 'rail' && (
+          <MailRail
+            view={view}
+            labels={labels}
+            counts={counts}
+            onSelect={changeView}
+            onCompose={compose}
+            onOpenSettings={() => setDialog('settings')}
+            me={me}
+            accounts={accounts}
+            accountId={accountId}
+            onOpenAccount={(id) => composer.leave(() => onOpenAccount(id))}
+            demo={source.kind === 'demo'}
+            loadAccount={source.account}
+            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+            onSwitchApp={goApp}
+            onSignOut={() => onSignOut()}
+            onExpand={() => updateSettings({ mailMenu: 'full' })}
+          />
+        )}
         <Sidebar
+          railed={settings.mailMenu === 'rail'}
+          onCollapse={() => updateSettings({ mailMenu: 'rail' })}
           view={view}
           labels={labels}
           counts={counts}
@@ -1489,6 +1517,21 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             source={source}
             onSwitch={goApp}
             onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+            menu={settings.timuMenu}
+            onMenu={(timuMenu) => updateSettings({ timuMenu })}
+            account={(compact) => {
+              const own = accounts.find((a) => !a.shared);
+              return (
+                <AccountMenu
+                  compact={compact}
+                  me={own ? { name: own.name, email: own.email } : me}
+                  demo={source.kind === 'demo'}
+                  loadDetails={source.account}
+                  onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+                  onSignOut={() => onSignOut()}
+                />
+              );
+            }}
           />
         </Suspense>
       )}

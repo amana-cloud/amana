@@ -14,6 +14,8 @@ interface Props {
   /** Opens the organization's administration; offered to admins only. */
   onOpenAdmin: () => void;
   onSignOut: () => void;
+  /** In a rail: the avatar alone, its name told by its tooltip. */
+  compact?: boolean;
 }
 
 /** From this share of the storage used, the bar turns red. */
@@ -27,7 +29,7 @@ const ACTION =
  * non-modal dialog: it holds information, not only actions) with their role,
  * shared mailboxes, storage, a link to manage the account, and sign-out.
  */
-export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut }: Props) {
+export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut, compact }: Props) {
   const { t } = useI18n();
   const panelId = useId();
   const [open, setOpen] = useState(false);
@@ -160,9 +162,12 @@ export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut }: P
         ref={triggerRef}
         type="button"
         className={cx(
-          'flex w-full items-center gap-3 rounded-md p-2 text-left transition-[background] hover:bg-sidebar-hover',
+          'flex items-center gap-3 rounded-md text-left transition-[background] hover:bg-sidebar-hover',
+          compact ? 'p-1' : 'w-full p-2',
           open && 'bg-sidebar-hover',
         )}
+        title={compact ? `${me.name} · ${me.email}` : undefined}
+        aria-label={compact ? `${t.account} : ${me.name}` : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -170,11 +175,15 @@ export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut }: P
         onClick={() => setOpen((o) => !o)}
       >
         <Avatar contact={me} size={32} />
-        <span className="flex min-w-0 flex-1 flex-col leading-[1.3]">
-          <span className="text-sidebar-fg-active truncate text-sm font-medium">{me.name}</span>
-          <span className="text-sidebar-fg truncate text-xs">{me.email}</span>
-        </span>
-        <ChevronsUpDown size={16} className="text-sidebar-fg flex-none" />
+        {!compact && (
+          <>
+            <span className="flex min-w-0 flex-1 flex-col leading-[1.3]">
+              <span className="text-sidebar-fg-active truncate text-sm font-medium">{me.name}</span>
+              <span className="text-sidebar-fg truncate text-xs">{me.email}</span>
+            </span>
+            <ChevronsUpDown size={16} className="text-sidebar-fg flex-none" />
+          </>
+        )}
       </button>
     </div>
   );

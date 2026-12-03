@@ -1,5 +1,6 @@
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from 'react';
 import { CATEGORIES, type SenderRules } from './categories';
+import type { MenuMode } from './components/AppRail';
 
 export type Theme = 'light' | 'dark';
 export type Density = 'comfortable' | 'compact';
@@ -20,6 +21,10 @@ export interface Settings {
   undoSend: UndoSend;
   /** New messages are written with formats (bold, lists, links) rather than as plain text. */
   richText: boolean;
+  /** The mail's menu, in full or reduced to a rail of icons. */
+  mailMenu: MenuMode;
+  /** Timu's menu: a rail of icons, or in full like the mail's. */
+  timuMenu: MenuMode;
 }
 
 export const UNDO_SEND = [0, 5, 10, 20, 30] as const;
@@ -55,6 +60,8 @@ export function loadSettings(): Settings {
     notifyNewMail: oneOf(stored.notifyNewMail, [true, false], false),
     undoSend: oneOf(stored.undoSend, UNDO_SEND, 5),
     richText: oneOf(stored.richText, [true, false], false),
+    mailMenu: oneOf(stored.mailMenu, ['full', 'rail'], 'full'),
+    timuMenu: oneOf(stored.timuMenu, ['full', 'rail'], 'rail'),
   };
 }
 
