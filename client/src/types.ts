@@ -263,9 +263,6 @@ export interface Email {
   };
 }
 
-/** A message of the demo data: its whole text is there, the preview is made from it. */
-export type DemoEmail = Omit<Email, 'preview' | 'body'> & { body: string };
-
 export interface Draft {
   /** Set when the draft is already stored in the drafts folder. */
   id?: string;

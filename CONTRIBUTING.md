@@ -5,9 +5,8 @@ vulnerability, follow [SECURITY.md](SECURITY.md) instead.
 
 ## Getting started
 
-Run the stack and the web app as described in [Running it locally](README.md#running-it-locally),
-or only the web app on its demo data (`cd client && bun install && bun run dev`, then
-"Explore with demo data"). The [documentation](docs/README.md) explains how the parts fit.
+Run the stack and the web app as described in [Running it locally](README.md#running-it-locally).
+The [documentation](docs/README.md) explains how the parts fit.
 
 ## Before opening a pull request
 
@@ -34,6 +33,7 @@ The other browser projects and the tests against the real stack are described in
 - **English** for code, comments, commit messages and documentation; the interface is translated in
   `client/src/i18n/`.
 - **A test with each behaviour**: a Rust test next to the code in `sync/`, a Playwright test on the
-  demo in `client/e2e/demo/` for the web app.
+  stack's fixtures in `client/e2e/app/` for the web app (`client/e2e/browser/` for what runs in the
+  page alone).
 - **Example data uses reserved names**: `.example`, `.test` or `.invalid` domains (RFC 2606), never a
   real one.

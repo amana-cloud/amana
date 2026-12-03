@@ -7,8 +7,6 @@ import { Avatar } from './Avatar';
 
 interface Props {
   me: Contact;
-  /** Demo mode: says so, and "sign out" leaves the demo. */
-  demo: boolean;
   /** Read each time the panel opens, so storage is current. */
   loadDetails: () => Promise<AccountDetails>;
   /** Opens the organization's administration; offered to admins only. */
@@ -29,7 +27,7 @@ const ACTION =
  * non-modal dialog: it holds information, not only actions) with their role,
  * shared mailboxes, storage, a link to manage the account, and sign-out.
  */
-export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut, compact }: Props) {
+export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }: Props) {
   const { t } = useI18n();
   const panelId = useId();
   const [open, setOpen] = useState(false);
@@ -102,7 +100,6 @@ export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut, com
               )}
             </div>
           </div>
-          {demo && <p className="text-fg-muted -mt-1 px-3 pb-3 text-xs">{t.demoAccount}</p>}
 
           {details?.storage && <Storage {...details.storage} />}
 
@@ -152,7 +149,7 @@ export function AccountMenu({ me, demo, loadDetails, onOpenAdmin, onSignOut, com
             )}
             <button type="button" className={ACTION} onClick={onSignOut}>
               <LogOut size={16} />
-              {demo ? t.leaveDemo : t.signOut}
+              {t.signOut}
             </button>
           </div>
         </div>

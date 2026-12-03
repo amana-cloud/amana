@@ -1,8 +1,7 @@
 # Amana web app
 
 React app that reads and sends mail over JMAP. It runs against the stack described
-in the [root README](../README.md), or entirely in the browser on generated demo
-data.
+in the [root README](../README.md).
 
 ```sh
 bun install
@@ -15,8 +14,8 @@ bun run format      # Biome: apply fixes, including Tailwind class order
 ## Configuration
 
 Read by Vite from `.env.development` (or the environment). Create it from the
-development values: `cp .env.example .env.development`. Without it the demo still
-works, but signing in can't reach the identity provider.
+development values: `cp .env.example .env.development`. Without it, signing in
+can't reach the identity provider.
 
 | Variable | Development value |
 | --- | --- |
@@ -54,7 +53,7 @@ badge is information only; the servers enforce what the role allows.
 | `src/Root.tsx` | Sign-in screen, then the app once a mail source is ready. |
 | `src/App.tsx` | Layout, current folder and search, actions and their undo, keyboard shortcuts. |
 | `src/components/` | UI components, one per file. |
-| `src/mail/` | Mail sources behind one interface (`source.ts`): JMAP (`jmap.ts`, `oauth.ts`) and the demo (`demo.ts`). |
+| `src/mail/` | The mail source behind one interface (`source.ts`): JMAP (`jmap.ts`, `oauth.ts`). |
 | `src/threads.ts` | Groups messages into conversations, filters them by folder or search. |
 | `src/html.ts`, `src/components/MessageHtml.tsx` | Received HTML messages: sanitizing and display, see below. |
 | `src/search.ts` | Search syntax (`from:`, `is:unread`, `"exact phrase"`…) and highlighting of the searched words. |
@@ -130,9 +129,6 @@ Stalwart matches accents as typed ("equipe" doesn't find "équipe"), which is wh
 the browser search stays. If the server search fails, a notification says that
 the results only cover what is loaded.
 
-The demo source serves the same way: by pages and without the texts, changes
-pushed after each edit, counts over all its messages.
-
 ## Inbox tabs
 
 The inbox can be split into Primary, Social, Promotions and Newsletters. A
@@ -173,7 +169,7 @@ object URLs, released when the message closes. They are not listed as
 attachments. The message keeps its own light page in both themes, as senders
 design for it.
 
-`e2e/demo/html.spec.ts` runs the sanitizer against hostile HTML in each browser.
+`e2e/browser/html.spec.ts` runs the sanitizer against hostile HTML in each browser.
 
 ## Design system
 
@@ -231,19 +227,17 @@ Shared building blocks live in `@layer components`: `.btn` (with `.btn-sm`,
 
 | Command | What runs |
 | --- | --- |
-| `bun run test:e2e` | `e2e/demo`: the app on demo data in Chromium, Firefox, WebKit and a mobile viewport. No server needed. |
-| `bun run test:visual` | `e2e/visual`: reference screenshots of the mail and administration screens, light and dark, desktop and mobile (the calendar has none yet). |
-| `bun run site:screenshots` | `e2e/site`: the presentation site's images (`website/dist/assets`), from the demo; not a test. |
-| `bun run test:e2e:stack` | `e2e/stack`: sign-in and mail against the running stack, one test at a time. |
+| `bun run test:e2e` | `e2e/browser`: what runs in the page alone (the HTML sanitizer, time zones, files read) in Chromium, Firefox, WebKit and a mobile viewport. No server needed. |
+| `bun run test:e2e:app` | `e2e/app`: the app against the running stack, on the fixtures of `e2e/fixtures`. Each worker has a test account of its own, put back as the fixtures have it before each test; `--project=app-mobile` on a phone. |
+| `bun run test:e2e:stack` | `e2e/stack`: sign-in and mail against the running stack, on the development accounts, one test at a time. |
+| `bun run site:screenshots` | `e2e/site`: the presentation site's images (`website/dist/assets`), from the stack and its fixtures; not a test. |
 | `bun run typecheck` | TypeScript, app and tests. |
 
 The dev server starts on its own if it is not running. WebKit needs system
 libraries on Linux: `bunx playwright install-deps webkit`.
 
-Visual tests compare against the PNGs in `e2e/visual/screens.spec.ts-snapshots/`.
-When a change moves pixels on purpose, look at the diff in the report, then
-refresh the references and commit them with the change:
-
-```sh
-bun run test:visual --update-snapshots
-```
+The fixtures are real mail (`e2e/fixtures/mail/*.eml`, with what folder and flags each has in
+`index.json`), events, contacts and Timu conversations, loaded into the stack through JMAP and
+Timu's API as another client would. In the files, `{{me}}` is the test account's address and
+`{{day+N}}` a day of the current week. The tests raise the mail server's request limits on the
+development stack (`e2e/stack/stack.ts`), as they ask far more than people do.

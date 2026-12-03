@@ -1305,7 +1305,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               accounts={accounts}
               accountId={accountId}
               onOpenAccount={(id) => composer.leave(() => onOpenAccount(id))}
-              demo={source.kind === 'demo'}
               loadAccount={source.account}
               onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
               onSwitchApp={goApp}
@@ -1336,7 +1335,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               // The message being written stays in this mailbox's Drafts.
               composer.leave(() => onOpenAccount(id));
             }}
-            demo={source.kind === 'demo'}
             loadAccount={source.account}
             onOpenAdmin={() => {
               setSidebarOpen(false);
@@ -1605,7 +1603,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
                   <AccountMenu
                     compact={compact}
                     me={own ? { name: own.name, email: own.email } : me}
-                    demo={source.kind === 'demo'}
                     loadDetails={source.account}
                     onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
                     onSignOut={() => onSignOut()}

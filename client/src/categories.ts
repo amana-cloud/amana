@@ -23,7 +23,7 @@ const SOCIAL_DOMAINS = [
   'reddit.com',
   'pinterest.com',
   'tiktok.com',
-  // Demo senders.
+  // The test fixtures' senders (e2e/fixtures/mail).
   'reseau-pro.example',
   'photogram.example',
 ];

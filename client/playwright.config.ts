@@ -2,12 +2,15 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * Browser tests.
- *   e2e/demo:  the app on its demo data, no server needed; every browser.
- *   e2e/stack: the app against the real stack (root compose.yaml, sync done).
- *   e2e/visual: reference screenshots of the demo, one browser.
- *   e2e/site:  the presentation site's screenshots (website/), not a test.
+ *   e2e/browser: what runs in the page alone (the HTML sanitizer, time zones, files read), no server
+ *                needed; every browser.
+ *   e2e/app:     the app against the real stack (root compose.yaml) on the fixtures (e2e/fixtures),
+ *                an account per worker.
+ *   e2e/stack:   the app against the real stack, on the development accounts, one test at a time.
+ *   e2e/site:    the presentation site's screenshots (website/), from the stack; not a test.
  *
- *   bun run test:e2e                       (demo, all browsers)
+ *   bun run test:e2e                       (browser, all browsers)
+ *   bun run test:e2e:app                   (fixtures on the stack, side by side)
  *   bun run test:e2e:stack                 (real stack, one test at a time)
  *   bun run site:screenshots               (the site's images, written to website/dist/assets)
  */
@@ -41,16 +44,10 @@ export default defineConfig({
     ...french,
   },
   projects: [
-    { name: 'chromium', testDir: 'e2e/demo', use: { ...devices['Desktop Chrome'], ...french } },
-    { name: 'firefox', testDir: 'e2e/demo', use: { ...devices['Desktop Firefox'], ...french } },
-    { name: 'webkit', testDir: 'e2e/demo', use: { ...devices['Desktop Safari'], ...french } },
-    { name: 'mobile', testDir: 'e2e/demo', use: { ...devices['Pixel 7'], ...french } },
-    {
-      name: 'visual',
-      testDir: 'e2e/visual',
-      use: { ...devices['Desktop Chrome'], ...french, viewport: { width: 1440, height: 900 } },
-    },
-    { name: 'visual-mobile', testDir: 'e2e/visual', use: { ...devices['Pixel 7'], ...french } },
+    { name: 'chromium', testDir: 'e2e/browser', use: { ...devices['Desktop Chrome'], ...french } },
+    { name: 'firefox', testDir: 'e2e/browser', use: { ...devices['Desktop Firefox'], ...french } },
+    { name: 'webkit', testDir: 'e2e/browser', use: { ...devices['Desktop Safari'], ...french } },
+    { name: 'mobile', testDir: 'e2e/browser', use: { ...devices['Pixel 7'], ...french } },
     {
       name: 'site',
       testDir: 'e2e/site',

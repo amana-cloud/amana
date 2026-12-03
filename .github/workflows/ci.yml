@@ -1,7 +1,7 @@
-# The web app (types, lint, build, demo tests in Chromium), the Rust workspace
-# (format, lint, tests), and the stack tests (client/e2e/stack): the development
-# stack in Docker, without the antivirus (docker-compose.ci.yml), the web app
-# against it in Chromium.
+# The web app (types, lint, build, the browser tests of client/e2e/browser in Chromium), the
+# Rust workspace (format, lint, tests), and the app against the development stack in Docker,
+# without the antivirus (docker-compose.ci.yml), in Chromium: on the fixtures (client/e2e/app)
+# and on the development accounts (client/e2e/stack), each job with a stack of its own.
 name: CI
 
 on:
@@ -151,6 +151,42 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: stack-tests
+          path: |
+            client/playwright-report
+            stack.log
+          retention-days: 7
+
+  app:
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Start the stack
+        run: docker compose -f compose.yaml -f docker-compose.ci.yml up -d --build
+      - name: Wait for the sync service
+        # The tests' accounts get their mailbox from the sync, once it set the mail server up.
+        run: |
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8590/api/health && exit 0; sleep 2; done
+          exit 1
+      - name: Install the web app
+        working-directory: client
+        run: |
+          bun install --frozen-lockfile
+          bunx playwright install --with-deps chromium
+      - name: App tests on the fixtures
+        working-directory: client
+        # The app signs in with the stack's issuerd, on its default port.
+        env:
+          ISSUERD_PORT: 8080
+        run: bun run test:e2e:app --workers=4
+      - if: failure()
+        run: docker compose -f compose.yaml -f docker-compose.ci.yml logs --no-color > stack.log
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-tests
           path: |
             client/playwright-report
             stack.log

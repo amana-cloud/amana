@@ -1664,7 +1664,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     if (!drafts) throw new Error('No drafts mailbox');
     const attachments = [];
     for (const a of email.attachments ?? []) {
-      // Demo attachments have no content: nothing to send.
+      // One kept on the server, or a file picked in the composer.
       const blob = a.blobId ? { blobId: a.blobId, type: a.type } : a.file ? await upload(a.file) : null;
       if (blob) attachments.push({ blobId: blob.blobId, type: blob.type, name: a.name, disposition: 'attachment' });
     }
@@ -2762,7 +2762,6 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   };
 
   return {
-    kind: 'jmap',
     timu: createTimuApi(authFetch),
     exportPersonal,
     setSignature,

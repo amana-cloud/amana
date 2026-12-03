@@ -175,8 +175,8 @@ export interface Counts {
 }
 
 /**
- * Counts from the messages themselves, like the list: what a source holding
- * all of them (the demo) answers. Drafts count messages, the rest the rows `threads` holds
+ * Counts from the messages themselves, like the list does. Drafts count messages, the rest the
+ * rows `threads` holds
  * (conversations, or messages alone).
  * With tabs on, the inbox badge only counts what lands in Primary.
  */

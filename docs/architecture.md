@@ -23,8 +23,7 @@ configures.
 It signs people in with the identity provider (authorization code with PKCE) and keeps their access
 token in the browser. It speaks JMAP to the mail server for mail, calendars and contacts, and calls
 Amana's backend API for what JMAP does not cover (the administration, delegation, the
-organization's directory). It also runs entirely in the browser on generated demo data, with no
-server at all.
+organization's directory).
 
 **Sync service** (`sync/`). One Rust binary with three jobs:
 

@@ -70,7 +70,7 @@ interface Props extends ConversationHandlers {
   onEditDraft?: (email: Email) => void;
   /** Stops a message held back until a time (it goes back to Drafts). */
   onCancelSchedule?: (email: Email) => void;
-  /** Saves an attachment; absent when attachments have no content (demo data). */
+  /** Saves an attachment. */
   onDownload?: (attachment: Attachment) => void;
   /** HTML body of a message that has one. */
   loadHtml: (email: Email) => Promise<MessageHtml>;
