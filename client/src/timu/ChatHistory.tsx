@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, CornerDownLeft } from 'lucide-react';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { Send, Smile } from 'lucide-react';
+import { type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 import { Avatar } from '../components/Avatar';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
@@ -10,16 +10,20 @@ interface Props {
   api: TimuApi;
   id: string;
   title: string;
+  placeholder: string;
   badge: ReactNode;
   body: string;
   setBody: (text: string) => void;
   person: (id: string) => Contact;
 }
 
-export function ChatHistory({ api, id, title, badge, person, body, setBody }: Props) {
+export function ChatHistory({ api, id, title, placeholder, badge, person, body, setBody }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
   const scroll = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const emojiMenu = useRef<HTMLFieldSetElement>(null);
+  const emojiId = useId();
   const nearEnd = useRef(true);
   const history = useInfiniteQuery({
     queryKey: ['messages', id],
@@ -53,7 +57,7 @@ export function ChatHistory({ api, id, title, badge, person, body, setBody }: Pr
         }}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto flex min-h-full w-full max-w-[1080px] flex-col justify-end px-4 py-5 sm:px-8 lg:px-10">
+        <div className="timu-stream">
           {history.hasNextPage && (
             <button
               type="button"
@@ -77,11 +81,11 @@ export function ChatHistory({ api, id, title, badge, person, body, setBody }: Pr
               {t.loadingList}
             </p>
           )}
-          {history.isSuccess && !history.hasNextPage && (
-            <div className="mb-5">
+          {history.isSuccess && !messages.length && (
+            <div className="timu-first">
               {badge}
               <h3 className="mt-3 text-2xl font-bold tracking-tight wrap-anywhere">{title}</h3>
-              {!messages.length && <p className="text-fg-muted mt-1">{t.timuFirst}</p>}
+              <p className="text-fg-muted mt-1">{t.timuFirst}</p>
             </div>
           )}
           <ol aria-label={t.timuHistory}>
@@ -97,7 +101,7 @@ export function ChatHistory({ api, id, title, badge, person, body, setBody }: Pr
               return (
                 <li key={m.id}>
                   {newDay && (
-                    <div className="text-fg-muted my-4 flex items-center gap-3 text-xs font-semibold">
+                    <div className="timu-day">
                       <span className="border-line flex-1 border-t" />
                       <time dateTime={time.toISOString()}>
                         {time.toDateString() === today ? t.today : time.toLocaleDateString(lang, { dateStyle: 'long' })}
@@ -106,10 +110,10 @@ export function ChatHistory({ api, id, title, badge, person, body, setBody }: Pr
                     </div>
                   )}
                   {grouped ? (
-                    <p className="mt-0.5 pl-12 wrap-anywhere whitespace-pre-wrap">{m.body}</p>
+                    <p className="timu-continuation wrap-anywhere whitespace-pre-wrap">{m.body}</p>
                   ) : (
-                    <div className="mt-4 flex items-start gap-3">
-                      <Avatar contact={author} size={36} />
+                    <div className="timu-post">
+                      <Avatar contact={author} size={38} />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-baseline gap-2">
                           <strong className="font-semibold">{author.name}</strong>
@@ -132,7 +136,7 @@ export function ChatHistory({ api, id, title, badge, person, body, setBody }: Pr
         </div>
       </div>
       <form
-        className="mx-auto w-full max-w-[1080px] px-3 pb-3 sm:px-8 sm:pb-5 lg:px-10"
+        className="timu-compose"
         onSubmit={(e) => {
           e.preventDefault();
           if (body.trim() && !tooLong && !send.isPending) send.mutate(body);
@@ -148,15 +152,16 @@ export function ChatHistory({ api, id, title, badge, person, body, setBody }: Pr
             {t.timuTooLong}
           </p>
         )}
-        <div className="border-line-emphasis bg-canvas-muted focus-within:border-focus focus-within:ring-focus flex items-end gap-2 rounded-xl border p-2.5 shadow-sm focus-within:ring-1">
+        <div className="timu-compose-box">
           <textarea
+            ref={input}
             rows={1}
             aria-label={t.timuWrite}
-            placeholder={t.timuWrite}
+            placeholder={placeholder}
             readOnly={send.isPending}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            className="[field-sizing:content] max-h-40 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 outline-none"
+            className="timu-input"
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -164,20 +169,48 @@ export function ChatHistory({ api, id, title, badge, person, body, setBody }: Pr
               }
             }}
           />
-          <button
-            type="submit"
-            className="bg-primary text-on-primary enabled:hover:bg-primary-hover grid size-9 shrink-0 place-items-center rounded-lg disabled:opacity-45"
-            aria-label={t.send}
-            title={t.send}
-            disabled={!body.trim() || tooLong || send.isPending}
-          >
-            <ArrowUp size={19} />
-          </button>
+          <div className="timu-compose-tools">
+            <button
+              type="button"
+              className="timu-emoji-trigger"
+              disabled={send.isPending}
+              aria-label={t.timuEmoji}
+              title={t.timuEmoji}
+              popoverTarget={emojiId}
+            >
+              <Smile size={19} />
+            </button>
+            <fieldset ref={emojiMenu} id={emojiId} popover="auto" className="timu-emoji-menu" aria-label={t.timuEmoji}>
+              {['🙂', '👍', '❤️', '🎉', '👋', '🙌', '💡', '✅'].map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    const field = input.current;
+                    if (!field) return;
+                    const start = field.selectionStart;
+                    setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
+                    emojiMenu.current?.hidePopover();
+                    field.focus();
+                    requestAnimationFrame(() => field.setSelectionRange(start + emoji.length, start + emoji.length));
+                  }}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </fieldset>
+            <button
+              type="submit"
+              className="timu-send"
+              aria-label={t.send}
+              disabled={!body.trim() || tooLong || send.isPending}
+            >
+              <Send size={15} />
+              <span>{t.send}</span>
+            </button>
+          </div>
         </div>
-        <p className="text-fg-muted mt-2 hidden items-center justify-end gap-1.5 text-xs sm:flex">
-          <CornerDownLeft size={12} />
-          {t.timuKeyboard}
-        </p>
+        <p className="timu-shortcuts">{t.timuKeyboard}</p>
       </form>
     </>
   );

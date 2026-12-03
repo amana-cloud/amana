@@ -6,9 +6,9 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight, BookUser, Hash, MessagesSquare, Search, SquarePen } from 'lucide-react';
-import { useState } from 'react';
-import type { AppId } from '../apps';
+import { ArrowLeft, BookUser, ChevronDown, ChevronRight, Hash, Search, SquarePen, Users, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { APPS, type AppId } from '../apps';
 import { AppSwitcher } from '../components/AppSwitcher';
 import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
@@ -18,6 +18,7 @@ import type { MailSource } from '../mail/source';
 import type { Colleague, Contact } from '../types';
 import { type Conversation, nextPage } from './api';
 import { ChatHistory } from './ChatHistory';
+import './timu.css';
 
 interface Props {
   source: MailSource;
@@ -43,6 +44,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
   const client = useQueryClient();
   const [active, setActive] = useState<Conversation | null>();
   const [showPane, setShowPane] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const people = useQuery({ queryKey: ['people'], queryFn: () => source.personal.settings(), staleTime: 60_000 });
@@ -65,6 +68,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
       .join(', ');
   const select = (row: Conversation) => {
     setActive(row);
+    if (!window.matchMedia('(min-width: 1200px)').matches) setMembersOpen(false);
     setShowPane(true);
   };
   const open = useMutation({
@@ -91,165 +95,235 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
     ) : (
       <Avatar contact={{ name: title(row), email: person(peerId(row)).email }} size={size} />
     );
+  function directory() {
+    setActive(null);
+    setShowPane(true);
+    setSearch('');
+    open.reset();
+    requestAnimationFrame(() => searchInput.current?.focus());
+  }
+  const channels = rows.filter((row) => row.name);
+  const directs = rows.filter((row) => !row.name);
   return (
-    <main className="bg-canvas text-fg grid h-dvh min-h-0 md:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
-      <aside className={cx('bg-sidebar text-sidebar-fg flex min-h-0 flex-col', showPane && 'max-md:hidden')}>
-        <header className="border-sidebar-line flex h-[68px] shrink-0 items-center gap-3 border-b px-4">
+    <main className={cx('timu', showPane && 'timu-pane-open')}>
+      <div className="timu-navigation">
+        <nav className="timu-rail" aria-label={t.apps}>
           <AppSwitcher current="timu" onSwitch={onSwitch} loadAccount={source.account} onOpenAdmin={onOpenAdmin} />
-          <span className="border-sidebar-line h-5 border-l" />
-          <MessagesSquare size={22} className="text-sidebar-fg-active" />
-          <h1 className="text-sidebar-fg-active text-xl font-bold tracking-tight">Timu</h1>
-        </header>
-        <div className="flex-1 overflow-y-auto px-3 py-5">
-          <button
-            type="button"
-            className="bg-sidebar-button text-sidebar-button-fg hover:bg-sidebar-button-hover flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left font-semibold"
-            onClick={() => {
-              setActive(null);
-              setShowPane(true);
-              setSearch('');
-              open.reset();
-            }}
-          >
-            <SquarePen size={17} /> {t.timuNew}
-          </button>
-          <nav aria-label={t.timuDiscussions} className="mt-7">
-            {list.isPending && (
-              <p role="status" className="px-3 text-sm">
-                {t.loadingList}
-              </p>
-            )}
-            {list.isError && (
-              <p role="alert" className="px-3 text-sm">
-                {t.timuUnavailable}{' '}
-                <button type="button" className="underline" onClick={() => void list.refetch()}>
-                  {t.retry}
-                </button>
-              </p>
-            )}
-            {[
-              { label: t.timuChannels, items: rows.filter((row) => row.name) },
-              { label: t.timuDirect, items: rows.filter((row) => !row.name) },
-            ].map(
-              ({ label, items }) =>
-                (items.length > 0 || (label === t.timuDirect && list.isSuccess)) && (
-                  <section key={label} className="mb-6">
-                    <h2 className="mb-2 px-3 text-xs font-semibold tracking-wide">{label}</h2>
-                    {!items.length && <p className="px-3 text-sm">{t.timuEmpty}</p>}
+          <div className="timu-apps">
+            {APPS.map(({ id, path, icon: Icon }) => (
+              <a
+                key={id}
+                href={path}
+                title={t.appNames[id]}
+                aria-label={t.appNames[id]}
+                aria-current={id === 'timu' ? 'page' : undefined}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  event.preventDefault();
+                  onSwitch(id);
+                }}
+              >
+                <Icon size={20} strokeWidth={1.8} />
+              </a>
+            ))}
+          </div>
+          <div className="timu-self" title={me.email}>
+            <Avatar contact={me} size={34} />
+            <span className="sr-only">{me.name}</span>
+          </div>
+        </nav>
+        <aside className="timu-sidebar">
+          <div className="timu-cover">
+            <div className="timu-landscape" aria-hidden="true">
+              <i />
+              <b />
+            </div>
+            <h1>Timu</h1>
+          </div>
+          <div className="timu-sidebar-body">
+            <div className="timu-sidebar-heading">
+              <h2>{t.timuDiscussions}</h2>
+              <IconButton icon={SquarePen} label={t.timuNew} onClick={directory} />
+            </div>
+            <button type="button" className="timu-find" onClick={directory}>
+              <Search size={16} />
+              {t.timuSearch}
+            </button>
+            <nav aria-label={t.timuDiscussions}>
+              {list.isPending && <p role="status">{t.loadingList}</p>}
+              {list.isError && (
+                <p role="alert">
+                  {t.timuUnavailable}{' '}
+                  <button type="button" className="underline" onClick={() => void list.refetch()}>
+                    {t.retry}
+                  </button>
+                </p>
+              )}
+              {[
+                { label: t.timuChannels, items: channels },
+                { label: t.timuDirect, items: directs },
+              ]
+                .filter(({ items }) => items.length)
+                .map(({ label, items }) => (
+                  <details open key={label} className="timu-section">
+                    <summary>
+                      <ChevronDown size={14} />
+                      {label}
+                    </summary>
                     {items.map((row) => (
                       <button
                         key={row.id}
                         type="button"
+                        className="timu-room"
                         aria-current={row.id === active?.id ? 'true' : undefined}
                         onClick={() => select(row)}
-                        className={cx(
-                          'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left',
-                          row.id === active?.id
-                            ? 'bg-sidebar-active text-sidebar-fg-active font-semibold'
-                            : 'hover:bg-sidebar-hover',
-                        )}
                       >
-                        {row.name ? <Hash size={18} /> : badge(row, 26)}
-                        <span className="truncate">{title(row)}</span>
+                        {row.name ? <Hash size={18} /> : badge(row, 25)}
+                        <span>{title(row)}</span>
                       </button>
                     ))}
-                  </section>
-                ),
-            )}
-            {list.hasNextPage && (
-              <button
-                type="button"
-                disabled={list.isFetchingNextPage}
-                className="mx-3 underline"
-                onClick={() => void list.fetchNextPage()}
-              >
-                {t.timuMore}
-              </button>
-            )}
-          </nav>
-        </div>
-        <footer className="border-sidebar-line flex items-center gap-3 border-t px-5 py-4">
-          <Avatar contact={me} size={36} />
-          <div className="min-w-0">
-            <p className="text-sidebar-fg-active truncate font-semibold">{me.name}</p>
-            <p className="truncate text-xs">{me.email}</p>
+                  </details>
+                ))}
+              {list.hasNextPage && (
+                <button
+                  type="button"
+                  disabled={list.isFetchingNextPage}
+                  className="my-2 underline"
+                  onClick={() => void list.fetchNextPage()}
+                >
+                  {t.timuMore}
+                </button>
+              )}
+              {!directs.length && !!people.data?.colleagues.length && (
+                <details open className="timu-section">
+                  <summary>
+                    <ChevronDown size={14} />
+                    {t.colleagues}
+                  </summary>
+                  {people.data.colleagues.slice(0, 5).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="timu-room"
+                      disabled={open.isPending}
+                      onClick={() => open.mutate(p.id)}
+                    >
+                      <Avatar contact={person(p.id)} size={25} />
+                      <span>{colleagueName(p)}</span>
+                    </button>
+                  ))}
+                </details>
+              )}
+            </nav>
+            {open.isError && (active || !showPane) && <p role="alert">{t.timuOpenFailed}</p>}
           </div>
-        </footer>
-      </aside>
-      <section className={cx('flex min-h-0 min-w-0 flex-col', !showPane && 'max-md:hidden')}>
-        <header className="border-line flex h-[68px] shrink-0 items-center gap-3 border-b px-4 md:px-7">
+        </aside>
+      </div>
+      <section className="timu-pane">
+        <header className="timu-room-header">
           <IconButton icon={ArrowLeft} label={t.back} className="md:hidden" onClick={() => setShowPane(false)} />
-          {active ? badge(active, 36) : <BookUser size={20} className="text-fg-muted" />}
+          {active ? (
+            badge(active, 36)
+          ) : (
+            <span className="timu-directory-mark">
+              <BookUser size={20} />
+            </span>
+          )}
           <div className="min-w-0">
-            <h2 className="truncate text-lg font-semibold">{active ? title(active) : t.timuDirectory}</h2>
-            {active && <p className="text-fg-muted text-xs">{active.name ? t.timuChannel : t.timuDirect}</p>}
+            <h2>{active ? title(active) : t.timuDirectory}</h2>
+            {active && <p>{active.name ? t.timuChannel : t.timuDirect}</p>}
           </div>
+          {active && (
+            <button
+              type="button"
+              className="timu-members-toggle"
+              aria-label={t.participants}
+              aria-controls="timu-members"
+              aria-expanded={membersOpen}
+              onClick={() => setMembersOpen(!membersOpen)}
+            >
+              <Users size={17} />
+              {active.members.length}
+            </button>
+          )}
         </header>
         {active ? (
-          <ChatHistory
-            key={active.id}
-            api={source.timu}
-            id={active.id}
-            title={title(active)}
-            badge={badge(active, 58)}
-            person={person}
-            body={drafts[active.id] ?? ''}
-            setBody={(value) => setDrafts((previous) => ({ ...previous, [active.id]: value }))}
-          />
+          <div className="timu-room-layout">
+            <div className={cx('timu-thread', membersOpen && 'timu-with-members')}>
+              <ChatHistory
+                key={active.id}
+                api={source.timu}
+                id={active.id}
+                title={title(active)}
+                placeholder={active.name ? t.timuWriteToChannel(active.name) : t.timuWriteTo(title(active))}
+                badge={badge(active, 52)}
+                person={person}
+                body={drafts[active.id] ?? ''}
+                setBody={(value) => setDrafts((previous) => ({ ...previous, [active.id]: value }))}
+              />
+            </div>
+            {membersOpen && (
+              <aside id="timu-members" className="timu-members">
+                <div className="timu-members-heading">
+                  <h3>{t.participants}</h3>
+                  <IconButton icon={X} label={t.close} onClick={() => setMembersOpen(false)} />
+                </div>
+                <ul>
+                  {active.members.map((id) => (
+                    <li key={id}>
+                      <Avatar contact={person(id)} size={32} />
+                      <span>{person(id).name}</span>
+                    </li>
+                  ))}
+                </ul>
+              </aside>
+            )}
+          </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[780px] px-5 pt-8 pb-12 sm:px-9 md:pt-[clamp(2rem,8vh,5rem)]">
-              <div className="bg-accent-muted text-fg-accent relative isolate overflow-hidden rounded-xl px-5 py-7 sm:px-8 sm:py-9">
-                <MessagesSquare
-                  aria-hidden="true"
-                  strokeWidth={0.85}
-                  className="pointer-events-none absolute -right-4 -bottom-10 -z-10 size-40 -rotate-12 opacity-[0.12] sm:right-6 sm:size-48"
-                />
-                <h3 className="text-fg text-2xl font-bold tracking-[-0.04em] sm:text-[32px]">{t.timuNew}</h3>
-                <p className="mt-1 max-w-[80%]">{t.timuPick}</p>
-              </div>
-              <label className="border-line-emphasis bg-canvas text-fg-muted focus-within:ring-focus mt-6 flex items-center gap-3 rounded-lg border px-4 py-3 focus-within:ring-2">
-                <Search size={18} />
+          <div className="timu-directory">
+            <div className="timu-picker">
+              <span className="timu-pencil">
+                <SquarePen size={26} />
+              </span>
+              <h3>{t.timuNew}</h3>
+              <p>{t.timuPick}</p>
+              <label className="timu-recipient">
+                <span>{t.to}</span>
                 <input
+                  ref={searchInput}
                   type="search"
-                  className="text-fg min-w-0 flex-1 bg-transparent outline-none"
                   placeholder={t.timuSearch}
                   aria-label={t.timuSearch}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
+                <Search size={18} aria-hidden="true" />
               </label>
-              <h4 className="text-fg-muted mt-7 mb-2 text-xs font-semibold tracking-wide">{t.colleagues}</h4>
+              <h4 id="timu-colleagues">{t.colleagues}</h4>
               {people.isPending && <p role="status">{t.adminLoading}</p>}
               {people.isError && (
                 <button type="button" className="btn btn-secondary" onClick={() => void people.refetch()}>
                   {t.directoryUnavailable} {t.retry}
                 </button>
               )}
-              {people.isSuccess && !choices.length && (
-                <p className="text-fg-muted">{search ? t.noResults(search) : t.timuNoPeople}</p>
-              )}
+              {people.isSuccess && !choices.length && <p>{search ? t.noResults(search) : t.timuNoPeople}</p>}
               {open.isError && (
                 <p role="alert" className="text-fg-danger">
                   {t.timuOpenFailed}
                 </p>
               )}
-              {choices.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  disabled={open.isPending}
-                  onClick={() => open.mutate(p.id)}
-                  className="border-line hover:bg-canvas-muted group flex w-full items-center gap-3 border-b px-2 py-3 text-left"
-                >
-                  <Avatar contact={person(p.id)} size={38} />
-                  <span className="min-w-0 flex-1">
-                    <strong className="block truncate font-semibold">{colleagueName(p)}</strong>
-                    <span className="text-fg-muted block truncate text-xs">@{p.username}</span>
-                  </span>
-                  <ArrowUpRight size={17} className="text-fg-muted group-hover:text-fg-accent" />
-                </button>
-              ))}
+              <fieldset className="timu-people" aria-labelledby="timu-colleagues">
+                {choices.map((p) => (
+                  <button key={p.id} type="button" disabled={open.isPending} onClick={() => open.mutate(p.id)}>
+                    <Avatar contact={person(p.id)} size={44} />
+                    <span>
+                      <strong>{colleagueName(p)}</strong>
+                      <small>@{p.username}</small>
+                    </span>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+              </fieldset>
             </div>
           </div>
         )}

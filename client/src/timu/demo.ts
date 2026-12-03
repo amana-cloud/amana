@@ -2,12 +2,16 @@ import { type ChatMessage, type Conversation, PAGE_SIZE, type TimuApi } from './
 
 export function createDemoChat(you: string, designer: string, engineer: string): TimuApi {
   const product = { id: crypto.randomUUID(), name: 'produit', members: [you, designer, engineer] };
-  const conversations: Conversation[] = [product];
+  const design = { id: crypto.randomUUID(), name: 'design', members: [you, designer] };
+  const direct = { id: crypto.randomUUID(), name: null, members: [you, engineer] };
+  const conversations: Conversation[] = [product, design, direct];
   const now = Date.now();
   function sample(author: string, minutesAgo: number, body: string): ChatMessage {
     return { id: crypto.randomUUID(), author_subject: author, created_at_ms: now - minutesAgo * 60_000, body };
   }
   const messages = new Map<string, ChatMessage[]>([
+    [design.id, [sample(designer, 40, 'Je garde ici les variantes pour la revue.')]],
+    [direct.id, [sample(engineer, 30, 'Tu me fais signe quand tu es disponible ?')]],
     [
       product.id,
       [

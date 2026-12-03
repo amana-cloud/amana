@@ -1,0 +1,547 @@
+.timu {
+  --room-ink: #142f31;
+  --room-mint: #a4e7ca;
+  --room-panel: color-mix(in srgb, var(--bgColor-muted) 93%, var(--fgColor-accent));
+  --room-accent: var(--fgColor-accent);
+  --room-gap: clamp(1.05rem, 3vw, 2.75rem);
+  display: flex;
+  height: 100dvh;
+  min-width: 0;
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+}
+.timu-navigation,
+.timu-room-layout {
+  display: flex;
+  min-height: 0;
+}
+.timu-navigation {
+  flex: none;
+}
+.timu-rail {
+  width: 60px;
+  padding: 16px 0;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  background: var(--room-ink);
+  color: #d3e2dd;
+  position: relative;
+  z-index: 3;
+}
+.timu-apps {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #ffffff2a;
+  display: grid;
+  gap: 8px;
+}
+.timu-apps a {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  place-items: center;
+  border-radius: 12px;
+}
+.timu-apps a:hover {
+  background: #ffffff19;
+}
+.timu-apps a[aria-current] {
+  color: var(--room-ink);
+  background: var(--room-mint);
+}
+.timu-self {
+  margin-top: auto;
+}
+.timu-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: clamp(220px, 19vw, 286px);
+  min-height: 0;
+  background: var(--room-panel);
+  border-right: 1px solid var(--borderColor-default);
+}
+.timu-cover {
+  height: 100px;
+  flex: none;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #bdeacf;
+  color: var(--room-ink);
+  display: flex;
+  align-items: end;
+  padding: 16px 20px;
+}
+.timu-cover h1 {
+  font-size: 32px;
+  font-weight: 780;
+  letter-spacing: -0.075em;
+  line-height: 1;
+}
+.timu-landscape {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.timu-landscape::before {
+  content: "";
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  border-radius: 100%;
+  right: 27%;
+  top: 14%;
+  background: #ef9b6b;
+}
+.timu-landscape i,
+.timu-landscape b {
+  display: block;
+  position: absolute;
+  bottom: -133px;
+  right: -50px;
+  width: 200px;
+  height: 200px;
+  border-radius: 44%;
+  background: repeating-radial-gradient(ellipse at 70% 50%, #669f87 0 3px, #a6d9bb 4px 8px);
+  transform: rotate(30deg);
+}
+.timu-landscape b {
+  right: -106px;
+  bottom: -110px;
+  background: #437e69;
+  transform: rotate(-24deg);
+}
+.timu-sidebar-body {
+  overflow-y: auto;
+  padding: 20px 12px;
+}
+.timu-sidebar-heading,
+.timu-members-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.timu-sidebar-heading {
+  padding-left: 7px;
+}
+.timu-sidebar-heading h2 {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.timu-find,
+.timu-room {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+}
+.timu-find {
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--fgColor-muted);
+  border: 1px solid var(--borderColor-emphasis);
+  background: var(--bgColor-default);
+  border-radius: 7px;
+  margin: 8px 0 22px;
+}
+.timu-section {
+  margin: 14px 0;
+}
+.timu-section summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px;
+  margin-bottom: 4px;
+  cursor: pointer;
+  color: var(--fgColor-muted);
+  font-weight: 650;
+  font-size: 12px;
+}
+:where(.timu-section:not([open]) summary) svg {
+  transform: rotate(-90deg);
+}
+.timu-room {
+  position: relative;
+  gap: 9px;
+  min-height: 35px;
+  border-radius: 7px;
+  padding: 5px 10px;
+}
+.timu-room > span:last-child,
+.timu-members li > span:last-child,
+.timu-people strong,
+.timu-people small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timu-room:hover,
+.timu-members-toggle:hover,
+.timu-emoji-trigger:hover {
+  background: var(--control-transparent-bgColor-hover);
+}
+.timu-room[aria-current] {
+  background: color-mix(in srgb, var(--fgColor-accent) 13%, var(--room-panel));
+  color: var(--room-accent);
+  font-weight: 650;
+}
+.timu-room[aria-current]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--room-accent);
+}
+.timu-pane,
+.timu-thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.timu-room-layout {
+  flex: 1;
+}
+.timu-room-header {
+  height: 69px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 var(--room-gap);
+  border-bottom: 1px solid var(--borderColor-default);
+}
+.timu-room-header h2 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timu-room-header p,
+.timu-people small {
+  font-size: 12px;
+  color: var(--fgColor-muted);
+}
+.timu-members-toggle {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: 8px;
+  font-weight: 600;
+}
+.timu-members-toggle[aria-expanded="true"] {
+  background: var(--bgColor-accent-muted);
+  color: var(--room-accent);
+}
+.timu-members {
+  width: clamp(174px, 16vw, 238px);
+  padding: 20px 14px;
+  border-left: 1px solid var(--borderColor-default);
+  overflow-y: auto;
+}
+.timu-members-heading h3 {
+  font-weight: 650;
+}
+.timu-members ul {
+  margin-top: 12px;
+}
+.timu-members li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  padding: 7px 0;
+}
+.timu-directory-mark,
+.timu-pencil {
+  background: var(--bgColor-accent-muted);
+  color: var(--room-accent);
+  display: inline-grid;
+  place-items: center;
+  border-radius: 12px;
+}
+.timu-directory-mark {
+  width: 36px;
+  height: 36px;
+}
+.timu-directory {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(26px, 8vh, 76px) var(--room-gap);
+}
+.timu-picker {
+  max-width: 700px;
+  margin: auto;
+}
+.timu-pencil {
+  width: 54px;
+  height: 54px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--room-accent) 12%, transparent);
+}
+.timu-picker h3 {
+  font-size: clamp(26px, 3vw, 40px);
+  font-weight: 700;
+  letter-spacing: -0.055em;
+  margin: 18px 0 4px;
+  line-height: 1.14;
+}
+.timu-picker > p {
+  color: var(--fgColor-muted);
+}
+.timu-recipient {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 16px;
+  margin: 26px 0;
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: 10px;
+}
+.timu-recipient > span {
+  border-right: 1px solid var(--borderColor-default);
+  padding-right: 14px;
+  font-weight: 650;
+}
+.timu-recipient input {
+  min-width: 0;
+  flex: 1;
+  outline: none;
+}
+.timu-recipient svg {
+  color: var(--fgColor-muted);
+}
+.timu-picker h4 {
+  font-size: 13px;
+  font-weight: 650;
+  margin-bottom: 10px;
+}
+.timu-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 10px;
+}
+.timu-people button {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--borderColor-default);
+  padding: 14px 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+.timu-people button:hover,
+.timu-find:hover {
+  background: var(--bgColor-accent-muted);
+  border-color: var(--room-accent);
+}
+.timu-people button > span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+.timu-people strong,
+.timu-people small {
+  display: block;
+}
+.timu-people svg {
+  color: var(--fgColor-muted);
+}
+.timu-stream,
+.timu-compose {
+  max-width: 1100px;
+  margin-inline: auto;
+  width: 100%;
+  padding-inline: var(--room-gap);
+}
+.timu-stream {
+  padding-block: 12px 26px;
+}
+.timu-first {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: clamp(28px, 6vh, 60px);
+  border-bottom: 1px solid var(--borderColor-default);
+  padding-bottom: 28px;
+}
+.timu-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fgColor-muted);
+  margin: 16px 0 19px;
+  font-size: 11px;
+  font-weight: 650;
+}
+.timu-day time {
+  border: 1px solid var(--borderColor-default);
+  border-radius: 999px;
+  padding: 3px 11px;
+}
+.timu-post {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 14px 0 0;
+}
+:where(.timu-post, .timu-members li, .timu-room, .timu-people button) > span[aria-hidden] {
+  border-radius: 31%;
+}
+.timu-post p,
+.timu-continuation {
+  font-size: 15px;
+  line-height: 1.55;
+}
+.timu-post strong {
+  font-size: 14px;
+}
+.timu-post time {
+  font-size: 11px;
+}
+.timu-continuation {
+  padding-left: 50px;
+}
+.timu-compose {
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+}
+.timu-compose-box {
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: 13px;
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-resting-small);
+}
+.timu-compose-box:focus-within,
+.timu-recipient:focus-within {
+  border-color: var(--room-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--room-accent) 13%, transparent);
+}
+.timu-input {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  min-height: 42px;
+  max-height: 140px;
+  padding: 13px 15px 4px;
+  background: transparent;
+  resize: none;
+  outline: none;
+}
+.timu-compose-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px 8px;
+}
+.timu-emoji-trigger {
+  color: var(--fgColor-muted);
+  border-radius: 7px;
+  padding: 6px;
+  anchor-name: --timu-emoji;
+}
+.timu-emoji-menu:popover-open {
+  position: fixed;
+  inset: auto;
+  position-anchor: --timu-emoji;
+  bottom: anchor(top);
+  left: anchor(left);
+  display: flex;
+  flex-wrap: wrap;
+  max-width: min(250px, 90vw);
+  padding: 6px;
+  background: var(--bgColor-default);
+  border: 1px solid var(--borderColor-default);
+  border-radius: 10px;
+  box-shadow: var(--shadow-floating-large);
+}
+.timu-emoji-menu button {
+  padding: 5px;
+  font-size: 18px;
+  border-radius: 6px;
+}
+.timu-emoji-menu button:hover {
+  background: var(--bgColor-muted);
+}
+.timu-send {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 650;
+  background: var(--button-primary-bgColor-rest);
+  color: var(--button-primary-fgColor-rest);
+}
+.timu-send:disabled {
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+  opacity: 0.7;
+}
+.timu-shortcuts {
+  color: var(--fgColor-muted);
+  font-size: 11px;
+  text-align: right;
+  margin-top: 6px;
+}
+@media (max-width: 900px) {
+  .timu-with-members {
+    display: none;
+  }
+  .timu-members {
+    width: 100%;
+    border-left: 0;
+  }
+}
+@media (max-width: 767px) {
+  .timu-navigation,
+  .timu-sidebar {
+    flex: 1;
+  }
+  .timu-rail {
+    width: 54px;
+  }
+  .timu:not(.timu-pane-open) .timu-pane,
+  .timu-pane-open .timu-navigation {
+    display: none;
+  }
+  .timu-cover {
+    height: 108px;
+  }
+  .timu-room {
+    min-height: 44px;
+  }
+  .timu-room-header {
+    height: 58px;
+    padding-inline: 8px 15px;
+    gap: 8px;
+  }
+  .timu-post p,
+  .timu-continuation {
+    font-size: 14px;
+  }
+  .timu-shortcuts {
+    display: none;
+  }
+  .timu-directory {
+    padding-top: 32px;
+  }
+  .timu-compose {
+    padding-inline: 10px;
+  }
+}

@@ -222,7 +222,10 @@ test('open a Timu discussion with a colleague and find the sent message again', 
   await page.getByRole('link', { name: 'Timu' }).click();
   await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
   await page.getByRole('searchbox', { name: 'Rechercher un collègue' }).fill('camille');
-  await page.getByRole('button', { name: 'Camille Laurent' }).click();
+  await page
+    .getByRole('group', { name: 'Collègues' })
+    .getByRole('button', { name: /Camille Laurent/ })
+    .click();
   const input = page.getByRole('textbox', { name: 'Écrire un message…' });
   await input.fill('Bonjour Camille !');
   await input.press('Enter');
@@ -231,6 +234,9 @@ test('open a Timu discussion with a colleague and find the sent message again', 
   await expect(input).toHaveValue('');
   if (isMobile) await page.getByRole('button', { name: 'Retour', exact: true }).click();
   await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
-  await page.getByRole('button', { name: 'Camille Laurent' }).last().click();
+  await page
+    .getByRole('group', { name: 'Collègues' })
+    .getByRole('button', { name: /Camille Laurent/ })
+    .click();
   await expect(history.getByText('Bonjour Camille !')).toBeVisible();
 });
