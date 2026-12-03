@@ -240,3 +240,32 @@ test('open a Timu discussion with a colleague and find the sent message again', 
     .click();
   await expect(history.getByText('Bonjour Camille !')).toBeVisible();
 });
+
+test('Timu creates a private channel, changes its visibility and joins a public channel', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  await page.route('**/timu/health', (route) => route.fulfill({ status: 200, body: '' }));
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('link', { name: 'Timu' }).click();
+  await page.getByRole('button', { name: 'Créer un canal' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Créer un canal' });
+  await dialog.getByRole('textbox', { name: 'Nom du canal' }).fill('Atelier');
+  await expect(dialog.getByRole('radio', { name: /Canal privé/ })).toBeChecked();
+  await dialog.getByRole('checkbox', { name: 'Camille Laurent' }).check();
+  await dialog.getByRole('button', { name: 'Créer', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Atelier', level: 2 })).toBeVisible();
+  await page.getByRole('button', { name: 'Paramètres du canal' }).click();
+  dialog = page.getByRole('dialog', { name: 'Paramètres du canal' });
+  await dialog.getByRole('radio', { name: /Canal public/ }).check();
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByText('Canal public', { exact: true })).toBeVisible();
+  if (isMobile) await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  await page.getByRole('button', { name: 'Parcourir les canaux' }).click();
+  dialog = page.getByRole('dialog', { name: 'Parcourir les canaux' });
+  await expect(dialog.getByText('général')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Rejoindre' }).click();
+  await expect(page.getByRole('heading', { name: 'général', level: 2 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paramètres du canal' })).toHaveCount(0);
+});

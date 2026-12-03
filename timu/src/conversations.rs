@@ -1,10 +1,19 @@
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{App, Person};
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub(crate) enum Visibility {
+    #[default]
+    Private,
+    Public,
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
@@ -14,6 +23,8 @@ pub(crate) enum Open {
     },
     Channel {
         name: String,
+        #[serde(default)]
+        visibility: Visibility,
         #[serde(default)]
         members: Vec<String>,
     },
@@ -25,6 +36,8 @@ pub(crate) struct Conversation {
     kind: String,
     name: Option<String>,
     directory_group_id: Option<String>,
+    visibility: Visibility,
+    owner_subject: Option<String>,
     members: Vec<String>,
 }
 
@@ -44,7 +57,7 @@ pub(crate) async fn list(
     Query(page): Query<Page>,
 ) -> Result<Json<Vec<Conversation>>, StatusCode> {
     let rows = sqlx::query_as(
-        "SELECT c.id, c.kind, c.name, c.directory_group_id,
+        "SELECT c.id, c.kind, c.name, c.directory_group_id, c.visibility, c.owner_subject,
                 ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\") AS members
          FROM conversation c JOIN conversation_member m ON m.conversation_id=c.id
          WHERE m.subject=$1 AND ($2::uuid IS NULL OR c.id < $2) ORDER BY c.id DESC LIMIT 50"
@@ -57,14 +70,14 @@ pub(crate) async fn open(
     State(state): State<App>,
     Json(input): Json<Open>,
 ) -> Result<(StatusCode, Json<Conversation>), StatusCode> {
-    let (kind, name, mut members) = match input {
-        Open::Direct { members } => ("direct", None, members),
-        Open::Channel { name, members } => {
+    let (kind, name, visibility, owner_subject, mut members) = match input {
+        Open::Direct { members } => ("direct", None, Visibility::Private, None, members),
+        Open::Channel { name, visibility, members } => {
             let name = name.trim();
             if name.is_empty() || name.len() > 255 || name.contains('\0') {
                 return Err(StatusCode::BAD_REQUEST);
             }
-            ("channel", Some(name.to_owned()), members)
+            ("channel", Some(name.to_owned()), visibility, Some(person.id.clone()), members)
         }
     };
     members.push(person.id.clone());
@@ -73,10 +86,7 @@ pub(crate) async fn open(
     if kind == "direct" && members.len() < 2 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let directory: std::collections::HashSet<_> = person.colleagues.iter().map(|user| &user.id).collect();
-    if members.iter().any(|id| id != &person.id && !directory.contains(id)) {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    validate_members(&person, &members)?;
 
     let mut tx = state.db.begin().await.map_err(db_error)?;
     if kind == "direct" {
@@ -93,25 +103,130 @@ pub(crate) async fn open(
              ORDER BY c.id LIMIT 1"
         ).bind(&person.id).bind(&members).fetch_optional(&mut *tx).await.map_err(db_error)?;
         if let Some(id) = existing {
+            let row = conversation(&mut tx, id).await?;
             tx.commit().await.map_err(db_error)?;
-            return Ok((
-                StatusCode::OK,
-                Json(Conversation { id, kind: kind.into(), name, directory_group_id: None, members }),
-            ));
+            return Ok((StatusCode::OK, Json(row)));
         }
     }
-    let id = sqlx::query_scalar("INSERT INTO conversation(kind,name) VALUES($1,$2) RETURNING id")
-        .bind(kind)
-        .bind(&name)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO conversation(kind,name,visibility,owner_subject) VALUES($1,$2,$3,$4) RETURNING id",
+    )
+    .bind(kind)
+    .bind(&name)
+    .bind(visibility)
+    .bind(&owner_subject)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_error)?;
     sqlx::query("INSERT INTO conversation_member(conversation_id,subject) SELECT $1, unnest($2::text[])")
         .bind(id)
         .bind(&members)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
+    let row = conversation(&mut tx, id).await?;
     tx.commit().await.map_err(db_error)?;
-    Ok((StatusCode::CREATED, Json(Conversation { id, kind: kind.into(), name, directory_group_id: None, members })))
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+fn validate_members(person: &Person, members: &[String]) -> Result<(), StatusCode> {
+    let directory: std::collections::HashSet<_> = person.colleagues.iter().map(|user| &user.id).collect();
+    if members.iter().any(|id| id != &person.id && !directory.contains(id)) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
+
+#[derive(Serialize, FromRow)]
+pub(crate) struct PublicChannel {
+    id: Uuid,
+    name: String,
+}
+
+pub(crate) async fn discover(
+    person: Person,
+    State(state): State<App>,
+    Query(page): Query<Page>,
+) -> Result<Json<Vec<PublicChannel>>, StatusCode> {
+    let rows = sqlx::query_as(
+        "SELECT id, name FROM conversation c WHERE visibility='public'
+         AND NOT EXISTS (SELECT FROM conversation_member WHERE conversation_id=c.id AND subject=$1)
+         AND ($2::uuid IS NULL OR id<$2) ORDER BY id DESC LIMIT 50",
+    )
+    .bind(person.id)
+    .bind(page.before)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(rows))
+}
+
+async fn conversation(db: &mut PgConnection, id: Uuid) -> Result<Conversation, StatusCode> {
+    sqlx::query_as(
+        "SELECT id, kind, name, directory_group_id, visibility, owner_subject,
+         ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\") AS members
+         FROM conversation c WHERE id=$1",
+    ).bind(id).fetch_one(db).await.map_err(db_error)
+}
+
+pub(crate) async fn join(
+    person: Person,
+    State(state): State<App>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Conversation>, StatusCode> {
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    sqlx::query("SELECT id FROM conversation WHERE id=$1 AND visibility='public' FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    sqlx::query("INSERT INTO conversation_member(conversation_id,subject) VALUES($1,$2) ON CONFLICT DO NOTHING")
+        .bind(id)
+        .bind(person.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    let row = conversation(&mut tx, id).await?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(Json(row))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChannelSettings {
+    visibility: Option<Visibility>,
+    #[serde(default)]
+    add_members: Vec<String>,
+}
+
+pub(crate) async fn manage(
+    person: Person,
+    State(state): State<App>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<ChannelSettings>,
+) -> Result<Json<Conversation>, StatusCode> {
+    validate_members(&person, &input.add_members)?;
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    sqlx::query(
+        "UPDATE conversation SET visibility=coalesce($3, visibility) WHERE id=$1 AND kind='channel' AND owner_subject=$2 RETURNING id",
+    )
+    .bind(id)
+    .bind(person.id)
+    .bind(input.visibility)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    sqlx::query(
+        "INSERT INTO conversation_member(conversation_id,subject) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(input.add_members)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    let row = conversation(&mut tx, id).await?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(Json(row))
 }

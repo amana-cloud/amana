@@ -24,6 +24,7 @@ async fn request(app: &Router, method: &str, path: &str, user: &str, input: Valu
 async fn conversations_are_private_to_their_members() {
     let db = PgPool::connect(&env::var("TIMU_TEST_DATABASE_URL").unwrap()).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0001_conversations.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0002_channel_visibility.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -96,5 +97,36 @@ async fn conversations_are_private_to_their_members() {
     ] {
         assert_eq!(request(&app, "POST", where_, "alice", payload).await.0, StatusCode::BAD_REQUEST);
     }
+    let room = format!("{path}/{}", channel.1["id"].as_str().unwrap());
+    let browse = format!("{path}/public");
+    let join = format!("{room}/join");
+    assert_eq!(request(&app, "GET", &browse, "lea", Value::Null).await.1, json!([]));
+    assert_eq!(request(&app, "POST", &join, "lea", Value::Null).await.0, StatusCode::NOT_FOUND);
+    let public = json!({"visibility":"public"});
+    assert_eq!(request(&app, "PATCH", &room, "paul", public.clone()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(request(&app, "PATCH", &room, "alice", public).await.1["visibility"], "public");
+    assert_eq!(
+        request(&app, "GET", &browse, "lea", Value::Null).await.1,
+        json!([{"id":channel.1["id"],"name":"Support"}])
+    );
+    assert_eq!(request(&app, "GET", &other, "lea", Value::Null).await.0, StatusCode::NOT_FOUND);
+    for _ in 0..2 {
+        assert_eq!(
+            request(&app, "POST", &join, "lea", Value::Null).await.1["members"],
+            json!(["alice", "lea", "paul"])
+        );
+    }
+    assert_eq!(request(&app, "GET", &browse, "lea", Value::Null).await.1, json!([]));
+    assert_eq!(request(&app, "GET", &other, "lea", Value::Null).await.0, StatusCode::OK);
+    let private = json!({"visibility":"private"});
+    assert_eq!(request(&app, "PATCH", &room, "alice", private).await.1["visibility"], "private");
+    let created =
+        request(&app, "POST", path, "alice", json!({"kind":"channel","name":"Planning","visibility":"public"})).await;
+    assert_eq!(created.0, StatusCode::CREATED);
+    let planning = format!("{path}/{}", created.1["id"].as_str().unwrap());
+    let private = json!({"visibility":"private","add_members":["paul"]});
+    assert_eq!(request(&app, "PATCH", &planning, "alice", private).await.1["members"], json!(["alice", "paul"]));
+    assert_eq!(request(&app, "GET", &browse, "lea", Value::Null).await.1, json!([]));
+    assert_eq!(request(&app, "POST", &format!("{planning}/join"), "lea", Value::Null).await.0, StatusCode::NOT_FOUND);
     server.abort();
 }

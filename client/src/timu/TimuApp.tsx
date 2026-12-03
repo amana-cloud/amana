@@ -6,7 +6,21 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { ArrowLeft, BookUser, ChevronDown, ChevronRight, Hash, Search, SquarePen, Users, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookUser,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  Hash,
+  LockKeyhole,
+  Plus,
+  Search,
+  Settings2,
+  SquarePen,
+  Users,
+  X,
+} from 'lucide-react';
 import { useRef, useState } from 'react';
 import { APPS, type AppId } from '../apps';
 import { AppSwitcher } from '../components/AppSwitcher';
@@ -17,6 +31,7 @@ import { useI18n } from '../i18n';
 import type { MailSource } from '../mail/source';
 import type { Colleague, Contact } from '../types';
 import { type Conversation, nextPage } from './api';
+import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import './timu.css';
 
@@ -42,7 +57,8 @@ export default function TimuApp(props: Props) {
 function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
   const { t } = useI18n();
   const client = useQueryClient();
-  const [active, setActive] = useState<Conversation | null>();
+  const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
+  const [selected, setActive] = useState<Conversation | null>();
   const [showPane, setShowPane] = useState(false);
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -57,6 +73,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
     refetchInterval: 15_000,
   });
   const rows = list.data?.pages.flat() ?? [];
+  const active = rows.find((row) => row.id === selected?.id) ?? selected;
   if (active === undefined && list.isSuccess) setActive(rows[0] ?? null);
   const contacts = new Map(people.data?.colleagues.map((p) => [p.id, { name: colleagueName(p), email: p.username }]));
   const person = (id: string): Contact => (id === people.data?.id ? me : (contacts.get(id) ?? { name: id, email: id }));
@@ -90,7 +107,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
         className="bg-accent-muted text-fg-accent grid flex-none place-items-center rounded-lg"
         style={{ width: size, height: size }}
       >
-        <Hash aria-hidden="true" size={size * 0.53} />
+        {row.visibility === 'public' ? (
+          <Hash aria-hidden="true" size={size * 0.53} />
+        ) : (
+          <LockKeyhole aria-hidden="true" size={size * 0.5} />
+        )}
       </span>
     ) : (
       <Avatar contact={{ name: title(row), email: person(peerId(row)).email }} size={size} />
@@ -101,6 +122,12 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
     setSearch('');
     open.reset();
     requestAnimationFrame(() => searchInput.current?.focus());
+  }
+  function channelChanged(row: Conversation) {
+    setChannelDialog(null);
+    select(row);
+    void client.invalidateQueries({ queryKey: ['conversations'] });
+    void client.invalidateQueries({ queryKey: ['publicChannels'] });
   }
   const channels = rows.filter((row) => row.name);
   const directs = rows.filter((row) => !row.name);
@@ -149,6 +176,13 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
               <Search size={16} />
               {t.timuSearch}
             </button>
+            <div className="mb-3 flex items-center gap-1">
+              <button type="button" className="timu-room flex-1" onClick={() => setChannelDialog('browse')}>
+                <Compass size={17} />
+                {t.timuBrowse}
+              </button>
+              <IconButton icon={Plus} label={t.timuCreateChannel} onClick={() => setChannelDialog('create')} />
+            </div>
             <nav aria-label={t.timuDiscussions}>
               {list.isPending && <p role="status">{t.loadingList}</p>}
               {list.isError && (
@@ -178,7 +212,15 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
                         aria-current={row.id === active?.id ? 'true' : undefined}
                         onClick={() => select(row)}
                       >
-                        {row.name ? <Hash size={18} /> : badge(row, 25)}
+                        {row.name ? (
+                          row.visibility === 'public' ? (
+                            <Hash size={18} />
+                          ) : (
+                            <LockKeyhole size={17} />
+                          )
+                        ) : (
+                          badge(row, 25)
+                        )}
                         <span>{title(row)}</span>
                       </button>
                     ))}
@@ -231,7 +273,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
           )}
           <div className="min-w-0">
             <h2>{active ? title(active) : t.timuDirectory}</h2>
-            {active && <p>{active.name ? t.timuChannel : t.timuDirect}</p>}
+            {active && (
+              <p>{active.name ? (active.visibility === 'public' ? t.timuPublic : t.timuPrivate) : t.timuDirect}</p>
+            )}
           </div>
           {active && (
             <button
@@ -245,6 +289,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
               <Users size={17} />
               {active.members.length}
             </button>
+          )}
+          {active?.owner_subject && active.owner_subject === people.data?.id && (
+            <IconButton icon={Settings2} label={t.timuSettings} onClick={() => setChannelDialog('edit')} />
           )}
         </header>
         {active ? (
@@ -328,6 +375,23 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
           </div>
         )}
       </section>
+      {channelDialog === 'browse' && (
+        <BrowseChannels
+          api={source.timu}
+          onOpen={channelChanged}
+          onCreate={() => setChannelDialog('create')}
+          onClose={() => setChannelDialog(null)}
+        />
+      )}
+      {(channelDialog === 'create' || (channelDialog === 'edit' && active)) && (
+        <ChannelSettings
+          api={source.timu}
+          channel={channelDialog === 'edit' ? (active ?? undefined) : undefined}
+          colleagues={people.data?.colleagues ?? []}
+          onOpen={channelChanged}
+          onClose={() => setChannelDialog(null)}
+        />
+      )}
     </main>
   );
 }

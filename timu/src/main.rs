@@ -5,7 +5,10 @@ use std::{env, time::Duration};
 
 use axum::extract::FromRequestParts;
 use axum::http::{StatusCode, header, request::Parts};
-use axum::{Json, Router, routing::get};
+use axum::{
+    Json, Router,
+    routing::{get, patch, post},
+};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use ureq::Agent;
@@ -79,6 +82,9 @@ fn router(sync_url: &str, db: PgPool) -> Router {
         .route("/timu/health", get(|| async { StatusCode::OK }))
         .route("/timu/me", get(me))
         .route("/timu/conversations", get(conversations::list).post(conversations::open))
+        .route("/timu/conversations/public", get(conversations::discover))
+        .route("/timu/conversations/{id}/join", post(conversations::join))
+        .route("/timu/conversations/{id}", patch(conversations::manage))
         .route("/timu/conversations/{id}/messages", get(messages::history).post(messages::send))
         .with_state(state)
 }

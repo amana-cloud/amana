@@ -4,3 +4,10 @@ SELECT to_regclass('public.conversation') IS NULL AS needs_schema \gset
 \if :needs_schema
 \ir migrations/0001_conversations.sql
 \endif
+SELECT NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='conversation' AND column_name='visibility'
+) AS needs_visibility \gset
+\if :needs_visibility
+\ir migrations/0002_channel_visibility.sql
+\endif
