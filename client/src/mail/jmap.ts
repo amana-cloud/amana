@@ -2520,7 +2520,25 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       if (!event.me) return;
       if (event.occurrence && scope === 'occurrence') {
         const overrides = await overridesOf(event);
-        overrides[event.occurrence] = answered(overrides[event.occurrence] ?? {}, event.me, status);
+        const current = overrides[event.occurrence];
+        if (!current) {
+          // Stalwart refuses an attendee adding an occurrence with scheduling messages (it reads it
+          // as changing the series' dates), not changing one: the occurrence is added as it stands,
+          // quietly, then answered.
+          const now = event.participants.find((p) => p.key === event.me)?.status ?? 'needs-action';
+          const added = { ...overrides, [event.occurrence]: answered({}, event.me, now) };
+          await request(
+            [CALENDARS],
+            [
+              [
+                'CalendarEvent/set',
+                { accountId: event.accountId, update: { [event.id]: { recurrenceOverrides: added } } },
+                's',
+              ],
+            ],
+          );
+        }
+        overrides[event.occurrence] = answered(current ?? {}, event.me, status);
         await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
         return;
       }
