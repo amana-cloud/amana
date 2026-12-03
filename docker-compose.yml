@@ -116,6 +116,17 @@ services:
       postgres-setup:
         condition: service_completed_successfully
 
+  timu:
+    build:
+      context: .
+      dockerfile: timu/Dockerfile
+    init: true
+    environment:
+      SYNC_URL: http://sync:8590
+      TIMU_LISTEN: 0.0.0.0:8591
+    ports:
+      - "127.0.0.1:8591:8591"
+
   sync:
     # Built from the Rust workspace at the root: the sync service and the crates it shares.
     build:

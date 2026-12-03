@@ -1,0 +1,15 @@
+[package]
+name = "amana-timu"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+ureq = { version = "3.5", features = ["json"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
