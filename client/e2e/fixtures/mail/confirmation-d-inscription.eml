@@ -1,0 +1,11 @@
+From: Club de lecture <contact@club-lecture.example>
+To: Moi <{{me}}>
+Subject: Confirmation d'inscription
+Message-ID: <m14@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bienvenue au club ! Votre inscription est confirmée. La prochaine rencontre aura lieu le premier mardi du mois.
+
+Le programme est sur www.club-lecture.example/programme. Une question ? Écrivez à contact@club-lecture.example.

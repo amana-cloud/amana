@@ -1,0 +1,28 @@
+From: Rail Express <billets@rail-express.example>
+To: Moi <{{me}}>
+Subject: Votre billet Paris → Lyon
+Message-ID: <m5@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_13"
+
+--=_amana_13
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Votre réservation est confirmée.
+
+Aller : vendredi 28 novembre, départ 08:12, arrivée 10:08
+Voiture 14, place 52
+
+Pensez à télécharger votre billet avant le départ.
+
+Bon voyage !
+--=_amana_13
+Content-Type: application/pdf; name="billet.pdf"
+Content-Disposition: attachment; filename="billet.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSBiaWxsZXQucGRmCiUlRU9GCg==
+--=_amana_13--

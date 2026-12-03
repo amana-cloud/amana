@@ -1,0 +1,35 @@
+From: Camille Laurent <camille.laurent@example.org>
+To: Moi <{{me}}>
+Subject: Concert du conservatoire samedi
+Message-ID: <invitation-concert@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_7"
+
+--=_amana_7
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Salut,
+
+Je te mets le concert de samedi en pièce jointe, si tu veux l’ajouter à ton agenda.
+
+Camille
+--=_amana_7
+Content-Type: application/ics; method=PUBLISH; name="concert.ics"
+Content-Disposition: attachment; filename="concert.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Amana fixtures//EN
+METHOD:PUBLISH
+BEGIN:VEVENT
+UID:concert
+DTSTAMP:20250101T000000Z
+DTSTART;TZID={{zone}}:{{day+5}}T200000
+DURATION:PT2H
+SUMMARY:Concert du conservatoire
+LOCATION:Auditorium
+END:VEVENT
+END:VCALENDAR
+--=_amana_7--

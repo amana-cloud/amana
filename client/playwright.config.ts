@@ -57,6 +57,9 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
     { name: 'site-mobile', testDir: 'e2e/site', use: { ...devices['Pixel 7'] } },
+    // The app on the fixtures, in the real stack: an account per worker, side by side.
+    { name: 'app', testDir: 'e2e/app', use: { ...devices['Desktop Chrome'], ...french } },
+    { name: 'app-mobile', testDir: 'e2e/app', use: { ...devices['Pixel 7'], ...french } },
     // Real accounts share one mailbox server: one test at a time, the files in turn too
     // (fullyParallel only orders the tests of a file; test:e2e:stack runs one worker).
     { name: 'stack', testDir: 'e2e/stack', fullyParallel: false, use: { ...devices['Desktop Chrome'], ...french } },

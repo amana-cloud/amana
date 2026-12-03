@@ -1,0 +1,30 @@
+From: Colis Express <suivi@colis-express.example>
+To: Moi <{{me}}>
+Subject: Votre colis est en route
+Message-ID: <m-parcel@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_amana_14"
+
+--=_amana_14
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Votre colis est en route. Suivez-le sur https://colis-express.example/suivi/42 ou écrivez-nous à aide@colis-express.example.
+
+Colis Express
+--=_amana_14
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<!doctype html>
+<html><body style="font-family: Helvetica, Arial, sans-serif; color:#28344a;">
+  <h1 style="font-size:20px;">Votre colis est en route</h1>
+  <p><a href="https://colis-express.example/suivi/42?utm_source=email&amp;utm_campaign=livraison&amp;mc_eid=8f2a">Suivre mon colis</a></p>
+  <p>Frais de douane à régler : <a href="https://cоlis-express.example/payer">www.colis-express.example/payer</a></p>
+  <p><a href="mailto:aide@colis-express.example?subject=Mon%20colis%2042&amp;body=Bonjour%2C">Écrire au service client</a></p>
+  <p><a href="#bas">Aller en bas</a></p>
+  <p id="bas">Colis Express</p>
+</body></html>
+--=_amana_14--

@@ -1,0 +1,33 @@
+From: Léa Martin <lea@studio-martin.example>
+To: Moi <{{me}}>
+Subject: Nouvel horaire proposé : Revue de la maquette avec Léa
+Message-ID: <invitation-review-counter@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_6"
+
+--=_amana_6
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Est-ce que 16h t’irait ?
+
+Léa
+--=_amana_6
+Content-Type: text/calendar; method=COUNTER; name="counter.ics"
+Content-Disposition: attachment; filename="counter.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Amana fixtures//EN
+METHOD:COUNTER
+BEGIN:VEVENT
+UID:review
+DTSTAMP:20250101T000000Z
+DTSTART;TZID={{zone}}:{{day+1}}T160000
+DURATION:PT1H30M
+ORGANIZER;CN=Moi:mailto:{{me}}
+ATTENDEE;CN=Léa Martin;PARTSTAT=TENTATIVE:mailto:lea@studio-martin.example
+END:VEVENT
+END:VCALENDAR
+--=_amana_6--

@@ -1,0 +1,15 @@
+From: Thomas Petit <thomas.petit@example.org>
+To: Moi <{{me}}>, Camille Laurent <camille.laurent@example.org>
+Subject: Accès au dépôt
+Message-ID: <m8@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Salut,
+
+Je t'ai ajouté au dépôt du projet avec les droits d'écriture. Le README explique comment lancer l'environnement de développement en local.
+
+N'hésite pas si tu bloques.
+
+Thomas

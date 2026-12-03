@@ -1,0 +1,38 @@
+From: Léa Martin <lea@studio-martin.example>
+To: Moi <{{me}}>
+Subject: Invitation modifiée : Comité de lecture
+Message-ID: <invitation-committee-moved@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_3"
+
+--=_amana_3
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Le comité de mardi prochain passe à 15h, une fois seulement.
+
+Léa
+--=_amana_3
+Content-Type: text/calendar; method=REQUEST; name="invite.ics"
+Content-Disposition: attachment; filename="invite.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Amana fixtures//EN
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:committee
+SEQUENCE:1
+DTSTAMP:20250101T000000Z
+RECURRENCE-ID;TZID={{zone}}:{{day+8}}T110000
+DTSTART;TZID={{zone}}:{{day+8}}T150000
+DURATION:PT1H
+SUMMARY:Comité de pilotage
+ORGANIZER;CN=Hugo Bernard:mailto:hugo.bernard@example.org
+ATTENDEE;CN=Moi;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{{me}}
+END:VEVENT
+END:VCALENDAR
+--=_amana_3--

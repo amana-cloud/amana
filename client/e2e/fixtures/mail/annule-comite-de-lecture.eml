@@ -1,0 +1,38 @@
+From: Léa Martin <lea@studio-martin.example>
+To: Moi <{{me}}>
+Subject: Annulé : Comité de lecture
+Message-ID: <invitation-committee-cancelled@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_8"
+
+--=_amana_8
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Pas de comité dans deux semaines, on se retrouve la semaine suivante.
+
+Léa
+--=_amana_8
+Content-Type: text/calendar; method=CANCEL; name="invite.ics"
+Content-Disposition: attachment; filename="invite.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Amana fixtures//EN
+METHOD:CANCEL
+BEGIN:VEVENT
+UID:committee
+SEQUENCE:2
+DTSTAMP:20250101T000000Z
+RECURRENCE-ID;TZID={{zone}}:{{day+15}}T110000
+DTSTART;TZID={{zone}}:{{day+15}}T110000
+STATUS:CANCELLED
+SUMMARY:Comité de pilotage
+ORGANIZER;CN=Hugo Bernard:mailto:hugo.bernard@example.org
+ATTENDEE;CN=Moi:mailto:{{me}}
+END:VEVENT
+END:VCALENDAR
+--=_amana_8--

@@ -1,0 +1,37 @@
+From: Léa Martin <lea@studio-martin.example>
+To: Moi <{{me}}>
+Subject: Invitation : Atelier design system (première version)
+Message-ID: <invitation-workshop-first@fixtures.amana.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=_amana_4"
+
+--=_amana_4
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+
+Un atelier d’une heure jeudi, pour commencer.
+
+Léa
+--=_amana_4
+Content-Type: text/calendar; method=REQUEST; name="invitation.ics"
+Content-Disposition: attachment; filename="invitation.ics"
+Content-Transfer-Encoding: 8bit
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Amana fixtures//EN
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:workshop
+SEQUENCE:0
+DTSTAMP:20250101T000000Z
+DTSTART;TZID={{zone}}:{{day+3}}T100000
+DURATION:PT1H
+SUMMARY:Atelier design system
+ORGANIZER;CN=Léa Martin:mailto:lea@studio-martin.example
+ATTENDEE;CN=Moi;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{{me}}
+END:VEVENT
+END:VCALENDAR
+--=_amana_4--
