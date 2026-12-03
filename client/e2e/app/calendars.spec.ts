@@ -63,10 +63,9 @@ test('a calendar is created, then renamed', async ({ page }) => {
   await expect(mine.getByRole('checkbox', { name: 'Sport' })).toHaveCount(0);
 });
 
-// Fixme: the app does not open for someone a colleague shared only a calendar with ("Impossible de
-// joindre le serveur mail"): it reads the mailboxes of every account with mail in the session, and
-// the mail server refuses that for this one (accountNotSupportedByMethod).
-test.fixme('a calendar shared alone, without any mail, is listed with the others', async ({ browser, person }) => {
+// The mail server lists the colleague's account with mail, but refuses to list its folders: the app
+// opens all the same, without that account among the mailboxes.
+test('a calendar shared alone, without any mail, is listed with the others', async ({ browser, person }) => {
   const reader = await ensurePerson(`${person.username}-reader`);
   await shareCalendar(`${person.username}-team`, reader.username, 'Équipe', '#ea580c');
   const page = await signedIn(browser, reader.username);

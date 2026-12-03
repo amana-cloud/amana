@@ -770,7 +770,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
    * changed in the mailboxes (loadChanges); identities only change here (setSignature), names hardly.
    */
   async function loadMailboxes() {
-    const [mailboxResult, identityResult, principalResult, ...otherInboxes] = await requestAll(
+    const others = otherInboxCalls();
+    const [mailboxResult, identityResult, principalResult] = await requestAll(
       [MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : []), ...(hasPrincipals ? [PRINCIPALS] : [])],
       [
         ['Mailbox/get', { accountId, properties: MAILBOX_PROPERTIES }, 'm'],
@@ -785,10 +786,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
               ] as Invocation,
             ]
           : [['Core/echo', {}, 'p'] as Invocation]),
-        ...otherInboxCalls(),
       ],
     );
+    // Apart: one the server will not list folders of (a colleague who shared a calendar alone) has
+    // no mail to open, and must not keep the person out of their own.
+    const otherInboxes = await getEach([MAIL], others);
     const unread = unreadOf(otherInboxes);
+    const unreadable = new Set(others.filter((_, i) => otherInboxes[i] === null).map(([, args]) => args.accountId));
+    accounts = accounts.filter((a) => !unreadable.has(a.id));
     // People and groups by address, named as in the directory (a group "direction" → "Direction").
     const names = new Map<string, string>();
     const groups = new Map<string, string>();
