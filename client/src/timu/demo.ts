@@ -1,4 +1,13 @@
-import { type ChatMessage, type Conversation, PAGE_SIZE, type TimuApi, type TimuNotification } from './api';
+import {
+  type Attachment,
+  type ChatMessage,
+  type Conversation,
+  MAX_ATTACHMENT_SIZE,
+  PAGE_SIZE,
+  type TimuApi,
+  type TimuNotification,
+  UploadError,
+} from './api';
 
 export function createDemoChat(you: string, designer: string, engineer: string): TimuApi {
   const product: Conversation = {
@@ -73,6 +82,8 @@ export function createDemoChat(you: string, designer: string, engineer: string):
   const reactions = new Map<string, { emoji: string; subjects: string[] }[]>([
     [review.id, [{ emoji: '🎉', subjects: [engineer] }]],
   ]);
+  /** The files sent in the demo, kept in the page. */
+  const files = new Map<string, { attachment: Attachment; file: Blob }>();
   const withThread = (m: ChatMessage): ChatMessage => {
     const replies = threads.get(m.id) ?? [];
     return {
@@ -182,10 +193,17 @@ export function createDemoChat(you: string, designer: string, engineer: string):
       return row;
     },
     history: async (id, before) => page(messages.get(id) ?? [], before).map(withThread),
-    send: async (id, body, named = [], parent) => {
+    send: async (id, body, named = [], parent, attached = []) => {
       const history = messages.get(id);
       if (!history) throw new Error('Unknown conversation');
-      const message = { id: crypto.randomUUID(), author_subject: you, created_at_ms: Date.now(), body };
+      const carried = attached.map((a) => files.get(a)?.attachment).filter((a) => a !== undefined);
+      const message = {
+        id: crypto.randomUUID(),
+        author_subject: you,
+        created_at_ms: Date.now(),
+        body,
+        attachments: carried,
+      };
       mentions.set(message.id, named);
       if (parent) {
         if (!history.some((m) => m.id === parent)) throw new Error('Unknown thread');
@@ -195,6 +213,22 @@ export function createDemoChat(you: string, designer: string, engineer: string):
       history.unshift(message);
       readUntil.set(id, message.created_at_ms);
       return message;
+    },
+    upload: async (_id, file) => {
+      if (file.size > MAX_ATTACHMENT_SIZE) throw new UploadError('tooBig');
+      const attachment = {
+        id: crypto.randomUUID(),
+        name: file.name,
+        content_type: file.type || 'application/octet-stream',
+        size: file.size,
+      };
+      files.set(attachment.id, { attachment, file });
+      return attachment;
+    },
+    download: async (_id, attachmentId) => {
+      const kept = files.get(attachmentId);
+      if (!kept) throw new Error('Unknown file');
+      return kept.file;
     },
     replies: async (id, root) => {
       const message = messages.get(id)?.find((m) => m.id === root);

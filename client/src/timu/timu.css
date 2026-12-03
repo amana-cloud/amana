@@ -911,3 +911,98 @@
     padding-inline: 10px;
   }
 }
+
+/* Attachments: the files a message carries, and those attached to the one being written. */
+.timu-message-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.timu-file-card,
+.timu-pending-files li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 320px;
+  padding: 8px 12px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+  text-align: left;
+}
+.timu-file-card:hover:not(:disabled) {
+  border-color: var(--borderColor-emphasis);
+  background: var(--control-transparent-bgColor-hover);
+}
+.timu-file-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fgColor-default);
+  font-size: 13px;
+  font-weight: 600;
+}
+.timu-file-detail {
+  display: block;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.timu-file-image {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+}
+.timu-file-image img {
+  display: block;
+  max-width: min(360px, 100%);
+  max-height: 240px;
+  object-fit: contain;
+}
+.timu-file-placeholder {
+  display: block;
+  width: 160px;
+  height: 120px;
+  background: var(--bgColor-muted);
+}
+.timu-pending-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 8px 0;
+}
+.timu-pending-files li {
+  padding: 6px 6px 6px 10px;
+  max-width: 260px;
+}
+.timu-pending-files button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--borderRadius-small);
+}
+.timu-pending-files button:hover {
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+}
+.timu-pending-files .timu-pending-error {
+  border-color: var(--borderColor-danger-emphasis);
+}
+.timu-pending-error .timu-file-detail {
+  color: var(--fgColor-danger);
+}
+.timu-dropping .timu-compose-box {
+  border-color: var(--fgColor-accent);
+  border-style: dashed;
+}
+.timu-drop-hint {
+  margin-bottom: 6px;
+  color: var(--fgColor-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
