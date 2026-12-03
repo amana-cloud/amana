@@ -193,3 +193,25 @@ test('the calendar shows another time zone, searched by city, kept after a reloa
   await page.reload();
   await expect(page.getByRole('button', { name: /^Fuseau horaire/ })).toContainText('UTC+9');
 });
+
+test('Timu appears when its service is available and opens at its own address', async ({ mailbox, page }) => {
+  let available = false;
+  await page.route('**/timu/health', (route) => route.fulfill({ status: available ? 200 : 503, body: '' }));
+  const switcher = await mailbox.sidebarButton('Applications');
+  const probe = page.waitForResponse('**/timu/health');
+  await switcher.click();
+  await probe;
+  const panel = page.getByRole('dialog', { name: 'Applications' });
+  await expect(panel.getByRole('link', { name: 'Timu' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  available = true;
+  await switcher.click();
+  await panel.getByRole('link', { name: 'Timu' }).click();
+  await expect(page).toHaveURL(/\/chat$/);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Timu' })).toBeVisible();
+  await page.getByRole('button', { name: 'Applications', exact: true }).click();
+  await expect(panel.getByRole('link', { name: 'Timu' })).toHaveAttribute('aria-current', 'page');
+  await panel.getByRole('link', { name: 'Mail' }).click();
+  await expect(mailbox.list).toBeVisible();
+});

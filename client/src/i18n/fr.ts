@@ -401,10 +401,12 @@ export const fr = {
   searchFailed: 'La recherche sur le serveur n’a pas abouti : résultats limités aux messages déjà chargés.',
   // Apps
   apps: 'Applications',
-  appNames: { mail: 'Mail', calendar: 'Agenda', contacts: 'Contacts' } satisfies Record<AppId, string> as Record<
+  timuEmpty: 'Aucune conversation pour le moment.',
+  timuUnavailable: 'Impossible de charger les conversations.',
+  appNames: { mail: 'Mail', calendar: 'Agenda', contacts: 'Contacts', timu: 'Timu' } satisfies Record<
     AppId,
     string
-  >,
+  > as Record<AppId, string>,
   today: 'Aujourd’hui',
   previousMonth: 'Mois précédent',
   nextMonth: 'Mois suivant',

@@ -2762,6 +2762,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   return {
     kind: 'jmap',
+    async timuConversations() {
+      const response = await authFetch('/timu/conversations');
+      if (!response.ok) throw new Error(`Timu ${response.status}`);
+      return response.json();
+    },
     exportPersonal,
     setSignature,
     vacation: hasVacation || hasSieve ? vacation : undefined,

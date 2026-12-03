@@ -114,6 +114,7 @@ export interface PushOptions {
 
 export interface MailSource {
   kind: 'demo' | 'jmap';
+  timuConversations?(): Promise<{ id: string; name: string | null; members: string[] }[]>;
   /** The mailboxes, and what changed in the messages loaded so far. */
   load(): Promise<Mailbox>;
   /** A page of a list: the first one without `start`. Its messages count as loaded from then on. */
