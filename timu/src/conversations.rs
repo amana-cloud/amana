@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use crate::events::{self, Event};
 use crate::{App, Person};
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, sqlx::Type)]
@@ -125,6 +126,7 @@ pub(crate) async fn open(
         .await
         .map_err(db_error)?;
     let row = conversation(&mut tx, id).await?;
+    events::publish(&mut *tx, Event::conversation(id)).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -181,12 +183,16 @@ pub(crate) async fn join(
         .await
         .map_err(db_error)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    sqlx::query("INSERT INTO conversation_member(conversation_id,subject) VALUES($1,$2) ON CONFLICT DO NOTHING")
-        .bind(id)
-        .bind(person.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    let joined =
+        sqlx::query("INSERT INTO conversation_member(conversation_id,subject) VALUES($1,$2) ON CONFLICT DO NOTHING")
+            .bind(id)
+            .bind(person.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+    if joined.rows_affected() > 0 {
+        events::publish(&mut *tx, Event::conversation(id)).await.map_err(db_error)?;
+    }
     let row = conversation(&mut tx, id).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(Json(row))
@@ -226,6 +232,7 @@ pub(crate) async fn manage(
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
+    events::publish(&mut *tx, Event::conversation(id)).await.map_err(db_error)?;
     let row = conversation(&mut tx, id).await?;
     tx.commit().await.map_err(db_error)?;
     Ok(Json(row))

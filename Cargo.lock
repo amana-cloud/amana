@@ -52,6 +52,7 @@ name = "amana-timu"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "object_store",
  "serde",
  "serde_json",

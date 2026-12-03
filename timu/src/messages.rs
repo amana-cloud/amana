@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
 use crate::conversations::{Page, db_error};
+use crate::events::{self, Event};
 use crate::{App, Person};
 
 #[derive(Deserialize)]
@@ -143,6 +144,7 @@ pub(crate) async fn send(
         .fetch_one(&mut *tx)
         .await
         .map_err(db_error)?;
+    events::publish(&mut *tx, Event::message(id, sent, input.parent_id)).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok((StatusCode::CREATED, Json(message)))
 }
@@ -213,12 +215,14 @@ pub(crate) async fn read(
          SELECT member FROM marked",
     )
     .bind(id)
-    .bind(person.id)
+    .bind(&person.id)
     .bind(input.message_id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
-    member.map(|_| StatusCode::NO_CONTENT).ok_or(StatusCode::NOT_FOUND)
+    member.ok_or(StatusCode::NOT_FOUND)?;
+    events::publish(&state.db, Event::read(&person.id, Some(id))).await.map_err(db_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize, FromRow)]
@@ -310,11 +314,12 @@ pub(crate) async fn read_notifications(
         "UPDATE notification SET read_at = now()
          WHERE recipient=$1 AND read_at IS NULL AND ($2::uuid[] IS NULL OR id = ANY($2))",
     )
-    .bind(person.id)
+    .bind(&person.id)
     .bind(input.ids)
     .execute(&state.db)
     .await
     .map_err(db_error)?;
+    events::publish(&state.db, Event::read(&person.id, None)).await.map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -364,12 +369,13 @@ pub(crate) async fn read_thread(
          WHERE recipient=$1 AND conversation_id=$2 AND read_at IS NULL
            AND message_id IN (SELECT id FROM message WHERE conversation_id=$2 AND (id=$3 OR parent_id=$3))",
     )
-    .bind(person.id)
+    .bind(&person.id)
     .bind(id)
     .bind(root)
     .execute(&state.db)
     .await
     .map_err(db_error)?;
+    events::publish(&state.db, Event::read(&person.id, Some(id))).await.map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -411,6 +417,10 @@ pub(crate) async fn react(
     } else {
         "DELETE FROM reaction WHERE message_id = $1 AND subject = $2 AND emoji = $3"
     };
-    sqlx::query(query).bind(message).bind(person.id).bind(emoji).execute(&state.db).await.map_err(db_error)?;
+    let changed =
+        sqlx::query(query).bind(message).bind(person.id).bind(emoji).execute(&state.db).await.map_err(db_error)?;
+    if changed.rows_affected() > 0 {
+        events::publish(&state.db, Event::reaction(id, message)).await.map_err(db_error)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }

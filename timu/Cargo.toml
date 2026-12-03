@@ -7,11 +7,13 @@ publish = false
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["serde"] }
 ureq = { version = "3.5", features = ["json"] }
 serde_json = "1"
+# The event stream: server-sent events are a stream of them.
+futures-util = { version = "0.3", default-features = false }
 # S3 storage of attachments.
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 

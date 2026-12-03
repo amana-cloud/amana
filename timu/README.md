@@ -22,11 +22,29 @@ Use the Amana bearer token for every route except `GET /timu/health`.
 | GET /timu/unread | The caller's conversations with unread messages: `{"conversation_id","unread","mentions"}`. |
 | GET /timu/notifications | The caller's notifications, newest first (50, `?before=` for more), read ones included. |
 | POST /timu/notifications/read | `{"ids":["…"]}` marks those notifications read, `{}` all of them. Returns 204. |
+| GET /timu/events | The caller's changes as they happen, as server-sent events. See below. |
 
 A message can name members with `"mentions":["user-id"]`: each gets a `mention` notification.
 A reply gives a `reply` notification to the thread's author and to those who replied before.
 In a direct conversation, every other member gets a `direct` notification of each message.
 Someone who joins a conversation starts with its history read.
+
+`GET /timu/events` streams what changes in the caller's conversations, each event named by its
+kind and carrying only identifiers, to read again through the routes above:
+
+| Event | Data | When |
+| --- | --- | --- |
+| `message` | `conversation_id`, `message_id`, and `parent_id` for a reply | A message was sent. |
+| `reaction` | `conversation_id`, `message_id` | An emoji was put on a message or taken off. |
+| `conversation` | `conversation_id` | A conversation was opened, joined, or its settings or members changed. |
+| `read` | `conversation_id`, absent for notifications | The caller read something, in another tab or device. |
+| `resync` | `{}` | Some events may have been missed: read everything again. |
+
+Members hear of a change once it is committed, whichever instance of Timu they are connected to:
+changes go through PostgreSQL's `NOTIFY` on the `timu` channel. A quiet stream gets a comment every
+20 seconds. The stream ends after five minutes, and the caller's token is checked again when it is
+opened again; what changed in between is not replayed, so a client reads everything again after
+opening a new stream. A proxy in front of Timu must pass the stream as it comes, without buffering it.
 
 Messages are limited to 16 KiB of UTF-8 text and 10 attachments. An attachment is the uploader's
 alone until a message carries it, and is removed after a day if none does. Messages list theirs as

@@ -1,5 +1,6 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, Request};
+use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -30,6 +31,35 @@ async fn upload(app: &Router, path: &str, user: &str, content_type: &str, data: 
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 2_000_000).await.unwrap();
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// A person's event stream, as the web app opens it.
+async fn events(app: &Router, user: &str) -> impl Stream<Item = Result<Bytes, axum::Error>> + Unpin {
+    let request = Request::get("/timu/events")
+        .header(header::AUTHORIZATION, format!("Bearer {user}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "text/event-stream");
+    response.into_body().into_data_stream()
+}
+
+/// The next event of a stream, its name and data, skipping the pings.
+async fn next_event(stream: &mut (impl Stream<Item = Result<Bytes, axum::Error>> + Unpin)) -> (String, Value) {
+    let mut buffer = String::new();
+    loop {
+        if let Some(end) = buffer.find("\n\n") {
+            let frame: String = buffer.drain(..end + 2).collect();
+            let field = |name: &str| frame.lines().find_map(|l| l.strip_prefix(name)).map(str::to_owned);
+            if let (Some(name), Some(data)) = (field("event: "), field("data: ")) {
+                return (name, serde_json::from_str(&data).unwrap());
+            }
+            continue;
+        }
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next()).await;
+        buffer.push_str(std::str::from_utf8(&chunk.expect("an event in time").unwrap().unwrap()).unwrap());
+    }
 }
 
 async fn download(app: &Router, path: &str, user: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -64,7 +94,8 @@ async fn conversations_are_private_to_their_members() {
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let files = attachments::Files { store: Arc::new(object_store::memory::InMemory::new()), clamd: None };
-    let app = router(&format!("http://{}", listener.local_addr().unwrap()), db, Some(files));
+    let hub = events::Hub::new();
+    let app = router(&format!("http://{}", listener.local_addr().unwrap()), db.clone(), Some(files), hub.clone());
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
 
     let path = "/timu/conversations";
@@ -98,8 +129,38 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(request(&app, "GET", path, "invalid", Value::Null).await.0, StatusCode::UNAUTHORIZED);
     let messages = format!("{path}/{}/messages", dm["id"].as_str().unwrap());
     assert_eq!(request(&app, "GET", &messages, "lea", Value::Null).await, (StatusCode::OK, json!([])));
+    // Events: Léa and Paul listen; once the database is heard, everyone is told to read again.
+    let (mut lea_events, mut paul_events) = (events(&app, "lea").await, events(&app, "paul").await);
+    let relay = tokio::spawn(events::relay(db.clone(), hub));
+    assert_eq!(next_event(&mut lea_events).await, ("resync".into(), json!({})));
+    assert_eq!(next_event(&mut paul_events).await, ("resync".into(), json!({})));
     let (status, root) = request(&app, "POST", &messages, "alice", json!({"body":"Salut Léa"})).await;
     assert_eq!(status, StatusCode::CREATED);
+    // Léa hears of Alice's message, Paul, not a member, does not: his next event is his channel's.
+    let told = json!({"kind":"message","conversation_id":dm["id"],"message_id":root["id"]});
+    assert_eq!(next_event(&mut lea_events).await, ("message".into(), told));
+    let support = format!("{path}/{}/messages", channel.1["id"].as_str().unwrap());
+    let (_, note) = request(&app, "POST", &support, "alice", json!({"body":"Bienvenue"})).await;
+    let (name, data) = next_event(&mut paul_events).await;
+    assert_eq!((name.as_str(), &data["message_id"]), ("message", &note["id"]));
+    // What Paul reads is for him alone: Léa's next event is Alice's next message.
+    let read = format!("{path}/{}/read", channel.1["id"].as_str().unwrap());
+    assert_eq!(request(&app, "POST", &read, "paul", json!({"message_id":note["id"]})).await.0, StatusCode::NO_CONTENT);
+    let told = json!({"kind":"read","conversation_id":channel.1["id"]});
+    assert_eq!(next_event(&mut paul_events).await, ("read".into(), told));
+    let dm_id = uuid::Uuid::parse_str(dm["id"].as_str().unwrap()).unwrap();
+    events::publish(&db, events::Event::conversation(dm_id)).await.unwrap();
+    assert_eq!(next_event(&mut lea_events).await.0, "conversation");
+    // An emoji put on a message, then taken off: Léa sees both.
+    let eyes = format!("{messages}/{}/reactions", root["id"].as_str().unwrap());
+    let told = json!({"kind":"reaction","conversation_id":dm["id"],"message_id":root["id"]});
+    for active in [true, false] {
+        let input = json!({"emoji":"👀","active":active});
+        assert_eq!(request(&app, "POST", &eyes, "alice", input).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(next_event(&mut lea_events).await, ("reaction".into(), told.clone()));
+    }
+    drop((lea_events, paul_events));
+    relay.abort();
     assert_eq!(uuid::Uuid::parse_str(root["id"].as_str().unwrap()).unwrap().get_version_num(), 7);
     assert_eq!(root["conversation_id"], dm["id"]);
     assert_eq!(root["author_subject"], "alice");
