@@ -92,9 +92,27 @@ the same buckets once, by hand or with `rustfs/setup.sh`.
 ## Mail server storage
 
 `stalwart/config.json` tells the mail server where its data lives: the `stalwart` database, which
-holds everything it stores (messages, attachments, the search index, accounts and settings). The rest
-of its configuration lives there too, set by the sync service at each start. On a server of your own,
-give it your database's host and the `stalwart` role's password.
+holds its mailboxes, the search index, accounts and settings. The rest of its configuration lives
+there too, set by the sync service at each start. On a server of your own, give it your database's
+host and the `stalwart` role's password.
+
+The messages themselves, attachments included (an attachment is part of its message), are kept in
+an S3 bucket. The mail server reads where at start only, and moves no message from one storage to
+another: `stalwart/setup.sh` sets it before the server first starts, by starting it in recovery mode
+on its database for the time of one request. It runs in the mail server's image, with
+`stalwart/config.json`, and reads:
+
+| Variable | Meaning |
+| --- | --- |
+| `S3_URL` | The storage's address. |
+| `S3_REGION` | Its region; `us-east-1` when unset. |
+| `S3_BUCKET` | The bucket, which must exist. |
+| `S3_ACCESS_KEY` | The access key. |
+
+The mail server itself reads the secret key from its own `S3_SECRET_KEY`, at run time: it is not
+stored in its database. The script leaves a server already set up alone, and refuses one that keeps
+its messages elsewhere (in another bucket, or in its database once it has accounts), as they would
+become unreadable: start such a development stack over (`docker compose down -v`).
 
 Its search uses PostgreSQL's full-text search, which needs `postgres/stalwart.sql` run on the
 `stalwart` database as a superuser (`postgres-setup` does it in the development stack). The mail

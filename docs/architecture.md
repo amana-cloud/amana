@@ -57,12 +57,12 @@ serves JMAP, and checks every request's token itself. Amana relies on its manage
 or sent from the web app.
 
 **Database** (PostgreSQL). One server, with a database and a role of its own for each service that
-needs one: issuerd, [Timu](../timu/README.md) and the mail server, which keeps all its data there
-(messages, attachments, search index, settings). A service reaches its own database only, and never
+needs one: issuerd, [Timu](../timu/README.md) and the mail server, which keeps its mailboxes, search
+index and settings there. A service reaches its own database only, and never
 reads another's tables.
 
 **Object storage** (S3: RustFS in development). The files, one bucket for each service that stores
-some.
+some: the mail server's messages, attachments included.
 
 ## A request, end to end
 

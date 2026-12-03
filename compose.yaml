@@ -7,9 +7,10 @@
 #               told of each change by issuerd's webhooks; also Amana's backend API on http://localhost:8590
 #   - certs:    makes the certificate the sync service receives webhooks with (issuerd sends over HTTPS only)
 #   - postgres: the database server, one database and role per service that needs one (issuerd, Timu
-#               and the mail server, which keeps all its data there: messages, search index, settings),
+#               and the mail server, which keeps its mailboxes, search index and settings there),
 #               made by postgres-setup at each start (see docs/configuration.md#database)
-#   - rustfs:   S3 object storage, one bucket per service that stores files (the mail server),
+#   - rustfs:   S3 object storage, one bucket per service that stores files (the mail server's
+#               messages, attachments included),
 #               made by rustfs-setup at each start (see docs/configuration.md#object-storage)
 services:
   certs:
@@ -86,6 +87,23 @@ services:
       rustfs:
         condition: service_healthy
 
+  # Points the mail server's blob store at its bucket before it starts (stalwart/setup.sh).
+  stalwart-setup:
+    image: stalwartlabs/stalwart:v1.2.2 # the same as the mail server
+    entrypoint: ["/setup.sh"]
+    environment:
+      S3_URL: http://rustfs:9000
+      S3_BUCKET: stalwart
+      S3_ACCESS_KEY: amana-dev
+    volumes:
+      - ./stalwart/setup.sh:/setup.sh:ro
+      - ./stalwart/config.json:/etc/stalwart/config.json:ro
+    depends_on:
+      postgres-setup:
+        condition: service_completed_successfully
+      rustfs-setup:
+        condition: service_completed_successfully
+
   stalwart:
     image: stalwartlabs/stalwart:v1.2.2
     # The name the domains' MX records point to (otherwise the container's random id).
@@ -94,6 +112,8 @@ services:
     environment:
       # Development-only admin, reachable from this machine only (ports bound to 127.0.0.1).
       STALWART_RECOVERY_ADMIN: admin:amana-dev
+      # The blob store's secret key, read at run time: stalwart-setup does not store it.
+      S3_SECRET_KEY: amana-dev-rustfs
     ports:
       - "127.0.0.1:8580:8080" # HTTP: JMAP + web admin
       - "127.0.0.1:2525:25" # SMTP (incoming)
@@ -106,7 +126,7 @@ services:
       # creates the mail domain instead.
       - ./stalwart/config.json:/etc/stalwart/config.json:ro
     depends_on:
-      postgres-setup:
+      stalwart-setup:
         condition: service_completed_successfully
 
   clamav:
