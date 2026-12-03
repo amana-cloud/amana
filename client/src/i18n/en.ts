@@ -376,7 +376,6 @@ export const en: Messages = {
   timuChannels: 'Channels',
   timuChannel: 'Channel',
   timuDirect: 'Direct messages',
-  timuDirectory: 'Directory',
   timuPick: 'Choose a colleague to message.',
   timuKeyboard: 'Enter to send · Shift + Enter for a new line',
   timuEmoji: 'Add an emoji',

@@ -61,7 +61,7 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
           {history.hasNextPage && (
             <button
               type="button"
-              className="btn btn-secondary mx-auto mb-4 flex"
+              className="btn btn-secondary btn-sm mx-auto mb-2 flex"
               disabled={history.isFetchingNextPage}
               onClick={() => void history.fetchNextPage()}
             >
@@ -77,15 +77,15 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
             </p>
           )}
           {history.isPending && (
-            <p role="status" className="text-fg-muted">
+            <p role="status" className="timu-note">
               {t.loadingList}
             </p>
           )}
           {history.isSuccess && !messages.length && (
             <div className="timu-first">
               {badge}
-              <h3 className="mt-3 text-2xl font-bold tracking-tight wrap-anywhere">{title}</h3>
-              <p className="text-fg-muted mt-1">{t.timuFirst}</p>
+              <h3>{title}</h3>
+              <p>{t.timuFirst}</p>
             </div>
           )}
           <ol aria-label={t.timuHistory}>
@@ -98,37 +98,38 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
                 prev.author_subject === m.author_subject &&
                 m.created_at_ms - prev.created_at_ms < 5 * 60_000;
               const author = person(m.author_subject);
+              const clock = time.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
               return (
-                <li key={m.id}>
+                <li key={m.id} className={grouped ? undefined : 'timu-first-of-group'}>
                   {newDay && (
                     <div className="timu-day">
-                      <span className="border-line flex-1 border-t" />
                       <time dateTime={time.toISOString()}>
                         {time.toDateString() === today ? t.today : time.toLocaleDateString(lang, { dateStyle: 'long' })}
                       </time>
-                      <span className="border-line flex-1 border-t" />
                     </div>
                   )}
-                  {grouped ? (
-                    <p className="timu-continuation wrap-anywhere whitespace-pre-wrap">{m.body}</p>
-                  ) : (
-                    <div className="timu-post">
-                      <Avatar contact={author} size={38} />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-baseline gap-2">
-                          <strong className="font-semibold">{author.name}</strong>
-                          <time
-                            className="text-fg-muted text-xs"
-                            dateTime={time.toISOString()}
-                            title={time.toLocaleString(lang)}
-                          >
-                            {time.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}
+                  <div className="timu-message">
+                    <div className="timu-gutter">
+                      {grouped ? (
+                        <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
+                          {clock}
+                        </time>
+                      ) : (
+                        <Avatar contact={author} size={36} />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      {!grouped && (
+                        <div className="timu-meta">
+                          <strong>{author.name}</strong>
+                          <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
+                            {clock}
                           </time>
                         </div>
-                        <p className="wrap-anywhere whitespace-pre-wrap">{m.body}</p>
-                      </div>
+                      )}
+                      <p className="timu-body wrap-anywhere whitespace-pre-wrap">{m.body}</p>
                     </div>
-                  )}
+                  </div>
                 </li>
               );
             })}
@@ -178,7 +179,7 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
               title={t.timuEmoji}
               popoverTarget={emojiId}
             >
-              <Smile size={19} />
+              <Smile size={18} aria-hidden="true" />
             </button>
             <fieldset ref={emojiMenu} id={emojiId} popover="auto" className="timu-emoji-menu" aria-label={t.timuEmoji}>
               {['🙂', '👍', '❤️', '🎉', '👋', '🙌', '💡', '✅'].map((emoji) => (
@@ -205,7 +206,7 @@ export function ChatHistory({ api, id, title, placeholder, badge, person, body, 
               aria-label={t.send}
               disabled={!body.trim() || tooLong || send.isPending}
             >
-              <Send size={15} />
+              <Send size={14} aria-hidden="true" />
               <span>{t.send}</span>
             </button>
           </div>

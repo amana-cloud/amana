@@ -406,7 +406,6 @@ export const fr = {
   timuChannels: 'Canaux',
   timuChannel: 'Canal',
   timuDirect: 'Messages directs',
-  timuDirectory: 'Annuaire',
   timuPick: 'Choisissez un collègue à qui écrire.',
   timuKeyboard: 'Entrée pour envoyer · Maj + Entrée pour aller à la ligne',
   timuEmoji: 'Ajouter un émoji',
