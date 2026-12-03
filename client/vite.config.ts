@@ -64,6 +64,7 @@ export default defineConfig(({ mode }) => ({
     // API, and the mail server's JMAP it relays.
     proxy: {
       '/jmap': { target: 'http://127.0.0.1:8590', changeOrigin: true },
+      '/timu': { target: 'http://127.0.0.1:8591', changeOrigin: true },
       '/api': { target: 'http://127.0.0.1:8590', changeOrigin: true },
     },
   },

@@ -1,7 +1,7 @@
 # Amana's Rust services and the code they share.
 [workspace]
 resolver = "3"
-members = ["sync", "crates/identity"]
+members = ["sync", "timu", "crates/identity"]
 
 [profile.release]
 strip = true

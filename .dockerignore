@@ -5,4 +5,5 @@
 !crates/
 !sync/Cargo.toml
 !sync/src/
+!timu/
 **/target
