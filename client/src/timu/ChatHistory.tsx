@@ -1,12 +1,15 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquareText, Reply, Send, Smile } from 'lucide-react';
+import { MessageSquareText, Reply, Send, Smile, SmilePlus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
-import { type ChatMessage, nextPage, type TimuApi } from './api';
+import { type ChatMessage, nextPage, type Reaction, type TimuApi } from './api';
 import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
+
+/** The reactions offered on a message. */
+const REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '🙏', '✅', '🔥'];
 
 /** Tells the rest of Amana (the notification center) that Timu messages were read. */
 export const TIMU_READ = 'amana:timu-read';
@@ -113,6 +116,25 @@ export function ChatHistory({
     if (next?.query !== suggest?.query) setPicked(0);
   };
   const people = me ? [...members, me] : members;
+  /** The message whose reactions are offered, from its actions. */
+  const [picking, setPicking] = useState<string | null>(null);
+  const react = useMutation({
+    mutationFn: ({ message, emoji, active }: { message: string; emoji: string; active: boolean }) =>
+      api.react(id, message, emoji, active),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ['messages', id] });
+      void client.invalidateQueries({ queryKey: ['replies', id] });
+    },
+  });
+  const toggle = (message: string, emoji: string, mine: boolean) => {
+    setPicking(null);
+    react.mutate({ message, emoji, active: !mine });
+  };
+  const reactedBy = (reaction: Reaction) =>
+    t.timuReactedBy(
+      reaction.subjects.map((subject) => (subject === me?.id ? t.timuYou : person(subject).name)),
+      reaction.emoji,
+    );
   const send = useMutation({
     mutationFn: (text: string) => api.send(id, text, mentionsIn(text, members), thread),
     onSuccess: () => {
@@ -193,8 +215,45 @@ export function ChatHistory({
                     <div className="timu-thread-divider">{t.timuReplyCount(messages.length - 1)}</div>
                   )}
                   <div className={cx('timu-message', forMe && 'timu-for-me')}>
-                    {onReply && (
-                      <div className="timu-message-actions">
+                    <div
+                      role="toolbar"
+                      aria-label={t.timuMessageActions}
+                      className={cx('timu-message-actions', picking === m.id && 'timu-picking')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && picking === m.id) {
+                          e.stopPropagation();
+                          setPicking(null);
+                        }
+                      }}
+                    >
+                      {picking === m.id &&
+                        REACTIONS.map((emoji) => {
+                          const mine = !!m.reactions?.some(
+                            (r) => r.emoji === emoji && r.subjects.includes(me?.id ?? ''),
+                          );
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className="timu-quick-reaction"
+                              aria-label={t.timuReactWith(emoji)}
+                              aria-pressed={mine}
+                              onClick={() => toggle(m.id, emoji, mine)}
+                            >
+                              {emoji}
+                            </button>
+                          );
+                        })}
+                      <button
+                        type="button"
+                        aria-label={t.timuReact}
+                        title={t.timuReact}
+                        aria-expanded={picking === m.id}
+                        onClick={() => setPicking(picking === m.id ? null : m.id)}
+                      >
+                        <SmilePlus size={15} aria-hidden="true" />
+                      </button>
+                      {onReply && (
                         <button
                           type="button"
                           aria-label={t.timuReplyTo(author.name)}
@@ -203,8 +262,8 @@ export function ChatHistory({
                         >
                           <Reply size={15} aria-hidden="true" />
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                     <div className="timu-gutter">
                       {grouped ? (
                         <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
@@ -239,6 +298,36 @@ export function ChatHistory({
                           ),
                         )}
                       </p>
+                      {!!m.reactions?.length && (
+                        <div className="timu-reactions">
+                          {m.reactions.map((reaction) => {
+                            const mine = reaction.subjects.includes(me?.id ?? '');
+                            return (
+                              <button
+                                key={reaction.emoji}
+                                type="button"
+                                className="timu-reaction"
+                                aria-pressed={mine}
+                                aria-label={reactedBy(reaction)}
+                                title={reactedBy(reaction)}
+                                onClick={() => toggle(m.id, reaction.emoji, mine)}
+                              >
+                                <span aria-hidden="true">{reaction.emoji}</span>
+                                <span aria-hidden="true">{reaction.subjects.length}</span>
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            className="timu-reaction timu-reaction-add"
+                            aria-label={t.timuReact}
+                            title={t.timuReact}
+                            onClick={() => setPicking(picking === m.id ? null : m.id)}
+                          >
+                            <SmilePlus size={14} aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
                       {!thread && !!m.reply_count && onReply && (
                         <button type="button" className="timu-thread-link" onClick={() => onReply(m)}>
                           <MessageSquareText size={14} aria-hidden="true" />

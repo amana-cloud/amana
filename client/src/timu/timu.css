@@ -588,7 +588,8 @@
   opacity: 0;
 }
 .timu-message:hover .timu-message-actions,
-.timu-message-actions:focus-within {
+.timu-message-actions:focus-within,
+.timu-message-actions.timu-picking {
   opacity: 1;
 }
 .timu-message-actions button {
@@ -602,6 +603,52 @@
 .timu-message-actions button:hover {
   background: var(--control-transparent-bgColor-hover);
   color: var(--fgColor-default);
+}
+.timu-message-actions .timu-quick-reaction {
+  font-size: 17px;
+  width: 30px;
+}
+.timu-message-actions .timu-quick-reaction[aria-pressed="true"] {
+  background: var(--bgColor-accent-muted);
+}
+/* Reactions under the message: one pill per emoji, the person's own in the accent color. */
+.timu-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.timu-reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: 999px;
+  background: var(--bgColor-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fgColor-muted);
+  transition:
+    border-color var(--duration-fast) ease,
+    background var(--duration-fast) ease;
+}
+.timu-reaction:hover {
+  border-color: var(--borderColor-emphasis);
+}
+.timu-reaction[aria-pressed="true"] {
+  border-color: var(--fgColor-accent);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+  font-weight: 600;
+}
+.timu-reaction-add {
+  opacity: 0;
+}
+.timu-message:hover .timu-reaction-add,
+.timu-reaction-add:focus-visible {
+  opacity: 1;
 }
 .timu-thread-link {
   display: inline-flex;

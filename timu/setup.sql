@@ -15,3 +15,7 @@ SELECT to_regclass('public.notification') IS NULL AS needs_notifications \gset
 \if :needs_notifications
 \ir migrations/0003_notifications.sql
 \endif
+SELECT to_regclass('public.reaction') IS NULL AS needs_reactions \gset
+\if :needs_reactions
+\ir migrations/0004_reactions.sql
+\endif

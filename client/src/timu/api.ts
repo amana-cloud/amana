@@ -18,6 +18,13 @@ export interface ChatMessage {
   /** Of a message with a thread: how many replies, and when the last one came. */
   reply_count?: number;
   last_reply_at_ms?: number | null;
+  /** The emojis put on the message, each with who put it, in the order they were first put. */
+  reactions?: Reaction[];
+}
+
+export interface Reaction {
+  emoji: string;
+  subjects: string[];
 }
 
 /** A conversation with messages the person has not read, and how many of them name them. */
@@ -59,6 +66,8 @@ export interface TimuApi {
   replies(id: string, root: string): Promise<ChatMessage[]>;
   /** The thread was seen: its notifications are read. */
   readThread(id: string, root: string): Promise<void>;
+  /** Puts an emoji on a message, or takes the person's off. */
+  react(id: string, messageId: string, emoji: string, active: boolean): Promise<void>;
   /** Everything up to this message is read. */
   markRead(id: string, messageId: string): Promise<void>;
   unread(): Promise<Unread[]>;
@@ -106,6 +115,8 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
       request(messages(id), { body, mentions, ...(parentId ? { parent_id: parentId } : {}) }),
     replies: (id, root) => request(`${messages(id)}/${encodeURIComponent(root)}/replies`),
     readThread: (id, root) => request(`${messages(id)}/${encodeURIComponent(root)}/read`, {}),
+    react: (id, messageId, emoji, active) =>
+      request(`${messages(id)}/${encodeURIComponent(messageId)}/reactions`, { emoji, active }),
     markRead: (id, messageId) => request(`/${encodeURIComponent(id)}/read`, { message_id: messageId }),
     unread: () => fetchJson('/timu/unread'),
     notifications: () => fetchJson('/timu/notifications'),

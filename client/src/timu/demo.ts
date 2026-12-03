@@ -69,9 +69,18 @@ export function createDemoChat(you: string, designer: string, engineer: string):
       ],
     ],
   ]);
+  /** Who put which emoji on each message, in order. */
+  const reactions = new Map<string, { emoji: string; subjects: string[] }[]>([
+    [review.id, [{ emoji: '🎉', subjects: [engineer] }]],
+  ]);
   const withThread = (m: ChatMessage): ChatMessage => {
     const replies = threads.get(m.id) ?? [];
-    return { ...m, reply_count: replies.length, last_reply_at_ms: replies.at(-1)?.created_at_ms ?? null };
+    return {
+      ...m,
+      reply_count: replies.length,
+      last_reply_at_ms: replies.at(-1)?.created_at_ms ?? null,
+      reactions: reactions.get(m.id) ?? [],
+    };
   };
   const messages = new Map<string, ChatMessage[]>([
     [general.id, []],
@@ -190,7 +199,18 @@ export function createDemoChat(you: string, designer: string, engineer: string):
     replies: async (id, root) => {
       const message = messages.get(id)?.find((m) => m.id === root);
       if (!message) throw new Error('Unknown thread');
-      return [withThread(message), ...(threads.get(root) ?? [])];
+      return [withThread(message), ...(threads.get(root) ?? []).map(withThread)];
+    },
+    react: async (_id, messageId, emoji, active) => {
+      const list = (reactions.get(messageId) ?? []).map((r) => ({ ...r, subjects: [...r.subjects] }));
+      const entry = list.find((r) => r.emoji === emoji);
+      if (active && !entry) list.push({ emoji, subjects: [you] });
+      else if (active && entry && !entry.subjects.includes(you)) entry.subjects.push(you);
+      else if (!active && entry) entry.subjects = entry.subjects.filter((s) => s !== you);
+      reactions.set(
+        messageId,
+        list.filter((r) => r.subjects.length),
+      );
     },
     readThread: async (_id, root) => {
       for (const reply of threads.get(root) ?? []) readNotices.add(reply.id);

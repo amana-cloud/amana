@@ -397,6 +397,12 @@ export const en: Messages = {
   timuStartGroup: 'Start group conversation',
   timuRemoveRecipient: (name: string) => `Remove ${name}`,
   timuMentionSomeone: 'Mention someone',
+  timuReact: 'React',
+  timuMessageActions: 'Message actions',
+  timuReactWith: (emoji: string) => `React with ${emoji}`,
+  timuYou: 'you',
+  timuReactedBy: (names: string[], emoji: string) =>
+    `${new Intl.ListFormat('en', { type: 'conjunction' }).format(names)}: ${emoji}`,
   timuReply: 'Reply',
   timuReplyTo: (name: string) => `Reply to ${name}`,
   timuReplyCount: (count: number) => (count === 1 ? '1 reply' : `${count} replies`),

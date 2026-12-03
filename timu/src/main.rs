@@ -89,6 +89,7 @@ fn router(sync_url: &str, db: PgPool) -> Router {
         .route("/timu/conversations/{id}/read", post(messages::read))
         .route("/timu/conversations/{id}/messages/{root}/replies", get(messages::replies))
         .route("/timu/conversations/{id}/messages/{root}/read", post(messages::read_thread))
+        .route("/timu/conversations/{id}/messages/{root}/reactions", post(messages::react))
         .route("/timu/unread", get(messages::unread))
         .route("/timu/notifications", get(messages::notifications))
         .route("/timu/notifications/read", post(messages::read_notifications))

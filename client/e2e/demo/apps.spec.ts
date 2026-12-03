@@ -352,3 +352,26 @@ test('a Timu message is answered in its thread, the conversation counting the re
   await review.getByRole('button', { name: 'Répondre à Camille Laurent' }).click();
   await expect(thread.getByText('Je m’occupe des écrans de réglages.')).toBeVisible();
 });
+
+test('a Timu message takes emoji reactions, each person’s own toggled', async ({ mailbox, page }) => {
+  await page.route('**/timu/health', (route) => route.fulfill({ status: 200, body: '' }));
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('link', { name: 'Timu' }).click();
+  await page.getByRole('button', { name: 'produit' }).click();
+  const review = page
+    .getByRole('list', { name: 'Historique de la discussion' })
+    .first()
+    .getByRole('listitem')
+    .filter({ hasText: 'Les maquettes sont prêtes' });
+  await expect(review.getByRole('button', { name: 'Hugo Bernard : 🎉' })).toBeVisible();
+  await review.getByRole('button', { name: 'Hugo Bernard : 🎉' }).click();
+  await expect(review.getByRole('button', { name: 'Hugo Bernard et vous : 🎉' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await review.getByRole('toolbar', { name: 'Actions du message' }).getByRole('button', { name: 'Réagir' }).click();
+  await review.getByRole('button', { name: 'Réagir avec 👍' }).click();
+  await expect(review.getByRole('button', { name: 'vous : 👍' })).toBeVisible();
+  await review.getByRole('button', { name: 'vous : 👍' }).click();
+  await expect(review.getByRole('button', { name: 'vous : 👍' })).toHaveCount(0);
+});

@@ -427,6 +427,12 @@ export const fr = {
   timuStartGroup: 'Créer la discussion de groupe',
   timuRemoveRecipient: (name: string) => `Retirer ${name}`,
   timuMentionSomeone: 'Mentionner quelqu’un',
+  timuReact: 'Réagir',
+  timuMessageActions: 'Actions du message',
+  timuReactWith: (emoji: string) => `Réagir avec ${emoji}`,
+  timuYou: 'vous',
+  timuReactedBy: (names: string[], emoji: string) =>
+    `${new Intl.ListFormat('fr', { type: 'conjunction' }).format(names)} : ${emoji}`,
   timuReply: 'Répondre',
   timuReplyTo: (name: string) => `Répondre à ${name}`,
   timuReplyCount: (count: number) => (count > 1 ? `${count} réponses` : '1 réponse'),

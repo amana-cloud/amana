@@ -26,6 +26,7 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0001_conversations.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0002_channel_visibility.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0003_notifications.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0004_reactions.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -95,6 +96,31 @@ async fn conversations_are_private_to_their_members() {
     let replies = request(&app, "GET", &thread, "alice", Value::Null).await.1;
     let ids: Vec<_> = replies.as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
     assert_eq!(ids, [root["id"].clone(), reply["id"].clone()]);
+    // Reactions: one per person and emoji, shown with who put them, taken off by their author.
+    let reactions = format!("{messages}/{}/reactions", root["id"].as_str().unwrap());
+    for (user, emoji) in [("lea", "👍"), ("alice", "👍"), ("lea", "🎉"), ("lea", "👍")] {
+        let input = json!({"emoji":emoji,"active":true});
+        assert_eq!(request(&app, "POST", &reactions, user, input).await.0, StatusCode::NO_CONTENT);
+    }
+    let shown = request(&app, "GET", &messages, "alice", Value::Null).await.1;
+    assert_eq!(
+        shown[0]["reactions"],
+        json!([{"emoji":"👍","subjects":["lea","alice"]},{"emoji":"🎉","subjects":["lea"]}])
+    );
+    let off = json!({"emoji":"🎉","active":false});
+    assert_eq!(request(&app, "POST", &reactions, "lea", off).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        request(&app, "GET", &thread, "lea", Value::Null).await.1[0]["reactions"],
+        json!([{"emoji":"👍","subjects":["lea","alice"]}])
+    );
+    for (user, input) in [
+        ("paul", json!({"emoji":"👍","active":true})),
+        ("lea", json!({"emoji":" ","active":true})),
+        ("lea", json!({"emoji":"x".repeat(33),"active":true})),
+    ] {
+        let status = request(&app, "POST", &reactions, user, input).await.0;
+        assert!(matches!(status, StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST), "{user}: {status}");
+    }
     let not_a_thread = format!("{messages}/{}/replies", reply["id"].as_str().unwrap());
     assert_eq!(request(&app, "GET", &not_a_thread, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
     assert_eq!(request(&app, "GET", &thread, "paul", Value::Null).await.0, StatusCode::NOT_FOUND);

@@ -28,6 +28,8 @@ pub(crate) struct Message {
     /// Of a message with a thread: how many replies, and when the last one came.
     reply_count: i64,
     last_reply_at_ms: Option<i64>,
+    /// `[{"emoji":"👍","subjects":["…"]}]`, in the order the emojis were first put.
+    reactions: serde_json::Value,
 }
 
 /// The columns of a message as the API shows it, from `m`, its thread counted.
@@ -35,7 +37,12 @@ const MESSAGE: &str = "m.id, m.conversation_id, m.author_subject, convert_from(m
     floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms,
     (SELECT count(*) FROM message r WHERE r.parent_id = m.id) AS reply_count,
     (SELECT floor(extract(epoch FROM max(r.created_at)) * 1000)::bigint FROM message r WHERE r.parent_id = m.id)
-        AS last_reply_at_ms";
+        AS last_reply_at_ms,
+    coalesce((
+        SELECT json_agg(json_build_object('emoji', emoji, 'subjects', subjects) ORDER BY first)
+        FROM (SELECT emoji, array_agg(subject ORDER BY created_at) AS subjects, min(created_at) AS first
+              FROM reaction WHERE message_id = m.id GROUP BY emoji) g
+    ), '[]'::json) AS reactions";
 
 pub(crate) async fn send(
     person: Person,
@@ -78,7 +85,7 @@ pub(crate) async fn send(
          )
          SELECT id, conversation_id, author_subject, convert_from(body, 'UTF8') AS body, parent_id,
                 floor(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms,
-                0::bigint AS reply_count, NULL::bigint AS last_reply_at_ms FROM sent",
+                0::bigint AS reply_count, NULL::bigint AS last_reply_at_ms, '[]'::json AS reactions FROM sent",
     )
     .bind(id)
     .bind(&person.id)
@@ -322,5 +329,47 @@ pub(crate) async fn read_thread(
     .execute(&state.db)
     .await
     .map_err(db_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct React {
+    emoji: String,
+    /// Put the emoji on the message, or take it off.
+    active: bool,
+}
+
+/// A member puts an emoji on a message of their conversation, or takes theirs off.
+pub(crate) async fn react(
+    person: Person,
+    State(state): State<App>,
+    Path((id, message)): Path<(Uuid, Uuid)>,
+    Json(input): Json<React>,
+) -> Result<StatusCode, StatusCode> {
+    let emoji = input.emoji.trim();
+    if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(char::is_whitespace) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM message m JOIN conversation_member cm ON cm.conversation_id = m.conversation_id
+             WHERE m.id = $1 AND m.conversation_id = $2 AND cm.subject = $3)",
+    )
+    .bind(message)
+    .bind(id)
+    .bind(&person.id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(db_error)?;
+    if !allowed {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let query = if input.active {
+        "INSERT INTO reaction (message_id, subject, emoji) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM reaction WHERE message_id = $1 AND subject = $2 AND emoji = $3"
+    };
+    sqlx::query(query).bind(message).bind(person.id).bind(emoji).execute(&state.db).await.map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -15,6 +15,7 @@ Use the Amana bearer token for every route except `GET /timu/health`.
 | GET /timu/conversations/{id}/messages | Lists the conversation's top-level messages. Each includes the author's subject, the timestamp in Unix milliseconds (`created_at_ms`), and its thread's `reply_count` and `last_reply_at_ms`. |
 | GET /timu/conversations/{id}/messages/{root}/replies | The thread: the top-level message, then its replies, oldest first. |
 | POST /timu/conversations/{id}/messages/{root}/read | The thread was seen: clears the caller's notifications of its replies. Returns 204. |
+| POST /timu/conversations/{id}/messages/{message}/reactions | `{"emoji":"👍","active":true}` puts an emoji on a message, `"active":false` takes the caller's off. Returns 204. Messages list theirs as `reactions`: `[{"emoji","subjects"}]`. |
 | POST /timu/conversations/{id}/read | `{"message_id":"…"}` marks the conversation read up to that message, and clears the caller's notifications it covers. Returns 204. |
 | GET /timu/unread | The caller's conversations with unread messages: `{"conversation_id","unread","mentions"}`. |
 | GET /timu/notifications | The caller's notifications, newest first (50, `?before=` for more), read ones included. |
