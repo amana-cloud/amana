@@ -233,9 +233,23 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     // A change given up after its tries: the list shows the server's state again.
     notify(failed.length > 0 ? t.changeLost : t.syncError);
   });
+  /**
+   * A draft open in the reader, saved again under a new subject: the server makes the new version a
+   * conversation of its own, which the reader opens once it is loaded.
+   */
+  const followDraft = useRef<string | null>(null);
+  const openRow = useRef<string | null>(null);
+  const emailsById = useRef(new Map<string, Email>());
+  const persistFollowed = async (previousId: string | undefined, message: Email | null) => {
+    const before = previousId ? emailsById.current.get(previousId) : undefined;
+    const following = Boolean(before && openRow.current && row(before) === openRow.current);
+    const result = await persistDraft(previousId, message);
+    if (following && result.id) followDraft.current = result.id;
+    return result;
+  };
   /** The message being written, kept in Drafts as it goes. */
   const composer = useComposer(initialDraft, {
-    persist: persistDraft,
+    persist: persistFollowed,
     storeAs: (value, folder, scheduled) => storeAs(value, folder, scheduled),
     notify: (text, undo) =>
       notify(
@@ -386,6 +400,17 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return horizon ? all.filter((c) => c.latest.date >= horizon) : all;
   }, [threads, scope, match, tabsActive, category, senderRules, list.window, deferredQuery]);
   const listLoading = Boolean(list.window?.loading || !list.window);
+
+  openRow.current = selectedId;
+  const emailIndex = useMemo(() => new Map(emails.map((e) => [e.id, e])), [emails]);
+  emailsById.current = emailIndex;
+  useEffect(() => {
+    const id = followDraft.current;
+    const draft = id ? emailIndex.get(id) : undefined;
+    if (!draft) return;
+    followDraft.current = null;
+    setSelectedId(row(draft));
+  }, [emailIndex, row]);
 
   const selected = useMemo(() => {
     const listed = conversations.find((c) => c.id === selectedId);
