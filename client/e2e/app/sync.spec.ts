@@ -84,9 +84,9 @@ test('archiving and its undo keep a star another client added meanwhile', async 
   await archiveAndUndoWhileStarredElsewhere(mailbox);
 });
 
-// App bug: after the undo the row often stays unstarred, though the server has the star, until
-// something else makes the app read the server again (showing the tab again does).
-test.fixme('the star another client added shows after archiving and its undo', async ({ mailbox }) => {
+// The reload that read the star came while the archive was on its way: set aside then, the star is
+// read again once the changes are acknowledged.
+test('the star another client added shows after archiving and its undo', async ({ mailbox }) => {
   await archiveAndUndoWhileStarredElsewhere(mailbox);
   await expect(mailbox.row(TEAM_MEETING).getByRole('button', { name: 'Retirer des favoris' })).toBeVisible();
 });

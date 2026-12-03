@@ -103,6 +103,11 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
   const lastRefresh = useRef(0);
   /** When the last change of each message was acknowledged, on the clock. */
   const written = useRef(new Map<string, number>());
+  /**
+   * A refresh kept the local copy of messages with a change on its way, setting the server's aside:
+   * what another client changed in them meanwhile is read again once the changes are acknowledged.
+   */
+  const setAside = useRef(false);
   const errorRef = useRef(onError);
   errorRef.current = onError;
 
@@ -123,6 +128,7 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
         else written.current.delete(id);
       }
       const next = byId(loaded);
+      if ([...waiting].some((id) => next.has(id))) setAside.current = true;
       for (const id of waiting) {
         const sent = server.current.get(id);
         if (sent) next.set(id, sent);
@@ -140,10 +146,17 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       setAccounts(box.accounts);
       setGeneration(box.generation);
       setVersion((v) => v + 1);
+      // Read before changes it could not show were acknowledged, and none left to send: read again.
+      if (setAside.current && waiting.size > 0 && queue.current.length === 0 && !sending.current) {
+        setAside.current = false;
+        window.setTimeout(() => refreshRef.current());
+      }
     } catch (error) {
       errorRef.current(error, []);
     }
   }, [source]);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
 
   /** Deletions the server answered for: no longer kept to send again. */
   const settleDestroys = useCallback(
@@ -199,6 +212,11 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
         for (const change of pending.changes) written.current.set(idOf(change), at);
         // Created messages get their server id (and sent ones their place in "Sent") on reload.
         if (pending.changes.some((c) => c.type === 'create')) refresh();
+      }
+      // Everything acknowledged: what a refresh set aside meanwhile is read again.
+      if (setAside.current) {
+        setAside.current = false;
+        refresh();
       }
     } finally {
       sending.current = false;
