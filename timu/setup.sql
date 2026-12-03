@@ -19,3 +19,7 @@ SELECT to_regclass('public.reaction') IS NULL AS needs_reactions \gset
 \if :needs_reactions
 \ir migrations/0004_reactions.sql
 \endif
+SELECT to_regclass('public.attachment') IS NULL AS needs_attachments \gset
+\if :needs_attachments
+\ir migrations/0005_attachments.sql
+\endif

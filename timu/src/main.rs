@@ -1,9 +1,10 @@
+mod attachments;
 mod conversations;
 mod messages;
 
-use std::{env, time::Duration};
+use std::{env, sync::Arc, time::Duration};
 
-use axum::extract::FromRequestParts;
+use axum::extract::{DefaultBodyLimit, FromRequestParts};
 use axum::http::{StatusCode, header, request::Parts};
 use axum::{
     Json, Router,
@@ -18,6 +19,8 @@ struct App {
     me_url: String,
     agent: Agent,
     db: PgPool,
+    /// Where attachments are kept; none when no storage is set, and attachments are refused.
+    files: Option<attachments::Files>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,14 +73,14 @@ async fn me(person: Person) -> Json<Person> {
     Json(person)
 }
 
-fn router(sync_url: &str, db: PgPool) -> Router {
+fn router(sync_url: &str, db: PgPool, files: Option<attachments::Files>) -> Router {
     let agent = Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();
-    let state = App { me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db };
+    let state = App { me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db, files };
     Router::new()
         .route("/timu/health", get(|| async { StatusCode::OK }))
         .route("/timu/me", get(me))
@@ -90,6 +93,11 @@ fn router(sync_url: &str, db: PgPool) -> Router {
         .route("/timu/conversations/{id}/messages/{root}/replies", get(messages::replies))
         .route("/timu/conversations/{id}/messages/{root}/read", post(messages::read_thread))
         .route("/timu/conversations/{id}/messages/{root}/reactions", post(messages::react))
+        .route(
+            "/timu/conversations/{id}/attachments",
+            post(attachments::upload).layer(DefaultBodyLimit::max(attachments::MAX_SIZE)),
+        )
+        .route("/timu/conversations/{id}/attachments/{attachment}", get(attachments::download))
         .route("/timu/unread", get(messages::unread))
         .route("/timu/notifications", get(messages::notifications))
         .route("/timu/notifications/read", post(messages::read_notifications))
@@ -102,9 +110,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sync = env::var("SYNC_URL").unwrap_or_else(|_| "http://127.0.0.1:8590".into());
     let url = env::var("TIMU_DATABASE_URL").unwrap_or_else(|_| "postgresql:///timu?user=timu".into());
     let db = PgPoolOptions::new().connect_lazy(&url)?;
+    let files = files()?;
+    if let Some(files) = &files {
+        tokio::spawn(attachments::remove_unsent(db.clone(), files.clone()));
+    } else {
+        eprintln!("Timu: no TIMU_S3_BUCKET, attachments are refused");
+    }
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("Timu listening on {}", listener.local_addr()?);
-    Ok(axum::serve(listener, router(&sync, db)).await?)
+    Ok(axum::serve(listener, router(&sync, db, files)).await?)
+}
+
+/// The S3 bucket attachments are kept in, from TIMU_S3_*, and the antivirus from TIMU_CLAMD.
+fn files() -> Result<Option<attachments::Files>, Box<dyn std::error::Error>> {
+    let var = |name: &str| env::var(name).ok().filter(|v| !v.is_empty());
+    let Some(bucket) = var("TIMU_S3_BUCKET") else { return Ok(None) };
+    let required = |name: &str| var(name).ok_or_else(|| format!("{name} must be set with TIMU_S3_BUCKET"));
+    let url = required("TIMU_S3_URL")?;
+    let store = object_store::aws::AmazonS3Builder::new()
+        .with_bucket_name(bucket)
+        .with_endpoint(&url)
+        .with_allow_http(url.starts_with("http://"))
+        .with_region(var("TIMU_S3_REGION").unwrap_or_else(|| "us-east-1".into()))
+        .with_access_key_id(required("TIMU_S3_ACCESS_KEY")?)
+        .with_secret_access_key(required("TIMU_S3_SECRET_KEY")?)
+        // Self-hosted storage names the bucket in the path, not as a subdomain.
+        .with_virtual_hosted_style_request(false)
+        .build()?;
+    Ok(Some(attachments::Files { store: Arc::new(store), clamd: var("TIMU_CLAMD") }))
 }
 
 #[cfg(test)]
@@ -129,7 +162,7 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let db = PgPoolOptions::new().connect_lazy("postgresql:///timu").unwrap();
-        let app = router(&format!("http://{}", listener.local_addr().unwrap()), db);
+        let app = router(&format!("http://{}", listener.local_addr().unwrap()), db, None);
         let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
         let call = |path, token: Option<&str>| {
             let mut request = Request::get(path);
