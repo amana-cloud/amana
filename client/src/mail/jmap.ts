@@ -1798,13 +1798,20 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       ids = await queryAll('Email/query', [MAIL], { accountId, filter });
     }
     if (ids.length === 0) return [];
-    const refused = new Set(
-      patch === null
-        ? await setEach({}, ids)
-        : await setEach(Object.fromEntries(ids.map((id) => [id, jmapPatch(patch)])), []),
-    );
-    if (refused.size > 0) console.warn(`${refused.size} messages refused the change`);
-    return ids.filter((id) => !refused.has(id));
+    const change = (some: string[]) =>
+      patch === null ? setEach({}, some) : setEach(Object.fromEntries(some.map((id) => [id, jmapPatch(patch)])), []);
+    // The messages the list holds are changed at the same moment, one by one: the server turns down
+    // those it is changing already ("another process modified this message"). The same change is
+    // asked again for them, a little later.
+    let refused = await change(ids);
+    for (let tries = 0; refused.length > 0 && tries < 4; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** tries));
+      refused = await change(refused);
+    }
+    const kept = new Set(refused);
+    const changed = ids.filter((id) => !kept.has(id));
+    if (refused.length > 0) throw new PartlyRefusedError(refused, changed);
+    return changed;
   }
 
   /** Stops a message held back, and puts it back in Drafts. */

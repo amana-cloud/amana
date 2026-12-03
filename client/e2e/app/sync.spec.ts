@@ -220,11 +220,9 @@ for (const [when, event] of [
   });
 }
 
-// App bug: the change of the loaded conversations and the one of the whole folder (bulk) are sent at
-// once; the mail server turns the later one down ("Another process modified this message"), and the
-// app drops it with a console warning, neither tried again nor told: the conversations never loaded
-// stay in the folder, and the undo leaves the loaded ones in the trash.
-test.fixme('every conversation of a folder can be selected and deleted, those not loaded too', async ({ mailbox }) => {
+// The loaded conversations and the whole folder are changed at the same moment: the mail server turns
+// down part of the second change at first, and the app asks it again.
+test('every conversation of a folder can be selected and deleted, those not loaded too', async ({ mailbox }) => {
   const client = await otherClient(mailbox.person.username);
   // More than a page: the folder holds conversations the list never loads.
   await client.add('archive', 60);

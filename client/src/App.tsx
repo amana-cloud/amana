@@ -56,6 +56,7 @@ import {
   type ListQuery,
   type Mailbox,
   type MailSource,
+  PartlyRefusedError,
   SendLimitError,
 } from './mail/source';
 import { type ForgetLists, useList } from './mail/useList';
@@ -763,7 +764,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       notify(t.syncError);
     };
     const changed = new Promise<string[]>((resolve, reject) => {
-      const run = () => (cancelled ? resolve([]) : source.bulk(query, patch).then(resolve, reject));
+      // Some the server kept refusing: the person is told, and the undo takes back the others.
+      const partly = (error: unknown) => {
+        if (!(error instanceof PartlyRefusedError)) return reject(error);
+        notify(t.syncError);
+        resolve(error.changed);
+      };
+      const run = () => (cancelled ? resolve([]) : source.bulk(query, patch).then(resolve, partly));
       if (patch === null) window.setTimeout(run, DESTROY_DELAY);
       else run();
     });
