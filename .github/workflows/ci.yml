@@ -63,6 +63,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Start the stack
         run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d --build
+      - name: Check the Timu data model
+        run: |
+          docker compose exec -T postgres createdb -U postgres timu_model_test
+          cat timu/migrations/*.sql timu/tests/model.sql | docker compose exec -T postgres psql -U postgres -d timu_model_test -v ON_ERROR_STOP=1
       - name: Wait for the sync service, then seed the mail
         # The seed signs in with the mail server, which takes tokens once the sync set it up.
         run: |
