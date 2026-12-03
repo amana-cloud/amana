@@ -21,6 +21,7 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
   const { t } = useI18n();
   const panelId = useId();
   const [open, setOpen] = useState(false);
+  const [timu, setTimu] = useState(current === 'timu');
   const [admin, setAdmin] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -29,6 +30,11 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
   useEffect(() => {
     if (!open) return;
     let current = true;
+    const controller = new AbortController();
+    fetch('/timu/health', { signal: controller.signal, cache: 'no-store' })
+      .then(async (response) => response.status === 200 && (await response.text()) === '')
+      .then((available) => current && setTimu(available))
+      .catch(() => current && setTimu(false));
     loadAccount()
       .then((details) => current && setAdmin(details.admin))
       .catch((error) => console.warn('Account details unavailable', error));
@@ -41,6 +47,7 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
     document.addEventListener('focusin', onOutside);
     return () => {
       current = false;
+      controller.abort();
       document.removeEventListener('pointerdown', onOutside);
       document.removeEventListener('focusin', onOutside);
     };
@@ -102,7 +109,7 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
           className="bg-canvas text-fg ring-line motion-safe:animate-dialog-enter absolute top-[calc(100%+6px)] left-0 z-40 w-64 rounded-lg p-2 shadow-lg ring-1"
         >
           <div ref={gridRef} className="grid grid-cols-3 gap-1">
-            {APPS.map(({ id, icon, path }) => (
+            {APPS.filter(({ id }) => id !== 'timu' || timu).map(({ id, icon, path }) => (
               <a
                 key={id}
                 href={path}

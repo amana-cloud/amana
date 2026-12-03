@@ -95,6 +95,7 @@ import { useComposer } from './useComposer';
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
 /** Downloaded when the calendar is first opened. */
 const CalendarApp = lazy(() => import('./calendar/CalendarApp'));
+const TimuApp = lazy(() => import('./timu/TimuApp'));
 /** Downloaded when the address book is first opened. */
 const ContactsApp = lazy(() => import('./addressbook/ContactsApp'));
 
@@ -1091,7 +1092,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const onKeyDown = (e: KeyboardEvent) => {
       // The administration has keys of its own; the mail's wait until it closes, and while the
       // calendar is shown.
-      if (adminOpen || calendarOpen || contactsOpen) return;
+      if (adminOpen || app !== 'mail') return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setDialog((d) => (d === 'palette' ? null : 'palette'));
@@ -1219,7 +1220,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   return (
     <I18nOverride t={t}>
       <div
-        hidden={calendarOpen || contactsOpen}
+        hidden={app !== 'mail'}
         className="bg-sidebar grid h-dvh grid-cols-[var(--sidebar-width)_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)]"
       >
         <Sidebar
@@ -1481,6 +1482,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           </Suspense>
         )}
       </div>
+      {app === 'timu' && (
+        <Suspense fallback={null}>
+          <TimuApp source={source} onSwitch={goApp} onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })} />
+        </Suspense>
+      )}
       {calendarOpen && (
         <Suspense fallback={null}>
           <CalendarApp
