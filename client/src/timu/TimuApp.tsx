@@ -387,6 +387,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin }: Props) {
           api={source.timu}
           channel={channelDialog === 'edit' ? (active ?? undefined) : undefined}
           colleagues={people.data?.colleagues ?? []}
+          person={person}
           onOpen={channelChanged}
           onClose={() => setChannelDialog(null)}
         />
