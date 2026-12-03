@@ -13,7 +13,7 @@ paths = {
     "client": ("client/*",),
     "stack": (
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
-        "certs/*", "issuerd/*", "postgres/*", "stalwart/*", "scripts/seed-mail.ts",
+        "certs/*", "issuerd/*", "postgres/*", "rustfs/*", "stalwart/*", "scripts/seed-mail.ts",
         "sync/Dockerfile",
     ),
     "sync": ("sync/*", "crates/identity/*", *rust_workspace),

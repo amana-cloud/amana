@@ -9,6 +9,8 @@
 #   - postgres: the database server, one database and role per service that needs one (issuerd, Timu
 #               and the mail server, which keeps all its data there: messages, search index, settings),
 #               made by postgres-setup at each start (see docs/configuration.md#database)
+#   - rustfs:   S3 object storage, one bucket per service that stores files (the mail server),
+#               made by rustfs-setup at each start (see docs/configuration.md#object-storage)
 services:
   certs:
     image: alpine:3.22
@@ -48,6 +50,40 @@ services:
       - ./postgres/stalwart.sql:/setup.d/stalwart.sql:ro
     depends_on:
       postgres:
+        condition: service_healthy
+
+  # S3 object storage: the mail server's messages and attachments (bucket "stalwart").
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    restart: unless-stopped
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      # Development-only root credentials.
+      RUSTFS_ACCESS_KEY: amana-dev
+      RUSTFS_SECRET_KEY: amana-dev-rustfs
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # One bucket per service that stores objects, created when missing.
+  rustfs-setup:
+    image: curlimages/curl:8.17.0
+    environment:
+      S3_URL: http://rustfs:9000
+      S3_ACCESS_KEY: amana-dev
+      S3_SECRET_KEY: amana-dev-rustfs
+      BUCKETS: stalwart
+    volumes:
+      - ./rustfs/setup.sh:/setup.sh:ro
+    entrypoint: ["/setup.sh"]
+    depends_on:
+      rustfs:
         condition: service_healthy
 
   stalwart:
@@ -198,6 +234,7 @@ services:
 
 volumes:
   postgres-data:
+  rustfs-data:
   certs:
   stalwart-config:
   clamav-data:
