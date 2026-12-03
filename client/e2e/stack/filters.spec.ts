@@ -145,7 +145,7 @@ test('a departure cancelled gives the person back their own filters and reply', 
       body: { purgeOn, successor: null, autoReply: 'Iris est partie.' },
     });
     expect(planned.status).toBeLessThan(300);
-    expect((await activeScript(username))?.name).toBe('vacation');
+    expect((await activeScript(username))?.name).toBe('managed');
 
     // Staying after all: their own script runs again.
     const cancelled = await api('moi', `/api/admin/users/${id}/departure`, { method: 'DELETE' });
