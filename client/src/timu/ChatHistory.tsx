@@ -1,11 +1,12 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquareText, Reply, Send, Smile, SmilePlus } from 'lucide-react';
+import { MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
-import { type ChatMessage, nextPage, type Reaction, type TimuApi } from './api';
+import { MessageFiles, type Pending, PendingFiles } from './Attachments';
+import { type ChatMessage, MAX_ATTACHMENTS, nextPage, type Reaction, type TimuApi, UploadError } from './api';
 import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
 
 /** The reactions offered on a message. */
@@ -135,16 +136,46 @@ export function ChatHistory({
       reaction.subjects.map((subject) => (subject === me?.id ? t.timuYou : person(subject).name)),
       reaction.emoji,
     );
+  /** The files attached to the message being written, and whether some are being dragged over it. */
+  const [files, setFiles] = useState<Pending[]>([]);
+  const [dropping, setDropping] = useState(false);
+  const [tooMany, setTooMany] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const attach = (list: Iterable<File>) => {
+    const added = [...list];
+    if (!added.length) return;
+    const room = MAX_ATTACHMENTS - files.length;
+    setTooMany(added.length > room);
+    for (const file of added.slice(0, Math.max(room, 0))) {
+      const key = crypto.randomUUID();
+      setFiles((current) => [...current, { key, name: file.name, size: file.size }]);
+      const settle = (change: Partial<Pending>) =>
+        setFiles((current) => current.map((f) => (f.key === key ? { ...f, ...change } : f)));
+      api
+        .upload(id, file)
+        .then((attachment) => settle({ attachment }))
+        .catch((error) => {
+          const reason = error instanceof UploadError ? error.reason : 'failed';
+          const say = { tooBig: t.timuFileTooBig, infected: t.timuFileInfected, failed: t.timuFileFailed }[reason];
+          settle({ error: say(file.name) });
+        });
+    }
+  };
+  const ready = files.flatMap((f) => (f.attachment ? [f.attachment.id] : []));
+  const uploading = files.some((f) => !f.attachment && !f.error);
   const send = useMutation({
-    mutationFn: (text: string) => api.send(id, text, mentionsIn(text, members), thread),
+    mutationFn: (text: string) => api.send(id, text, mentionsIn(text, members), thread, ready),
     onSuccess: () => {
       setBody('');
+      setFiles([]);
+      setTooMany(false);
       nearEnd.current = true;
       void client.invalidateQueries({ queryKey: ['messages', id] });
       if (thread) void client.invalidateQueries({ queryKey: ['replies', id, thread] });
     },
   });
   const tooLong = new TextEncoder().encode(body).length > 16 * 1024;
+  const sendable = (!!body.trim() || ready.length > 0) && !uploading && !tooLong && !send.isPending;
   const today = new Date().toDateString();
   return (
     <>
@@ -282,22 +313,25 @@ export function ChatHistory({
                           </time>
                         </div>
                       )}
-                      <p className="timu-body wrap-anywhere whitespace-pre-wrap">
-                        {parts.map((part, i) =>
-                          typeof part === 'string' ? (
-                            part
-                          ) : (
-                            <span
-                              // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text.
-                              key={i}
-                              className={cx('timu-mention', part.person.id === me?.id && 'timu-mention-me')}
-                              title={part.person.name}
-                            >
-                              {part.text}
-                            </span>
-                          ),
-                        )}
-                      </p>
+                      {!!m.body && (
+                        <p className="timu-body wrap-anywhere whitespace-pre-wrap">
+                          {parts.map((part, i) =>
+                            typeof part === 'string' ? (
+                              part
+                            ) : (
+                              <span
+                                // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text.
+                                key={i}
+                                className={cx('timu-mention', part.person.id === me?.id && 'timu-mention-me')}
+                                title={part.person.name}
+                              >
+                                {part.text}
+                              </span>
+                            ),
+                          )}
+                        </p>
+                      )}
+                      {!!m.attachments?.length && <MessageFiles api={api} id={id} files={m.attachments} />}
                       {!!m.reactions?.length && (
                         <div className="timu-reactions">
                           {m.reactions.map((reaction) => {
@@ -359,12 +393,27 @@ export function ChatHistory({
         </div>
       </div>
       <form
-        className="timu-compose"
+        className={cx('timu-compose', dropping && 'timu-dropping')}
         onSubmit={(e) => {
           e.preventDefault();
-          if (body.trim() && !tooLong && !send.isPending) send.mutate(body);
+          if (sendable) send.mutate(body);
+        }}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          setDropping(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.files.length) return;
+          e.preventDefault();
+          setDropping(false);
+          attach(e.dataTransfer.files);
         }}
       >
+        {dropping && <p className="timu-drop-hint">{t.timuDropFiles}</p>}
         {send.isError && (
           <p role="alert" className="text-fg-danger mb-2 text-sm">
             {t.sendFailed}
@@ -373,6 +422,11 @@ export function ChatHistory({
         {tooLong && (
           <p role="alert" className="text-fg-danger mb-2 text-sm">
             {t.timuTooLong}
+          </p>
+        )}
+        {tooMany && (
+          <p role="alert" className="text-fg-danger mb-2 text-sm">
+            {t.timuTooManyFiles}
           </p>
         )}
         <div className="timu-compose-box">
@@ -397,6 +451,13 @@ export function ChatHistory({
               ))}
             </div>
           )}
+          <PendingFiles
+            files={files}
+            onRemove={(key) => {
+              setFiles((current) => current.filter((f) => f.key !== key));
+              setTooMany(false);
+            }}
+          />
           <textarea
             ref={input}
             rows={1}
@@ -413,6 +474,11 @@ export function ChatHistory({
             }}
             onSelect={(e) => follow(e.currentTarget)}
             onBlur={() => setSuggest(null)}
+            onPaste={(e) => {
+              if (!e.clipboardData.files.length) return;
+              e.preventDefault();
+              attach(e.clipboardData.files);
+            }}
             className="timu-input"
             onKeyDown={(e) => {
               if (candidates.length) {
@@ -441,41 +507,64 @@ export function ChatHistory({
             }}
           />
           <div className="timu-compose-tools">
-            <button
-              type="button"
-              className="timu-emoji-trigger"
-              disabled={send.isPending}
-              aria-label={t.timuEmoji}
-              title={t.timuEmoji}
-              popoverTarget={emojiId}
-            >
-              <Smile size={18} aria-hidden="true" />
-            </button>
-            <fieldset ref={emojiMenu} id={emojiId} popover="auto" className="timu-emoji-menu" aria-label={t.timuEmoji}>
-              {['🙂', '👍', '❤️', '🎉', '👋', '🙌', '💡', '✅'].map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    const field = input.current;
-                    if (!field) return;
-                    const start = field.selectionStart;
-                    setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
-                    emojiMenu.current?.hidePopover();
-                    field.focus();
-                    requestAnimationFrame(() => field.setSelectionRange(start + emoji.length, start + emoji.length));
-                  }}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </fieldset>
-            <button
-              type="submit"
-              className="timu-send"
-              aria-label={t.send}
-              disabled={!body.trim() || tooLong || send.isPending}
-            >
+            <div className="flex">
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  attach(e.currentTarget.files ?? []);
+                  e.currentTarget.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="timu-emoji-trigger"
+                disabled={send.isPending || files.length >= MAX_ATTACHMENTS}
+                aria-label={t.timuAttach}
+                title={t.timuAttach}
+                onClick={() => picker.current?.click()}
+              >
+                <Paperclip size={18} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="timu-emoji-trigger"
+                disabled={send.isPending}
+                aria-label={t.timuEmoji}
+                title={t.timuEmoji}
+                popoverTarget={emojiId}
+              >
+                <Smile size={18} aria-hidden="true" />
+              </button>
+              <fieldset
+                ref={emojiMenu}
+                id={emojiId}
+                popover="auto"
+                className="timu-emoji-menu"
+                aria-label={t.timuEmoji}
+              >
+                {['🙂', '👍', '❤️', '🎉', '👋', '🙌', '💡', '✅'].map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => {
+                      const field = input.current;
+                      if (!field) return;
+                      const start = field.selectionStart;
+                      setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
+                      emojiMenu.current?.hidePopover();
+                      field.focus();
+                      requestAnimationFrame(() => field.setSelectionRange(start + emoji.length, start + emoji.length));
+                    }}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </fieldset>
+            </div>
+            <button type="submit" className="timu-send" aria-label={t.send} disabled={!sendable}>
               <Send size={14} aria-hidden="true" />
               <span>{t.send}</span>
             </button>
