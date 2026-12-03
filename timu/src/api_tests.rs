@@ -70,5 +70,31 @@ async fn conversations_are_private_to_their_members() {
         assert_eq!(request(&app, "POST", path, "alice", invalid).await.0, StatusCode::BAD_REQUEST);
     }
     assert_eq!(request(&app, "GET", path, "invalid", Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    let messages = format!("{path}/{}/messages", dm["id"].as_str().unwrap());
+    assert_eq!(request(&app, "GET", &messages, "lea", Value::Null).await, (StatusCode::OK, json!([])));
+    let (status, root) = request(&app, "POST", &messages, "alice", json!({"body":"Salut Léa"})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(uuid::Uuid::parse_str(root["id"].as_str().unwrap()).unwrap().get_version_num(), 7);
+    assert_eq!(root["conversation_id"], dm["id"]);
+    assert_eq!(root["author_subject"], "alice");
+    assert_eq!(root["body"], "Salut Léa");
+    assert!(root["created_at_ms"].is_i64());
+    let (status, reply) = request(&app, "POST", &messages, "lea", json!({"body":"Salut","parent_id":root["id"]})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(reply["parent_id"], root["id"]);
+    assert_eq!(request(&app, "GET", &messages, "lea", Value::Null).await.1, json!([reply, root]));
+    let older = format!("{messages}?before={}", reply["id"].as_str().unwrap());
+    assert_eq!(request(&app, "GET", &older, "alice", Value::Null).await.1, json!([root]));
+    for denied in [("GET", Value::Null), ("POST", json!({"body":"Hi"}))] {
+        assert_eq!(request(&app, denied.0, &messages, "paul", denied.1).await.0, StatusCode::NOT_FOUND);
+    }
+    let other = format!("{path}/{}/messages", channel.1["id"].as_str().unwrap());
+    for (where_, payload) in [
+        (&other, json!({"body":"Cross channel","parent_id":root["id"]})),
+        (&messages, json!({"body":"Nested","parent_id":reply["id"]})),
+        (&messages, json!({"body":"  "})),
+    ] {
+        assert_eq!(request(&app, "POST", where_, "alice", payload).await.0, StatusCode::BAD_REQUEST);
+    }
     server.abort();
 }
