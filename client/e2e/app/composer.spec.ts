@@ -20,8 +20,7 @@ async function newMessage(mailbox: Mailbox) {
   return composer;
 }
 
-// Replying while a minimized message is being written opens the reply twice: two composers.
-test.fixme('opening another message keeps the one being written in Drafts', async ({ mailbox, isMobile }) => {
+test('opening another message keeps the one being written in Drafts', async ({ mailbox, isMobile }) => {
   const composer = await newMessage(mailbox);
   await composer.getByLabel('Objet').fill('Premier jet');
   await composer.getByPlaceholder('Votre message…').fill('À ne pas perdre.');
@@ -177,9 +176,7 @@ test('a reply quotes its sender by name and address, one’s own message too', a
   await expect(body).toHaveValue(new RegExp(`, Moi <${escaped(mailbox.person.email)}> a écrit :\n> Merci Camille`));
 });
 
-// Once a message is sent, "Nouveau message" opens several empty composers at once (4 seen), in
-// 2 runs out of 3: the next message cannot be written.
-test.fixme('replies and forwards recognize the prefixes of other languages, and never stack them', async ({
+test('replies and forwards recognize the prefixes of other languages, and never stack them', async ({
   mailbox,
   page,
 }) => {

@@ -1528,9 +1528,10 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               <Pencil size={22} />
             </button>
           )}
+          {/* Keyed apart from the toast's: both come from the clock, and may share a millisecond. */}
           {draft && (
             <Composer
-              key={draft.key}
+              key={`composer-${draft.key}`}
               initial={draft.draft}
               fresh={draft.fresh}
               identities={identities}
@@ -1551,7 +1552,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               onDiscard={composer.discard}
             />
           )}
-          {toast && <Toast key={toast.id} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
+          {toast && <Toast key={`toast-${toast.id}`} text={toast.text} onUndo={toast.undo} onDismiss={dismissToast} />}
 
           {dialog === 'settings' && (
             <SettingsDialog
