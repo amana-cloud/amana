@@ -162,9 +162,8 @@ test('replaces a saved draft when its subject changes', async ({ mailbox, page }
   await expect(mailbox.row('Brouillon initial')).toHaveCount(0);
 });
 
-// The app closes the open conversation once its draft is saved under a new subject: the server
-// gives the replacement a thread of its own, and the reader does not follow it.
-test.fixme('the open conversation follows its draft when the draft’s subject changes', async ({
+// The server gives the new version a conversation of its own: the reader follows it there.
+test('the open conversation follows its draft when the draft’s subject changes', async ({
   mailbox,
   page,
   isMobile,
