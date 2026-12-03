@@ -1,6 +1,6 @@
 # Configuration
 
-Every setting Amana reads. The development values are in `docker-compose.yml` (the sync service)
+Every setting Amana reads. The development values are in `compose.yaml` (the sync service)
 and in `client/.env.example` (the web app).
 
 ## Sync service
@@ -69,7 +69,7 @@ service on port 8590; in production, the TLS proxy does.
 Amana needs a PostgreSQL server (tested with PostgreSQL 18). Each service that stores data has a
 database and a role of its own on it, and reaches no other: issuerd and [Timu](../timu/README.md).
 
-In the development stack (`docker-compose.yml`), `postgres-setup` makes them at every start, from
+In the development stack (`compose.yaml`), `postgres-setup` makes them at every start, from
 `DATABASES`: `name:password`
 pairs, space-separated, each name being both the role and the database it owns. What exists is kept,
 what is missing is created, and each role's password is set to the one given. A service that needs a

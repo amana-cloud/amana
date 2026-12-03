@@ -1,4 +1,4 @@
-//! Settings, from the environment (see the sync service in docker-compose.yml).
+//! Settings, from the environment (see the sync service in compose.yaml).
 
 use std::env;
 use std::net::IpAddr;

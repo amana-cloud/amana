@@ -12,7 +12,7 @@ rust_workspace = ("Cargo.toml", "Cargo.lock", "rustfmt.toml", ".cargo/*", "rust-
 paths = {
     "client": ("client/*",),
     "stack": (
-        "client/*", "docker-compose.yml", "docker-compose.ci.yml", ".dockerignore",
+        "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
         "certs/*", "issuerd/*", "postgres/*", "stalwart/*", "scripts/seed-mail.ts",
         "sync/Dockerfile",
     ),

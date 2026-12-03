@@ -2,7 +2,7 @@ import { connect } from 'node:net';
 import { type Browser, expect, type Page, test } from '@playwright/test';
 
 /**
- * The real stack (root docker-compose.yml): accounts from issuerd/provision.yaml,
+ * The real stack (root compose.yaml): accounts from issuerd/provision.yaml,
  * mail seeded by scripts/seed-mail.ts. Every password is "amana-dev".
  * The identity provider listens on ISSUERD_PORT, as in the compose file; on KEYCLOAK_PORT
  * when the stack runs on Keycloak (docker-compose.keycloak.yml, keycloak/amana-realm.json).
@@ -13,7 +13,7 @@ const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';
 const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
 
-/** Mail server administrator from the root docker-compose.yml (STALWART_RECOVERY_ADMIN). */
+/** Mail server administrator from the root compose.yaml (STALWART_RECOVERY_ADMIN). */
 const ADMIN = `Basic ${btoa('admin:amana-dev')}`;
 
 /**

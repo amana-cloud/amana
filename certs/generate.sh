@@ -1,5 +1,5 @@
 #!/bin/sh
-# Development certificates, made once into the "certs" volume (root docker-compose.yml):
+# Development certificates, made once into the "certs" volume (root compose.yaml):
 # issuerd delivers webhooks over HTTPS only, so the sync service needs a certificate
 # issuerd trusts. A local CA signs it; issuerd trusts that CA next to the usual roots.
 set -eu

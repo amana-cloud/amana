@@ -94,7 +94,7 @@ To run the stack on Keycloak instead of issuerd, add its compose file, and point
 
 ```sh
 docker compose stop    # the issuerd stack, if it runs: both use the same ports
-docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
+docker compose -f compose.yaml -f docker-compose.keycloak.yml up -d
 ```
 
 It is a compose project of its own (`amana-keycloak`), with its own mailboxes: the issuerd stack's
@@ -134,7 +134,7 @@ development stack without the antivirus (`docker-compose.ci.yml`), then `bun run
 Amana is not ready for production yet (see the status above). The notes below record the
 deployment model it is being built for.
 
-`docker-compose.yml` is a development stack only: it publishes the mail server's HTTP and runs it
+`compose.yaml` is a development stack only: it publishes the mail server's HTTP and runs it
 with a recovery administrator, so that the seed script and the stack tests can reach it. In
 production, only these face the internet:
 

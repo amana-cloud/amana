@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 /**
  * Browser tests.
  *   e2e/demo:  the app on its demo data, no server needed; every browser.
- *   e2e/stack: the app against the real stack (root docker-compose.yml, sync done).
+ *   e2e/stack: the app against the real stack (root compose.yaml, sync done).
  *   e2e/visual: reference screenshots of the demo, one browser.
  *   e2e/site:  the presentation site's screenshots (website/), not a test.
  *
