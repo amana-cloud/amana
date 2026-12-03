@@ -226,6 +226,7 @@ test('open a Timu discussion with a colleague and find the sent message again', 
     .getByRole('group', { name: 'Collègues' })
     .getByRole('button', { name: /Camille Laurent/ })
     .click();
+  await page.getByRole('button', { name: 'Ouvrir la discussion' }).click();
   const input = page.getByRole('textbox', { name: 'Écrire un message…' });
   await input.fill('Bonjour Camille !');
   await input.press('Enter');
@@ -238,7 +239,40 @@ test('open a Timu discussion with a colleague and find the sent message again', 
     .getByRole('group', { name: 'Collègues' })
     .getByRole('button', { name: /Camille Laurent/ })
     .click();
+  await page.getByRole('button', { name: 'Ouvrir la discussion' }).click();
   await expect(history.getByText('Bonjour Camille !')).toBeVisible();
+});
+
+test('a Timu conversation brings several colleagues together, and opens again for the same group', async ({
+  mailbox,
+  page,
+  isMobile,
+}) => {
+  await page.route('**/timu/health', (route) => route.fulfill({ status: 200, body: '' }));
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('link', { name: 'Timu' }).click();
+  await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
+  const colleagues = page.getByRole('group', { name: 'Collègues' });
+  await colleagues.getByRole('button', { name: /Camille Laurent/ }).click();
+  await colleagues.getByRole('button', { name: /Hugo Bernard/ }).click();
+  await page.getByRole('button', { name: 'Retirer Hugo Bernard' }).click();
+  await expect(colleagues.getByRole('button', { name: /Hugo Bernard/ })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('searchbox', { name: 'Rechercher un collègue' }).fill('hugo');
+  await page.getByRole('searchbox', { name: 'Rechercher un collègue' }).press('Enter');
+  await page.getByRole('button', { name: 'Créer la discussion de groupe' }).click();
+  await expect(page.getByRole('heading', { name: 'Camille Laurent, Hugo Bernard', level: 2 })).toBeVisible();
+  await expect(page.getByText('3 membres', { exact: true })).toBeVisible();
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.fill('Bonjour à vous deux');
+  await input.press('Enter');
+  if (isMobile) await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
+  await colleagues.getByRole('button', { name: /Hugo Bernard/ }).click();
+  await colleagues.getByRole('button', { name: /Camille Laurent/ }).click();
+  await page.getByRole('button', { name: 'Créer la discussion de groupe' }).click();
+  await expect(
+    page.getByRole('list', { name: 'Historique de la discussion' }).getByText('Bonjour à vous deux'),
+  ).toBeVisible();
 });
 
 test('Timu creates a private channel, changes its visibility and joins a public channel', async ({

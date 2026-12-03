@@ -8,8 +8,8 @@ import {
 } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
-  ChevronRight,
   Compass,
   Hash,
   LockKeyhole,
@@ -67,6 +67,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
   const searchInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
+  /** The colleagues chosen for a new conversation: one for a direct message, more for a group. */
+  const [recipients, setRecipients] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const people = useQuery({ queryKey: ['people'], queryFn: () => source.personal.settings(), staleTime: 60_000 });
   const list = useInfiniteQuery({
@@ -93,10 +95,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
     setShowPane(true);
   };
   const open = useMutation({
-    mutationFn: (id: string) => source.timu.openDirect(id),
+    mutationFn: (ids: string[]) => source.timu.openDirect(ids),
     onSuccess: (row) => {
       select(row);
       setSearch('');
+      setRecipients([]);
       void client.invalidateQueries({ queryKey: ['conversations'] });
     },
   });
@@ -105,6 +108,17 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
       `${colleagueName(p)} ${p.username}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
     ) ?? [];
   const peerId = (row: Conversation) => row.members.find((id) => id !== people.data?.id) ?? row.id;
+  /** A direct conversation of more than two: a group, shown by the number of the others. */
+  const group = (row: Conversation, size: number) => (
+    <span
+      className="bg-canvas-inset text-fg-muted grid flex-none place-items-center rounded-full font-semibold"
+      style={{ width: size, height: size, fontSize: Math.max(10, size * 0.38) }}
+      aria-hidden="true"
+    >
+      {row.members.length - 1}
+    </span>
+  );
+  const isGroup = (row: Conversation) => !row.name && row.members.length > 2;
   const badge = (row: Conversation, size: number) =>
     row.name ? (
       <span
@@ -117,6 +131,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
           <LockKeyhole aria-hidden="true" size={size * 0.5} />
         )}
       </span>
+    ) : isGroup(row) ? (
+      group(row, size)
     ) : (
       <Avatar contact={{ name: title(row), email: person(peerId(row)).email }} size={size} />
     );
@@ -134,6 +150,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
         ) : (
           <LockKeyhole size={15} aria-hidden="true" />
         )
+      ) : isGroup(row) ? (
+        group(row, 22)
       ) : (
         <Avatar contact={person(peerId(row))} size={22} />
       )}
@@ -144,6 +162,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
     setActive(null);
     setShowPane(true);
     setSearch('');
+    setRecipients([]);
     open.reset();
     requestAnimationFrame(() => searchInput.current?.focus());
   }
@@ -247,7 +266,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
                       type="button"
                       className="timu-room"
                       disabled={open.isPending}
-                      onClick={() => open.mutate(p.id)}
+                      onClick={() => open.mutate([p.id])}
                     >
                       <Avatar contact={person(p.id)} size={22} />
                       <span>{colleagueName(p)}</span>
@@ -292,7 +311,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
                   ? active.visibility === 'public'
                     ? t.timuPublic
                     : t.timuPrivate
-                  : `@${person(peerId(active)).email}`}
+                  : isGroup(active)
+                    ? t.timuMemberCount(active.members.length)
+                    : `@${person(peerId(active)).email}`}
               </p>
             )}
           </div>
@@ -351,18 +372,54 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
           <div className="timu-directory">
             <div className="timu-picker">
               <p>{t.timuPick}</p>
-              <label className="timu-recipient">
-                <span>{t.to}</span>
-                <input
-                  ref={searchInput}
-                  type="search"
-                  placeholder={t.timuSearch}
-                  aria-label={t.timuSearch}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                <Search size={17} aria-hidden="true" />
-              </label>
+              <form
+                className="timu-recipient-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (recipients.length && !open.isPending) open.mutate(recipients);
+                }}
+              >
+                <label className="timu-recipient">
+                  <span>{t.to}</span>
+                  <span className="timu-chips">
+                    {recipients.map((id) => (
+                      <span key={id} className="timu-chip">
+                        <Avatar contact={person(id)} size={20} />
+                        {person(id).name}
+                        <button
+                          type="button"
+                          aria-label={t.timuRemoveRecipient(person(id).name)}
+                          onClick={() => setRecipients(recipients.filter((other) => other !== id))}
+                        >
+                          <X size={13} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
+                    <input
+                      ref={searchInput}
+                      type="search"
+                      placeholder={recipients.length ? '' : t.timuSearch}
+                      aria-label={t.timuSearch}
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Backspace' && !search && recipients.length) {
+                          setRecipients(recipients.slice(0, -1));
+                        } else if (e.key === 'Enter' && search.trim() && choices.length) {
+                          // Enter picks the first match; with the field empty, it opens the conversation.
+                          e.preventDefault();
+                          const first = choices[0].id;
+                          if (!recipients.includes(first)) setRecipients([...recipients, first]);
+                          setSearch('');
+                        }
+                      }}
+                    />
+                  </span>
+                </label>
+                <button type="submit" className="btn btn-primary" disabled={!recipients.length || open.isPending}>
+                  {recipients.length > 1 ? t.timuStartGroup : t.timuStart}
+                </button>
+              </form>
               <h4 id="timu-colleagues">{t.colleagues}</h4>
               {people.isPending && <p role="status">{t.adminLoading}</p>}
               {people.isError && (
@@ -377,16 +434,31 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account }: Prop
                 </p>
               )}
               <fieldset className="timu-people" aria-labelledby="timu-colleagues">
-                {choices.map((p) => (
-                  <button key={p.id} type="button" disabled={open.isPending} onClick={() => open.mutate(p.id)}>
-                    <Avatar contact={person(p.id)} size={36} />
-                    <span>
-                      <strong>{colleagueName(p)}</strong>
-                      <small>@{p.username}</small>
-                    </span>
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </button>
-                ))}
+                {choices.map((p) => {
+                  const chosen = recipients.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      aria-pressed={chosen}
+                      disabled={open.isPending}
+                      onClick={() => {
+                        setRecipients(chosen ? recipients.filter((id) => id !== p.id) : [...recipients, p.id]);
+                        setSearch('');
+                        searchInput.current?.focus();
+                      }}
+                    >
+                      <Avatar contact={person(p.id)} size={36} />
+                      <span>
+                        <strong>{colleagueName(p)}</strong>
+                        <small>@{p.username}</small>
+                      </span>
+                      <span className="timu-check" aria-hidden="true">
+                        {chosen ? <Check size={14} strokeWidth={3} /> : <Plus size={14} />}
+                      </span>
+                    </button>
+                  );
+                })}
               </fieldset>
             </div>
           </div>

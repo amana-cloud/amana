@@ -21,7 +21,8 @@ export interface TimuApi {
   joinChannel(id: string): Promise<Conversation>;
   createChannel(name: string, visibility: Visibility, members: string[]): Promise<Conversation>;
   manageChannel(id: string, visibility: Visibility | undefined, members: string[]): Promise<Conversation>;
-  openDirect(member: string): Promise<Conversation>;
+  /** The conversation of exactly these people (and the person): opened again if it exists. */
+  openDirect(members: string[]): Promise<Conversation>;
   history(id: string, before?: string): Promise<ChatMessage[]>;
   send(id: string, body: string): Promise<ChatMessage>;
 }
@@ -54,7 +55,7 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     createChannel: (name, visibility, members) => request('', { kind: 'channel', name, visibility, members }),
     manageChannel: (id, visibility, members) =>
       request(`/${encodeURIComponent(id)}`, { visibility, add_members: members }, 'PATCH'),
-    openDirect: (member) => request('', { kind: 'direct', members: [member] }),
+    openDirect: (members) => request('', { kind: 'direct', members }),
     history: (id, before) => request(messages(id) + cursor(before)),
     send: (id, body) => request(messages(id), { body }),
   };

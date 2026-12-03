@@ -84,15 +84,18 @@ export function createDemoChat(you: string, designer: string, engineer: string):
       row.members = [...new Set([...row.members, ...members])];
       return { ...row };
     },
-    openDirect: async (member) => {
-      const existing = conversations.find((row) => row.name === null && row.members.includes(member));
+    openDirect: async (chosen) => {
+      const members = [...new Set([you, ...chosen])].sort();
+      const existing = conversations.find(
+        (row) => row.name === null && [...row.members].sort().join() === members.join(),
+      );
       if (existing) return existing;
       const row: Conversation = {
         visibility: 'private',
         owner_subject: null,
         id: crypto.randomUUID(),
         name: null,
-        members: [you, member],
+        members,
       };
       conversations.unshift(row);
       messages.set(row.id, []);
