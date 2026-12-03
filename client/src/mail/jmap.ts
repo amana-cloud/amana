@@ -38,6 +38,7 @@ import {
 import { hueOf, sameAddress } from '../format';
 import { rasterImage, rasterType } from '../images';
 import { type Counts, labelOf, type Scope } from '../threads';
+import { createTimuApi } from '../timu/api';
 import type {
   AccountDetails,
   AdminDnsCheck,
@@ -2762,11 +2763,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   return {
     kind: 'jmap',
-    async timuConversations() {
-      const response = await authFetch('/timu/conversations');
-      if (!response.ok) throw new Error(`Timu ${response.status}`);
-      return response.json();
-    },
+    timu: createTimuApi(authFetch),
     exportPersonal,
     setSignature,
     vacation: hasVacation || hasSieve ? vacation : undefined,

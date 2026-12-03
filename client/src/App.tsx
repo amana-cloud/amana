@@ -1484,7 +1484,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       </div>
       {app === 'timu' && (
         <Suspense fallback={null}>
-          <TimuApp source={source} onSwitch={goApp} onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })} />
+          <TimuApp
+            me={me}
+            source={source}
+            onSwitch={goApp}
+            onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
+          />
         </Suspense>
       )}
       {calendarOpen && (

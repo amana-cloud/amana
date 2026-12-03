@@ -1,5 +1,6 @@
 import type { Category, SenderRules } from '../categories';
 import type { Counts, Scope } from '../threads';
+import type { TimuApi } from '../timu/api';
 import type {
   AccountDetails,
   AdminDirectory,
@@ -114,7 +115,7 @@ export interface PushOptions {
 
 export interface MailSource {
   kind: 'demo' | 'jmap';
-  timuConversations?(): Promise<{ id: string; name: string | null; members: string[] }[]>;
+  timu: TimuApi;
   /** The mailboxes, and what changed in the messages loaded so far. */
   load(): Promise<Mailbox>;
   /** A page of a list: the first one without `start`. Its messages count as loaded from then on. */

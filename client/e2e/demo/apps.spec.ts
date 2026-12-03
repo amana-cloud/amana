@@ -215,3 +215,22 @@ test('Timu appears when its service is available and opens at its own address', 
   await panel.getByRole('link', { name: 'Mail' }).click();
   await expect(mailbox.list).toBeVisible();
 });
+
+test('open a Timu discussion with a colleague and find the sent message again', async ({ mailbox, page, isMobile }) => {
+  await page.route('**/timu/health', (route) => route.fulfill({ status: 200, body: '' }));
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('link', { name: 'Timu' }).click();
+  await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
+  await page.getByRole('searchbox', { name: 'Rechercher un collègue' }).fill('camille');
+  await page.getByRole('button', { name: 'Camille Laurent' }).click();
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.fill('Bonjour Camille !');
+  await input.press('Enter');
+  const history = page.getByRole('list', { name: 'Historique de la discussion' });
+  await expect(history.getByText('Bonjour Camille !')).toBeVisible();
+  await expect(input).toHaveValue('');
+  if (isMobile) await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
+  await page.getByRole('button', { name: 'Camille Laurent' }).last().click();
+  await expect(history.getByText('Bonjour Camille !')).toBeVisible();
+});

@@ -43,6 +43,7 @@ import {
 import { previewOf, stripAccents } from '../format';
 import { normalize, parseSearch } from '../search';
 import { countUnread, groupThreads, inView, rowOf, threadOf } from '../threads';
+import { createDemoChat } from '../timu/demo';
 import type {
   AdminDirectory,
   AdminDnsCheck,
@@ -151,6 +152,7 @@ export function createDemoSource(): MailSource {
   // One organization for every mailbox of the session.
   const { admin, personal, organization } = createDemoOrganization();
   const shared: Shared = {
+    timu: createDemoChat(DEMO_DIRECTORY.you, 'u1', 'u2'),
     stores: new Map(),
     faults: {
       pushes: { count: 0, refuse: false },
@@ -299,6 +301,7 @@ function demoControls(stores: Map<string, Store>, faults: Faults): DemoControls 
 
 /** What every mailbox of the session shares: the organization, the person's calendars and address book. */
 interface Shared {
+  timu: MailSource['timu'];
   /** Each mailbox's store, for the tests' controls. */
   stores: Map<string, Store>;
   faults: Faults;
@@ -337,7 +340,7 @@ function createDemoVacation(): VacationApi {
 function createMailbox(
   accountId: string,
   openAccount: (id: string) => Promise<MailSource>,
-  { stores, faults, admin, personal, calendars, contacts, signatures, vacation, filters }: Shared,
+  { stores, faults, admin, personal, timu, calendars, contacts, signatures, vacation, filters }: Shared,
 ): MailSource {
   const { emails: initialEmails, labels, me, identities } = CONTENT[accountId];
   const created: Label[] = [];
@@ -366,6 +369,7 @@ function createMailbox(
 
   return {
     kind: 'demo',
+    timu,
     load: async () => {
       const box = {
         emails: [...known].flatMap((id) => {
