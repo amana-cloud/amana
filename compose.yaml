@@ -192,8 +192,9 @@ services:
     depends_on:
       issuerd:
         condition: service_healthy
+      # Ready to answer: started is not enough, its first round would fail and wait SYNC_INTERVAL.
       stalwart:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   postgres-data:

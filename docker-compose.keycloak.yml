@@ -69,7 +69,7 @@ services:
       keycloak:
         condition: service_healthy
       stalwart:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   keycloak-data:
