@@ -443,3 +443,43 @@ test('what colleagues say and do in Timu shows at once, without waiting for a re
   });
   await expect(page.getByRole('button', { name })).toBeVisible(soon);
 });
+
+test('the bell counts a Timu mention as it comes, and clears as it is read elsewhere', async ({
+  mailbox,
+  page,
+  isMobile,
+  product,
+}) => {
+  test.skip(isMobile, 'the bell sits in the menu, a drawer on small screens');
+  // The center asks for Timu when it starts: once the channel is there.
+  await page.reload();
+  await expect(mailbox.list.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
+  const bell = page.getByRole('button', { name: /^Notifications/ });
+  const count = async () => Number((await bell.getAttribute('aria-label'))?.match(/\d+/)?.[0] ?? 0);
+  // The channel's mention, and whatever else is new for the person: counted once every app answered,
+  // the count no longer moving.
+  let last = -1;
+  await expect
+    .poll(
+      async () => {
+        const now = await count();
+        const settled = now === last && now > 0;
+        last = now;
+        return settled;
+      },
+      { intervals: [1000] },
+    )
+    .toBe(true);
+  const before = last;
+  // Well under the minute the bell still refreshes on its own as a fallback: told by the stream.
+  const soon = { timeout: 10_000 };
+  const me = (await timu(mailbox.person.username, '/me')).id;
+  await timu('camille', `/conversations/${product.id}/messages`, {
+    body: `@${mailbox.person.username} la version mobile est en ligne.`,
+    mentions: [me],
+  });
+  await expect.poll(count, soon).toBe(before + 1);
+  // Timu's two mentions read on another device.
+  await timu(mailbox.person.username, '/notifications/read', {});
+  await expect.poll(count, soon).toBe(before - 1);
+});
