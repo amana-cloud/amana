@@ -88,7 +88,7 @@ interface Props {
   /** A system notification for Timu messages while Amana is not in front (the settings). */
   notifyChat: boolean;
   /** A conversation, and the thread in it when the notification is about a reply. */
-  onOpenTimu: (conversationId: string, threadId?: string) => void;
+  onOpenTimu: (conversationId: string, threadId?: string, callId?: string) => void;
   onOpenCalendar: () => void;
   children: ReactNode;
 }

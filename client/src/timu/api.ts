@@ -135,7 +135,7 @@ export interface TimuApi {
 export const PAGE_SIZE = 50;
 
 export function nextPage(rows: { id: string }[]) {
-  return rows.length === PAGE_SIZE ? rows.at(-1)?.id : undefined;
+  return rows.length >= PAGE_SIZE ? rows.at(-1)?.id : undefined;
 }
 
 /** The server pings a quiet stream this often. */

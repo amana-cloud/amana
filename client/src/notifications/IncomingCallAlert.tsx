@@ -65,7 +65,7 @@ export function IncomingCallAlert({
   calls: IncomingCall[];
   names: Map<string, string>;
   api: TimuApi;
-  open: (id: string) => void;
+  open: (id: string, thread: undefined, callId: string) => void;
   notify: boolean;
 }) {
   const { t } = useI18n();
@@ -90,8 +90,8 @@ export function IncomingCallAlert({
   const respond = (view: boolean) => {
     if (!call) return;
     setHidden((previous) => [...previous, call.id]);
-    void api.dismissCall(call.id).catch(() => {});
-    if (view) open(call.conversation_id);
+    if (view) open(call.conversation_id, undefined, call.id);
+    else void api.dismissCall(call.id).catch(() => {});
   };
   const latest = useRef(respond);
   latest.current = respond;
@@ -118,7 +118,11 @@ export function IncomingCallAlert({
     >
       <strong role="status">{title}</strong>
       <div className="mt-2 flex gap-4">
-        <button type="button" className="text-fg-accent font-semibold" onClick={() => respond(true)}>
+        <button
+          type="button"
+          className="rounded-full bg-green-700 px-4 py-2 font-semibold text-white"
+          onClick={() => respond(true)}
+        >
           {t.timuViewCall}
         </button>
         <button type="button" onClick={() => respond(false)}>

@@ -483,7 +483,12 @@ export const fr = {
   timuCall: 'Appeler',
   timuIncoming: 'Appel entrant',
   timuCallFrom: 'Appel de',
-  timuViewCall: 'Ouvrir la discussion',
+  timuSending: 'Envoi…',
+  timuRestoreDraft: 'Reprendre le brouillon',
+  timuWaiting: 'En attente d’un participant…',
+  timuMediaFailed:
+    'La connexion audio et vidéo a échoué. Vérifie que le serveur média est accessible depuis ce réseau.',
+  timuViewCall: 'Répondre',
   timuDismissCall: 'Ignorer',
   timuJoinCall: 'Rejoindre',
   timuConnecting: 'Connexion à l’appel…',

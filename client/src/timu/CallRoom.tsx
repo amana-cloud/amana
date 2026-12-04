@@ -9,6 +9,7 @@ import {
   VideoTrack,
 } from '@livekit/components-react';
 import { ConnectionState, DisconnectReason, Track } from 'livekit-client';
+import { PhoneOff, UserRound } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { Admission } from './api';
@@ -31,7 +32,7 @@ export default function CallRoom({ session, name, leave }: Props) {
   }, []);
   return (
     <section className="timu-call" aria-label={session.title}>
-      <strong>{session.title}</strong>
+      <strong className="timu-call-title">{session.title}</strong>
       <LiveKitRoom
         serverUrl={session.url}
         token={session.token}
@@ -49,8 +50,9 @@ export default function CallRoom({ session, name, leave }: Props) {
         <RoomAudioRenderer />
         <StartAudio label={t.timuStartAudio} />
       </LiveKitRoom>
-      {error && <p role="alert">{error === 'device' ? t.timuDeviceFailed : t.timuCallFailed}</p>}
-      <button type="button" onClick={leave}>
+      {error && <p role="alert">{error === 'device' ? t.timuDeviceFailed : t.timuMediaFailed}</p>}
+      <button type="button" className="timu-hangup" onClick={leave}>
+        <PhoneOff size={16} aria-hidden="true" />
         {t.timuHangUp}
       </button>
     </section>
@@ -72,12 +74,16 @@ function Controls({ name, deviceFailed, deviceChanged }: ControlsProps) {
       {connected ? (
         <ul className="timu-call-people">
           {participants.map((p) => (
-            <li key={p.identity}>{name(p.identity)}</li>
+            <li key={p.identity} className={p.isSpeaking ? 'timu-speaking' : undefined}>
+              <UserRound size={22} aria-hidden="true" />
+              <span>{name(p.identity)}</span>
+            </li>
           ))}
         </ul>
       ) : (
         <p role="status">{t.timuConnecting}</p>
       )}
+      {connected && participants.length === 1 && <p role="status">{t.timuWaiting}</p>}
       <div className="timu-call-video">
         {videos.map((track) => (
           <VideoTrack key={track.publication.trackSid} trackRef={track} aria-label={name(track.participant.identity)} />

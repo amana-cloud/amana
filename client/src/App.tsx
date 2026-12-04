@@ -1061,12 +1061,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         }),
     [emails, identities, t, me, displayName],
   );
-  const [timuFocus, setTimuFocus] = useState<{ id: string; thread?: string; at: number }>();
+  const [timuFocus, setTimuFocus] = useState<{ id: string; thread?: string; callId?: string; at: number }>();
   const openTimu = useCallback(
-    (id: string, thread?: string) => {
+    (id: string, thread?: string, callId?: string) => {
       goAdmin(null);
       goApp('timu');
-      setTimuFocus({ id, thread, at: Date.now() });
+      setTimuFocus({ id, thread, callId, at: Date.now() });
     },
     [goApp, goAdmin],
   );
@@ -1628,6 +1628,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
               onSwitch={goApp}
               onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
               focus={timuFocus}
+              onAnswerConsumed={() => setTimuFocus((f) => f && { ...f, callId: undefined })}
               menu={settings.timuMenu}
               onMenu={(timuMenu) => updateSettings({ timuMenu })}
               account={(compact) => {
