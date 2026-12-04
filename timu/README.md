@@ -1,6 +1,6 @@
 # Timu HTTP API
 
-Use the Amana bearer token for every route except `GET /timu/health`.
+The client routes use the Amana bearer token. Health is public and the LiveKit webhook authenticates with its own signature.
 `GET /timu/me` returns the signed-in user's ID.
 
 | Method and path | Request or result |
@@ -37,6 +37,7 @@ kind and carrying only identifiers, to read again through the routes above:
 | `message` | `conversation_id`, `message_id`, and `parent_id` for a reply | A message was sent. |
 | `reaction` | `conversation_id`, `message_id` | An emoji was put on a message or taken off. |
 | `conversation` | `conversation_id` | A conversation was opened, joined, or its settings or members changed. |
+| `call` | `conversation_id` | The active call started or ended. |
 | `read` | `conversation_id`, absent for notifications | The caller read something, in another tab or device. |
 | `resync` | `{}` | Some events may have been missed: read everything again. |
 
@@ -72,3 +73,35 @@ with five public and private channels and their message histories.
 
 To exercise the API against a fresh database, set `TIMU_TEST_DATABASE_URL` to an empty disposable
 PostgreSQL database and run `cargo test -p amana-timu -- --ignored`.
+
+## Calls in direct conversations
+
+A direct conversation has at most one active call. Each call has a fresh room named
+`timu-<call UUID>`. These routes use the same Amana bearer and membership check as chat.
+
+| Method and path | Result |
+| --- | --- |
+| GET /timu/conversations/{id}/call | `{"enabled":true,"id":null}` when idle, otherwise the active call ID. |
+| POST /timu/conversations/{id}/call | Start or return the active call and return its UUID as a JSON string. |
+| POST /timu/conversations/{id}/call/{call}/join | A browser WebSocket URL and a participant token valid for admission for 60 seconds. |
+
+A `call` SSE event carries the conversation ID. Clients read the current call again after
+an event or reconnect. Leaving disconnects only that participant. LiveKit closes an unused
+room after 90 seconds, or after a short grace period for the last participant to reconnect.
+LiveKit calls `POST /timu/livekit/webhook` with its signed event. Timu checks the signature and
+body hash, removes the matching call on `room_finished`, and checks the room list every 30
+seconds to recover missed closures. A failed room-list request leaves calls available.
+
+Compose includes a loopback-only development server. To enable calls on an installation, set
+`LIVEKIT_API_URL` (HTTP(S), reachable from Timu), `LIVEKIT_PUBLIC_URL` (WSS, reachable from
+browsers), `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` on Timu. Leaving all four unset disables
+calls. Configure the matching key and a new random secret on LiveKit. Disable room auto-creation
+(`room.auto_create: false`) so old participant tokens cannot recreate closed rooms. Configure
+the webhook URL above using Timu's reachable address. Only the server holds the signing secret.
+
+Serve the web client over HTTPS for camera and microphone access. Publish the LiveKit signalling
+endpoint over TLS, advertise a reachable media IP and allow the configured ICE UDP and TCP
+ports. For networks that block UDP and permit outbound traffic only on TCP 443, configure
+TURN/TLS on a reachable hostname with a trusted certificate and expose port 443. Validate
+from a second network with UDP blocked and check the selected ICE pair uses a relay and that
+both participants receive media. See the [LiveKit deployment guide](https://docs.livekit.io/transport/self-hosting/deployment/).

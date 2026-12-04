@@ -1006,3 +1006,37 @@
   font-size: 13px;
   font-weight: 600;
 }
+
+.timu-call {
+  padding: 0.65rem var(--room-gap);
+  background: var(--bgColor-muted);
+  max-height: 45dvh;
+  overflow: auto;
+  flex: none;
+}
+.timu-call-people,
+.timu-call-video {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.timu-call video {
+  width: min(13rem, 42vw);
+  border-radius: 0.5rem;
+}
+.timu-call-button,
+.timu-call button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.2rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--borderColor-default);
+  border-radius: 0.4rem;
+}
+.timu-call button[data-lk-enabled="true"] {
+  background: var(--bgColor-accent-muted);
+}
+.timu-call button[hidden] {
+  display: none;
+}

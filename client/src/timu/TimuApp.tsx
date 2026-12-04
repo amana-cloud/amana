@@ -1,6 +1,7 @@
 import {
   QueryClient,
   QueryClientProvider,
+  skipToken,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -20,7 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppMenu, AppRail, type MenuMode } from '../components/AppRail';
 import { Avatar } from '../components/Avatar';
@@ -29,11 +30,13 @@ import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { MailSource } from '../mail/source';
 import type { Colleague, Contact } from '../types';
-import { type Conversation, nextPage, type TimuEvent } from './api';
+import { type Admission, type Conversation, nextPage, type TimuEvent } from './api';
 import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import type { Mentionable } from './mentions';
 import './timu.css';
+
+const CallRoom = lazy(() => import('./CallRoom'));
 
 interface Props {
   source: MailSource;
@@ -68,6 +71,9 @@ function refresh(client: QueryClient, event: TimuEvent) {
     case 'reaction':
       void client.invalidateQueries({ queryKey: ['messages', event.conversation_id] });
       void client.invalidateQueries({ queryKey: ['replies', event.conversation_id] });
+      break;
+    case 'call':
+      void client.invalidateQueries({ queryKey: ['call', event.conversation_id] });
       break;
     case 'conversation':
       void client.invalidateQueries({ queryKey: ['conversations'] });
@@ -120,6 +126,23 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
   const rows = list.data?.pages.flat() ?? [];
   const active = rows.find((row) => row.id === selected?.id) ?? selected;
   if (active === undefined && list.isSuccess) setActive(rows[0] ?? null);
+  const directId = active && !active.name ? active.id : null;
+  const call = useQuery({
+    queryKey: ['call', directId],
+    queryFn: directId ? () => source.timu.currentCall(directId) : skipToken,
+    refetchInterval: FALLBACK,
+  });
+  const [session, setSession] = useState<(Admission & { title: string }) | null>(null);
+  const connect = useMutation({
+    mutationFn: async ({ id, existing, title }: { id: string; existing: string | null; title: string }) => {
+      const room = existing ?? (await source.timu.startCall(id));
+      return { ...(await source.timu.joinCall(id, room)), title };
+    },
+    onSuccess: setSession,
+    onSettled: (_data, _error, { id }) => {
+      void client.invalidateQueries({ queryKey: ['call', id] });
+    },
+  });
   const contacts = new Map(people.data?.colleagues.map((p) => [p.id, { name: colleagueName(p), email: p.username }]));
   const person = (id: string): Contact => (id === people.data?.id ? me : (contacts.get(id) ?? { name: id, email: id }));
   const mentionable = (id: string): Mentionable => {
@@ -388,6 +411,16 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
               </p>
             )}
           </div>
+          {active && call.data?.enabled && !session && (
+            <button
+              className="timu-call-button"
+              type="button"
+              disabled={connect.isPending}
+              onClick={() => connect.mutate({ id: active.id, existing: call.data.id, title: title(active) })}
+            >
+              {call.data.id ? t.timuJoinCall : t.timuCall}
+            </button>
+          )}
           {active && (
             <button
               type="button"
@@ -408,6 +441,12 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
             <IconButton icon={Settings2} label={t.timuSettings} onClick={() => setChannelDialog('edit')} />
           )}
         </header>
+        {connect.isError && connect.variables.id === directId && <p role="alert">{t.timuCallFailed}</p>}
+        {session && (
+          <Suspense fallback={<p role="status">{t.timuConnecting}</p>}>
+            <CallRoom session={session} name={(id) => person(id).name} leave={() => setSession(null)} />
+          </Suspense>
+        )}
         {active ? (
           <div className="timu-room-layout">
             <div className={cx('timu-thread', (membersOpen || thread) && 'timu-with-members')}>

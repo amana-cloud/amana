@@ -80,11 +80,19 @@ export interface TimuNotification {
 export type TimuEvent =
   | { kind: 'message'; conversation_id: string; message_id: string; parent_id?: string }
   | { kind: 'reaction'; conversation_id: string; message_id: string }
-  | { kind: 'conversation'; conversation_id: string }
+  | { kind: 'conversation' | 'call'; conversation_id: string }
   | { kind: 'read'; conversation_id?: string }
   | { kind: 'resync' };
 
+export interface Admission {
+  url: string;
+  token: string;
+}
+
 export interface TimuApi {
+  currentCall(id: string): Promise<{ enabled: boolean; id: string | null }>;
+  startCall(id: string): Promise<string>;
+  joinCall(id: string, call: string): Promise<Admission>;
   list(before?: string): Promise<Conversation[]>;
   discover(before?: string): Promise<{ id: string; name: string }[]>;
   joinChannel(id: string): Promise<Conversation>;
@@ -123,7 +131,7 @@ export function nextPage(rows: { id: string }[]) {
 
 /** The server pings a quiet stream this often. */
 const PING_SECONDS = 20;
-const EVENT_KINDS = new Set(['message', 'reaction', 'conversation', 'read', 'resync']);
+const EVENT_KINDS = new Set(['message', 'reaction', 'conversation', 'read', 'resync', 'call']);
 
 /**
  * Timu's server-sent events, read with fetch since EventSource can't send a token. The stream is
@@ -238,6 +246,9 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
   const cursor = (before?: string) => (before ? `?before=${encodeURIComponent(before)}` : '');
   const messages = (id: string) => `/${encodeURIComponent(id)}/messages`;
   return {
+    currentCall: (id) => request(`/${encodeURIComponent(id)}/call`),
+    startCall: (id) => request(`/${encodeURIComponent(id)}/call`, {}),
+    joinCall: (id, call) => request(`/${encodeURIComponent(id)}/call/${encodeURIComponent(call)}/join`, {}),
     list: (before) => request(cursor(before)),
     discover: (before) => request(`/public${cursor(before)}`),
     joinChannel: (id) => request(`/${encodeURIComponent(id)}/join`, {}),

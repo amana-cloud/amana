@@ -35,6 +35,7 @@ const LIFETIME: Duration = Duration::from_secs(5 * 60);
 pub(crate) enum Kind {
     /// A message was sent, to the conversation or in a thread.
     Message,
+    Call,
     /// An emoji was put on a message or taken off.
     Reaction,
     /// A conversation was opened, joined, or its settings or members changed.
@@ -89,6 +90,10 @@ impl Event {
             parent_id: None,
             only: None,
         }
+    }
+
+    pub(crate) fn call(id: Uuid) -> Self {
+        Self { kind: Kind::Call, ..Self::conversation(id) }
     }
 
     /// The person read in this conversation, or their notifications when there is none.
@@ -243,6 +248,7 @@ fn sse(delivery: &Delivery) -> SseEvent {
         Kind::Message => "message",
         Kind::Reaction => "reaction",
         Kind::Conversation => "conversation",
+        Kind::Call => "call",
         Kind::Read => "read",
         Kind::Resync => "resync",
     };
