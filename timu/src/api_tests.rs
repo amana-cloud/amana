@@ -82,6 +82,7 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0004_reactions.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0005_attachments.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0006_calls.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0007_call_invitations.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -134,6 +135,16 @@ async fn conversations_are_private_to_their_members() {
     for (method, path) in [("GET", &call_path), ("POST", &call_path), ("POST", &join)] {
         assert_eq!(request(&app, method, path, "paul", Value::Null).await.0, StatusCode::NOT_FOUND);
     }
+    let incoming = "/timu/calls/incoming";
+    let alice_invites = request(&app, "GET", incoming, "alice", Value::Null).await.1;
+    let (recipient, caller) = if alice_invites == json!([]) { ("lea", "alice") } else { ("alice", "lea") };
+    let invites = request(&app, "GET", incoming, recipient, Value::Null).await.1;
+    assert_eq!(invites.as_array().unwrap().len(), 1);
+    assert_eq!(invites[0]["id"], call);
+    assert_eq!(invites[0]["caller"], caller);
+    for user in ["paul", caller] {
+        assert_eq!(request(&app, "GET", incoming, user, Value::Null).await.1, json!([]));
+    }
     for user in ["alice", "lea"] {
         let (code, admission) = request(&app, "POST", &join, user, Value::Null).await;
         assert_eq!(code, StatusCode::OK);
@@ -157,11 +168,19 @@ async fn conversations_are_private_to_their_members() {
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(request(&app, "GET", &call_path, "alice", Value::Null).await.1["id"], call);
+    assert_eq!(request(&app, "GET", incoming, recipient, Value::Null).await.1, json!([]));
     calls::reconcile(&db, &service).await.unwrap();
     assert_eq!(request(&app, "POST", &join, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
     let (code, next) = request(&app, "POST", &call_path, "alice", Value::Null).await;
     assert_eq!(code, StatusCode::OK);
     assert_ne!(next, call);
+    let invitations = request(&app, "GET", incoming, "lea", Value::Null).await.1;
+    assert_eq!(invitations[0]["id"], next);
+    let dismiss = format!("/timu/calls/{}/dismiss", next.as_str().unwrap());
+    assert_eq!(request(&app, "POST", &dismiss, "paul", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(request(&app, "GET", incoming, "lea", Value::Null).await.1, invitations);
+    assert_eq!(request(&app, "POST", &dismiss, "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(request(&app, "GET", incoming, "lea", Value::Null).await.1, json!([]));
     let webhook = format!(r#"{{"event":"room_finished","room":{{"name":"timu-{call}"}}}}"#);
     let digest = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(webhook.as_bytes()));
     let signature = livekit_api::access_token::AccessToken::with_api_key("test", "test-secret")

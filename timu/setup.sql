@@ -27,3 +27,7 @@ SELECT to_regclass('public.active_call') IS NULL AS needs_calls \gset
 \if :needs_calls
 \ir migrations/0006_calls.sql
 \endif
+SELECT to_regclass('public.call_invitation') IS NULL AS needs_call_invitations \gset
+\if :needs_call_invitations
+\ir migrations/0007_call_invitations.sql
+\endif

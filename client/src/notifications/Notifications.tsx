@@ -13,8 +13,9 @@ import {
 } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { TimuApi, TimuNotification } from '../timu/api';
+import type { IncomingCall, TimuApi, TimuNotification } from '../timu/api';
 import { TIMU_READ } from '../timu/ChatHistory';
+import { IncomingCallAlert } from './IncomingCallAlert';
 
 /** Something for the person, from one of Amana's apps. */
 export interface Notice {
@@ -96,6 +97,7 @@ interface Props {
 export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu, onOpenCalendar, children }: Props) {
   const { t } = useI18n();
   const [activity, setActivity] = useState<TimuNotification[]>([]);
+  const [incoming, setIncoming] = useState<IncomingCall[]>([]);
   const [who, setWho] = useState<Map<string, string>>(new Map());
   const [reminders, setReminders] = useState<(ReminderNotice & { unread: boolean })[]>(() =>
     stored<(ReminderNotice & { unread: boolean })[]>(REMINDERS_KEY, []).filter((r) => r.at > Date.now() - KEPT),
@@ -115,10 +117,20 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
   // something read, as soon as this tab reads something, and now and then.
   useEffect(() => {
     let cancelled = false;
+    let requestId = 0;
+    const refreshCalls = async () => {
+      const request = ++requestId;
+      try {
+        const calls = await timu.incomingCalls();
+        if (!cancelled && request === requestId) setIncoming(calls);
+      } catch {
+        /* Retry on reconnect or the next poll. */
+      }
+    };
     let available = false;
     let checkedAt = 0;
     let unsubscribe: (() => void) | undefined;
-    const refresh = async () => {
+    const refresh = async (includeCalls = true) => {
       if (Date.now() - checkedAt > HEALTH) {
         checkedAt = Date.now();
         try {
@@ -130,8 +142,10 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       }
       if (!available || cancelled) return;
       unsubscribe ??= timu.subscribe((event) => {
-        if (event.kind !== 'reaction' && event.kind !== 'conversation') void refresh();
+        if (event.kind === 'call') void refreshCalls();
+        else if (event.kind !== 'reaction' && event.kind !== 'conversation') void refresh(event.kind === 'resync');
       });
+      if (includeCalls) void refreshCalls();
       try {
         const rows = await timu.notifications();
         if (!cancelled) setActivity(rows);
@@ -142,13 +156,14 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
     void refresh();
     const timer = window.setInterval(refresh, POLL);
     const onVisible = () => document.visibilityState === 'visible' && void refresh();
-    window.addEventListener(TIMU_READ, refresh);
+    const onRead = () => void refresh(false);
+    window.addEventListener(TIMU_READ, onRead);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       unsubscribe?.();
       window.clearInterval(timer);
-      window.removeEventListener(TIMU_READ, refresh);
+      window.removeEventListener(TIMU_READ, onRead);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [timu]);
@@ -260,7 +275,12 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
     }),
     [notices, seenAt, activity, reminders, timu, refreshTimu],
   );
-  return <Context.Provider value={center}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={center}>
+      {children}
+      <IncomingCallAlert calls={incoming} names={who} api={timu} notify={notifyChat} open={onOpenTimu} />
+    </Context.Provider>
+  );
 }
 
 type Strings = ReturnType<typeof useI18n>['t'];

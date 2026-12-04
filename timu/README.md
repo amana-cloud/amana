@@ -81,9 +81,16 @@ A direct conversation has at most one active call. Each call has a fresh room na
 
 | Method and path | Result |
 | --- | --- |
+| GET /timu/calls/incoming | Unexpired invitations for the signed-in member, including caller, conversation, call ID and expiry. |
+| POST /timu/calls/{call}/dismiss | Silence this invitation for the signed-in member. Returns 204. |
 | GET /timu/conversations/{id}/call | `{"enabled":true,"id":null}` when idle, otherwise the active call ID. |
 | POST /timu/conversations/{id}/call | Start or return the active call and return its UUID as a JSON string. |
 | POST /timu/conversations/{id}/call/{call}/join | A browser WebSocket URL and a participant token valid for admission for 60 seconds. |
+
+Starting a call invites the other members for 30 seconds. An open Amana tab shows the
+incoming call across apps and plays a ringtone when browser audio is allowed. Opening
+the conversation, dismissing the alert, or joining the call silences that member's invitation
+across tabs. Closing the room clears its invitations. A closed browser receives no push.
 
 A `call` SSE event carries the conversation ID. Clients read the current call again after
 an event or reconnect. Leaving disconnects only that participant. LiveKit closes an unused

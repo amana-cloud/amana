@@ -151,6 +151,18 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
   };
   // A conversation asked from a notification: shown as soon as the list has it.
   const focused = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      focus &&
+      focused.current !== focus.at &&
+      list.hasNextPage &&
+      !list.isFetching &&
+      !list.isFetchNextPageError &&
+      !list.data?.pages.some((page) => page.some((row) => row.id === focus.id))
+    ) {
+      void list.fetchNextPage();
+    }
+  }, [focus, list]);
   if (focus && focused.current !== focus.at && list.isSuccess) {
     const row = rows.find((r) => r.id === focus.id);
     if (row) {
