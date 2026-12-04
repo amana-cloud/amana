@@ -32,6 +32,8 @@ test('search finds a colleague and takes a member to a private matching reply', 
       .getByRole('button', { name: new RegExp(author.username) })
       .click();
     await expect(modal).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Retour', exact: true }).click();
     await trigger.click();
     await input.fill(term.toUpperCase());
     const hit = modal.getByRole('region', { name: 'Messages', exact: true }).getByRole('button').first();
