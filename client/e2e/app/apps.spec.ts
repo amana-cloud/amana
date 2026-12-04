@@ -409,3 +409,37 @@ test('a Timu message takes emoji reactions, each person’s own toggled', async 
   await review.getByRole('button', { name: 'vous : 👍' }).click();
   await expect(review.getByRole('button', { name: 'vous : 👍' })).toHaveCount(0);
 });
+
+test('what colleagues say and do in Timu shows at once, without waiting for a refresh', async ({
+  mailbox,
+  page,
+  isMobile,
+  product,
+}) => {
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('link', { name: 'Timu' }).click();
+  await page.getByRole('button', { name: product.name }).click();
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  await expect(history.getByText('Parfait, je passe avec les deux versions')).toBeVisible();
+  // Well under the minute the app still refreshes on its own as a fallback: told by the stream.
+  const soon = { timeout: 10_000 };
+  const said = (await timu('camille', `/conversations/${product.id}/messages`, {
+    body: 'Je viens de pousser la nouvelle navigation.',
+  })) as { id: string };
+  const message = history.getByRole('listitem').filter({ hasText: 'Je viens de pousser la nouvelle navigation.' });
+  await expect(message).toBeVisible(soon);
+  await timu('hugo', `/conversations/${product.id}/messages/${said.id}/reactions`, { emoji: '👀', active: true });
+  await expect(message.getByRole('button', { name: 'Hugo Bernard : 👀' })).toBeVisible(soon);
+  await timu('hugo', `/conversations/${product.id}/messages`, { body: 'Je regarde.', parent_id: said.id });
+  await expect(message.getByRole('button', { name: '1 réponse' })).toBeVisible(soon);
+  if (isMobile) return;
+  // A channel the person was just added to shows in the list too.
+  const name = unique('lancement');
+  await timu('hugo', '/conversations', {
+    kind: 'channel',
+    name,
+    visibility: 'private',
+    members: [(await timu(mailbox.person.username, '/me')).id],
+  });
+  await expect(page.getByRole('button', { name })).toBeVisible(soon);
+});
