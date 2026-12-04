@@ -102,6 +102,8 @@ the webhook URL above using Timu's reachable address. Only the server holds the 
 Serve the web client over HTTPS for camera and microphone access. Publish the LiveKit signalling
 endpoint over TLS, advertise a reachable media IP and allow the configured ICE UDP and TCP
 ports. For networks that block UDP and permit outbound traffic only on TCP 443, configure
-TURN/TLS on a reachable hostname with a trusted certificate and expose port 443. Validate
+TURN/TLS on a reachable hostname with a trusted certificate and expose port 443. When the
+embedded TURN server relays to an SFU on a private address, list the SFU address as a single-host
+CIDR in `turn.allow_restricted_peer_cidrs`. Validate
 from a second network with UDP blocked and check the selected ICE pair uses a relay and that
 both participants receive media. See the [LiveKit deployment guide](https://docs.livekit.io/transport/self-hosting/deployment/).
