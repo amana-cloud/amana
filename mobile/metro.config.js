@@ -1,0 +1,38 @@
+const http = require("node:http");
+const { deviceAuth } = require("./dev/deviceAuth");
+const { getDefaultConfig } = require("expo/metro-config");
+
+const config = getDefaultConfig(__dirname);
+const enhanceMiddleware = config.server.enhanceMiddleware;
+config.server.enhanceMiddleware = (middleware, server) => {
+  const metro = enhanceMiddleware?.(middleware, server) ?? middleware;
+  return (req, res, next) => {
+    const session = req.method === "GET" && req.url === "/jmap/session";
+    const api = req.method === "POST" && ["/jmap", "/jmap/"].includes(req.url);
+    if (!session && !api) return deviceAuth(req, res, () => metro(req, res, next));
+    const headers = { "content-type": "application/json" };
+    if (req.headers.authorization) headers.authorization = req.headers.authorization;
+    const upstream = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: 8590,
+        path: req.url,
+        method: req.method,
+        headers,
+      },
+      (reply) => {
+        res.writeHead(reply.statusCode, {
+          "content-type": reply.headers["content-type"] ?? "application/json",
+          "cache-control": "no-store",
+        });
+        reply.pipe(res);
+      },
+    );
+    upstream.on("error", () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    req.pipe(upstream);
+  };
+};
+module.exports = config;

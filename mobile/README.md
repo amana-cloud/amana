@@ -2,15 +2,57 @@
 
 The Android, iOS and web app uses Expo and TypeScript. Edit `App.tsx` to change the home screen.
 
-From `mobile/`, install dependencies and start the development server with Bun.
+From `mobile/`, install dependencies and start Expo Web with Bun.
 
 ```sh
 bun install --frozen-lockfile
-bun start
+bun run web
 ```
 
-Open the QR code in Expo Go on a device connected to the same Wi-Fi network. For local development with an Android emulator, press `a` in the terminal. On macOS with Xcode installed, press `i` to open the iOS Simulator.
-
-Press `w` in the running Expo terminal to open the app in a browser. To start directly in the browser, run `bun run web`.
-
 Run `bun run typecheck` to check the TypeScript sources.
+
+## Test mail on the development stack
+
+Start Amana's Compose stack from the repository root. From this directory run
+`bun run web` and open **http://localhost:8082/**. The sign-in popup uses
+the same origin. Sign in as `camille` with the development password in the
+root README, then select Camille's mailbox or `support@amana.test`.
+Replies use the identity of the selected mailbox. Tokens stay in memory
+for the current app session.
+
+The default issuer is `http://issuerd.localhost:8080/realms/amana`.
+If the stack uses port 18080 or Keycloak, set `EXPO_PUBLIC_OIDC_ISSUER`
+in `.env.local` to the same issuer as the web client. The default public
+client is `amana-web`. Metro forwards web mail requests to the local Amana
+relay on port 8590. A deployed web app needs an equivalent same-origin
+route for `/jmap`.
+
+For an existing realm, add `http://localhost:8082/`, `http://127.0.0.1:8082/`
+and `amana://auth` to the allowed redirects of the development client. Add
+the two web origins without trailing slashes to its allowed origins. Restart
+issuerd after changing its CORS configuration. Fresh realms get these
+settings from the repository's provider configuration.
+
+To test **Expo Web in Chrome on Android** with the local HTTP stack, connect
+the device over USB with debugging enabled. Run `adb reverse tcp:8082 tcp:8082`
+and `adb reverse tcp:8080 tcp:8080` (use 18080 on both sides if configured).
+Open `http://localhost:8082/` in Chrome on the device. PKCE requires a
+secure browser context, which localhost provides.
+
+For **Expo Go on Android**, run `bun start --go --lan`. With the phone on the
+same Wi-Fi, scan the QR code in Expo Go and tap **Se connecter**. On the
+computer, open the verification URL shown in the app, enter its code, and
+approve sign-in with your development account. Expo Go then opens the
+mailboxes. This uses issuerd's OAuth device authorization grant. Both the
+token requests and JMAP go through the project's Metro server. Restart
+Metro after changing its middleware or the local issuer settings.
+
+For a native development build, configure the same issuer and set
+`EXPO_PUBLIC_API_ORIGIN` to the HTTPS origin of the Amana relay reachable
+from the device. Build with `bun expo run:android` or `bun expo run:ios`.
+The native build registers the `amana://auth` callback and displays the Timu
+sunrise at launch. Expo Go does not register this custom scheme.
+
+With the development stack and Expo Web running, `bun run test:stack` tests
+sign-in, the shared inbox, reply delivery to the personal inbox and sign-out
+in Chromium. Install the test browser once with `bunx playwright install chromium`.

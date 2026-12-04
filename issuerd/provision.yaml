@@ -40,8 +40,13 @@ clients:
     public_client: true
     redirect_uris:
       - http://127.0.0.1:5317/
+      - http://localhost:8082/
+      - http://127.0.0.1:8082/
+      - amana://auth
     web_origins:
       - http://127.0.0.1:5317
+      - http://localhost:8082
+      - http://127.0.0.1:8082
     default_scopes: [openid, profile, email]
     optional_scopes: [offline_access]
     consent_required: false

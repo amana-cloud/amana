@@ -2,8 +2,26 @@
   "expo": {
     "name": "Amana",
     "slug": "amana-mobile",
+    "ios": { "bundleIdentifier": "test.amana.mobile" },
+    "android": { "package": "test.amana.mobile" },
     "version": "0.1.0",
-    "platforms": ["android", "ios", "web"],
-    "userInterfaceStyle": "light"
+    "platforms": [
+      "android",
+      "ios",
+      "web"
+    ],
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-web-browser",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./public/timu-sunrise.png",
+          "backgroundColor": "#bdeacf",
+          "imageWidth": 132
+        }
+      ]
+    ],
+    "scheme": "amana"
   }
 }

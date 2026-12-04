@@ -18,7 +18,7 @@ url = "postgres://issuerd:amana-dev-issuerd@postgres:5432/issuerd"
 
 [cors]
 # The web app calls the token endpoint from its own origin.
-allowed_origins = ["http://127.0.0.1:5317"]
+allowed_origins = ["http://127.0.0.1:5317", "http://localhost:8082", "http://127.0.0.1:8082"]
 
 [logging]
 format = "pretty"
