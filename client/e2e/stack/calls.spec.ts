@@ -1,26 +1,50 @@
 import { expect, test } from '@playwright/test';
+import { ensurePerson } from '../fixtures/load';
 import { idOf, timu } from '../fixtures/timu';
 import { api, signedIn } from './stack';
 
-test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
+test.use({
+  launchOptions: {
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+    firefoxUserPrefs: { 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true },
+  },
+});
 
 test('members of a direct conversation share audio and video until the last member leaves', async ({ browser }) => {
   test.setTimeout(120_000);
-  const dm = await timu('moi', '/conversations', { kind: 'direct', members: [await idOf('camille')] });
+  const first = await ensurePerson('e2e-call-first', 'Alex Test');
+  const second = await ensurePerson('e2e-call-second', 'Sam Test');
+  // Some identity providers expose only the username for provisioned test accounts.
+  const callerName = new RegExp(`${first.name}|${first.username}`);
+  const peerName = new RegExp(`${second.name}|${second.username}`);
+  const dm = await timu(first.username, '/conversations', { kind: 'direct', members: [await idOf(second.username)] });
   const base = `/timu/conversations/${dm.id}/call`;
-  const caller = await signedIn(browser, 'moi');
-  const peer = await signedIn(browser, 'camille');
+  const caller = await signedIn(browser, first.username);
+  const peer = await signedIn(browser, second.username);
   try {
-    await Promise.all([caller.goto('/chat'), peer.goto('/chat')]);
-    await caller.locator('.timu-room').filter({ hasText: 'Camille Laurent' }).first().click();
-    await peer.locator('.timu-room').filter({ hasText: 'Moi' }).first().click();
+    // The recipient is using Mail. A gesture allows audio playback in this tab.
+    await peer.getByRole('heading', { name: 'Boîte de réception', exact: true }).click();
+    await peer.evaluate(() => {
+      const start = OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start = function (when) {
+        if (this.context.state === 'running') document.documentElement.dataset.callTone = 'true';
+        return start.call(this, when);
+      };
+    });
+    await caller.goto('/chat');
+    await caller.locator('.timu-room').filter({ hasText: peerName }).first().click();
     await caller.getByRole('button', { name: 'Appeler', exact: true }).click();
+    const alert = peer.getByRole('complementary', { name: 'Appel entrant' });
+    await expect(alert).toContainText(callerName);
+    await expect(peer.locator('html')).toHaveAttribute('data-call-tone', 'true');
+    await expect(caller.getByRole('complementary', { name: 'Appel entrant' })).toHaveCount(0);
+    await alert.getByRole('button', { name: 'Ouvrir la discussion' }).click();
     const join = peer.getByRole('button', { name: 'Rejoindre', exact: true });
     await expect(join).toBeVisible();
     await peer.reload();
-    await peer.locator('.timu-room').filter({ hasText: 'Moi' }).first().click();
+    await peer.locator('.timu-room').filter({ hasText: callerName }).first().click();
     await join.click();
-    const state = (await api('moi', base)).body as { id: string };
+    const state = (await api(first.username, base)).body as { id: string };
     expect((await api('hugo', `${base}/${state.id}/join`, { method: 'POST' })).status).toBe(404);
 
     const room = peer.locator('.timu-call');
@@ -64,7 +88,7 @@ test('members of a direct conversation share audio and video until the last memb
     await expect(room.locator('li')).toHaveCount(1);
     await peer.getByRole('button', { name: 'Raccrocher' }).click();
     await expect(peer.getByRole('button', { name: 'Appeler', exact: true })).toBeVisible({ timeout: 15_000 });
-    expect((await api('moi', `${base}/${state.id}/join`, { method: 'POST' })).status).toBe(404);
+    expect((await api(first.username, `${base}/${state.id}/join`, { method: 'POST' })).status).toBe(404);
   } finally {
     await Promise.all([caller.context().close(), peer.context().close()]);
   }

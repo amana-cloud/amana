@@ -84,12 +84,21 @@ export type TimuEvent =
   | { kind: 'read'; conversation_id?: string }
   | { kind: 'resync' };
 
+export interface IncomingCall {
+  id: string;
+  conversation_id: string;
+  caller: string;
+  expires_at_ms: number;
+}
+
 export interface Admission {
   url: string;
   token: string;
 }
 
 export interface TimuApi {
+  incomingCalls(): Promise<IncomingCall[]>;
+  dismissCall(call: string): Promise<void>;
   currentCall(id: string): Promise<{ enabled: boolean; id: string | null }>;
   startCall(id: string): Promise<string>;
   joinCall(id: string, call: string): Promise<Admission>;
@@ -149,7 +158,6 @@ function eventStream(
   let retry: number | undefined;
   let watchdog: number | undefined;
   let failures = 0;
-  let connectedBefore = false;
 
   const connect = async () => {
     window.clearTimeout(retry);
@@ -166,8 +174,8 @@ function eventStream(
       const res = await authFetch('/timu/events', { headers: { accept: 'text/event-stream' }, signal });
       if (!res.ok || !res.body) throw new Error(`Timu events: ${res.status}`);
       failures = 0;
-      if (connectedBefore) emit({ kind: 'resync' });
-      connectedBefore = true;
+      // Catch changes committed between the initial HTTP read and the first subscription.
+      emit({ kind: 'resync' });
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = '';
       for (;;) {
@@ -246,6 +254,11 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
   const cursor = (before?: string) => (before ? `?before=${encodeURIComponent(before)}` : '');
   const messages = (id: string) => `/${encodeURIComponent(id)}/messages`;
   return {
+    incomingCalls: () => fetchJson('/timu/calls/incoming'),
+    dismissCall: async (id) => {
+      const response = await authFetch(`/timu/calls/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
+      if (!response.ok) throw new Error(`Timu ${response.status}`);
+    },
     currentCall: (id) => request(`/${encodeURIComponent(id)}/call`),
     startCall: (id) => request(`/${encodeURIComponent(id)}/call`, {}),
     joinCall: (id, call) => request(`/${encodeURIComponent(id)}/call/${encodeURIComponent(call)}/join`, {}),

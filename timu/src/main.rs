@@ -94,6 +94,8 @@ fn router(
     let state = App { calls, me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db, files, events };
     Router::new()
         .route("/timu/health", get(|| async { StatusCode::OK }))
+        .route("/timu/calls/incoming", get(calls::incoming))
+        .route("/timu/calls/{call}/dismiss", post(calls::dismiss))
         .route("/timu/conversations/{id}/call", get(calls::current).post(calls::start))
         .route("/timu/conversations/{id}/call/{call}/join", post(calls::join))
         .route("/timu/livekit/webhook", post(calls::webhook))

@@ -113,6 +113,16 @@ pub(crate) async fn start(
         )
         .await
         .map_err(unavailable)?;
+    sqlx::query(
+        "INSERT INTO call_invitation(call_id, recipient, caller)
+        SELECT $1, subject, $3 FROM conversation_member WHERE conversation_id=$2 AND subject<>$3",
+    )
+    .bind(call)
+    .bind(id)
+    .bind(&person.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
     events::publish(&mut *tx, events::Event::call(id)).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok(Json(call))
@@ -150,6 +160,7 @@ pub(crate) async fn join(
         })
         .to_jwt()
         .map_err(unavailable)?;
+    clear_invitation(&app.db, call, &person.id).await.map_err(db_error)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(Admission { url: service.public_url.clone(), token })))
 }
 
@@ -203,4 +214,51 @@ pub(crate) async fn reconcile_loop(db: PgPool, service: Arc<LiveKit>) {
         let _ = reconcile(&db, &service).await;
         tokio::time::sleep(Duration::from_secs(30)).await;
     }
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub(crate) struct Invitation {
+    id: Uuid,
+    conversation_id: Uuid,
+    caller: String,
+    expires_at_ms: i64,
+}
+
+pub(crate) async fn incoming(person: Person, State(app): State<App>) -> Result<Json<Vec<Invitation>>, StatusCode> {
+    let rows = sqlx::query_as(
+        "SELECT c.id, c.conversation_id, i.caller, (extract(epoch from i.expires_at)*1000)::bigint AS expires_at_ms
+        FROM call_invitation i JOIN active_call c ON c.id=i.call_id
+        JOIN conversation_member m ON m.conversation_id=c.conversation_id AND m.subject=i.recipient
+        WHERE i.recipient=$1 AND i.expires_at>now() ORDER BY i.expires_at",
+    )
+    .bind(person.id)
+    .fetch_all(&app.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(rows))
+}
+
+async fn clear_invitation(db: &PgPool, call: Uuid, recipient: &str) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let conversation = sqlx::query_scalar(
+        "DELETE FROM call_invitation i USING active_call c
+        WHERE i.call_id=c.id AND c.id=$1 AND i.recipient=$2 RETURNING c.conversation_id",
+    )
+    .bind(call)
+    .bind(recipient)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = conversation {
+        events::publish(&mut *tx, events::Event::call(id)).await?;
+    }
+    tx.commit().await
+}
+
+pub(crate) async fn dismiss(
+    person: Person,
+    State(app): State<App>,
+    Path(call): Path<Uuid>,
+) -> Result<StatusCode, StatusCode> {
+    clear_invitation(&app.db, call, &person.id).await.map_err(db_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
