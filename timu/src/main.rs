@@ -100,6 +100,7 @@ fn router(
         .route("/timu/conversations/{id}/call/{call}/join", post(calls::join))
         .route("/timu/livekit/webhook", post(calls::webhook))
         .route("/timu/me", get(me))
+        .route("/timu/conversations/{id}/typing", post(events::typing))
         .route("/timu/events", get(events::stream))
         .route("/timu/conversations", get(conversations::list).post(conversations::open))
         .route("/timu/conversations/public", get(conversations::discover))

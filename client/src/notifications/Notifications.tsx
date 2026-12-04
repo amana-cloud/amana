@@ -143,6 +143,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       }
       if (!available || cancelled) return;
       unsubscribe ??= timu.subscribe((event) => {
+        if (event.kind === 'typing') return;
         if (event.kind === 'call') void refreshCalls();
         else if (event.kind !== 'reaction' && event.kind !== 'conversation') void refresh(event.kind === 'resync');
       });

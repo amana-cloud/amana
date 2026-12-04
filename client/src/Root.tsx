@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App';
 import { Logo, Wordmark } from './components/Logo';
+import { ProfileProvider } from './components/Profile';
 import { useI18n } from './i18n';
 import { writeSearchQuery } from './location';
 import { connectJmap } from './mail/jmap';
@@ -82,14 +83,15 @@ export function Root() {
 
   if (state.phase === 'ready') {
     return (
-      <App
-        key={`${state.mailbox.accountId}:${state.key}`}
-        source={state.source}
-        initial={state.mailbox}
-        onOpenAccount={openAccount}
-        initialDraft={state.draft}
-        onSignOut={signOut}
-      />
+      <ProfileProvider api={state.source.personal} key={`${state.mailbox.accountId}:${state.key}`}>
+        <App
+          source={state.source}
+          initial={state.mailbox}
+          onOpenAccount={openAccount}
+          initialDraft={state.draft}
+          onSignOut={signOut}
+        />
+      </ProfileProvider>
     );
   }
   if (state.phase === 'loading') {

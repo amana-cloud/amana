@@ -22,6 +22,9 @@
 //!   PUT    /api/admin/groups/{id}/members/{user}     adds a member
 //!   DELETE /api/admin/groups/{id}/members/{user}     removes one
 //!
+//!   GET    /api/me/profile                           read the signed-in person’s profile
+//!   PUT    /api/me/profile                           replace their names and thumbnail
+//!   GET    /api/profiles/{id}                        read an enabled colleague’s profile
 //!   GET    /api/me                                   the person's colleagues and delegates
 //!   GET    /api/directory                            the organization's people and shared mailboxes, with their address
 //!   PUT    /api/me/delegates                         who may open their own mailbox
@@ -143,6 +146,16 @@ struct CreateUser {
     first_name: Option<String>,
     last_name: Option<String>,
     password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    #[serde(rename = "firstName")]
+    first: String,
+    #[serde(rename = "lastName")]
+    last: String,
+    photo: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -298,6 +311,41 @@ impl Api {
                     Err(denied) => denied,
                 };
             }
+            ["api", "me", "profile"] | ["api", "profiles", _] => {
+                let own = segments[1] == "me";
+                let allowed: &[Method] = if own { &[Method::GET, Method::PUT] } else { &[Method::GET] };
+                if !allowed.contains(method) {
+                    return not_allowed(allowed);
+                }
+                let claims = match self.signed_in(authorization, now) {
+                    Ok(c) => c,
+                    Err(denied) => return denied,
+                };
+                if *method == Method::GET {
+                    let id = if own { &claims.subject } else { segments[2] };
+                    return self.directory.profile(id).map(|p| (200, p)).unwrap_or_else(refused("user"));
+                }
+                let result = parse(body).and_then(|p: Profile| {
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    let valid_name = |s: &str| s.chars().count() <= 100 && !s.chars().any(char::is_control);
+                    if !valid_name(&p.first) || !valid_name(&p.last) {
+                        return Err(invalid("invalid name"));
+                    }
+                    if let Some(photo) = &p.photo {
+                        let jpeg = photo.strip_prefix("data:image/jpeg;base64,").and_then(|s| STANDARD.decode(s).ok());
+                        if !jpeg.is_some_and(|b| {
+                            b.len() <= 32_768 && b.starts_with(&[255, 216, 255]) && b.ends_with(&[255, 217])
+                        }) {
+                            return Err(invalid("expected a JPEG thumbnail"));
+                        }
+                    }
+                    self.directory
+                        .set_profile(&claims.subject, p.first.trim(), p.last.trim(), p.photo.as_deref())
+                        .map(|()| (204, Value::Null))
+                        .map_err(refused("user"))
+                });
+                return self.woken(result.unwrap_or_else(|e| e));
+            }
             ["api", "me", "delegates"] => {
                 if *method != Method::PUT {
                     return not_allowed(&[Method::PUT]);
@@ -404,6 +452,7 @@ impl Api {
                     "username": u.username,
                     "firstName": u.first_name,
                     "lastName": u.last_name,
+                    "hasPhoto": u.has_photo,
                 })).collect::<Vec<_>>(),
                 "delegates": delegates_json(&me.delegates),
             }),
@@ -1095,6 +1144,12 @@ mod tests {
         fn set_member(&mut self, group_id: &str, user_id: &str, member: bool) -> Change {
             self.record(format!("member {group_id} {user_id} ={member}"))
         }
+        fn profile(&mut self, id: &str) -> Change<Value> {
+            Ok(json!({ "firstName": id, "lastName": "", "photo": null }))
+        }
+        fn set_profile(&mut self, id: &str, first: &str, last: &str, photo: Option<&str>) -> Change {
+            self.record(format!("profile {id} ={first} {last} photo={}", photo.is_some()))
+        }
         fn set_delegates(&mut self, user_id: &str, delegates: &[Delegation]) -> Change {
             let list: Vec<String> = delegates.iter().map(Delegation::encode).collect();
             self.record(format!("delegates {user_id} ={}", list.join(",")))
@@ -1203,6 +1258,7 @@ mod tests {
 
     fn user(id: &str, username: &str, groups: &[&str]) -> DirectoryUser {
         DirectoryUser {
+            has_photo: false,
             id: id.into(),
             username: username.into(),
             first_name: None,
@@ -1550,12 +1606,26 @@ mod tests {
         assert_eq!(me["id"], "u2");
         assert_eq!(
             me["colleagues"],
-            json!([{ "id": "u1", "username": "camille", "firstName": null, "lastName": null }])
+            json!([{ "id": "u1", "username": "camille", "firstName": null, "lastName": null, "hasPhoto": false }])
         );
         assert_eq!(call(Method::PUT, "/api/me/delegates", json!({ "delegates": [{ "id": "u1" }] })).0, 204);
         assert_eq!(call(Method::POST, "/api/me", Value::Null).0, 405);
         assert_eq!(setup.api.respond(&Method::GET, "/api/me", None, b"", NOW).0, 401);
         assert_eq!(setup.changes(), ["delegates u2 =u1"]);
+    }
+
+    #[test]
+    fn only_the_owner_can_edit_a_profile() {
+        let mut setup = Setup::new(Some(directory()));
+        let token = bearer(&setup.signer, &[]);
+        let path = "/api/me/profile";
+        let valid = json!({"firstName":"Camille","lastName":"Laurent","photo":null}).to_string();
+        assert_eq!(setup.api.respond(&Method::PUT, path, None, valid.as_bytes(), NOW).0, 401);
+        assert_eq!(setup.api.respond(&Method::PUT, "/api/profiles/u1", Some(&token), valid.as_bytes(), NOW).0, 405);
+        let invalid = json!({"firstName":"A","lastName":"B","photo":"https://example.test/x"}).to_string();
+        assert_eq!(setup.api.respond(&Method::PUT, path, Some(&token), invalid.as_bytes(), NOW).0, 422);
+        assert_eq!(setup.api.respond(&Method::PUT, path, Some(&token), valid.as_bytes(), NOW).0, 204);
+        assert_eq!(setup.changes(), ["profile u2 =Camille Laurent photo=false"]);
     }
 
     #[test]

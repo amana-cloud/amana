@@ -7,6 +7,7 @@ import type { Contact, Delegate, Identity, Label, PersonalSettings } from '../ty
 import { DelegationEditor } from './DelegationEditor';
 import { FilterSettings } from './FilterSettings';
 import { Modal, ModalHeader } from './Modal';
+import { useOwnProfile } from './Profile';
 import { SignatureSettings } from './SignatureSettings';
 import { Switch } from './Switch';
 import { VacationSettings } from './VacationSettings';
@@ -42,6 +43,7 @@ export function SettingsDialog({
   onClose,
 }: Props) {
   const { t, lang, setLang } = useI18n();
+  const own = useOwnProfile();
   const [blocked, setBlocked] = useState(() => 'Notification' in window && Notification.permission === 'denied');
   /** Turned on while the person acts: the browser asks them then, and refuses to ask otherwise. */
   const notify = async (on: boolean, key: 'notifyNewMail' | 'notifyChat' = 'notifyNewMail') => {
@@ -56,6 +58,11 @@ export function SettingsDialog({
     <Modal label={t.settings} onClose={onClose}>
       <ModalHeader title={t.settings} onClose={onClose} />
       <div className="flex flex-col gap-7 overflow-y-auto px-6 pt-3 pb-6">
+        {own && (
+          <button type="button" className="btn btn-secondary self-start" onClick={own.edit}>
+            {t.editProfile}
+          </button>
+        )}
         <Section title={t.sectionAppearance}>
           <ThemeChoice value={settings.theme} onChange={(theme) => onChange({ theme })} />
           <Choice

@@ -140,6 +140,12 @@ mod tests {
         fn set_member(&mut self, _: &str, _: &str, _: bool) -> Change {
             unimplemented!()
         }
+        fn profile(&mut self, _: &str) -> Change<serde_json::Value> {
+            unreachable!()
+        }
+        fn set_profile(&mut self, _: &str, _: &str, _: &str, _: Option<&str>) -> Change {
+            unreachable!()
+        }
         fn set_delegates(&mut self, _: &str, _: &[Delegation]) -> Change {
             unimplemented!()
         }
@@ -163,6 +169,7 @@ mod tests {
 
     fn departed(id: &str) -> DirectoryUser {
         DirectoryUser {
+            has_photo: false,
             id: id.into(),
             username: format!("user-{id}"),
             first_name: None,

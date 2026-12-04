@@ -312,7 +312,14 @@ export interface VacationApi {
   set(vacation: Vacation): Promise<void>;
 }
 
+export interface Profile {
+  firstName: string;
+  lastName: string;
+  photo: string | null;
+}
 export interface PersonalApi {
+  profile(id?: string): Promise<Profile>;
+  saveProfile(profile: Profile): Promise<void>;
   settings(): Promise<PersonalSettings>;
   setDelegates(delegates: Delegate[]): Promise<void>;
 }

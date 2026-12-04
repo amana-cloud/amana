@@ -130,6 +130,7 @@ mod tests {
 
     fn user(id: &str, delegates: &[(&str, Option<&str>)]) -> DirectoryUser {
         DirectoryUser {
+            has_photo: false,
             id: id.into(),
             username: id.into(),
             first_name: None,

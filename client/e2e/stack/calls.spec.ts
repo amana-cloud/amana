@@ -33,7 +33,15 @@ test('members of a direct conversation share audio and video until the last memb
     });
     await caller.goto('/chat');
     await caller.locator('.timu-room').filter({ hasText: peerName }).first().click();
-    await caller.getByRole('button', { name: 'Appeler', exact: true }).click();
+    const callButton = caller.getByRole('button', { name: 'Appeler', exact: true });
+    const participants = caller.getByRole('button', { name: 'Participants', exact: true });
+    const callBounds = await callButton.boundingBox();
+    const memberBounds = await participants.boundingBox();
+    if (!callBounds || !memberBounds) throw new Error('Missing conversation controls');
+    const gap = memberBounds.x - callBounds.x - callBounds.width;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(24);
+    await callButton.click();
     const alert = peer.getByRole('complementary', { name: 'Appel entrant' });
     await expect(alert).toContainText(callerName);
     await expect(peer.locator('html')).toHaveAttribute('data-call-tone', 'true');

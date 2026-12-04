@@ -8,13 +8,15 @@ import {
 } from '@tanstack/react-query';
 import { MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Avatar } from '../components/Avatar';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
 import { MessageFiles, type Pending, PendingFiles } from './Attachments';
 import { type ChatMessage, MAX_ATTACHMENTS, nextPage, type Reaction, type TimuApi, UploadError } from './api';
 import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
+import { PersonAvatar as Avatar } from './PersonAvatar';
+
+import { useTyping } from './useTyping';
 
 /** The reactions offered on a message. */
 const REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '🙏', '✅', '🔥'];
@@ -57,6 +59,7 @@ export function ChatHistory({
 }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
+  const typing = useTyping(api, id, thread, me?.id);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const emojiMenu = useRef<HTMLFieldSetElement>(null);
@@ -459,12 +462,17 @@ export function ChatHistory({
           </ol>
         </div>
       </div>
+      <p className="text-fg-muted min-h-5 px-4 text-xs" role="status">
+        {typing.typing.length > 0 &&
+          `${typing.typing.map((subject) => person(subject).name).join(', ')} ${typing.typing.length === 1 ? t.typingOne : t.typingMany}`}
+      </p>
       <form
         className={cx('timu-compose', dropping && 'timu-dropping')}
         onSubmit={(e) => {
           e.preventDefault();
           if (!sendable) return;
           nearEnd.current = true;
+          typing.stop();
           send.mutate({ text: body, files, key: crypto.randomUUID() });
           setBody('');
           setFiles([]);
@@ -536,11 +544,15 @@ export function ChatHistory({
             aria-controls={candidates.length ? suggestId : undefined}
             aria-activedescendant={candidates.length ? `${suggestId}-${picked}` : undefined}
             onChange={(e) => {
+              typing.change(e.target.value);
               setBody(e.target.value);
               follow(e.target);
             }}
             onSelect={(e) => follow(e.currentTarget)}
-            onBlur={() => setSuggest(null)}
+            onBlur={() => {
+              setSuggest(null);
+              typing.stop();
+            }}
             onPaste={(e) => {
               if (!e.clipboardData.files.length) return;
               e.preventDefault();

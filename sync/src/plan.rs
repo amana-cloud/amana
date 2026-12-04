@@ -214,6 +214,7 @@ mod tests {
 
     fn user() -> DirectoryUser {
         DirectoryUser {
+            has_photo: false,
             id: "u1".into(),
             username: "lea".into(),
             first_name: Some("Léa".into()),
