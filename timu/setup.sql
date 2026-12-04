@@ -23,3 +23,7 @@ SELECT to_regclass('public.attachment') IS NULL AS needs_attachments \gset
 \if :needs_attachments
 \ir migrations/0005_attachments.sql
 \endif
+SELECT to_regclass('public.active_call') IS NULL AS needs_calls \gset
+\if :needs_calls
+\ir migrations/0006_calls.sql
+\endif

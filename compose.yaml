@@ -192,6 +192,16 @@ services:
       postgres-setup:
         condition: service_completed_successfully
 
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./livekit/dev.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
+
   timu:
     build:
       context: .
@@ -200,6 +210,10 @@ services:
     environment:
       TIMU_DATABASE_URL: postgres://timu:amana-dev-timu@postgres/timu
       SYNC_URL: http://sync:8590
+      LIVEKIT_API_URL: http://livekit:7880
+      LIVEKIT_PUBLIC_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: timu-dev
+      LIVEKIT_API_SECRET: local-development-livekit-secret-change-me
       TIMU_LISTEN: 0.0.0.0:8591
       # Attachments: kept in their bucket, scanned by the antivirus first.
       TIMU_S3_URL: http://rustfs:9000
@@ -210,6 +224,8 @@ services:
     ports:
       - "127.0.0.1:8591:8591"
     depends_on:
+      livekit:
+        condition: service_started
       timu-setup:
         condition: service_completed_successfully
       rustfs-setup:

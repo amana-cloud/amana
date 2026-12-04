@@ -1,7 +1,9 @@
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, Request};
+use base64::Engine;
 use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
 use super::*;
@@ -79,6 +81,7 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0003_notifications.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0004_reactions.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0005_attachments.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0006_calls.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -95,7 +98,13 @@ async fn conversations_are_private_to_their_members() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let files = attachments::Files { store: Arc::new(object_store::memory::InMemory::new()), clamd: None };
     let hub = events::Hub::new();
-    let app = router(&format!("http://{}", listener.local_addr().unwrap()), db.clone(), Some(files), hub.clone());
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    // The Twirp mock returns an empty protobuf Room and ListRoomsResponse.
+    let upstream = upstream
+        .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { StatusCode::OK }))
+        .route("/twirp/livekit.RoomService/ListRooms", post(|| async { StatusCode::OK }));
+    let service = Arc::new(calls::LiveKit::new("ws://localhost".into(), &host, "test".into(), "test-secret".into()));
+    let app = router(&host, db.clone(), Some(files), hub.clone(), Some(service.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
 
     let path = "/timu/conversations";
@@ -112,10 +121,76 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(dm["members"], json!(["alice", "lea"]));
     assert_eq!(request(&app, "GET", path, "lea", Value::Null).await.1, json!([dm]));
     assert_eq!(request(&app, "GET", path, "paul", Value::Null).await.1, json!([]));
+    let call_path = format!("{path}/{}/call", dm["id"].as_str().unwrap());
+    assert_eq!(request(&app, "GET", &call_path, "lea", Value::Null).await.1["id"], Value::Null);
+    let (a, b) = tokio::join!(
+        request(&app, "POST", &call_path, "alice", Value::Null),
+        request(&app, "POST", &call_path, "lea", Value::Null)
+    );
+    assert_eq!(a, b);
+    assert_eq!(a.0, StatusCode::OK);
+    let call = a.1.as_str().unwrap();
+    let join = format!("{call_path}/{call}/join");
+    for (method, path) in [("GET", &call_path), ("POST", &call_path), ("POST", &join)] {
+        assert_eq!(request(&app, method, path, "paul", Value::Null).await.0, StatusCode::NOT_FOUND);
+    }
+    for user in ["alice", "lea"] {
+        let (code, admission) = request(&app, "POST", &join, user, Value::Null).await;
+        assert_eq!(code, StatusCode::OK);
+        let claims = livekit_api::access_token::TokenVerifier::with_api_key("test", "test-secret")
+            .verify(admission["token"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(claims.sub, user);
+        assert!(claims.video.room_join && !claims.video.room_admin);
+        assert_eq!(claims.video.room, format!("timu-{call}"));
+    }
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/timu/livekit/webhook",
+            "alice",
+            json!({"event":"room_finished","room":{"name":format!("timu-{call}")}})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(request(&app, "GET", &call_path, "alice", Value::Null).await.1["id"], call);
+    calls::reconcile(&db, &service).await.unwrap();
+    assert_eq!(request(&app, "POST", &join, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
+    let (code, next) = request(&app, "POST", &call_path, "alice", Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_ne!(next, call);
+    let webhook = format!(r#"{{"event":"room_finished","room":{{"name":"timu-{call}"}}}}"#);
+    let digest = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(webhook.as_bytes()));
+    let signature = livekit_api::access_token::AccessToken::with_api_key("test", "test-secret")
+        .with_sha256(&digest)
+        .to_jwt()
+        .unwrap();
+    let deliver = |body: String| {
+        app.clone().oneshot(
+            Request::post("/timu/livekit/webhook")
+                .header(header::AUTHORIZATION, &signature)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        deliver(webhook.replace(call, next.as_str().unwrap())).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    // A genuine delayed (or repeated) finish for an old call cannot remove its replacement.
+    for _ in 0..2 {
+        assert_eq!(deliver(webhook.clone()).await.unwrap().status(), StatusCode::NO_CONTENT);
+    }
+    assert_eq!(request(&app, "GET", &call_path, "lea", Value::Null).await.1["id"], next);
     let channel =
         request(&app, "POST", path, "alice", json!({"kind":"channel","name":" Support ","members":["paul"]})).await;
     assert_eq!(channel.0, StatusCode::CREATED);
     assert_eq!(channel.1["name"], "Support");
+    let channel_call = format!("{path}/{}/call", channel.1["id"].as_str().unwrap());
+    assert_eq!(request(&app, "POST", &channel_call, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
     assert_eq!(request(&app, "GET", path, "paul", Value::Null).await.1, json!([channel.1]));
     let older = format!("{path}?before={}", channel.1["id"].as_str().unwrap());
     assert_eq!(request(&app, "GET", &older, "alice", Value::Null).await.1, json!([dm]));

@@ -1,4 +1,5 @@
 mod attachments;
+mod calls;
 mod conversations;
 mod events;
 mod messages;
@@ -17,6 +18,7 @@ use ureq::Agent;
 
 #[derive(Clone)]
 struct App {
+    calls: Option<Arc<calls::LiveKit>>,
     me_url: String,
     agent: Agent,
     db: PgPool,
@@ -76,16 +78,25 @@ async fn me(person: Person) -> Json<Person> {
     Json(person)
 }
 
-fn router(sync_url: &str, db: PgPool, files: Option<attachments::Files>, events: events::Hub) -> Router {
+fn router(
+    sync_url: &str,
+    db: PgPool,
+    files: Option<attachments::Files>,
+    events: events::Hub,
+    calls: Option<Arc<calls::LiveKit>>,
+) -> Router {
     let agent = Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();
-    let state = App { me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db, files, events };
+    let state = App { calls, me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db, files, events };
     Router::new()
         .route("/timu/health", get(|| async { StatusCode::OK }))
+        .route("/timu/conversations/{id}/call", get(calls::current).post(calls::start))
+        .route("/timu/conversations/{id}/call/{call}/join", post(calls::join))
+        .route("/timu/livekit/webhook", post(calls::webhook))
         .route("/timu/me", get(me))
         .route("/timu/events", get(events::stream))
         .route("/timu/conversations", get(conversations::list).post(conversations::open))
@@ -120,11 +131,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         eprintln!("Timu: no TIMU_S3_BUCKET, attachments are refused");
     }
+    let calls = calls::LiveKit::from_env()?.map(Arc::new);
+    if let Some(service) = calls.clone() {
+        tokio::spawn(calls::reconcile_loop(db.clone(), service));
+    }
     let hub = events::Hub::new();
     tokio::spawn(events::relay(db.clone(), hub.clone()));
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("Timu listening on {}", listener.local_addr()?);
-    Ok(axum::serve(listener, router(&sync, db, files, hub)).await?)
+    Ok(axum::serve(listener, router(&sync, db, files, hub, calls)).await?)
 }
 
 /// The S3 bucket attachments are kept in, from TIMU_S3_*, and the antivirus from TIMU_CLAMD.
@@ -168,7 +183,7 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let db = PgPoolOptions::new().connect_lazy("postgresql:///timu").unwrap();
-        let app = router(&format!("http://{}", listener.local_addr().unwrap()), db, None, events::Hub::new());
+        let app = router(&format!("http://{}", listener.local_addr().unwrap()), db, None, events::Hub::new(), None);
         let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
         let call = |path, token: Option<&str>| {
             let mut request = Request::get(path);
