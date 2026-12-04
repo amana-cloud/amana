@@ -2823,6 +2823,8 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   };
 
   const personal: PersonalApi = {
+    profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
+    saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),
     settings: async () => (await backend('GET', '/me')).json(),
     setDelegates: async (delegates) => void (await backend('PUT', '/me/delegates', { delegates })),
   };

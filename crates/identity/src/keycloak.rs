@@ -91,6 +91,10 @@ impl DirectoryProvider for Keycloak {
                     first_name: u.first_name,
                     last_name: u.last_name,
                     enabled: u.enabled,
+                    has_photo: u
+                        .attributes
+                        .as_ref()
+                        .is_some_and(|a| a.get("amana_photo").is_some_and(|v| !v.is_empty())),
                     delegates,
                     departure,
                 }
@@ -174,6 +178,32 @@ impl DirectoryAdmin for Keycloak {
             return Err(refusal);
         }
         Ok(id)
+    }
+
+    fn profile(&mut self, user_id: &str) -> Change<Value> {
+        let user = self.change(Verb::Get, &format!("users/{}", segment(user_id)?), None)?;
+        if user["enabled"] == false {
+            return Err(Refusal::NotFound);
+        }
+        Ok(
+            json!({ "firstName": user["firstName"].as_str().unwrap_or_default(), "lastName": user["lastName"].as_str().unwrap_or_default(), "photo": user["attributes"]["amana_photo"][0] }),
+        )
+    }
+
+    fn set_profile(&mut self, user_id: &str, first: &str, last: &str, photo: Option<&str>) -> Change {
+        let path = format!("users/{}", segment(user_id)?);
+        let mut user = self.change(Verb::Get, &path, None)?;
+        user["firstName"] = json!(first);
+        user["lastName"] = json!(last);
+        if !user["attributes"].is_object() {
+            user["attributes"] = json!({});
+        }
+        if let Some(photo) = photo {
+            user["attributes"]["amana_photo"] = json!([photo]);
+        } else if let Some(attrs) = user["attributes"].as_object_mut() {
+            attrs.remove("amana_photo");
+        }
+        self.change(Verb::Put, &path, Some(&user)).map(drop)
     }
 
     fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change {
@@ -459,7 +489,11 @@ fn missing_attributes(profile: &Value) -> Vec<String> {
     let declared = |name: &str| {
         profile["attributes"].as_array().is_some_and(|list| list.iter().any(|a| a["name"].as_str() == Some(name)))
     };
-    [DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE].into_iter().filter(|name| !declared(name)).map(str::to_owned).collect()
+    [DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, "amana_photo"]
+        .into_iter()
+        .filter(|name| !declared(name))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Seen and changed by admins only: people do not set who opens their mailbox, nor when they leave.
@@ -564,12 +598,12 @@ mod tests {
     #[test]
     fn the_user_profile_must_keep_amanas_attributes() {
         let declared = json!({ "attributes": [{ "name": "username" }, { "name": "amana_departure" }] });
-        assert_eq!(missing_attributes(&declared), ["amana_delegates"]);
+        assert_eq!(missing_attributes(&declared), ["amana_delegates", "amana_photo"]);
         for policy in ["ENABLED", "ADMIN_EDIT"] {
             let kept = json!({ "attributes": [{ "name": "username" }], "unmanagedAttributePolicy": policy });
             assert!(missing_attributes(&kept).is_empty(), "{policy}");
         }
         let view_only = json!({ "attributes": [], "unmanagedAttributePolicy": "ADMIN_VIEW" });
-        assert_eq!(missing_attributes(&view_only), ["amana_delegates", "amana_departure"]);
+        assert_eq!(missing_attributes(&view_only), ["amana_delegates", "amana_departure", "amana_photo"]);
     }
 }

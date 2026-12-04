@@ -20,6 +20,7 @@ export interface AccountDetails {
 }
 
 export interface Contact {
+  photo?: string | null;
   name: string;
   email: string;
 }
@@ -104,6 +105,7 @@ export interface Delegate {
 
 /** A person of the organization, as the people choosing a delegate see them. */
 export interface Colleague {
+  hasPhoto?: boolean;
   id: string;
   username: string;
   firstName: string | null;

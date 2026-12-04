@@ -84,6 +84,10 @@ impl DirectoryProvider for Issuerd {
                     first_name: u.first_name,
                     last_name: u.last_name,
                     enabled: u.enabled,
+                    has_photo: u
+                        .attributes
+                        .as_ref()
+                        .is_some_and(|a| a.get("amana_photo").is_some_and(|v| !v.is_empty())),
                     delegates,
                     departure,
                 }
@@ -121,6 +125,32 @@ impl DirectoryAdmin for Issuerd {
             return Err(refusal);
         }
         Ok(id)
+    }
+
+    fn profile(&mut self, user_id: &str) -> Change<Value> {
+        let user = self.change(Verb::Get, &format!("users/{}", segment(user_id)?), None)?;
+        if user["enabled"] == false {
+            return Err(Refusal::NotFound);
+        }
+        Ok(
+            json!({ "firstName": user["first_name"].as_str().unwrap_or_default(), "lastName": user["last_name"].as_str().unwrap_or_default(), "photo": user["attributes"]["amana_photo"][0] }),
+        )
+    }
+
+    fn set_profile(&mut self, user_id: &str, first: &str, last: &str, photo: Option<&str>) -> Change {
+        let path = format!("users/{}", segment(user_id)?);
+        let mut user = self.change(Verb::Get, &path, None)?;
+        user["first_name"] = json!((!first.is_empty()).then_some(first));
+        user["last_name"] = json!((!last.is_empty()).then_some(last));
+        if !user["attributes"].is_object() {
+            user["attributes"] = json!({});
+        }
+        if let Some(photo) = photo {
+            user["attributes"]["amana_photo"] = json!([photo]);
+        } else if let Some(attrs) = user["attributes"].as_object_mut() {
+            attrs.remove("amana_photo");
+        }
+        self.change(Verb::Put, &path, Some(&user)).map(drop)
     }
 
     fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change {

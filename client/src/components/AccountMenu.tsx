@@ -4,6 +4,7 @@ import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { AccountDetails, Contact } from '../types';
 import { Avatar } from './Avatar';
+import { useOwnProfile } from './Profile';
 
 interface Props {
   me: Contact;
@@ -29,6 +30,12 @@ const ACTION =
  */
 export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }: Props) {
   const { t } = useI18n();
+  const own = useOwnProfile();
+  const contact = {
+    ...me,
+    name: [own?.profile?.firstName, own?.profile?.lastName].filter(Boolean).join(' ') || me.name,
+    photo: own?.profile?.photo,
+  };
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [details, setDetails] = useState<AccountDetails | null>(null);
@@ -83,9 +90,9 @@ export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }
           className="bg-canvas text-fg ring-line motion-safe:animate-dialog-enter absolute bottom-[calc(100%+8px)] left-0 z-40 flex w-72 flex-col rounded-lg p-1 shadow-lg ring-1 outline-none max-lg:w-full"
         >
           <div className="flex gap-3 p-3">
-            <Avatar contact={me} size={40} />
+            <Avatar contact={contact} size={40} />
             <div className="flex min-w-0 flex-col">
-              <span className="truncate font-semibold">{me.name}</span>
+              <span className="truncate font-semibold">{contact.name}</span>
               <span className="text-fg-muted truncate text-sm" title={me.email}>
                 {me.email}
               </span>
@@ -136,12 +143,24 @@ export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }
                 </span>
               </button>
             )}
+            {own && (
+              <button
+                type="button"
+                className={ACTION}
+                onClick={() => {
+                  setOpen(false);
+                  own.edit();
+                }}
+              >
+                <UserCog size={16} />
+                {t.editProfile}
+              </button>
+            )}
             {details?.manageUrl && (
               <a className={ACTION} href={details.manageUrl} target="_blank" rel="noreferrer">
                 <UserCog size={16} />
                 <span className="flex min-w-0 flex-1 flex-col leading-[1.3]">
-                  <span>{t.manageAccount}</span>
-                  <span className="text-fg-muted text-xs">{t.manageAccountHint}</span>
+                  <span>{t.manageAccountHint}</span>
                 </span>
                 <ExternalLink size={14} aria-hidden="true" />
                 <span className="sr-only">{t.opensInNewTab}</span>
@@ -163,19 +182,19 @@ export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }
           compact ? 'p-1' : 'w-full p-2',
           open && 'bg-sidebar-hover',
         )}
-        title={compact ? `${me.name} · ${me.email}` : undefined}
-        aria-label={compact ? `${t.account} : ${me.name}` : undefined}
+        title={compact ? `${contact.name} · ${me.email}` : undefined}
+        aria-label={compact ? `${t.account} : ${contact.name}` : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onKeyDown={onKeyDown}
         onClick={() => setOpen((o) => !o)}
       >
-        <Avatar contact={me} size={32} />
+        <Avatar contact={contact} size={32} />
         {!compact && (
           <>
             <span className="flex min-w-0 flex-1 flex-col leading-[1.3]">
-              <span className="text-sidebar-fg-active truncate text-sm font-medium">{me.name}</span>
+              <span className="text-sidebar-fg-active truncate text-sm font-medium">{contact.name}</span>
               <span className="text-sidebar-fg truncate text-xs">{me.email}</span>
             </span>
             <ChevronsUpDown size={16} className="text-sidebar-fg flex-none" />

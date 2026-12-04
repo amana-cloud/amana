@@ -35,6 +35,7 @@ const LIFETIME: Duration = Duration::from_secs(5 * 60);
 pub(crate) enum Kind {
     /// A message was sent, to the conversation or in a thread.
     Message,
+    Typing,
     Call,
     /// An emoji was put on a message or taken off.
     Reaction,
@@ -59,6 +60,10 @@ pub(crate) struct Event {
     /// Told to this person alone, not to the conversation's members.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     only: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    typer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active: Option<bool>,
 }
 
 impl Event {
@@ -69,6 +74,8 @@ impl Event {
             message_id: Some(message_id),
             parent_id,
             only: None,
+            typer: None,
+            active: None,
         }
     }
 
@@ -79,6 +86,8 @@ impl Event {
             message_id: Some(message_id),
             parent_id: None,
             only: None,
+            typer: None,
+            active: None,
         }
     }
 
@@ -89,6 +98,8 @@ impl Event {
             message_id: None,
             parent_id: None,
             only: None,
+            typer: None,
+            active: None,
         }
     }
 
@@ -98,8 +109,54 @@ impl Event {
 
     /// The person read in this conversation, or their notifications when there is none.
     pub(crate) fn read(subject: &str, conversation_id: Option<Uuid>) -> Self {
-        Self { kind: Kind::Read, conversation_id, message_id: None, parent_id: None, only: Some(subject.to_owned()) }
+        Self {
+            kind: Kind::Read,
+            conversation_id,
+            message_id: None,
+            parent_id: None,
+            only: Some(subject.to_owned()),
+            typer: None,
+            active: None,
+        }
     }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Typing {
+    parent_id: Option<Uuid>,
+    active: bool,
+}
+
+pub(crate) async fn typing(
+    person: Person,
+    State(state): State<App>,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    axum::Json(input): axum::Json<Typing>,
+) -> Result<axum::http::StatusCode, axum::http::StatusCode> {
+    use axum::http::StatusCode;
+    let member: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
+            .bind(id)
+            .bind(&person.id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::conversations::db_error)?;
+    if !member {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    publish(
+        &state.db,
+        Event {
+            kind: Kind::Typing,
+            typer: Some(person.id),
+            active: Some(input.active),
+            parent_id: input.parent_id,
+            ..Event::conversation(id)
+        },
+    )
+    .await
+    .map_err(crate::conversations::db_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Announces a change. Inside a transaction, it is told when the transaction commits, not before.
@@ -248,6 +305,7 @@ fn sse(delivery: &Delivery) -> SseEvent {
         Kind::Message => "message",
         Kind::Reaction => "reaction",
         Kind::Conversation => "conversation",
+        Kind::Typing => "typing",
         Kind::Call => "call",
         Kind::Read => "read",
         Kind::Resync => "resync",

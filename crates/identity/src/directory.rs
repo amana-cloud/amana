@@ -15,6 +15,7 @@ pub struct DirectoryUser {
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub enabled: bool,
+    pub has_photo: bool,
     /// Groups the user is a direct member of.
     pub group_ids: Vec<String>,
     /// Colleagues who may open this user's mailbox, during an absence or after they leave.
@@ -255,6 +256,9 @@ pub type Change<T = ()> = std::result::Result<T, Refusal>;
 pub trait DirectoryAdmin {
     /// Adds an enabled user; returns their id.
     fn create_user(&mut self, user: &NewUser) -> Change<String>;
+    /// Display names and photo visible to signed-in colleagues.
+    fn profile(&mut self, user_id: &str) -> Change<serde_json::Value>;
+    fn set_profile(&mut self, user_id: &str, first: &str, last: &str, photo: Option<&str>) -> Change;
     /// Signing in is refused to a disabled user; their mail and data stay.
     fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change;
     /// Replaces the password with a temporary one, to change at next sign-in.

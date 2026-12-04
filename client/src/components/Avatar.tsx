@@ -10,7 +10,11 @@ export function Avatar({ contact, size = 36 }: { contact: Contact; size?: number
       style={style}
       aria-hidden="true"
     >
-      {initials(contact.name)}
+      {contact.photo ? (
+        <img className="size-full rounded-full object-cover" alt="" src={contact.photo} />
+      ) : (
+        initials(contact.name)
+      )}
     </span>
   );
 }

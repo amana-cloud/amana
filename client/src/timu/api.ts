@@ -79,6 +79,7 @@ export interface TimuNotification {
  */
 export type TimuEvent =
   | { kind: 'message'; conversation_id: string; message_id: string; parent_id?: string }
+  | { kind: 'typing'; conversation_id: string; typer: string; parent_id?: string; active: boolean }
   | { kind: 'reaction'; conversation_id: string; message_id: string }
   | { kind: 'conversation' | 'call'; conversation_id: string }
   | { kind: 'read'; conversation_id?: string }
@@ -97,6 +98,7 @@ export interface Admission {
 }
 
 export interface TimuApi {
+  typing(id: string, active: boolean, parent_id?: string): Promise<void>;
   incomingCalls(): Promise<IncomingCall[]>;
   dismissCall(call: string): Promise<void>;
   currentCall(id: string): Promise<{ enabled: boolean; id: string | null }>;
@@ -140,7 +142,7 @@ export function nextPage(rows: { id: string }[]) {
 
 /** The server pings a quiet stream this often. */
 const PING_SECONDS = 20;
-const EVENT_KINDS = new Set(['message', 'reaction', 'conversation', 'read', 'resync', 'call']);
+const EVENT_KINDS = new Set(['message', 'reaction', 'conversation', 'read', 'resync', 'call', 'typing']);
 
 /**
  * Timu's server-sent events, read with fetch since EventSource can't send a token. The stream is
@@ -254,6 +256,7 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
   const cursor = (before?: string) => (before ? `?before=${encodeURIComponent(before)}` : '');
   const messages = (id: string) => `/${encodeURIComponent(id)}/messages`;
   return {
+    typing: (id, active, parent_id) => request(`/${encodeURIComponent(id)}/typing`, { active, parent_id }),
     incomingCalls: () => fetchJson('/timu/calls/incoming'),
     dismissCall: async (id) => {
       const response = await authFetch(`/timu/calls/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });

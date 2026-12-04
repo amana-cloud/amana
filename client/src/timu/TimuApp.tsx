@@ -24,8 +24,8 @@ import {
 import { lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppMenu, AppRail, type MenuMode } from '../components/AppRail';
-import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
+import { useOwnProfile } from '../components/Profile';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { MailSource } from '../mail/source';
@@ -34,6 +34,7 @@ import { type Admission, type Conversation, nextPage, type TimuEvent } from './a
 import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import type { Mentionable } from './mentions';
+import { PersonAvatar as Avatar, type TimuContact } from './PersonAvatar';
 import './timu.css';
 
 const CallRoom = lazy(() => import('./CallRoom'));
@@ -112,7 +113,12 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   /** The thread open beside the conversation: the message it answers. */
   const [thread, setThread] = useState<string | null>(null);
-  const people = useQuery({ queryKey: ['people'], queryFn: () => source.personal.settings(), staleTime: 60_000 });
+  const people = useQuery({
+    queryKey: ['people'],
+    queryFn: () => source.personal.settings(),
+    staleTime: FALLBACK,
+    refetchInterval: FALLBACK,
+  });
   // Read again as Timu tells of changes; now and then too, should its events not get through.
   const unread = useQuery({ queryKey: ['unread'], queryFn: () => source.timu.unread(), refetchInterval: FALLBACK });
   const unreadOf = (row: Conversation) => unread.data?.find((u) => u.conversation_id === row.id);
@@ -144,8 +150,17 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       void client.invalidateQueries({ queryKey: ['call', id] });
     },
   });
-  const contacts = new Map(people.data?.colleagues.map((p) => [p.id, { name: colleagueName(p), email: p.username }]));
-  const person = (id: string): Contact => (id === people.data?.id ? me : (contacts.get(id) ?? { name: id, email: id }));
+  const own = useOwnProfile()?.profile;
+  const contacts = new Map(
+    people.data?.colleagues.map((p) => [
+      p.id,
+      { name: colleagueName(p), email: p.username, photoSubject: p.hasPhoto ? p.id : undefined },
+    ]),
+  );
+  const person = (id: string): TimuContact =>
+    id === people.data?.id
+      ? { ...me, photo: own?.photo, name: [own?.firstName, own?.lastName].filter(Boolean).join(' ') || me.name }
+      : (contacts.get(id) ?? { name: id, email: id });
   const mentionable = (id: string): Mentionable => {
     const colleague = people.data?.colleagues.find((p) => p.id === id);
     return { id, name: person(id).name, username: colleague?.username ?? id };
@@ -173,7 +188,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       setShowPane(true);
     }
   }
-  const self = people.data ? { id: people.data.id, name: me.name, username: me.email.split('@')[0] } : undefined;
+  const self = people.data
+    ? { id: people.data.id, name: person(people.data.id).name, username: me.email.split('@')[0] }
+    : undefined;
   const title = (row: Conversation) =>
     row.name ??
     row.members
@@ -234,7 +251,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     ) : isGroup(row) ? (
       group(row, size)
     ) : (
-      <Avatar contact={{ name: title(row), email: person(peerId(row)).email }} size={size} />
+      <Avatar contact={{ ...person(peerId(row)), name: title(row) }} size={size} />
     );
   const room = (row: Conversation) => (
     <button
@@ -418,7 +435,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
               <SquarePen size={17} aria-hidden="true" />
             </span>
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h2>{active ? title(active) : t.timuNew}</h2>
             {active && (
               <p>
