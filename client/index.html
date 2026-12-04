@@ -5,9 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/amana.svg" />
     <title>Amana</title>
+    <style>
+      .boot-screen { position: fixed; inset: 0; display: grid; place-content: center; gap: .75rem; background: #102b27; color: #fff; font: 1rem/1.5 system-ui, sans-serif; text-align: center; padding: 1rem; }
+      .boot-screen a { color: inherit; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+
+    <div id="root">
+      <main class="boot-screen"><strong>amana</strong><span role="status">Chargement…</span>
+        <!-- biome-ignore lint/a11y/useValidAnchor: reload the current URL, including an OAuth callback query. -->
+        <a href="">Recharger</a></main>
+    </div>
+    <template id="load-failed">
+      <main class="boot-screen"><strong>amana</strong><span role="alert">Impossible de charger l’application.</span>
+        <!-- biome-ignore lint/a11y/useValidAnchor: reload the current URL, including an OAuth callback query. -->
+        <a href="">Réessayer</a></main>
+    </template>
+    <script type="module" src="/src/bootstrap.ts"></script>
   </body>
 </html>
