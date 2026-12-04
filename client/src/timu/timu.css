@@ -1007,36 +1007,71 @@
   font-weight: 600;
 }
 
+.timu-outgoing {
+  padding: 0.3rem 0 0.3rem 3rem;
+}
+.timu-send-status {
+  display: block;
+  color: var(--fgColor-muted);
+}
 .timu-call {
-  padding: 0.65rem var(--room-gap);
-  background: var(--bgColor-muted);
+  flex: none;
   max-height: 45dvh;
   overflow: auto;
-  flex: none;
+  background: #192437;
+  color: #f1f5f9;
+  padding: 1rem var(--room-gap);
+}
+.timu-call-title {
+  font-size: 1.15rem;
+}
+.timu-call p {
+  margin: 0.4rem 0;
+}
+.timu-call-people li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 3.2rem;
+  border-radius: 1rem;
+  padding: 0.25rem 0.75rem;
+  background: #34445a;
 }
 .timu-call-people,
 .timu-call-video {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.5rem;
 }
-.timu-call video {
-  width: min(13rem, 42vw);
-  border-radius: 0.5rem;
+.timu-call-people .timu-speaking {
+  outline: 2px solid #68c7ab;
+}
+.timu-call-people {
+  margin: 0.6rem 0;
 }
 .timu-call-button,
 .timu-call button {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.4rem;
   margin: 0.2rem;
-  padding: 0.3rem 0.6rem;
   border: 1px solid var(--borderColor-default);
-  border-radius: 0.4rem;
-}
-.timu-call button[data-lk-enabled="true"] {
-  background: var(--bgColor-accent-muted);
+  min-height: 2.5rem;
+  border-color: #667489;
+  border-radius: 2rem;
+  padding-inline: 1rem;
 }
 .timu-call button[hidden] {
   display: none;
+}
+.timu-call button[data-lk-enabled="true"] {
+  background: #37576a;
+}
+.timu-call .timu-hangup {
+  background: #ae293b;
+  border-color: transparent;
+}
+.timu-call video {
+  width: min(22rem, 100%);
+  max-height: 24dvh;
 }

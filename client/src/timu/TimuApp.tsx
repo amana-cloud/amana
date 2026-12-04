@@ -49,7 +49,8 @@ interface Props {
   /** The account menu, its avatar alone in the rail. */
   account: (compact: boolean) => ReactNode;
   /** A conversation to show, asked from outside (a notification): `at` tells two asks apart. */
-  focus?: { id: string; thread?: string; at: number };
+  onAnswerConsumed?: () => void;
+  focus?: { id: string; thread?: string; callId?: string; at: number };
 }
 
 const colleagueName = (person: Colleague) =>
@@ -97,7 +98,7 @@ export default function TimuApp(props: Props) {
   );
 }
 
-function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus }: Props) {
+function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus, onAnswerConsumed }: Props) {
   const { t } = useI18n();
   const client = useQueryClient();
   const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
@@ -179,6 +180,14 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
       .filter((id) => id !== people.data?.id)
       .map((id) => person(id).name)
       .join(', ');
+  const answered = useRef<number | null>(null);
+  useEffect(() => {
+    if (!focus?.callId || active?.id !== focus.id || answered.current === focus.at) return;
+    answered.current = focus.at;
+    onAnswerConsumed?.();
+    connect.mutate({ id: active.id, existing: focus.callId, title: title(active) });
+  });
+
   const select = (row: Conversation) => {
     setActive(row);
     if (row.id !== active?.id) setThread(null);
@@ -430,7 +439,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus 
               disabled={connect.isPending}
               onClick={() => connect.mutate({ id: active.id, existing: call.data.id, title: title(active) })}
             >
-              {call.data.id ? t.timuJoinCall : t.timuCall}
+              {connect.isPending ? t.timuConnecting : call.data.id ? t.timuJoinCall : t.timuCall}
             </button>
           )}
           {active && (

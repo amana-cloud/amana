@@ -1,4 +1,11 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
@@ -161,19 +168,52 @@ export function ChatHistory({
   };
   const ready = files.flatMap((f) => (f.attachment ? [f.attachment.id] : []));
   const uploading = files.some((f) => !f.attachment && !f.error);
+  type Outgoing = { text: string; files: Pending[]; key: string };
+  const mutationKey = ['send-message', id, thread ?? null];
   const send = useMutation({
-    mutationFn: (text: string) => api.send(id, text, mentionsIn(text, members), thread, ready),
-    onSuccess: () => {
-      setBody('');
-      setFiles([]);
-      setTooMany(false);
-      nearEnd.current = true;
-      void client.invalidateQueries({ queryKey: ['messages', id] });
-      if (thread) void client.invalidateQueries({ queryKey: ['replies', id, thread] });
+    mutationKey,
+    scope: { id: JSON.stringify(mutationKey) },
+    mutationFn: ({ text, files }: Outgoing) =>
+      api.send(
+        id,
+        text,
+        mentionsIn(text, members),
+        thread,
+        files.flatMap((f) => (f.attachment ? [f.attachment.id] : [])),
+      ),
+    onSuccess: async (message) => {
+      const key = thread ? ['replies', id, thread] : ['messages', id];
+      const fetching = client.isFetching({ queryKey: key, exact: true });
+      if (fetching) await client.cancelQueries({ queryKey: key, exact: true });
+      if (thread) {
+        client.setQueryData<ChatMessage[]>(key, (rows) =>
+          rows && !rows.some((row) => row.id === message.id) ? [...rows, message] : rows,
+        );
+        void client.invalidateQueries({ queryKey: ['messages', id] });
+      } else {
+        client.setQueryData<InfiniteData<ChatMessage[]>>(key, (data) => {
+          if (!data || data.pages.some((page) => page.some((row) => row.id === message.id))) return data;
+          return { ...data, pages: [[message, ...data.pages[0]], ...data.pages.slice(1)] };
+        });
+      }
+      if (fetching || !client.getQueryData(key)) void client.invalidateQueries({ queryKey: key });
     },
   });
+  const outgoing = useMutationState({
+    filters: { mutationKey, exact: true },
+    select: (mutation) => ({
+      draft: mutation.state.variables as Outgoing,
+      status: mutation.state.status,
+      mutationId: mutation.mutationId,
+    }),
+  }).filter((entry) => entry.status === 'pending' || entry.status === 'error');
+  const pending = outgoing;
+  const tail = pending.at(-1)?.draft.key;
+  useLayoutEffect(() => {
+    if (tail && nearEnd.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [tail]);
   const tooLong = new TextEncoder().encode(body).length > 16 * 1024;
-  const sendable = (!!body.trim() || ready.length > 0) && !uploading && !tooLong && !send.isPending;
+  const sendable = (!!body.trim() || ready.length > 0) && !uploading && !tooLong;
   const today = new Date().toDateString();
   return (
     <>
@@ -209,7 +249,7 @@ export function ChatHistory({
               {t.loadingList}
             </p>
           )}
-          {!thread && history.isSuccess && !messages.length && (
+          {!thread && history.isSuccess && !messages.length && !pending.length && (
             <div className="timu-first">
               {badge}
               <h3>{title}</h3>
@@ -387,6 +427,35 @@ export function ChatHistory({
                 </li>
               );
             })}
+            {pending.map(({ draft, status, mutationId }) => (
+              <li key={draft.key} className="timu-outgoing">
+                <strong>{me?.name ?? t.timuYou}</strong>
+                <p className="timu-body wrap-anywhere whitespace-pre-wrap">{draft.text}</p>
+                {draft.files.map((file) => (
+                  <span key={file.key}>{file.name} </span>
+                ))}
+                <small className="timu-send-status" role="status">
+                  {status === 'error' ? t.sendFailed : t.timuSending}
+                </small>
+                {status === 'error' && (
+                  <button
+                    type="button"
+                    className="underline"
+                    disabled={!!body || !!files.length}
+                    onClick={() => {
+                      setBody(draft.text);
+                      setFiles(draft.files);
+                      const cache = client.getMutationCache();
+                      const failed = cache.getAll().find((item) => item.mutationId === mutationId);
+                      if (failed) cache.remove(failed);
+                      input.current?.focus();
+                    }}
+                  >
+                    {t.timuRestoreDraft}
+                  </button>
+                )}
+              </li>
+            ))}
           </ol>
         </div>
       </div>
@@ -394,7 +463,13 @@ export function ChatHistory({
         className={cx('timu-compose', dropping && 'timu-dropping')}
         onSubmit={(e) => {
           e.preventDefault();
-          if (sendable) send.mutate(body);
+          if (!sendable) return;
+          nearEnd.current = true;
+          send.mutate({ text: body, files, key: crypto.randomUUID() });
+          setBody('');
+          setFiles([]);
+          setTooMany(false);
+          setSuggest(null);
         }}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes('Files')) return;
@@ -412,11 +487,6 @@ export function ChatHistory({
         }}
       >
         {dropping && <p className="timu-drop-hint">{t.timuDropFiles}</p>}
-        {send.isError && (
-          <p role="alert" className="text-fg-danger mb-2 text-sm">
-            {t.sendFailed}
-          </p>
-        )}
         {tooLong && (
           <p role="alert" className="text-fg-danger mb-2 text-sm">
             {t.timuTooLong}
@@ -461,7 +531,6 @@ export function ChatHistory({
             rows={1}
             aria-label={t.timuWrite}
             placeholder={placeholder}
-            readOnly={send.isPending}
             value={body}
             aria-autocomplete="list"
             aria-controls={candidates.length ? suggestId : undefined}
@@ -519,7 +588,7 @@ export function ChatHistory({
               <button
                 type="button"
                 className="timu-emoji-trigger"
-                disabled={send.isPending || files.length >= MAX_ATTACHMENTS}
+                disabled={files.length >= MAX_ATTACHMENTS}
                 aria-label={t.timuAttach}
                 title={t.timuAttach}
                 onClick={() => picker.current?.click()}
@@ -529,7 +598,6 @@ export function ChatHistory({
               <button
                 type="button"
                 className="timu-emoji-trigger"
-                disabled={send.isPending}
                 aria-label={t.timuEmoji}
                 title={t.timuEmoji}
                 popoverTarget={emojiId}

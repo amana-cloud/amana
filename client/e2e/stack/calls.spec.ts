@@ -38,12 +38,7 @@ test('members of a direct conversation share audio and video until the last memb
     await expect(alert).toContainText(callerName);
     await expect(peer.locator('html')).toHaveAttribute('data-call-tone', 'true');
     await expect(caller.getByRole('complementary', { name: 'Appel entrant' })).toHaveCount(0);
-    await alert.getByRole('button', { name: 'Ouvrir la discussion' }).click();
-    const join = peer.getByRole('button', { name: 'Rejoindre', exact: true });
-    await expect(join).toBeVisible();
-    await peer.reload();
-    await peer.locator('.timu-room').filter({ hasText: callerName }).first().click();
-    await join.click();
+    await alert.getByRole('button', { name: 'Répondre' }).click();
     const state = (await api(first.username, base)).body as { id: string };
     expect((await api('hugo', `${base}/${state.id}/join`, { method: 'POST' })).status).toBe(404);
 
