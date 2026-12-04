@@ -8,6 +8,15 @@ export interface Conversation {
   members: string[];
 }
 
+export interface SearchHit {
+  id: string;
+  parent_id: string | null;
+  author_subject: string;
+  created_at_ms: number;
+  snippet: string;
+  conversation: Conversation;
+}
+
 export interface ChatMessage {
   id: string;
   author_subject: string;
@@ -99,6 +108,7 @@ export interface Admission {
 
 export interface TimuApi {
   typing(id: string, active: boolean, parent_id?: string): Promise<void>;
+  search(q: string, before?: string, signal?: AbortSignal): Promise<SearchHit[]>;
   incomingCalls(): Promise<IncomingCall[]>;
   dismissCall(call: string): Promise<void>;
   currentCall(id: string): Promise<{ enabled: boolean; id: string | null }>;
@@ -119,7 +129,7 @@ export interface TimuApi {
   /** A file of the conversation's messages. */
   download(id: string, attachmentId: string): Promise<Blob>;
   /** A thread: the message, then its replies, oldest first. */
-  replies(id: string, root: string): Promise<ChatMessage[]>;
+  replies(id: string, root: string, from?: string): Promise<ChatMessage[]>;
   /** The thread was seen: its notifications are read. */
   readThread(id: string, root: string): Promise<void>;
   /** Puts an emoji on a message, or takes the person's off. */
@@ -248,8 +258,8 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     if (!response.ok) throw new Error(`Timu ${response.status}`);
     return response.status === 204 ? (undefined as T) : response.json();
   }
-  async function fetchJson<T>(url: string): Promise<T> {
-    const response = await authFetch(url);
+  async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+    const response = await authFetch(url, { signal });
     if (!response.ok) throw new Error(`Timu ${response.status}`);
     return response.json();
   }
@@ -257,6 +267,8 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
   const messages = (id: string) => `/${encodeURIComponent(id)}/messages`;
   return {
     typing: (id, active, parent_id) => request(`/${encodeURIComponent(id)}/typing`, { active, parent_id }),
+    search: (q, before, signal) =>
+      fetchJson(`/timu/search?${new URLSearchParams(before ? { q, before } : { q })}`, signal),
     incomingCalls: () => fetchJson('/timu/calls/incoming'),
     dismissCall: async (id) => {
       const response = await authFetch(`/timu/calls/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
@@ -293,7 +305,8 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
       if (!response.ok) throw new Error(`Timu ${response.status}`);
       return response.blob();
     },
-    replies: (id, root) => request(`${messages(id)}/${encodeURIComponent(root)}/replies`),
+    replies: (id, root, from) =>
+      request(`${messages(id)}/${encodeURIComponent(root)}/replies${from ? `?from=${encodeURIComponent(from)}` : ''}`),
     readThread: (id, root) => request(`${messages(id)}/${encodeURIComponent(root)}/read`, {}),
     react: (id, messageId, emoji, active) =>
       request(`${messages(id)}/${encodeURIComponent(messageId)}/reactions`, { emoji, active }),

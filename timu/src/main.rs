@@ -99,6 +99,7 @@ fn router(
         .route("/timu/conversations/{id}/call", get(calls::current).post(calls::start))
         .route("/timu/conversations/{id}/call/{call}/join", post(calls::join))
         .route("/timu/livekit/webhook", post(calls::webhook))
+        .route("/timu/search", get(messages::search))
         .route("/timu/me", get(me))
         .route("/timu/conversations/{id}/typing", post(events::typing))
         .route("/timu/events", get(events::stream))

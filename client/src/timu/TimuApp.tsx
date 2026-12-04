@@ -35,6 +35,7 @@ import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import type { Mentionable } from './mentions';
 import { PersonAvatar as Avatar, type TimuContact } from './PersonAvatar';
+import { SearchDialog } from './SearchDialog';
 import './timu.css';
 
 const CallRoom = lazy(() => import('./CallRoom'));
@@ -106,6 +107,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   const [selected, setActive] = useState<Conversation | null>();
   const [showPane, setShowPane] = useState(false);
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
+  const [finding, setFinding] = useState(false);
+  const [target, setTarget] = useState<{ id: string; thread: string } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
   /** The colleagues chosen for a new conversation: one for a direct message, more for a group. */
@@ -206,6 +209,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   });
 
   const select = (row: Conversation) => {
+    setTarget(null);
     setActive(row);
     if (row.id !== active?.id) setThread(null);
     if (!window.matchMedia('(min-width: 1200px)').matches) setMembersOpen(false);
@@ -348,9 +352,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
             <h1>Timu</h1>
           </header>
           <div className="timu-sidebar-body">
-            <button type="button" className="timu-find" onClick={directory}>
+            <button type="button" className="timu-find" onClick={() => setFinding(true)}>
               <Search size={15} aria-hidden="true" />
-              {t.timuSearch}
+              {t.timuSearchHint}
             </button>
             <nav aria-label={t.timuDiscussions}>
               {list.isPending && (
@@ -518,6 +522,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                   key={`${active.id}:${thread}`}
                   api={source.timu}
                   id={active.id}
+                  target={target?.thread === thread ? target : null}
                   thread={thread}
                   title={title(active)}
                   placeholder={t.timuReplyPlaceholder}
@@ -645,6 +650,32 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           </div>
         )}
       </section>
+      {finding && (
+        <SearchDialog
+          api={source.timu}
+          peopleState={people.status}
+          reloadPeople={() => void people.refetch()}
+          people={(people.data?.colleagues ?? []).map((p) => ({
+            id: p.id,
+            name: colleagueName(p),
+            username: p.username,
+          }))}
+          name={(id) => person(id).name}
+          title={title}
+          onClose={() => setFinding(false)}
+          onPerson={async (id) => {
+            await open.mutateAsync([id]);
+            setThread(null);
+          }}
+          onMessage={(hit) => {
+            select(hit.conversation);
+            setThread(hit.parent_id ?? hit.id);
+            setTarget({ id: hit.id, thread: hit.parent_id ?? hit.id });
+            setMembersOpen(false);
+            setFinding(false);
+          }}
+        />
+      )}
       {channelDialog === 'browse' && (
         <BrowseChannels
           api={source.timu}

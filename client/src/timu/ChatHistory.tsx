@@ -39,6 +39,7 @@ interface Props {
   me?: Mentionable;
   /** Shows a thread instead of the conversation: the message it answers, then the replies. */
   thread?: string;
+  target?: { id: string } | null;
   /** Opens a message's thread (the conversation only). */
   onReply?: (message: ChatMessage) => void;
 }
@@ -55,6 +56,7 @@ export function ChatHistory({
   members,
   me,
   thread,
+  target,
   onReply,
 }: Props) {
   const { t, lang } = useI18n();
@@ -76,9 +78,16 @@ export function ChatHistory({
     getNextPageParam: nextPage,
     enabled: !thread,
   });
+  const from = target?.id !== thread ? target?.id : undefined;
+  const repliesKey = ['replies', id, thread, from];
   const replies = useQuery({
-    queryKey: ['replies', id, thread],
-    queryFn: () => api.replies(id, thread ?? ''),
+    queryKey: repliesKey,
+    queryFn: async () => {
+      const rows = await api.replies(id, thread ?? '');
+      if (from && rows.length === 500 && !rows.some((row) => row.id === from))
+        return api.replies(id, thread ?? '', from);
+      return rows;
+    },
     enabled: !!thread,
   });
   const loaded = thread ? replies : history;
@@ -87,6 +96,11 @@ export function ChatHistory({
   useLayoutEffect(() => {
     if (latest && nearEnd.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [latest]);
+  const visibleTarget = messages.some((m) => m.id === target?.id);
+  useLayoutEffect(() => {
+    if (visibleTarget && target)
+      scroll.current?.querySelector('[data-search-match]')?.scrollIntoView({ block: 'center' });
+  }, [target, visibleTarget]);
   // What is on screen is read: up to the latest message, once the page is in sight.
   useEffect(() => {
     if (!latest) return;
@@ -185,7 +199,7 @@ export function ChatHistory({
         files.flatMap((f) => (f.attachment ? [f.attachment.id] : [])),
       ),
     onSuccess: async (message) => {
-      const key = thread ? ['replies', id, thread] : ['messages', id];
+      const key = thread ? repliesKey : ['messages', id];
       const fetching = client.isFetching({ queryKey: key, exact: true });
       if (fetching) await client.cancelQueries({ queryKey: key, exact: true });
       if (thread) {
@@ -275,7 +289,11 @@ export function ChatHistory({
               const forMe = !!me && m.author_subject !== me.id && mentionsIn(m.body, [me]).length > 0;
               const clock = time.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
               return (
-                <li key={m.id} className={grouped ? undefined : 'timu-first-of-group'}>
+                <li
+                  key={m.id}
+                  data-search-match={target?.id === m.id ? true : undefined}
+                  className={grouped ? undefined : 'timu-first-of-group'}
+                >
                   {newDay && (
                     <div className="timu-day">
                       <time dateTime={time.toISOString()}>
