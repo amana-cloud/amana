@@ -7,6 +7,7 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 | --- | --- |
 | POST /timu/conversations | `{"kind":"direct","members":["user-id"]}` opens a private conversation. Returns 201 on creation or 200 when the same people already share one. |
 | POST /timu/conversations | `{"kind":"channel","name":"Support","visibility":"private","members":["user-id"]}` creates a named channel and returns 201. |
+| GET /timu/search?q=texte | Searches the text of messages and replies in conversations the caller belongs to. Matches a literal substring regardless of case. Each result includes the conversation, message and parent IDs, author, timestamp and an excerpt. Returns up to 25 matches newest first. Pass the last message ID as `before` for the next page. |
 | GET /timu/conversations | Lists the caller's conversations with their IDs, names and members. |
 | GET /timu/conversations/public | Lists public channels the caller can join, with ID and name. |
 | POST /timu/conversations/{id}/join | Join a public channel. Repeated joins return the same membership. |
@@ -15,7 +16,7 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 | POST /timu/conversations/{id}/attachments?name=devis.pdf | Sends a file to the conversation: the request's body, of its `Content-Type`. Returns `{"id","name","content_type","size"}` with status 201, 413 over 25 MB, 422 when the antivirus finds a threat. |
 | GET /timu/conversations/{id}/attachments/{attachment} | A file of the conversation, to its members. PNG, JPEG, GIF and WebP images are served to be shown, other files to be downloaded, none of them run on the page's origin. |
 | GET /timu/conversations/{id}/messages | Lists the conversation's top-level messages. Each includes the author's subject, the timestamp in Unix milliseconds (`created_at_ms`), and its thread's `reply_count` and `last_reply_at_ms`. |
-| GET /timu/conversations/{id}/messages/{root}/replies | The thread: the top-level message, then its replies, oldest first. |
+| GET /timu/conversations/{id}/messages/{root}/replies | The top-level message followed by its replies, oldest first, up to 500 entries. An optional `from` reply ID starts the reply list at that ID and keeps the top-level message. |
 | POST /timu/conversations/{id}/messages/{root}/read | The thread was seen: clears the caller's notifications of its replies. Returns 204. |
 | POST /timu/conversations/{id}/messages/{message}/reactions | `{"emoji":"👍","active":true}` puts an emoji on a message, `"active":false` takes the caller's off. Returns 204. Messages list theirs as `reactions`: `[{"emoji","subjects"}]`. |
 | POST /timu/conversations/{id}/read | `{"message_id":"…"}` marks the conversation read up to that message, and clears the caller's notifications it covers. Returns 204. |
