@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -322,6 +323,29 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
 
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const popup = panel.current;
+    const bell = trigger.current;
+    if (!open || !popup || !bell) return;
+    const position = () => {
+      const rect = bell.getBoundingClientRect();
+      const left = window.matchMedia('(min-width: 64rem)').matches ? rect.left : 12;
+      popup.style.left = `${Math.max(12, Math.min(left, document.documentElement.clientWidth - popup.offsetWidth - 12))}px`;
+      popup.style.top = `${rect.bottom + 6}px`;
+      popup.style.maxHeight = `min(560px, calc(100dvh - ${rect.bottom + 18}px))`;
+    };
+    popup.showPopover();
+    position();
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    return () => {
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      popup.hidePopover();
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onOutside = (e: Event) => {
@@ -377,11 +401,13 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
       </button>
       {open && (
         <div
+          ref={panel}
+          popover="manual"
           id={panelId}
           role="dialog"
           aria-label={t.notifications}
           onKeyDown={onKeyDown}
-          className="bg-canvas text-fg ring-line motion-safe:animate-dialog-enter absolute top-[calc(100%+6px)] left-0 z-50 flex max-h-[min(560px,calc(100dvh-80px))] w-[min(380px,calc(100vw-24px))] flex-col rounded-lg shadow-lg ring-1 max-lg:fixed max-lg:inset-x-3 max-lg:top-14 max-lg:w-auto"
+          className="bg-canvas text-fg ring-line motion-safe:animate-dialog-enter fixed inset-auto m-0 flex w-[min(380px,calc(100vw-24px))] flex-col rounded-lg shadow-lg ring-1 max-lg:w-[calc(100vw-24px)]"
         >
           <div className="border-line flex items-center justify-between gap-2 border-b py-2 pr-2 pl-4">
             <h2 className="text-base font-semibold">{t.notifications}</h2>
