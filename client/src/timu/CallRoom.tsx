@@ -32,7 +32,6 @@ export default function CallRoom({ session, name, leave }: Props) {
   }, []);
   return (
     <section className="timu-call" aria-label={session.title}>
-      <strong className="timu-call-title">{session.title}</strong>
       <LiveKitRoom
         serverUrl={session.url}
         token={session.token}
@@ -46,60 +45,73 @@ export default function CallRoom({ session, name, leave }: Props) {
         onMediaDeviceFailure={deviceFailed}
         onError={handleError}
       >
-        {error !== 'connection' && <Controls name={name} deviceFailed={deviceFailed} deviceChanged={deviceChanged} />}
+        <Controls name={name} deviceFailed={deviceFailed} deviceChanged={deviceChanged} leave={leave} error={error} />
         <RoomAudioRenderer />
         <StartAudio label={t.timuStartAudio} />
       </LiveKitRoom>
-      {error && <p role="alert">{error === 'device' ? t.timuDeviceFailed : t.timuMediaFailed}</p>}
-      <button type="button" className="timu-hangup" onClick={leave}>
-        <PhoneOff size={16} aria-hidden="true" />
-        {t.timuHangUp}
-      </button>
     </section>
   );
 }
 
-interface ControlsProps extends Pick<Props, 'name'> {
+interface ControlsProps extends Pick<Props, 'name' | 'leave'> {
+  error: 'device' | 'connection' | null;
   deviceFailed: () => void;
   deviceChanged: (enabled: boolean, userInitiated: boolean) => void;
 }
 
-function Controls({ name, deviceFailed, deviceChanged }: ControlsProps) {
+function Controls({ name, deviceFailed, deviceChanged, leave, error }: ControlsProps) {
   const { t } = useI18n();
   const participants = useParticipants();
   const videos = useTracks([Track.Source.Camera]);
   const connected = useConnectionState() === ConnectionState.Connected;
   return (
     <>
-      {connected ? (
-        <ul className="timu-call-people">
+      <div className="timu-call-bar">
+        {error === 'connection' ? (
+          <p role="alert">{t.timuMediaFailed}</p>
+        ) : (
+          <strong role="status">
+            {connected
+              ? participants.length === 1
+                ? t.timuWaiting
+                : t.timuInCall(participants.length)
+              : t.timuConnecting}
+          </strong>
+        )}
+        <div className="timu-call-actions">
+          {connected &&
+            (
+              [
+                [Track.Source.Microphone, t.timuMic],
+                [Track.Source.Camera, t.timuCamera],
+              ] as const
+            ).map(([source, label]) => (
+              <TrackToggle key={source} source={source} onChange={deviceChanged} onDeviceError={deviceFailed}>
+                {label}
+              </TrackToggle>
+            ))}
+          <button type="button" className="timu-hangup" onClick={leave}>
+            <PhoneOff size={16} aria-hidden="true" />
+            {t.timuHangUp}
+          </button>
+        </div>
+      </div>
+      {error === 'device' && <p role="alert">{t.timuDeviceFailed}</p>}
+      {connected && (
+        <ul className={participants.length === 1 ? 'sr-only' : 'timu-call-people'}>
           {participants.map((p) => (
             <li key={p.identity} className={p.isSpeaking ? 'timu-speaking' : undefined}>
-              <UserRound size={22} aria-hidden="true" />
-              <span>{name(p.identity)}</span>
+              <UserRound size={16} aria-hidden="true" />
+              {name(p.identity)}
             </li>
           ))}
         </ul>
-      ) : (
-        <p role="status">{t.timuConnecting}</p>
       )}
-      {connected && participants.length === 1 && <p role="status">{t.timuWaiting}</p>}
       <div className="timu-call-video">
         {videos.map((track) => (
           <VideoTrack key={track.publication.trackSid} trackRef={track} aria-label={name(track.participant.identity)} />
         ))}
       </div>
-      {connected &&
-        (
-          [
-            [Track.Source.Microphone, t.timuMic],
-            [Track.Source.Camera, t.timuCamera],
-          ] as const
-        ).map(([source, label]) => (
-          <TrackToggle key={source} source={source} onChange={deviceChanged} onDeviceError={deviceFailed}>
-            {label}
-          </TrackToggle>
-        ))}
     </>
   );
 }

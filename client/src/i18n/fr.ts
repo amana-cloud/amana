@@ -485,7 +485,8 @@ export const fr = {
   timuCallFrom: 'Appel de',
   timuSending: 'Envoi…',
   timuRestoreDraft: 'Reprendre le brouillon',
-  timuWaiting: 'En attente d’un participant…',
+  timuWaiting: 'Tu es seul dans l’appel.',
+  timuInCall: (count: number) => `${count} personnes en appel`,
   timuMediaFailed:
     'La connexion audio et vidéo a échoué. Vérifie que le serveur média est accessible depuis ce réseau.',
   timuViewCall: 'Répondre',
