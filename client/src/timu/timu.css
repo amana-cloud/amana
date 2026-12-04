@@ -1022,9 +1022,20 @@
   color: #f1f5f9;
   padding: 1rem var(--room-gap);
 }
-.timu-call-title {
-  font-size: 1.15rem;
+.timu-call-bar,
+.timu-call-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
+.timu-call-bar {
+  justify-content: space-between;
+}
+.timu-call-actions button {
+  margin: 0;
+}
+
 .timu-call p {
   margin: 0.4rem 0;
 }
@@ -1032,7 +1043,7 @@
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  min-height: 3.2rem;
+  min-height: 2rem;
   border-radius: 1rem;
   padding: 0.25rem 0.75rem;
   background: #34445a;
