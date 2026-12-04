@@ -2,6 +2,8 @@
 port: 7880
 rtc:
   node_ip: 127.0.0.1
+  # Firefox on Linux can reach the Docker bridge when loopback ICE candidates are filtered.
+  advertise_internal_ip: true
   tcp_port: 7881
   udp_port: 7882
 keys:
