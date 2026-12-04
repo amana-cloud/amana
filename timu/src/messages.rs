@@ -149,6 +149,48 @@ pub(crate) async fn send(
     Ok((StatusCode::CREATED, Json(message)))
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Search {
+    q: String,
+    before: Option<Uuid>,
+}
+
+#[derive(Serialize, FromRow)]
+pub(crate) struct SearchHit {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    author_subject: String,
+    created_at_ms: i64,
+    snippet: String,
+    conversation: serde_json::Value,
+}
+
+pub(crate) async fn search(
+    person: Person,
+    State(state): State<App>,
+    Query(input): Query<Search>,
+) -> Result<Json<Vec<SearchHit>>, StatusCode> {
+    let q = input.q.trim();
+    if q.is_empty() || q.chars().count() > 200 || q.contains('\0') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let rows = sqlx::query_as(
+        "SELECT m.id, m.parent_id, m.author_subject,
+          floor(extract(epoch FROM m.created_at)*1000)::bigint AS created_at_ms,
+          substring(txt.body FROM greatest(1, hit.pos-45) FOR 240) AS snippet,
+          jsonb_build_object('id',c.id,'name',c.name,'owner_subject',c.owner_subject,'visibility',c.visibility,
+            'members', ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject)) AS conversation
+         FROM conversation_member cm
+         JOIN conversation c ON c.id=cm.conversation_id
+         JOIN message m ON m.conversation_id=c.id
+         CROSS JOIN LATERAL (SELECT convert_from(m.body,'UTF8') AS body) txt
+         CROSS JOIN LATERAL (SELECT strpos(lower(txt.body),lower($2)) AS pos) hit
+         WHERE cm.subject=$1 AND hit.pos>0 AND ($3::uuid IS NULL OR m.id<$3)
+         ORDER BY m.id DESC LIMIT 25"
+    ).bind(person.id).bind(q).bind(input.before).fetch_all(&state.db).await.map_err(db_error)?;
+    Ok(Json(rows))
+}
+
 pub(crate) async fn history(
     person: Person,
     State(state): State<App>,
@@ -324,21 +366,28 @@ pub(crate) async fn read_notifications(
 }
 
 /// A thread: the message, then its replies, oldest first.
+#[derive(Deserialize)]
+pub(crate) struct ThreadWindow {
+    from: Option<Uuid>,
+}
+
 pub(crate) async fn replies(
     person: Person,
     State(state): State<App>,
     Path((id, root)): Path<(Uuid, Uuid)>,
+    Query(window): Query<ThreadWindow>,
 ) -> Result<Json<Vec<Message>>, StatusCode> {
     let rows: Vec<Message> = sqlx::query_as(&format!(
         "SELECT {MESSAGE}
          FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id AND cm.subject=$1
-         WHERE m.conversation_id=$2 AND (m.id=$3 OR m.parent_id=$3)
+         WHERE m.conversation_id=$2 AND (m.id=$3 OR (m.parent_id=$3 AND ($4::uuid IS NULL OR m.id >= $4)))
            AND EXISTS (SELECT FROM message WHERE id=$3 AND conversation_id=$2 AND parent_id IS NULL)
          ORDER BY m.id LIMIT 500"
     ))
     .bind(person.id)
     .bind(id)
     .bind(root)
+    .bind(window.from)
     .fetch_all(&state.db)
     .await
     .map_err(db_error)?;

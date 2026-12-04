@@ -1086,3 +1086,7 @@
   width: min(22rem, 100%);
   max-height: 24dvh;
 }
+.timu-stream [data-search-match] {
+  background: var(--bgColor-accent-muted);
+  border-radius: var(--borderRadius-medium);
+}
