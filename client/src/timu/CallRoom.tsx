@@ -37,6 +37,7 @@ export default function CallRoom({ session, name, leave }: Props) {
         token={session.token}
         audio
         video={false}
+        onConnected={() => setError((current) => (current === 'connection' ? null : current))}
         onDisconnected={(reason) => {
           if (reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.DUPLICATE_IDENTITY) leave();
           else setError('connection');
@@ -44,7 +45,7 @@ export default function CallRoom({ session, name, leave }: Props) {
         onMediaDeviceFailure={deviceFailed}
         onError={handleError}
       >
-        <Controls name={name} deviceFailed={deviceFailed} deviceChanged={deviceChanged} />
+        {error !== 'connection' && <Controls name={name} deviceFailed={deviceFailed} deviceChanged={deviceChanged} />}
         <RoomAudioRenderer />
         <StartAudio label={t.timuStartAudio} />
       </LiveKitRoom>
