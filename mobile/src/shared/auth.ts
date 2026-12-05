@@ -13,6 +13,7 @@ import { Platform } from 'react-native';
 import { lang, t } from '../i18n';
 import { deviceEndpoints, inExpoGo } from './expoGo';
 import { instance } from './instance';
+import { relayed, throughRelay } from './relay';
 import { store } from './store';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -42,7 +43,7 @@ export const forgetAccountSession = (id: string) => store.remove(sessionKey(id))
  * How the session was opened: in the browser (OIDC), with the password typed in the app, or with a
  * code typed on a computer (Expo Go).
  */
-export type Origin = 'browser' | 'password' | 'device';
+export type Origin = 'browser' | 'password' | 'device' | 'relay';
 type Stored = { issuer: string; origin: Origin; refreshToken: string };
 type Endpoints = Pick<DiscoveryDocument, 'tokenEndpoint' | 'revocationEndpoint'>;
 
@@ -111,9 +112,13 @@ const SCOPES = ['openid', 'profile', 'email', 'offline_access'];
  * password to change, a second factor to set up): the provider's own pages handle those.
  */
 export async function signInWithPassword(username: string, password: string): Promise<Session> {
-  // Expo Go reaches the provider through Metro, which relays the grant (dev/deviceAuth.js).
+  // Expo Go reaches the local provider through Metro, which relays the grant (dev/deviceAuth.js);
+  // the web app and Expo Go reach another instance's provider through Metro's relay.
   let discovery: Endpoints;
-  if (inExpoGo) {
+  const viaRelay = relayed && !!instance();
+  if (viaRelay) {
+    discovery = await relayEndpoints();
+  } else if (inExpoGo && !instance()) {
     discovery = deviceEndpoints();
   } else {
     let found: Awaited<ReturnType<typeof fetchDiscoveryAsync>>;
@@ -161,13 +166,37 @@ export async function signInWithPassword(username: string, password: string): Pr
     throw new Error(t.signInRefused);
   }
   await signedIn();
-  return createSession(TokenResponse.fromQueryParams(body), discovery, inExpoGo ? 'device' : 'password');
+  return createSession(
+    TokenResponse.fromQueryParams(body),
+    discovery,
+    viaRelay ? 'relay' : inExpoGo && !instance() ? 'device' : 'password',
+  );
+}
+
+/** The provider of the instance in use, its endpoints reached through Metro's relay. */
+async function relayEndpoints(): Promise<Endpoints> {
+  let found: { issuer?: string; token_endpoint?: string; revocation_endpoint?: string };
+  try {
+    found = await (await fetch(throughRelay(`${issuer()}/.well-known/openid-configuration`))).json();
+  } catch {
+    throw new Error(t.signInUnreachable);
+  }
+  if (!found.token_endpoint || found.issuer !== issuer()) {
+    throw new Error(t.badSignInConfig);
+  }
+  return {
+    tokenEndpoint: throughRelay(found.token_endpoint),
+    revocationEndpoint: found.revocation_endpoint ? throughRelay(found.revocation_endpoint) : undefined,
+  };
 }
 
 /** The endpoints a kept session is renewed and revoked at, found again on each launch. */
 async function endpoints(origin: Origin): Promise<Endpoints> {
   if (origin === 'device') {
     return deviceEndpoints();
+  }
+  if (origin === 'relay') {
+    return relayEndpoints();
   }
   const discovery = await fetchDiscoveryAsync(issuer());
   return { tokenEndpoint: discovery.tokenEndpoint, revocationEndpoint: discovery.revocationEndpoint };

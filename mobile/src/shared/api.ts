@@ -1,21 +1,23 @@
-import { Platform } from 'react-native';
 import { t } from '../i18n';
 import type { Session } from './auth';
-import { inExpoGo, metroOrigin } from './expoGo';
+import { inExpoGo } from './expoGo';
 import { instance } from './instance';
+import { metroBase, relayed, relayOrigin } from './relay';
 
 /**
- * Where Amana's backend answers: same origin on the web, Metro in Expo Go, the server the person
- * chose in an installed app (the local relay until then).
+ * Where Amana's backend answers: the instance of the account in use, through Metro on the web and
+ * in Expo Go (relay.ts), directly in an installed app; the local development stack without one.
  */
 export function apiOrigin() {
   if (process.env.EXPO_PUBLIC_API_ORIGIN) {
     return process.env.EXPO_PUBLIC_API_ORIGIN;
   }
-  if (inExpoGo) {
-    return metroOrigin();
+  const chosen = instance();
+  if (chosen) {
+    return relayed ? relayOrigin(chosen.origin) : chosen.origin;
   }
-  return Platform.OS === 'web' ? '' : (instance()?.origin ?? 'http://127.0.0.1:8590');
+  // The local development stack: the page's origin, Metro for Expo Go, the relay's port otherwise.
+  return relayed || inExpoGo ? metroBase() : 'http://127.0.0.1:8590';
 }
 
 export type Api = (path: string, init?: RequestInit) => Promise<Response>;

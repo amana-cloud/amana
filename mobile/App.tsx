@@ -25,6 +25,7 @@ import {
   prepareNewAccount,
   remember,
   removeAccount,
+  removeOtherAccount,
   type SavedAccount,
   savedAccounts,
   switchTo,
@@ -32,7 +33,7 @@ import {
 import { askCredentialsNext, forgetSession, restoreSession, type Session } from './src/shared/auth';
 import { BrowserLogin } from './src/shared/BrowserLogin';
 import { InstanceForm } from './src/shared/InstanceForm';
-import { choosesInstance, type Instance, instance, instanceHost } from './src/shared/instance';
+import { choosesInstance, type Instance, instance, setInstance } from './src/shared/instance';
 import { PasswordLogin } from './src/shared/PasswordLogin';
 import { Action, errorText, Icon, type IconName, s, violet, Wordmark } from './src/shared/ui';
 import { TimuScreen } from './src/timu/Timu';
@@ -71,34 +72,27 @@ function Welcome({ title, intro, children }: { title: string; intro: string; chi
 function Login({
   onSession,
   notice,
-  changeInstance,
   cancel,
 }: {
   onSession: (session: Session) => void;
   notice?: string;
-  changeInstance: () => void;
   /** Adding an account: back to the one in use. */
   cancel?: () => void;
 }) {
   const chosen = instance();
   return (
     <Welcome title={cancel ? t.addAccount : t.loginTitle} intro={t.loginIntro}>
-      {chosen && (
-        <View style={s.between}>
-          <Text style={[s.muted, { flexShrink: 1 }]} numberOfLines={1}>
-            {t.labelled(t.instance, instanceHost(chosen))}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={changeInstance} hitSlop={10}>
-            <Text style={[s.muted, { color: violet, fontWeight: '600' }]}>{t.instanceChange}</Text>
-          </Pressable>
-        </View>
-      )}
       {!!notice && (
         <Text accessibilityRole="alert" style={s.error}>
           {notice}
         </Text>
       )}
-      {Platform.OS === 'web' ? <BrowserLogin onSession={onSession} /> : <PasswordLogin onSession={onSession} />}
+      {/* In the browser, the local stack signs in on its provider's page; another instance, with its password. */}
+      {Platform.OS === 'web' && !chosen ? (
+        <BrowserLogin onSession={onSession} />
+      ) : (
+        <PasswordLogin onSession={onSession} />
+      )}
       {cancel && <Action label={t.cancel} onPress={cancel} />}
     </Welcome>
   );
@@ -230,7 +224,8 @@ export default function App() {
     setSession(open);
     void name(open);
   }
-  function chosen(_: Instance) {
+  function chosen(picked: Instance | null) {
+    setInstance(picked);
     setNotice('');
     setAskingInstance(false);
   }
@@ -245,7 +240,9 @@ export default function App() {
     void askCredentialsNext();
     setNotice('');
     setSession(null);
-    setAskingInstance(choosesInstance);
+    // Each account has its instance: asked for in every version, the local stack kept on offer
+    // where Metro relays (the web app, Expo Go).
+    setAskingInstance(true);
   }
   async function cancelAdding() {
     await cancelNewAccount(adding ?? null);
@@ -290,23 +287,19 @@ export default function App() {
                 switchTo: (id) => void switchAccount(id),
                 add: addAccount,
                 signOut: () => void signOut(),
+                remove: (id) =>
+                  id === activeAccount()?.id
+                    ? void signOut()
+                    : void removeOtherAccount(id).then(() => setList(savedAccounts())),
               }}
             />
           ) : askingInstance ? (
             <Welcome title={cancel ? t.addAccount : t.instanceTitle} intro={t.instanceIntro}>
-              <InstanceForm
-                initial={adding !== undefined ? '' : (instance()?.origin ?? process.env.EXPO_PUBLIC_API_ORIGIN ?? '')}
-                onChosen={chosen}
-              />
+              <InstanceForm onChosen={chosen} />
               {cancel && <Action label={t.cancel} onPress={cancel} />}
             </Welcome>
           ) : (
-            <Login
-              onSession={signedIn}
-              notice={notice}
-              changeInstance={() => setAskingInstance(true)}
-              cancel={cancel}
-            />
+            <Login onSession={signedIn} notice={notice} cancel={cancel} />
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>

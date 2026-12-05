@@ -1,4 +1,5 @@
 const http = require('node:http');
+const https = require('node:https');
 const { deviceAuth } = require('./dev/deviceAuth');
 const { getDefaultConfig } = require('expo/metro-config');
 
@@ -17,6 +18,11 @@ config.server.enhanceMiddleware = (middleware, server) => {
         req.url === '/api/me' ||
         req.url === '/api/me/profile' ||
         req.url.startsWith('/api/calendar/'));
+    // Another Amana instance, for the web app: the browser may not call it (CORS), Metro relays.
+    const relay = /^\/relay\/([A-Za-z0-9_-]+)(\/.*)?$/.exec(req.url);
+    if (relay) {
+      return relayTo(req, res, relay[1], relay[2] ?? '/');
+    }
     // Timu answers on its own port: its API and its stream of changes, passed on as they come.
     if ((req.url === '/timu' || req.url.startsWith('/timu/')) && !req.url.includes('..')) {
       return forward(req, res, 8591, {
@@ -52,6 +58,60 @@ config.server.enhanceMiddleware = (middleware, server) => {
     forward(req, res, 8590, headers);
   };
 };
+
+/**
+ * A request passed on to another Amana instance, whose origin is the path's first segment (base64url,
+ * src/shared/relay.ts). Only HTTPS instances, and HTTP ones on this machine: the relay is no open
+ * proxy for the network Metro listens on.
+ */
+function relayTo(req, res, encoded, path) {
+  let target;
+  try {
+    target = new URL(Buffer.from(encoded, 'base64url').toString('utf8'));
+  } catch {
+    res.writeHead(400);
+    return res.end();
+  }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) || target.hostname.endsWith('.localhost');
+  if (
+    target.origin !== `${target.protocol}//${target.host}` ||
+    (target.protocol !== 'https:' && !(target.protocol === 'http:' && local))
+  ) {
+    res.writeHead(403);
+    return res.end();
+  }
+  const headers = {};
+  for (const name of ['authorization', 'content-type', 'content-length', 'accept']) {
+    if (req.headers[name]) {
+      headers[name] = req.headers[name];
+    }
+  }
+  const client = target.protocol === 'https:' ? https : http;
+  const upstream = client.request(
+    {
+      hostname: target.hostname.replace(/^\[|\]$/g, ''),
+      port: target.port || undefined,
+      path,
+      method: req.method,
+      headers,
+    },
+    (reply) => {
+      res.writeHead(reply.statusCode, {
+        'content-type': reply.headers['content-type'] ?? 'application/octet-stream',
+        'cache-control': 'no-store',
+      });
+      reply.pipe(res);
+    },
+  );
+  res.on('close', () => upstream.destroy());
+  upstream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(502);
+    }
+    res.end();
+  });
+  req.pipe(upstream);
+}
 
 /** The request passed on to a local service, its answer streamed back as it comes. */
 function forward(req, res, port, headers) {

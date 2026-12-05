@@ -1,10 +1,10 @@
-import { Platform } from 'react-native';
 import { t } from '../i18n';
 import { connectApi } from '../shared/api';
 import type { Session } from '../shared/auth';
 import { watchEvents } from '../shared/events';
-import { inExpoGo, metroOrigin } from '../shared/expoGo';
+import { inExpoGo } from '../shared/expoGo';
 import { instance } from '../shared/instance';
+import { metroBase, relayed, relayOrigin } from '../shared/relay';
 
 /** Timu's types, as its API answers (timu/README.md) and the web app reads them (client/src/timu/api.ts). */
 export interface Conversation {
@@ -83,17 +83,18 @@ export const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
 
 /**
- * Where Timu answers: Metro on the web and in Expo Go (it forwards /timu), the chosen instance in an
- * installed app (`/timu` under it, as the web app has it), its own local port until then.
+ * Where Timu answers: `/timu` under the instance of the account in use, as the web app has it
+ * (through Metro on the web and in Expo Go); its own local port in the development stack.
  */
 export function timuOrigin() {
   if (process.env.EXPO_PUBLIC_TIMU_ORIGIN) {
     return process.env.EXPO_PUBLIC_TIMU_ORIGIN;
   }
-  if (inExpoGo) {
-    return metroOrigin();
+  const chosen = instance();
+  if (chosen) {
+    return relayed ? relayOrigin(chosen.origin) : chosen.origin;
   }
-  return Platform.OS === 'web' ? '' : (instance()?.origin ?? 'http://127.0.0.1:8591');
+  return relayed || inExpoGo ? metroBase() : 'http://127.0.0.1:8591';
 }
 
 /**

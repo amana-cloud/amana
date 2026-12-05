@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { t } from '../i18n';
 import { inExpoGo } from './expoGo';
+import { throughRelay } from './relay';
 import { store } from './store';
 
 /** The Amana server the app talks to, and where its people sign in, as it describes itself. */
@@ -60,7 +61,7 @@ export async function connectInstance(address: string): Promise<Instance> {
   const origin = instanceOrigin(address);
   let res: Response;
   try {
-    res = await fetch(`${origin}/api/instance`, { headers: { accept: 'application/json' } });
+    res = await fetch(throughRelay(`${origin}/api/instance`), { headers: { accept: 'application/json' } });
   } catch {
     throw new Error(t.instanceUnreachable);
   }

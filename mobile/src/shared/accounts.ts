@@ -102,6 +102,16 @@ export async function cancelNewAccount(previous: string | null) {
   use(account);
 }
 
+/** Removes another account than the one in use from this device: its session forgotten. */
+export async function removeOtherAccount(id: string) {
+  if (id === active) {
+    return;
+  }
+  await forgetAccountSession(id);
+  accounts = accounts.filter((a) => a.id !== id);
+  await persist();
+}
+
 /** Removes an account from this device (its session forgotten); the next one is used, if any. */
 export async function removeAccount(id: string) {
   await forgetAccountSession(id);

@@ -13,15 +13,19 @@ export interface Accounts {
   switchTo: (id: string) => void;
   add: () => void;
   signOut: () => void;
+  /** Removes an account from this device: signing out of it when it is the one in use. */
+  remove: (id: string) => void;
   /** Opens the settings of the account in use. */
   manage: () => void;
 }
 
 const Context = createContext<Accounts | null>(null);
 export const AccountsProvider = Context.Provider;
+/** The accounts of this device, for the screens that show or manage them. */
+export const useAccounts = () => useContext(Context);
 
 /** The server an account is on, as shown: its host, or none on the web and in Expo Go. */
-const serverOf = (a: SavedAccount) => (a.instance ? instanceHost(a.instance) : '');
+export const serverOf = (a: SavedAccount) => (a.instance ? instanceHost(a.instance) : '');
 
 /**
  * The account in use, as its face at the top right of each app, as in Google's: a tap opens the

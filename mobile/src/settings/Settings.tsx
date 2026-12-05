@@ -12,8 +12,9 @@ import {
   View,
 } from 'react-native';
 import { lang, t } from '../i18n';
+import { serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { Session } from '../shared/auth';
-import { instance, instanceHost } from '../shared/instance';
+import { servingHost } from '../shared/relay';
 import { c } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { type Account, connectAccount, type Profile } from './account';
@@ -61,7 +62,6 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
   }, [screen]);
 
   const name = profile ? [profile.firstName, profile.lastName].filter(Boolean).join(' ') : '';
-  const server = instance();
   const views = [
     { value: 'month', label: t.viewMonth },
     { value: 'week', label: t.viewWeek },
@@ -176,14 +176,10 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
           />
         </Section>
 
+        <AccountsSection />
+
         <Section title={t.settingsGeneral}>
           <Row icon="globe" label={t.languageLabel} hint={t.languageFromDevice} value={LANGUAGES[lang]} />
-          <Row
-            icon="server"
-            label={t.serverLabel}
-            value={server ? instanceHost(server) : Platform.OS === 'web' ? window.location.host : ''}
-            divided
-          />
           <Row icon="info" label={t.versionLabel} value={Constants.expoConfig?.version ?? ''} divided />
         </Section>
 
@@ -200,6 +196,81 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
       </ScrollView>
       <Toast notice={notice} dismiss={dismiss} />
     </View>
+  );
+}
+
+/**
+ * The accounts of this device, each with its Amana instance: the one in use marked, a tap on another
+ * to switch to it, one added from an instance's address, one removed.
+ */
+function AccountsSection() {
+  const accounts = useAccounts();
+  const [removing, setRemoving] = useState<string | null>(null);
+  if (!accounts) {
+    return null;
+  }
+  return (
+    <Section title={t.accountsAndServers}>
+      {accounts.list.map((a, i) => {
+        const inUse = a.id === accounts.current?.id;
+        const server = serverOf(a) || servingHost();
+        return (
+          <View key={a.id} style={i > 0 && styles.divided}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: inUse }}
+              accessibilityLabel={[a.name || a.email, a.email, server, inUse ? t.accountInUse : '']
+                .filter(Boolean)
+                .join(', ')}
+              disabled={inUse}
+              onPress={() => accounts.switchTo(a.id)}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+            >
+              <View style={{ transform: [{ scale: 0.78 }], margin: -5 }}>
+                <Avatar name={a.name} address={a.email} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text numberOfLines={1} style={[styles.label, { flex: 0 }]}>
+                  {a.name || a.email}
+                </Text>
+                <Text numberOfLines={1} style={[styles.value, { fontSize: 13, lineHeight: 18 }]}>
+                  {[a.email, server].filter(Boolean).join(' · ')}
+                </Text>
+              </View>
+              {inUse ? (
+                <Text style={[styles.value, { color: c.accent, fontWeight: '700' }]}>{t.accountInUse}</Text>
+              ) : (
+                <IconButton
+                  label={t.removeAccount(a.name || a.email)}
+                  icon="x"
+                  color={c.muted}
+                  onPress={() => setRemoving(a.id)}
+                />
+              )}
+            </Pressable>
+            {removing === a.id && (
+              <View style={[styles.row, { gap: 8, justifyContent: 'flex-end' }]}>
+                <Text style={[styles.value, { flex: 1 }]}>{t.removeAccountConfirm}</Text>
+                <Pressable accessibilityRole="button" onPress={() => setRemoving(null)} style={styles.smallButton}>
+                  <Text style={{ color: c.ink, fontWeight: '600' }}>{t.cancel}</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setRemoving(null);
+                    accounts.remove(a.id);
+                  }}
+                  style={[styles.smallButton, { backgroundColor: '#fbe9ec' }]}
+                >
+                  <Text style={{ color: c.danger, fontWeight: '700' }}>{t.removeAccountShort}</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        );
+      })}
+      <Row icon="user-plus" label={t.addAccount} hint={t.addAccountHint} onPress={accounts.add} divided />
+    </Section>
   );
 }
 
@@ -235,14 +306,17 @@ function Row({
         <Icon name={icon} size={16} color={c.accent} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={styles.label}>{label}</Text>
+        {/* The label and its value on one line of text: same size, same baseline. */}
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12 }}>
+          <Text style={styles.label}>{label}</Text>
+          {!!value && (
+            <Text numberOfLines={1} style={[styles.rowValue, { maxWidth: '55%' }]}>
+              {value}
+            </Text>
+          )}
+        </View>
         {!!hint && <Text style={[styles.value, { fontSize: 13, lineHeight: 18 }]}>{hint}</Text>}
       </View>
-      {!!value && (
-        <Text numberOfLines={1} style={[styles.value, { maxWidth: '45%', textAlign: 'right' }]}>
-          {value}
-        </Text>
-      )}
       {/* The chevron's place is kept on every row: their values end on one line. */}
       <View style={{ width: 18, alignItems: 'flex-end' }}>
         {onPress && <Icon name="chevron-right" size={18} color={c.faint} />}
@@ -452,8 +526,11 @@ const styles = StyleSheet.create({
   },
   label: { flex: 1, fontSize: 16, lineHeight: 22, color: c.ink },
   value: { fontSize: 14, lineHeight: 20, color: c.muted },
+  /** A row's value: the label's size, so that both sit on one line of text. */
+  rowValue: { fontSize: 16, lineHeight: 22, color: c.muted, textAlign: 'right' },
   hint: { fontSize: 13, lineHeight: 18, color: c.muted, paddingHorizontal: 16 },
   pressed: { backgroundColor: '#f1eff5' },
+  smallButton: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: '#f1eff5' },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',

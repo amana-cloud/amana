@@ -1,12 +1,19 @@
 import { useState } from 'react';
 import { Text, TextInput } from 'react-native';
 import { t } from '../i18n';
+import { inExpoGo } from './expoGo';
 import { connectInstance, type Instance } from './instance';
+import { relayed, servingHost } from './relay';
 import { Action, errorText, s } from './ui';
 
-/** The address of the person's Amana server, asked once and checked with the server itself. */
-export function InstanceForm({ initial, onChosen }: { initial: string; onChosen: (chosen: Instance) => void }) {
-  const [address, setAddress] = useState(initial);
+/**
+ * The address of an Amana server, the one way to choose one: at the installed app's first launch,
+ * and for each account added. Where the app is served by a server (the web app, Expo Go), its
+ * address is offered: kept as it is, the account stays on it (null), with no address of its own.
+ */
+export function InstanceForm({ onChosen }: { onChosen: (chosen: Instance | null) => void }) {
+  const served = relayed || inExpoGo ? servingHost() : '';
+  const [address, setAddress] = useState(served);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function submit() {
@@ -16,7 +23,15 @@ export function InstanceForm({ initial, onChosen }: { initial: string; onChosen:
     setBusy(true);
     setError('');
     try {
-      onChosen(await connectInstance(address));
+      onChosen(
+        served &&
+          address
+            .trim()
+            .replace(/^https?:\/\//, '')
+            .replace(/\/+$/, '') === served
+          ? null
+          : await connectInstance(address),
+      );
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -31,7 +46,7 @@ export function InstanceForm({ initial, onChosen }: { initial: string; onChosen:
         value={address}
         onChangeText={setAddress}
         onSubmitEditing={submit}
-        autoFocus={!initial}
+        autoFocus={!served}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="url"
