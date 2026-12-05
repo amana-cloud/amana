@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, BackHandler, Pressable, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
 import type { Address } from '../mail/compose';
-import { loadPreferences } from '../settings/prefs';
+import { loadPreferences, onPreferencesChange } from '../settings/prefs';
 import type { Session } from '../shared/auth';
 import { errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { type CalendarSource, connectCalendar, type Scope } from './calendar';
@@ -16,6 +16,7 @@ import { capitalized } from './parts';
 import { c, cs } from './theme';
 import type { Calendar, CalendarEvent } from './types';
 import { WeekView } from './WeekView';
+import { chooseZone, shownAt, shownNow, shownZone } from './zone';
 
 type ViewId = 'month' | 'week' | 'list' | 'day';
 const VIEWS: { id: ViewId; icon: IconName; label: () => string }[] = [
@@ -76,14 +77,22 @@ export function CalendarScreen({ session }: { session: Session }) {
 
 function Agenda({ source }: { source: CalendarSource }) {
   const [view, setView] = useState<ViewId>('month');
-  // The view chosen in the settings, once read.
+  // The zone the times are shown in: none until the settings are read, then whenever it changes.
+  const [zone, setZone] = useState<string | null>(null);
+  const [day, setDay] = useState(() => startOfDay(shownNow()));
+  // The view and the zone chosen in the settings, once read; the zone again when it changes.
   useEffect(() => {
-    void loadPreferences().then((prefs) => setView(prefs.calendarView));
+    const apply = (timeZone: string | null) => {
+      chooseZone(timeZone);
+      setZone(shownZone());
+    };
+    void loadPreferences().then((prefs) => {
+      setView(prefs.calendarView);
+      apply(prefs.timeZone);
+      setDay(startOfDay(shownNow()));
+    });
+    return onPreferencesChange((prefs) => apply(prefs.timeZone));
   }, []);
-  const [day, setDay] = useState(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  });
   const [events, setEvents] = useState<CalendarEvent[] | null>(null);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [error, setError] = useState('');
@@ -105,9 +114,12 @@ function Agenda({ source }: { source: CalendarSource }) {
   const rangeKey = `${isoDate(from)}/${isoDate(to)}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the range's key stands for `from` and `to`; attempt is the retry.
   useEffect(() => {
+    if (!zone) {
+      return;
+    }
     let active = true;
     setError('');
-    Promise.all([source.occurrences(from, to), source.calendars()])
+    Promise.all([source.occurrences(isoDate(from), isoDate(to)), source.calendars()])
       .then(([list, all]) => {
         if (!active) {
           return;
@@ -123,7 +135,7 @@ function Agenda({ source }: { source: CalendarSource }) {
     return () => {
       active = false;
     };
-  }, [source, rangeKey, attempt]);
+  }, [source, rangeKey, attempt, zone]);
 
   // Changes made elsewhere (an invitation arriving, an answer from another device) show at once.
   useEffect(() => {
@@ -205,7 +217,7 @@ function Agenda({ source }: { source: CalendarSource }) {
             setNotice({ text });
             refresh();
           }}
-          edit={(scope) => setEditing({ event: open, scope, start: new Date(open.start) })}
+          edit={(scope) => setEditing({ event: open, scope, start: shownAt(open.start) })}
           removed={(text) => {
             setOpen(null);
             setNotice({ text });
@@ -217,7 +229,7 @@ function Agenda({ source }: { source: CalendarSource }) {
     );
   }
 
-  const today = new Date();
+  const today = shownNow();
   const step = (direction: -1 | 1) => () =>
     setDay((d) =>
       view === 'month' || view === 'list'
@@ -256,7 +268,7 @@ function Agenda({ source }: { source: CalendarSource }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t.goToToday}
-            onPress={() => setDay(new Date(today.getFullYear(), today.getMonth(), today.getDate()))}
+            onPress={() => setDay(startOfDay(today))}
             style={({ pressed }) => [todayButton, pressed && { opacity: 0.6 }]}
           >
             <Text style={{ fontSize: 13, fontWeight: '700', color: c.ink }}>{today.getDate()}</Text>
@@ -350,6 +362,8 @@ function Agenda({ source }: { source: CalendarSource }) {
     </View>
   );
 }
+
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
 const todayButton = {
   width: 30,

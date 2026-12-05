@@ -8,6 +8,7 @@ import { dateOf } from './layout';
 import { calendarLabel, capitalized, initialsOf, myStatus, time } from './parts';
 import { c, colorOf, cs } from './theme';
 import type { Calendar, CalendarEvent, ParticipationStatus } from './types';
+import { shownAt } from './zone';
 
 const dayTitle = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -106,8 +107,8 @@ export function EventView({
   // An occurrence of a repeating event: answered alone, or with the whole series.
   const choose = (value: ParticipationStatus) => (e.occurrence ? setAsking(value) : void answer(value, 'series'));
 
-  const start = e.allDay ? dateOf(e.start) : new Date(e.start);
-  const end = e.allDay ? addDays(dateOf(e.end), -1) : new Date(e.end);
+  const start = e.allDay ? dateOf(e.start) : shownAt(e.start);
+  const end = e.allDay ? addDays(dateOf(e.end), -1) : shownAt(e.end);
   const oneDay = sameDay(start, end);
   const dateLine = oneDay
     ? capitalized(dayTitle.format(start))

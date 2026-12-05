@@ -1,5 +1,6 @@
 import { addDays, sameDay } from './dates';
 import type { CalendarEvent } from './types';
+import { shownAt, shownNow } from './zone';
 
 const DAY_MS = 864e5;
 
@@ -9,9 +10,12 @@ export const dateOf = (day: string) => {
   return new Date(y, m - 1, d);
 };
 
-/** An event's start and end as instants: whole days from local midnight to the midnight after the last. */
+/**
+ * An event's start and end as the calendar shows them, local Dates of the zone shown: whole days from
+ * midnight to the midnight after the last.
+ */
 export const boundsOf = (e: CalendarEvent) =>
-  e.allDay ? { start: dateOf(e.start), end: dateOf(e.end) } : { start: new Date(e.start), end: new Date(e.end) };
+  e.allDay ? { start: dateOf(e.start), end: dateOf(e.end) } : { start: shownAt(e.start), end: shownAt(e.end) };
 
 /** Whether an event takes some of a day: whole days by their dates, others by their instants. */
 export function onDay(e: CalendarEvent, day: Date) {
@@ -63,8 +67,8 @@ export function placeDay(events: CalendarEvent[], day: Date): Placed[] {
   const timed = events
     .filter((e) => !inBand(e) && onDay(e, day))
     .map((event) => {
-      const top = minutesIn(new Date(event.start), day);
-      const bottom = minutesIn(new Date(event.end), day);
+      const top = minutesIn(shownAt(event.start), day);
+      const bottom = minutesIn(shownAt(event.end), day);
       return { event, top, height: Math.max(15, bottom - top), column: 0, columns: 1 };
     })
     .sort((a, b) => a.top - b.top || b.height - a.height);
@@ -131,8 +135,8 @@ export function eventsOn(events: CalendarEvent[], day: Date) {
 /** Minutes between two instants. */
 export const minutesBetween = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 60_000);
 
-/** Whether a day is today. */
-export const isToday = (day: Date) => sameDay(day, new Date());
+/** Whether a day is today, in the zone shown. */
+export const isToday = (day: Date) => sameDay(day, shownNow());
 
 /**
  * Every event of a week of the month grid, as bars in rows that do not overlap: those over several

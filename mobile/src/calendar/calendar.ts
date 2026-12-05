@@ -3,24 +3,16 @@ import { apiOrigin, connectApi } from '../shared/api';
 import type { Session } from '../shared/auth';
 import { watchEvents } from '../shared/events';
 import type { Calendar, CalendarEvent, ParticipationStatus, Repeat } from './types';
+import { instantOf, shownZone } from './zone';
 
 const CORE = 'urn:ietf:params:jmap:core';
 const CALENDARS = 'urn:ietf:params:jmap:calendars';
-
-/** The zone the device shows: where Amana's server places floating times. */
-export const deviceZone = () => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-};
 
 /** An answer to an invitation, for one occurrence of a repeating event or for all of it. */
 export type Scope = 'occurrence' | 'series';
 
 /**
- * An event as the form sends it to Amana's server: times as typed, in the device's zone
+ * An event as the form sends it to Amana's server: times as typed, in the event's zone
  * (YYYY-MM-DDTHH:mm, or YYYY-MM-DD for whole days, `end` the day after the last).
  */
 export type EventForm = {
@@ -111,9 +103,17 @@ export async function connectCalendar(session: Session) {
       .sort((a, b) => Number(b.own) - Number(a.own));
   }
 
-  /** The occurrences of the visible calendars overlapping [from, to), in the device's zone. */
-  async function occurrences(from: Date, to: Date): Promise<CalendarEvent[]> {
-    const query = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), zone: deviceZone() });
+  /**
+   * The occurrences of the visible calendars overlapping the days [from, to) of the zone shown, which
+   * is also where Amana's server places floating times.
+   */
+  async function occurrences(from: string, to: string): Promise<CalendarEvent[]> {
+    const zone = shownZone();
+    const query = new URLSearchParams({
+      from: instantOf(from, zone).toISOString(),
+      to: instantOf(to, zone).toISOString(),
+      zone,
+    });
     const res = await send(`/api/calendar/occurrences?${query}`);
     return ((await res.json()) as { events: CalendarEvent[] }).events;
   }

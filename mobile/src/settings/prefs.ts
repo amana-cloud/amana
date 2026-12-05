@@ -6,9 +6,21 @@ const KEY = 'amana-preferences';
 export interface Preferences {
   /** The calendar view shown when the calendar opens. */
   calendarView: 'month' | 'week' | 'list' | 'day';
+  /** The time zone the calendar shows (IANA name); null follows the device's. */
+  timeZone: string | null;
 }
 
-const DEFAULTS: Preferences = { calendarView: 'month' };
+const DEFAULTS: Preferences = { calendarView: 'month', timeZone: null };
+
+/** Those told of a change, as the calendar is, which stays open under the settings. */
+const listeners = new Set<(prefs: Preferences) => void>();
+
+export function onPreferencesChange(listener: (prefs: Preferences) => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 const read = () => store.get(KEY).catch(() => null);
 const write = (value: string) => store.set(KEY, value);
@@ -24,5 +36,8 @@ export async function loadPreferences(): Promise<Preferences> {
 export async function savePreferences(change: Partial<Preferences>) {
   const next = { ...(await loadPreferences()), ...change };
   await write(JSON.stringify(next));
+  for (const listener of listeners) {
+    listener(next);
+  }
   return next;
 }

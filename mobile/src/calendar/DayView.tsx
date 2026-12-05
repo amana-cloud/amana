@@ -7,6 +7,7 @@ import { boundsOf, eventsOn, inBand, isToday, minutesBetween } from './layout';
 import { capitalized, EventCard, isOff, lengthText, time, useSwipe } from './parts';
 import { c, cs } from './theme';
 import type { Calendar, CalendarEvent } from './types';
+import { shownAt } from './zone';
 
 const weekdayShort = new Intl.DateTimeFormat(locale, { weekday: 'short' });
 const dayLabel = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' });
@@ -111,7 +112,7 @@ export function DayView({
               ? t.nextDaySummary(
                   today,
                   tomorrow.length,
-                  firstTomorrow ? time.format(new Date(firstTomorrow.start)) : t.allDayShort,
+                  firstTomorrow ? time.format(shownAt(firstTomorrow.start)) : t.allDayShort,
                 )
               : t.nextDayFree(today)}
           </Text>

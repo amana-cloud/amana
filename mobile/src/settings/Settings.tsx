@@ -11,6 +11,8 @@ import {
   type TextStyle,
   View,
 } from 'react-native';
+import { ZonePicker, zoneLabel } from '../calendar/ZonePicker';
+import { deviceZone } from '../calendar/zone';
 import { lang, t } from '../i18n';
 import { serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { Session } from '../shared/auth';
@@ -23,7 +25,7 @@ import { loadPreferences, type Preferences, savePreferences } from './prefs';
 const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
 const LANGUAGES = { fr: 'Français', en: 'English' };
 
-type Screen = 'home' | 'profile' | 'signature' | 'calendarView';
+type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone';
 
 export function SettingsScreen({ session, signOut }: { session: Session; signOut: () => void }) {
   const load = useCallback(() => connectAccount(session), [session]);
@@ -96,6 +98,26 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
           setSignature(next);
           saved();
         }}
+      />
+    );
+  }
+  if (screen === 'timeZone' && prefs) {
+    return (
+      <ZonePicker
+        title={t.timeZone}
+        backLabel={t.settingsTab}
+        value={prefs.timeZone}
+        device
+        back={() => setScreen('home')}
+        pick={(timeZone) =>
+          void savePreferences({ timeZone }).then((next) => {
+            setPrefs(next);
+            // The switch keeps its screen open, to pick a zone next; a zone picked is done.
+            if (timeZone !== null && prefs.timeZone !== null) {
+              saved();
+            }
+          })
+        }
       />
     );
   }
@@ -173,6 +195,14 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
             label={t.calendarStartView}
             value={views.find((v) => v.value === prefs?.calendarView)?.label ?? ''}
             onPress={prefs ? () => setScreen('calendarView') : undefined}
+          />
+          <Row
+            icon="globe"
+            label={t.timeZone}
+            value={prefs ? zoneLabel(prefs.timeZone ?? deviceZone()) : ''}
+            hint={prefs && !prefs.timeZone ? t.useDeviceZone : undefined}
+            onPress={prefs ? () => setScreen('timeZone') : undefined}
+            divided
           />
         </Section>
 

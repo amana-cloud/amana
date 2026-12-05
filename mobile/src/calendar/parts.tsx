@@ -6,6 +6,7 @@ import { addDays, sameDay } from './dates';
 import { boundsOf, dayOfEvent, inBand } from './layout';
 import { c, colorOf, cs } from './theme';
 import type { Calendar, CalendarEvent, ParticipationStatus } from './types';
+import { shownAt } from './zone';
 
 export const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
 export const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -76,7 +77,7 @@ export function timesOn(e: CalendarEvent, day: Date): { top: string; bottom: str
   if (inBand(e)) {
     const part = dayOfEvent(e, day);
     return {
-      top: e.allDay ? t.allDayShort : time.format(new Date(e.start)),
+      top: e.allDay ? t.allDayShort : time.format(shownAt(e.start)),
       bottom: part ? t.dayPart(part.index, part.count) : '',
     };
   }

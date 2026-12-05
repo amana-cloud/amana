@@ -6,6 +6,7 @@ import { bandBars, isToday, placeDay } from './layout';
 import { capitalized, isOff, myStatus, Tint, time, useSwipe } from './parts';
 import { c, colorOf, cs, HOUR } from './theme';
 import type { Calendar, CalendarEvent } from './types';
+import { shownAt, shownNow } from './zone';
 
 const weekdayShort = new Intl.DateTimeFormat(locale, { weekday: 'short' });
 const dayLabel = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' });
@@ -15,9 +16,9 @@ const BAR = 22;
 
 /** Minutes since midnight now, kept current while the grid shows. */
 function useNow() {
-  const [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(shownNow);
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
+    const timer = setInterval(() => setNow(shownNow()), 60_000);
     return () => clearInterval(timer);
   }, []);
   return now;
@@ -150,7 +151,7 @@ export function WeekView({
                     <Pressable
                       key={`${p.event.id}/${p.event.occurrence ?? ''}`}
                       accessibilityRole="button"
-                      accessibilityLabel={`${p.event.title || t.untitled}, ${time.format(new Date(p.event.start))}`}
+                      accessibilityLabel={`${p.event.title || t.untitled}, ${time.format(shownAt(p.event.start))}`}
                       onPress={() => openEvent(p.event)}
                       style={[
                         week.block,
@@ -173,7 +174,7 @@ export function WeekView({
                       </Text>
                       {tall && days.length === 1 && (
                         <Text numberOfLines={1} style={week.blockTime}>
-                          {`${time.format(new Date(p.event.start))} – ${time.format(new Date(p.event.end))}`}
+                          {`${time.format(shownAt(p.event.start))} – ${time.format(shownAt(p.event.end))}`}
                         </Text>
                       )}
                     </Pressable>

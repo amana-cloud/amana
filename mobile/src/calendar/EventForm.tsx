@@ -15,11 +15,13 @@ import {
 import { locale, t } from '../i18n';
 import { type Address, formatAddress, parseAddresses, sameAddress, suggestContacts } from '../mail/compose';
 import { Avatar, errorText, Icon, IconButton, s, violet } from '../shared/ui';
-import { deviceZone, type EventForm } from './calendar';
+import type { EventForm } from './calendar';
 import { addDays, isoDate, monthOf, sameDay, sameMonth, weeksOf } from './dates';
 import { calendarLabel } from './parts';
 import { c, colorOf, cs } from './theme';
 import type { Calendar, CalendarEvent, Repeat } from './types';
+import { ZonePicker, zoneLabel } from './ZonePicker';
+import { shownNow, shownZone, wallClock } from './zone';
 
 /** The fields have no browser focus ring on the web. */
 const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
@@ -31,7 +33,7 @@ const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numer
 const weekdayLabel = new Intl.DateTimeFormat(locale, { weekday: 'narrow' });
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** A day ("YYYY-MM-DD") and a time ("HH:mm") as a local Date: the device's own zone. */
+/** A day ("YYYY-MM-DD") and a time ("HH:mm") as a local Date: wall-clock arithmetic, no zone in it. */
 const at = (day: string, time = '00:00') => {
   const [y, m, d] = day.split('-').map(Number);
   const [h, min] = time.split(':').map(Number);
@@ -42,10 +44,12 @@ const REPEATS: Repeat[] = ['none', 'daily', 'weekdays', 'weekly', 'monthly', 'ye
 /** Reminders the form offers, in minutes before the start. */
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440];
 
-/** What the form shows: the event's times as days and times in the device's zone. */
+/** What the form shows: the event's times as days and times in its zone. */
 type Draft = {
   title: string;
   allDay: boolean;
+  /** The zone its times are typed in, and kept in. */
+  timeZone: string;
   startDay: string;
   startTime: string;
   endDay: string;
@@ -63,7 +67,8 @@ type Draft = {
  * next whole hour when it is today, else at nine.
  */
 export function newDraft(day: Date, calendar: Calendar | null): Draft {
-  const now = new Date();
+  // `day` is of the calendar, in the zone it shows: the event is typed in that zone.
+  const now = shownNow();
   const start =
     day.getHours() || day.getMinutes()
       ? day
@@ -74,6 +79,7 @@ export function newDraft(day: Date, calendar: Calendar | null): Draft {
   return {
     title: '',
     allDay: false,
+    timeZone: shownZone(),
     startDay: isoDate(start),
     startTime: timeOf(start),
     endDay: isoDate(end),
@@ -87,15 +93,20 @@ export function newDraft(day: Date, calendar: Calendar | null): Draft {
   };
 }
 
-/** An event as the form edits it: the occurrence alone, or the whole series from its first. */
+/**
+ * An event as the form edits it: the occurrence alone, or the whole series from its first; its times
+ * in its own zone (a floating one in the zone the calendar shows), as the web app's form has them.
+ */
 export function draftOf(e: CalendarEvent, whole: boolean, calendar: Calendar | null): Draft {
   const source = whole && e.series ? e.series : e;
-  const start = e.allDay ? at(source.start) : new Date(source.start);
+  const zone = e.seriesZone ?? shownZone();
+  const start = e.allDay ? at(source.start) : wallClock(new Date(source.start), zone);
   // Whole days end the day after the last: the form shows the last.
-  const end = e.allDay ? addDays(at(source.end), -1) : new Date(source.end);
+  const end = e.allDay ? addDays(at(source.end), -1) : wallClock(new Date(source.end), zone);
   return {
     title: source.title,
     allDay: e.allDay,
+    timeZone: zone,
     startDay: isoDate(start),
     startTime: timeOf(start),
     endDay: isoDate(end),
@@ -124,7 +135,7 @@ function formOf(d: Draft, floating: boolean): EventForm | string {
     allDay: d.allDay,
     start: d.allDay ? d.startDay : `${d.startDay}T${d.startTime}`,
     end: d.allDay ? isoDate(addDays(end, 1)) : `${d.endDay}T${d.endTime}`,
-    timeZone: deviceZone(),
+    timeZone: d.timeZone,
     floating,
     location: d.location.trim(),
     description: d.description,
@@ -153,7 +164,7 @@ export function EventFormView({
   contacts: Address[];
   /** One occurrence of a series is changed: it keeps the series' repeat and calendar. */
   occurrence: boolean;
-  /** An event kept in no zone stays so. */
+  /** An event kept in no zone stays so, unless another zone is chosen. */
   floating: boolean;
   close: () => void;
   save: (form: EventForm, calendar: Calendar) => Promise<void>;
@@ -162,7 +173,7 @@ export function EventFormView({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<'startDay' | 'endDay' | 'startTime' | 'endTime' | null>(null);
-  const [sheet, setSheet] = useState<'repeat' | 'reminder' | 'calendar' | null>(null);
+  const [sheet, setSheet] = useState<'repeat' | 'reminder' | 'calendar' | 'zone' | null>(null);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((current) => ({ ...current, [key]: value }));
 
   useEffect(() => {
@@ -189,7 +200,7 @@ export function EventFormView({
   }
 
   async function submit() {
-    const form = formOf(d, floating);
+    const form = formOf(d, floating && d.timeZone === initial.timeZone);
     if (typeof form === 'string') {
       return setError(form);
     }
@@ -296,6 +307,16 @@ export function EventFormView({
               setOpen(null);
             }}
           />
+          {!d.allDay && (
+            <View style={form.divided}>
+              <OptionRow
+                icon="globe"
+                label={t.eventTimeZone}
+                value={zoneLabel(d.timeZone)}
+                onPress={() => setSheet('zone')}
+              />
+            </View>
+          )}
         </View>
         <View style={form.card}>
           {!occurrence && (
@@ -407,6 +428,23 @@ export function EventFormView({
           close={() => setSheet(null)}
         />
       )}
+      {sheet === 'zone' && (
+        <Modal visible animationType="slide" onRequestClose={() => setSheet(null)}>
+          <ZonePicker
+            title={t.eventTimeZone}
+            backLabel={title}
+            value={d.timeZone}
+            back={() => setSheet(null)}
+            pick={(zone) => {
+              // The times stay as typed: they are now of this zone, as in Google Calendar.
+              if (zone) {
+                set('timeZone', zone);
+              }
+              setSheet(null);
+            }}
+          />
+        </Modal>
+      )}
       {sheet === 'calendar' && (
         <OptionSheet
           title={t.calendar}
@@ -498,7 +536,7 @@ function When({
 function MonthPicker({ value, pick }: { value: string; pick: (day: string) => void }) {
   const chosen = at(value);
   const [month, setMonth] = useState(monthOf(chosen));
-  const today = new Date();
+  const today = shownNow();
   return (
     <View style={{ paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1, borderColor: '#eeebf1' }}>
       <View style={s.between}>
