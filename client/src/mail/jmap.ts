@@ -3,12 +3,10 @@ import { addDays, isoDate } from '../calendar/dates';
 import { declineCounterIcs, serializeIcs } from '../calendar/ics';
 import {
   counterAccepted,
-  type DefaultAlerts,
   eventToAdd,
   invitationOf,
   isCalendarPart,
   type JsEvent,
-  occurrenceAt,
   rulesOfEvent,
   seriesOf,
 } from '../calendar/jscalendar';
@@ -19,7 +17,6 @@ import {
   answered,
   locationsOf,
   occurrenceChanged,
-  occurrencesOfAll,
   overridesAfter,
   type Participant,
   participantsFor,
@@ -2090,44 +2087,6 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   };
   const overridesOf = async (event: CalendarEvent) => (await currentEvent(event)).recurrenceOverrides ?? {};
 
-  /**
-   * Of each account, the events begun before the periods read: the repeating ones (their
-   * occurrences may reach any later period), null for the others (no later period shows them).
-   * Read once, kept while the server says they did not change (CalendarEvent/changes since `state`).
-   */
-  const earlier = new Map<string, { state: string | null; events: Map<string, JmapEvent | null> }>();
-  const earlierOf = (account: string) => {
-    const kept = earlier.get(account) ?? { state: null, events: new Map<string, JmapEvent | null>() };
-    earlier.set(account, kept);
-    return kept;
-  };
-  /** Those changed or gone since they were read are read again; all of an account whose changes the server cannot tell. */
-  const forgetChanged = async (accounts: string[]) => {
-    const known = accounts.filter((account) => earlier.get(account)?.state);
-    if (known.length === 0) return;
-    const results = await requestAll(
-      [CALENDARS],
-      known.map(
-        (account): Invocation => [
-          'CalendarEvent/changes',
-          { accountId: account, sinceState: earlier.get(account)?.state },
-          account,
-        ],
-      ),
-    ).catch(() => null);
-    known.forEach((account, i) => {
-      const changes = results?.[i];
-      const kept = earlierOf(account);
-      if (!changes?.newState || changes.hasMoreChanges) {
-        earlier.delete(account);
-        return;
-      }
-      for (const id of [...((changes.updated ?? []) as string[]), ...((changes.destroyed ?? []) as string[])])
-        kept.events.delete(id);
-      kept.state = changes.newState as string;
-    });
-  };
-
   /** The event a message carries, as the mail server reads it from the message's own mailbox. */
   const parsedOf = async (email: Email): Promise<JmapEvent | null> => {
     const part = email.attachments?.find((a) => isCalendarPart(a) && a.blobId);
@@ -2156,30 +2115,16 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return (got.list as JmapEvent[])[0];
   };
 
-  async function defaultAlerts(shown: Calendar[], accounts: string[]) {
-    const defaults = await requestAll(
-      [CALENDARS],
-      accounts.map(
-        (account): Invocation => [
-          'Calendar/get',
-          {
-            accountId: account,
-            ids: shown.filter((c) => c.accountId === account).map((c) => c.id),
-            properties: ['id', 'defaultAlertsWithTime', 'defaultAlertsWithoutTime'],
-          },
-          account,
-        ],
-      ),
-      // A server without them: the events' own alerts only, never no calendar.
-    ).catch((error) => {
-      console.warn('Default alerts unavailable', error);
-      return [] as Args[];
-    });
-    return new Map(
-      defaults.flatMap((result, n) =>
-        ((result.list ?? []) as (DefaultAlerts & { id: string })[]).map((c) => [`${accounts[n]}/${c.id}`, c]),
-      ),
-    );
+  /** Events of these calendars from Amana's server: the occurrences of a period, or those a search finds. */
+  async function calendarEvents(
+    route: 'occurrences' | 'search',
+    shown: Calendar[],
+    params: Record<string, string>,
+  ): Promise<CalendarEvent[]> {
+    const query = new URLSearchParams({ ...params, calendars: shown.map((c) => `${c.accountId}/${c.id}`).join(',') });
+    const res = await authFetch(`/api/calendar/${route}?${query}`);
+    if (!res.ok) throw new Error(`Calendar ${route}: ${res.status}`);
+    return ((await res.json()) as { events: CalendarEvent[] }).events;
   }
 
   const calendars: CalendarApi = {
@@ -2230,112 +2175,18 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         editable: true,
       };
     },
+    // The occurrences are computed by Amana's server (sync/src/recurrence.rs), from the events it
+    // reads with the person's token: repeating ones unfolded, overrides applied, in the zone shown.
     async searchEvents(shown, text, zone) {
       if (!shown.length) return [];
-      const accounts = [...new Set(shown.map((c) => c.accountId))];
-      const [mine, defaults] = await Promise.all([
-        participantIdentities().then((list) => list.map((c) => c.email)),
-        defaultAlerts(shown, accounts),
-      ]);
-      const results = await Promise.all(
-        shown.map(async (calendar) => {
-          const { accountId } = calendar;
-          const ids = await queryAll('CalendarEvent/query', [CALENDARS], {
-            accountId,
-            filter: { inCalendar: calendar.id, text },
-          });
-          const events = await getMany<JmapEvent>(
-            ids,
-            {},
-            { method: 'CalendarEvent/get', using: [CALENDARS], account: accountId },
-          );
-          return events.flatMap((raw) => {
-            const series = seriesOf(raw, calendar, mine, defaults.get(`${accountId}/${calendar.id}`));
-            const event = occurrenceAt(series, null, zone);
-            return event ? [event] : [];
-          });
-        }),
-      );
-      return results.flat().sort((a, b) => a.start.localeCompare(b.start));
+      return calendarEvents('search', shown, { text, zone });
     },
     async events(shown, from, to, floatingZone) {
       if (shown.length === 0) return [];
-      // The events of the period, a day wider for whole days and floating times. Stalwart matches a
-      // repeating event by its first occurrence only: those begun before are read too, once, and
-      // kept (see `earlier`); their occurrences are computed here.
-      const utc = (instant: number) => new Date(instant).toISOString().replace(/\.\d+Z$/, 'Z');
-      const after = utc(from.getTime() - 864e5);
-      const before = utc(to.getTime() + 864e5);
-      const accounts = [...new Set(shown.map((c) => c.accountId))];
-      await forgetChanged(accounts);
-      // Every calendar's queries in one go, a further page only for one with more than the server returned.
-      const query = (calendar: Calendar, filter: Args): Args => ({
-        accountId: calendar.accountId,
-        filter: { inCalendar: calendar.id, ...filter },
-        // Where a floating event's times are read.
-        timeZone: floatingZone,
-        calculateTotal: true,
-      });
-      const filters: Args[] = [{ after, before }, { before: after }];
-      const queries = shown.flatMap((calendar) =>
-        filters.map(
-          (filter, f): Invocation => ['CalendarEvent/query', query(calendar, filter), `q${calendar.id}-${f}`],
-        ),
-      );
-      const firsts = await requestAll([CALENDARS], queries);
-      const found = await Promise.all(
-        queries.map(async ([, args], n) => {
-          const ids = [...(firsts[n].ids as string[])];
-          const total = (firsts[n].total as number | undefined) ?? 0;
-          if (ids.length > 0 && ids.length < total)
-            ids.push(...(await queryAll('CalendarEvent/query', [CALENDARS], args, ids.length)));
-          return ids;
-        }),
-      );
-      const inPeriod = shown.map((_, i) => found[2 * i]);
-      const begunBefore = shown.map((_, i) => found[2 * i + 1]);
-      // Those of the period, and those begun before not read yet.
-      const wanted = shown.map((calendar, i) => [
-        ...new Set([...inPeriod[i], ...begunBefore[i].filter((id) => !earlierOf(calendar.accountId).events.has(id))]),
-      ]);
-      // Then their events, in as few requests as the server's limits allow.
-      const gets = shown.flatMap((calendar, i) =>
-        chunks(wanted[i], session.maxObjectsInGet).map(
-          (chunk): Invocation => ['CalendarEvent/get', { accountId: calendar.accountId, ids: chunk }, String(i)],
-        ),
-      );
-      // The calendars' own alerts, for the events that use them.
-      const [results, mine, alertsOfCalendar] = await Promise.all([
-        requestAll([CALENDARS], gets),
-        participantIdentities().then((list) => list.map((c) => c.email)),
-        defaultAlerts(shown, accounts),
-      ]);
-      const read: Map<string, JmapEvent>[] = shown.map(() => new Map());
-      results.forEach((result, n) => {
-        const i = Number(gets[n][2]);
-        const kept = earlierOf(shown[i].accountId);
-        kept.state ??= (result.state as string | undefined) ?? null;
-        for (const e of result.list as JmapEvent[]) read[i].set(e.id, e);
-      });
-      return shown.flatMap((calendar, i) => {
-        const kept = earlierOf(calendar.accountId);
-        // Of those begun before, only the repeating ones can reach the period: kept, the others remembered as such.
-        for (const id of begunBefore[i]) {
-          const e = read[i].get(id);
-          if (e) kept.events.set(id, rulesOfEvent(e).length ? e : null);
-          else {
-            const repeating = kept.events.get(id);
-            if (repeating) read[i].set(id, repeating);
-          }
-        }
-        return occurrencesOfAll(
-          [...read[i].values()].map((e) =>
-            seriesOf(e, calendar, mine, alertsOfCalendar.get(`${calendar.accountId}/${calendar.id}`)),
-          ),
-          from,
-          to,
-          floatingZone,
-        );
+      return calendarEvents('occurrences', shown, {
+        from: from.toISOString(),
+        to: to.toISOString(),
+        zone: floatingZone,
       });
     },
     async createEvent(next) {

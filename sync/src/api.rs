@@ -30,6 +30,8 @@
 //!   PUT    /api/me/delegates                         who may open their own mailbox
 //!   GET    /api/image?url=…                          a remote image of a message, fetched here (outbound.rs)
 //!   POST   /api/unsubscribe                          one-click unsubscribing (RFC 8058), made here { url }
+//!   GET    /api/calendar/occurrences?from&to&zone    the calendar's occurrences of a period, computed here (calendar.rs)
+//!   GET    /api/calendar/search?text&zone            the events matching, each at its first occurrence
 //!
 //! The /api/me and /api/directory routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
@@ -886,7 +888,9 @@ fn is_domain_name(name: &str) -> bool {
 async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) -> Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let outbound = api.outbound.clone();
-    let app = Router::new().fallback(answer).with_state(Shared { api: Arc::new(Mutex::new(api)), relay, outbound });
+    let calendar = relay.clone().map(crate::calendar::Calendar::new);
+    let app =
+        Router::new().fallback(answer).with_state(Shared { api: Arc::new(Mutex::new(api)), relay, outbound, calendar });
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
@@ -897,6 +901,8 @@ struct Shared {
     api: Arc<Mutex<Api>>,
     relay: Option<Relay>,
     outbound: Outbound,
+    /// Reads the calendars through the relay, with the person's own token.
+    calendar: Option<crate::calendar::Calendar>,
 }
 
 async fn answer(
@@ -906,6 +912,12 @@ async fn answer(
 ) -> Response {
     if let Some(relay) = shared.relay.as_ref().filter(|_| relayed(request.uri().path())) {
         return relay.forward(request, peer).await;
+    }
+    if let Some(which) = crate::calendar::route(request.uri().path()) {
+        return match &shared.calendar {
+            Some(calendar) => calendar.answer(which, request, peer).await,
+            None => response((503, json!({ "error": "no mail server to read calendars from" }))),
+        };
     }
     if let Some(allowed) = crate::outbound::route(request.uri().path()) {
         return outbound(shared, allowed, request).await;

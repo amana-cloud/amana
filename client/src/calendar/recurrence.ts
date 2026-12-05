@@ -613,21 +613,6 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
   return list;
 }
 
-/**
- * The occurrences of several events overlapping [from, to): one that cannot be read (a rule or a
- * date no app could make sense of) is left out, never the others with it.
- */
-export function occurrencesOfAll(list: EventSeries[], from: Date, to: Date, floatingZone: string): CalendarEvent[] {
-  return list.flatMap((series) => {
-    try {
-      return occurrences(series, from, to, floatingZone);
-    } catch (error) {
-      console.warn('Event left out', series.id, error);
-      return [];
-    }
-  });
-}
-
 /** The app's repeat choices, as rules; null for none. */
 export function rulesOf(repeat: Repeat): RecurrenceRule[] {
   const rule = (frequency: RecurrenceRule['frequency'], extra: Partial<RecurrenceRule> = {}): RecurrenceRule[] => [

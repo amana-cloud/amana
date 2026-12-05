@@ -26,6 +26,8 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 
+use http_body_util::BodyExt;
+
 use crate::http::Result;
 
 /// Headers that describe one connection, not the message: never passed on (RFC 9110 §7.6.1).
@@ -137,6 +139,59 @@ impl Relay {
         Response::from_parts(parts, Body::new(body))
     }
 }
+
+impl Relay {
+    /// A request to the mail server made by this service for a person, with their own token
+    /// (`headers`' Authorization, a bearer one only): the calendar's occurrences are computed from
+    /// what it answers (calendar.rs). Its status, and its JSON (null when it sent none).
+    pub async fn call(
+        &self,
+        method: axum::http::Method,
+        path: &str,
+        headers: &HeaderMap,
+        peer: SocketAddr,
+        body: Option<&serde_json::Value>,
+    ) -> std::result::Result<(u16, serde_json::Value), String> {
+        if !bearer(headers) {
+            return Ok((401, serde_json::json!({ "error": "a bearer token is required" })));
+        }
+        let uri: Uri = path.parse().map_err(|e| format!("{path}: {e}"))?;
+        let target = self.target(&uri).ok_or("invalid request target")?;
+        let mut request = Request::builder().method(method).uri(target);
+        let client = client_ip(peer.ip(), headers, &self.trusted_proxies);
+        request = request
+            .header(header::AUTHORIZATION, headers.get(header::AUTHORIZATION).expect("a bearer token").clone())
+            .header(X_FORWARDED_FOR, client.to_string())
+            .header(header::ACCEPT, "application/json");
+        let body = match body {
+            Some(json) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(serde_json::to_vec(json).map_err(|e| e.to_string())?)
+            }
+            None => Body::empty(),
+        };
+        let request = request.body(body).map_err(|e| e.to_string())?;
+        let answer = tokio::time::timeout(ANSWER_WITHIN, self.client.request(request))
+            .await
+            .map_err(|_| "the mail server did not answer in time".to_owned())?
+            .map_err(|e| format!("the mail server did not answer: {e}"))?;
+        let status = answer.status().as_u16();
+        let bytes = http_body_util::Limited::new(answer.into_body(), MAX_ANSWER)
+            .collect()
+            .await
+            .map_err(|e| format!("the mail server's answer could not be read: {e}"))?
+            .to_bytes();
+        let json = if bytes.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
+        };
+        Ok((status, json))
+    }
+}
+
+/// The most a JMAP answer read here may weigh: a calendar's events, not an attachment.
+const MAX_ANSWER: usize = 64 * 1024 * 1024;
 
 /// A request body that says when it has all been read.
 struct Sent {

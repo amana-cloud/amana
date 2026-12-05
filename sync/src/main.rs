@@ -10,12 +10,14 @@
 //! and exits. With API_LISTEN, also serves Amana's backend API for the web app (api.rs).
 
 mod api;
+mod calendar;
 mod config;
 mod delegation;
 mod departure;
 mod dns;
 mod outbound;
 mod plan;
+mod recurrence;
 mod relay;
 mod setup;
 mod stalwart;
