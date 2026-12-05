@@ -1,8 +1,8 @@
 import { TokenResponse } from "expo-auth-session";
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { createSession, type Session } from "./auth";
-import { metroOrigin } from "./expoGo";
+import { createSession, signedIn, type Session } from "./auth";
+import { deviceEndpoints, metroOrigin } from "./expoGo";
 import { Action, errorText, s } from "./ui";
 import { t } from "../i18n";
 
@@ -57,12 +57,8 @@ export function DeviceLogin({ onSession }: { onSession: (session: Session) => vo
         const data = await token.json();
         if (controller.signal.aborted) return;
         if (token.ok && data.access_token) {
-          onSession(
-            createSession(TokenResponse.fromQueryParams(data), {
-              tokenEndpoint: base + "/token",
-              revocationEndpoint: base + "/revoke",
-            }),
-          );
+          await signedIn();
+          onSession(createSession(TokenResponse.fromQueryParams(data), deviceEndpoints(), "device"));
           return;
         }
         if (data.error === "slow_down") interval += 5000;

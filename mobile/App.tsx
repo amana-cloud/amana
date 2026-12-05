@@ -1,8 +1,8 @@
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
-import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { prepareSignIn, type Session } from "./src/shared/auth";
+import { forgetSession, prepareSignIn, restoreSession, type Session } from "./src/shared/auth";
 import { DeviceLogin } from "./src/shared/DeviceLogin";
 import { inExpoGo } from "./src/shared/expoGo";
 import { Mailbox } from "./src/mail/Mailbox";
@@ -44,7 +44,7 @@ function BrowserLogin({ onSession }: { onSession: (session: Session) => void }) 
   );
 }
 
-function Login({ onSession }: { onSession: (session: Session) => void }) {
+function Login({ onSession, notice }: { onSession: (session: Session) => void; notice?: string }) {
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -71,6 +71,11 @@ function Login({ onSession }: { onSession: (session: Session) => void }) {
             {t.loginTitle}
           </Text>
           <Text style={s.muted}>{t.loginIntro}</Text>
+          {!!notice && (
+            <Text accessibilityRole="alert" style={s.error}>
+              {notice}
+            </Text>
+          )}
           {inExpoGo ? <DeviceLogin onSession={onSession} /> : <BrowserLogin onSession={onSession} />}
         </View>
       </View>
@@ -79,9 +84,19 @@ function Login({ onSession }: { onSession: (session: Session) => void }) {
 }
 
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null);
+  // undefined while the session kept from the last launch is being renewed.
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    restoreSession().then(setSession, (e) => {
+      // Provider unreachable: signing in is offered, the kept session stays for the next launch.
+      setNotice(errorText(e));
+      setSession(null);
+    });
+  }, []);
   function signOut() {
     void session?.close().catch(() => undefined);
+    void forgetSession();
     setSession(null);
   }
   return (
@@ -92,7 +107,13 @@ export default function App() {
           <View style={s.bar}>
             <Wordmark />
           </View>
-          {session ? <Mailbox session={session} signOut={signOut} /> : <Login onSession={setSession} />}
+          {session === undefined ? (
+            <ActivityIndicator accessibilityLabel={t.loading} color="#6142b6" style={{ flex: 1 }} />
+          ) : session ? (
+            <Mailbox session={session} signOut={signOut} />
+          ) : (
+            <Login onSession={setSession} notice={notice} />
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </SafeAreaProvider>

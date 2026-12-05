@@ -17,7 +17,6 @@ const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit
 const dayMonth = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
 const monthYear = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" });
 const full = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" });
-const rules = new Intl.PluralRules(locale);
 
 /** "samedi 5 décembre 2026 à 06:15". */
 export const fullDate = (iso: string) => full.format(new Date(iso));
@@ -34,7 +33,9 @@ export function listDate(date: Date, now = new Date()) {
 
 /** "3 pièces jointes": the form the language's rules ask for, `{n}` replaced by the count. */
 export function plural(count: number, forms: Forms) {
-  return forms[rules.select(count) === "one" ? 0 : 1].replace("{n}", count.toLocaleString(locale));
+  // Not Intl.PluralRules: Hermes, the engine on Android and iOS, doesn't have it.
+  const one = lang === "fr" ? Math.abs(count) < 2 : count === 1;
+  return forms[one ? 0 : 1].replace("{n}", count.toLocaleString(locale));
 }
 
 /** Bytes as a person reads them: "820 o", "14 Ko", "2,3 Mo". */

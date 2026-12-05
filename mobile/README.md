@@ -17,8 +17,15 @@ Start Amana's Compose stack from the repository root. From this directory run
 `bun run web` and open **http://localhost:8082/**. The sign-in popup uses
 the same origin. Sign in as `camille` with the development password in the
 root README, then select Camille's mailbox or `support@amana.test`.
-Replies use the identity of the selected mailbox. Tokens stay in memory
-for the current app session.
+Replies use the identity of the selected mailbox.
+
+The app keeps its refresh token between launches (`offline_access`), in the
+device's keychain or keystore (`expo-secure-store`) on Android and iOS and in
+`localStorage` on the web, as the web client does: it opens on the mailbox
+without signing in again until the provider stops accepting the token. A
+sign-in skips the provider's form when the provider still has a session,
+except after **Se déconnecter**, which forgets the token and asks for
+credentials next time, so that another account can sign in.
 
 The default issuer is `http://issuerd.localhost:8080/realms/amana`.
 If the stack uses port 18080 or Keycloak, set `EXPO_PUBLIC_OIDC_ISSUER`

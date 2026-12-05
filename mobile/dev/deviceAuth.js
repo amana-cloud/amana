@@ -47,7 +47,7 @@ async function deviceAuth(req, res, next) {
     const input = new URLSearchParams(body);
     if (req.url === "/expo-go/device") {
       endpoint = "auth/device";
-      form.set("scope", "openid profile email");
+      form.set("scope", "openid profile email offline_access");
     } else if (req.url === "/expo-go/revoke" && input.get("token")) {
       endpoint = "revoke";
       form.set("token", input.get("token"));
