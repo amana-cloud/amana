@@ -364,3 +364,47 @@ function isAncestor(candidate: AnyNode, node: AnyNode) {
   for (let p = node.parent; p; p = p.parent) if (p === candidate) return true;
   return false;
 }
+
+/** Elements that start a line of their own in the text version of a message. */
+const BLOCKS = new Set(
+  (
+    "address article aside blockquote center dd div dl dt figcaption figure footer form header hr li main nav " +
+    "pre section tbody tfoot thead tr"
+  ).split(" "),
+);
+/** Elements set apart by a blank line. */
+const PARAGRAPHS = new Set("p h1 h2 h3 h4 h5 h6 ol ul table".split(" "));
+const SKIPPED = new Set(["head", "script", "style", "template", "title", "noscript"]);
+
+export function htmlToText(html: string): string {
+  let out = "";
+  /** Ends the text so far with at least `count` line breaks. */
+  const breakLine = (count: number) => {
+    const trailing = out ? (out.match(/\n[ \n]*$/)?.[0].split("\n").length ?? 1) - 1 : count;
+    out += "\n".repeat(Math.max(0, count - trailing));
+  };
+  const walk = (nodes: AnyNode[]) => {
+    for (const node of nodes) {
+      if (isText(node)) out += node.data.replace(/\s+/g, " ");
+      else if (isTag(node) && !SKIPPED.has(node.name)) {
+        if (node.name === "br") {
+          out += "\n";
+          continue;
+        }
+        const gap = PARAGRAPHS.has(node.name) ? 2 : BLOCKS.has(node.name) ? 1 : 0;
+        if (gap) breakLine(gap);
+        if (node.name === "li") out += "- ";
+        walk(node.children);
+        if (gap) breakLine(gap);
+        else if (node.name === "td" || node.name === "th") out += " ";
+      }
+    }
+  };
+  walk(parseDocument(html).children);
+  return out
+    .split("\n")
+    .map((line) => line.trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}

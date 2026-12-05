@@ -154,6 +154,10 @@ export const fr = {
   noIdentity: "Identité d’envoi indisponible.",
   recipientRefused: "Une adresse de destinataire est refusée.",
   sendRefused: "Envoi refusé. Le message reste dans les brouillons.",
+  fileTooLarge: (name: string, max: string) => `${name} dépasse la taille maximale de ${max}.`,
+  attach: "Joindre un fichier",
+  uploading: "Envoi du fichier…",
+  uploadFailed: (name: string) => `${name} n’a pas pu être joint.`,
   unreadableImage: "Image illisible.",
 };
 

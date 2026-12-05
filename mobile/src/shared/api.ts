@@ -20,7 +20,7 @@ export function connectApi(session: Session, service = t.server): Api {
       ...init,
       headers: {
         authorization: await session.authorization(),
-        ...(init?.body && { "content-type": "application/json" }),
+        ...(typeof init?.body === "string" && { "content-type": "application/json" }),
         ...init?.headers,
       },
     });

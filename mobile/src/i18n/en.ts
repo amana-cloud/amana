@@ -145,5 +145,9 @@ export const en: Messages = {
   noIdentity: "Sending identity unavailable.",
   recipientRefused: "A recipient address was refused.",
   sendRefused: "Sending refused. The message stays in Drafts.",
+  fileTooLarge: (name, max) => `${name} is larger than the ${max} limit.`,
+  attach: "Attach a file",
+  uploading: "Uploading file…",
+  uploadFailed: (name) => `${name} couldn’t be attached.`,
   unreadableImage: "Unreadable image.",
 };

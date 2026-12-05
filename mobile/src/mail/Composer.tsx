@@ -1,5 +1,6 @@
+import * as DocumentPicker from "expo-document-picker";
 import { useEffect, useRef, useState } from "react";
-import { BackHandler, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, BackHandler, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   addressText,
   isEmpty,
@@ -43,6 +44,8 @@ export function Composer({
   const [subject, setSubject] = useState(initial.subject);
   const [body, setBody] = useState(initial.body);
   const [attachments, setAttachments] = useState(initial.attachments);
+  /** Files on their way to the server, by a key of their own. */
+  const [uploading, setUploading] = useState<{ key: string; name: string }[]>([]);
   const [phase, setPhase] = useState<Phase>("editing");
   const [height, setHeight] = useState(260);
   const [error, setError] = useState("");
@@ -86,6 +89,33 @@ export function Composer({
     });
     return () => sub.remove();
   });
+
+  async function attach() {
+    const picked = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    if (picked.canceled) return;
+    setError("");
+    await Promise.all(
+      picked.assets.map(async (asset, i) => {
+        const key = `${Date.now()}-${i}`;
+        const name = asset.name || t.attachmentFile;
+        setUploading((list) => [...list, { key, name }]);
+        try {
+          const added = await inbox.upload({
+            name,
+            type: asset.mimeType || asset.file?.type || "application/octet-stream",
+            size: asset.size ?? asset.file?.size ?? 0,
+            uri: asset.uri,
+            content: asset.file,
+          });
+          setAttachments((list) => [...list, added]);
+        } catch (e) {
+          setError(e instanceof Refused ? errorText(e) : t.uploadFailed(name));
+        } finally {
+          setUploading((list) => list.filter((u) => u.key !== key));
+        }
+      }),
+    );
+  }
 
   async function save() {
     const o = current();
@@ -154,6 +184,7 @@ export function Composer({
   }
 
   const editable = phase === "editing";
+  const ready = editable && !uploading.length;
   return (
     <View style={{ flex: 1 }}>
       <View style={[s.between, { backgroundColor: "#f2eefb", paddingHorizontal: 10, paddingVertical: 6 }]}>
@@ -161,12 +192,13 @@ export function Composer({
         <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1 }]}>
           {t.composeTitles[kind]}
         </Text>
+        {editable && <IconButton label={t.attach} icon="paperclip" onPress={() => void attach()} />}
         <Action
           primary
           icon="send"
           label={phase === "sending" ? t.sending : t.send}
           onPress={send}
-          disabled={!editable}
+          disabled={!ready}
         />
       </View>
       {phase === "closing" && (
@@ -237,8 +269,17 @@ export function Composer({
             style={[s.fieldInput, { fontWeight: "600" }]}
           />
         </View>
-        {attachments.length > 0 && (
+        {attachments.length + uploading.length > 0 && (
           <View style={{ paddingHorizontal: 22, paddingTop: 12, gap: 6 }}>
+            {uploading.map((u) => (
+              <View key={u.key} accessibilityLabel={`${u.name}, ${t.uploading}`} style={[s.inline, s.attachment, { paddingRight: 12 }]}>
+                <ActivityIndicator color={violet} />
+                <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
+                  {u.name}
+                </Text>
+                <Text style={s.time}>{t.uploading}</Text>
+              </View>
+            ))}
             {attachments.map((a) => (
               <View key={a.blobId} style={[s.inline, s.attachment]}>
                 <Icon name="paperclip" size={16} color={violet} />
@@ -274,8 +315,9 @@ export function Composer({
           style={[s.text, { height, padding: 22, textAlignVertical: "top" }]}
         />
         {editable && (
-          <View style={{ paddingHorizontal: 22 }}>
-            <Action icon="save" label={t.saveDraft} onPress={save} />
+          <View style={[s.inline, { paddingHorizontal: 22, flexWrap: "wrap" }]}>
+            <Action icon="paperclip" label={t.attach} onPress={() => void attach()} />
+            <Action icon="save" label={t.saveDraft} onPress={save} disabled={!ready} />
           </View>
         )}
       </ScrollView>

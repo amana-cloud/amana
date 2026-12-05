@@ -1,9 +1,8 @@
-import { DomUtils, parseDocument } from "htmlparser2";
 import { connectApi } from "../shared/api";
 import type { Session } from "../shared/auth";
 import type { Address, Attachment, Outgoing, Source } from "./compose";
-import { rasterType } from "./html";
-import { t } from "../i18n";
+import { htmlToText, rasterType } from "./html";
+import { formatSize, t } from "../i18n";
 
 const CORE = "urn:ietf:params:jmap:core";
 const MAIL = "urn:ietf:params:jmap:mail";
@@ -96,6 +95,8 @@ export async function connectMail(session: Session) {
     primaryAccounts: Record<string, string>;
     apiUrl: string;
     downloadUrl: string;
+    uploadUrl: string;
+    capabilities: Record<string, { maxSizeUpload?: number }>;
     accounts: Record<string, { name: string; accountCapabilities: Record<string, unknown> }>;
   } = await (await send("/jmap/session")).json();
   const accounts: Account[] = Object.entries(raw.accounts)
@@ -134,6 +135,9 @@ export async function connectMail(session: Session) {
     const target = new URL(url, "https://mail.invalid");
     return target.pathname + target.search;
   }
+  /** The most a file may weigh, as the server says; 50 MB when it doesn't. */
+  const maxUpload = raw.capabilities[CORE]?.maxSizeUpload ?? 50_000_000;
+
   async function call<T>(accountId: string, name: string, args: Record<string, unknown> = {}) {
     return (await batch(accountId, [[name, args]]))[0] as T;
   }
@@ -237,7 +241,7 @@ export async function connectMail(session: Session) {
         const body = parts
           .map((p) => {
             const value = (p.partId && message.bodyValues[p.partId]?.value) || "";
-            return p.type === "text/html" ? DomUtils.innerText(parseDocument(value)) : value;
+            return p.type === "text/html" ? htmlToText(value) : value;
           })
           .join("\n\n")
           .replace(/\n{3,}/g, "\n\n")
@@ -287,6 +291,24 @@ export async function connectMail(session: Session) {
       },
       mark,
       image,
+      maxUpload,
+      /**
+       * Sends a file to the mail server, to attach to a draft. `content` is the file itself on the
+       * web; on a device, the file is read from its local URI.
+       */
+      async upload(file: { name: string; type: string; size: number; uri: string; content?: Blob }) {
+        if (file.size > maxUpload) throw new Refused(t.fileTooLarge(file.name, formatSize(maxUpload)));
+        const content = file.content ?? (await (await fetch(file.uri)).blob());
+        const path = new URL(raw.uploadUrl.replace("{accountId}", encodeURIComponent(account.id)), "https://mail.invalid");
+        const uploaded: { blobId: string; type: string; size: number } = await (
+          await send(path.pathname, {
+            method: "POST",
+            body: content,
+            headers: { "content-type": file.type || "application/octet-stream" },
+          })
+        ).json();
+        return { blobId: uploaded.blobId, name: file.name, type: uploaded.type || file.type, size: uploaded.size };
+      },
       async move(id: string, from: string, to: string) {
         const result = await call<SetResult>(account.id, "Email/set", {
           update: { [id]: { [`mailboxIds/${from}`]: null, [`mailboxIds/${to}`]: true } },

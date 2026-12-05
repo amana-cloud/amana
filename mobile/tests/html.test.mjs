@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { absoluteHref, neutralizeCss, prepareHtml, stripTracking } from "../src/mail/html.ts";
+import { absoluteHref, htmlToText, neutralizeCss, prepareHtml, stripTracking } from "../src/mail/html.ts";
 
 const body = (document) => document.slice(document.indexOf("</head>") + 7);
 const prepare = (html, options = {}) => prepareHtml(html, { remoteImages: false, ...options });
@@ -103,4 +103,12 @@ test("a forward, only a quote, keeps it", () => {
   const { document, hasQuote } = prepare(`<blockquote type="cite">Texte transféré</blockquote>`);
   assert.equal(hasQuote, false);
   assert.match(document, /Texte transféré/);
+});
+
+test("the text of an HTML message keeps its paragraphs, lines and list items apart", () => {
+  const text = htmlToText(
+    `<html><head><style>p{color:red}</style></head><body><p>Bonjour,</p><div>Le lundi, Léa a écrit :<blockquote>Tu l'as ?</blockquote></div>
+     Ligne 1<br>Ligne 2<ul><li>Un</li><li>Deux</li></ul><table><tr><td>A</td><td>B</td></tr></table></body></html>`,
+  );
+  assert.equal(text, "Bonjour,\n\nLe lundi, Léa a écrit :\nTu l'as ?\nLigne 1\nLigne 2\n\n- Un\n- Deux\n\nA B");
 });
