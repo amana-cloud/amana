@@ -14,7 +14,7 @@ import {
 import type { Session } from "../shared/auth";
 import { Composer } from "./Composer";
 import { matchesWords, plainWords, searchFilter } from "./search";
-import { emptyOutgoing, forwardDraft, replyDraft, type ComposeKind, type Outgoing } from "./compose";
+import { emptyOutgoing, forwardDraft, replyDraft, signed, type ComposeKind, type Outgoing } from "./compose";
 import {
   connectMail,
   conversation,
@@ -447,6 +447,8 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
   }, [screen.kind]);
 
   function compose(kind: ComposeKind, initial: Outgoing, draftId: string | null = null) {
+    // A draft has its signature already, if any.
+    if (kind !== "draft") initial = { ...initial, body: signed(initial.body, inbox.signature) };
     setScreen((current) => ({ kind: "compose", compose: kind, initial, draftId, back: current.kind === "compose" ? current.back : current }));
   }
 

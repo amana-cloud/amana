@@ -128,6 +128,16 @@ export const fr = {
   showImages: "Afficher",
   unverifiedSender: "L’adresse de l’expéditeur n’a pas pu être vérifiée : ce message peut être une usurpation.",
   linksClosed: "Les liens de ce message sont désactivés : son expéditeur n’est pas fiable.",
+  openLinkTitle: "Ouvrir ce lien ?",
+  linkLeadsTo: "Ce lien mène à",
+  openLink: "Ouvrir",
+  linkMismatch: (text: string) => `Le texte du lien affiche « ${text} », mais il mène ailleurs. Méfiez-vous s’il vous demande de vous connecter ou de payer.`,
+  linkForeign: "Cette adresse contient des caractères inhabituels : elle peut imiter un site connu.",
+  unsubscribe: "Se désabonner",
+  unsubscribeOneClick: "Amana demandera votre désabonnement à cette liste de diffusion.",
+  unsubscribeByMail: "Un message de désabonnement sera préparé, à envoyer à la liste.",
+  unsubscribeOnPage: "La page de désabonnement de la liste va s’ouvrir.",
+  unsubscribed: "Désabonnement demandé.",
   cannotOpenLink: "Impossible d’ouvrir ce lien.",
 
   // Writing

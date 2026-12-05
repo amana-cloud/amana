@@ -22,6 +22,14 @@ const fit = (width: number) => `(function () {
   };
   zoom();
   window.addEventListener("load", zoom);
+  // Links go to the app with the text the reader saw, to show where they really lead.
+  document.addEventListener("click", function (event) {
+    var link = event.target && event.target.closest ? event.target.closest("a, area") : null;
+    var href = link && link.getAttribute("href");
+    if (!href || href.charAt(0) === "#") return;
+    event.preventDefault();
+    window.ReactNativeWebView.postMessage(JSON.stringify({ href: href, text: link.textContent || "" }));
+  }, true);
   if (window.ResizeObserver) new ResizeObserver(post).observe(document.documentElement);
 })();
 true;`;
@@ -30,7 +38,16 @@ true;`;
 const OUTSIDE = /^(https?|mailto|tel):/i;
 
 /** A prepared message document in a WebView that opens nothing itself: links go to `onLink`. */
-export function HtmlFrame({ document, title, onLink }: { document: string; title: string; onLink: (href: string) => void }) {
+export function HtmlFrame({
+  document,
+  title,
+  onLink,
+}: {
+  document: string;
+  title: string;
+  /** A link tapped: where it leads, and its text as the reader saw it (empty when unknown). */
+  onLink: (href: string, text: string) => void;
+}) {
   const [height, setHeight] = useState(80);
   const [width, setWidth] = useState(0);
   if (!width)
@@ -43,12 +60,22 @@ export function HtmlFrame({ document, title, onLink }: { document: string; title
       source={{ html: document }}
       injectedJavaScript={fit(width)}
       onMessage={(e) => {
-        const next = Number(e.nativeEvent.data);
+        const data = e.nativeEvent.data;
+        if (data.startsWith("{")) {
+          try {
+            const { href, text } = JSON.parse(data) as { href: string; text: string };
+            if (typeof href === "string") onLink(href, typeof text === "string" ? text : "");
+          } catch {
+            // Not a link: nothing to do.
+          }
+          return;
+        }
+        const next = Number(data);
         if (next > 0) setHeight(Math.min(next, 50_000));
       }}
       onShouldStartLoadWithRequest={(request) => {
         if (!OUTSIDE.test(request.url)) return true;
-        onLink(request.url);
+        onLink(request.url, "");
         return false;
       }}
       setSupportMultipleWindows={false}

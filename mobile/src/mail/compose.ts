@@ -265,3 +265,27 @@ export function completeAddress(text: string, contact: Address) {
   const kept = cut < 0 ? "" : text.slice(0, cut + 1).trimEnd() + " ";
   return `${kept}${formatAddress(contact)}, `;
 }
+
+/**
+ * A new message's body with the signature, set apart by the usual "-- " line (RFC 3676): an empty
+ * body first gets room to write above it, a reply's quote stays below it.
+ */
+export function signed(body: string, signature: string) {
+  if (!signature.trim()) return body;
+  return `\n\n-- \n${signature}${body}`;
+}
+
+/** How a mailing list says to leave it (List-Unsubscribe, RFC 2369), best way first. */
+export type Unsubscribe = { oneClick?: string; mail?: string; web?: string };
+
+/**
+ * The ways out of a list, from its List-Unsubscribe URLs and List-Unsubscribe-Post header; null
+ * when there is none. One click (RFC 8058) needs an https URL and the exact one-click value.
+ */
+export function unsubscribeFrom(urls: readonly string[] | null | undefined, post: string | null | undefined): Unsubscribe | null {
+  const mail = urls?.find((u) => /^mailto:/i.test(u));
+  const https = urls?.find((u) => /^https:\/\//i.test(u));
+  const web = https ?? urls?.find((u) => /^http:\/\//i.test(u));
+  const oneClick = https && post?.trim() === "List-Unsubscribe=One-Click" ? https : undefined;
+  return oneClick || mail || web ? { oneClick, mail, web } : null;
+}

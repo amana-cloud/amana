@@ -408,3 +408,26 @@ export function htmlToText(html: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
+
+/**
+ * The host a web link leads to, as written in it. A host in another script ("раypal" with a
+ * Cyrillic "р") is returned as it is, flagged `foreign`, for the reader to be warned.
+ */
+export function linkHost(href: string): { host: string; foreign: boolean } | null {
+  const match = /^https?:\/\/(?:[^/?#@]*@)?(\[[^\]]*\]|[^/?#:]+)/i.exec(href.trim());
+  if (!match) return null;
+  const host = match[1].toLowerCase();
+  return { host, foreign: /[^\x00-\x7f]/.test(host) || /(^|\.)xn--/.test(host) };
+}
+
+/** The domain a host belongs to, for comparing them ("www.bank.example" and "bank.example" are one). */
+const bareHost = (host: string) => host.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+
+/** True when a link's text reads like an address of another site than the one it leads to. */
+export function misleadingText(text: string, host: string): boolean {
+  const word = text.trim().replace(/[.,;:!?)]+$/, "");
+  if (!word || /\s/.test(word)) return false;
+  const typed = word.replace(/^[a-z][a-z\d+.-]*:\/\//i, "").split(/[/?#:@]/)[0];
+  if (!DOMAIN.test(typed)) return false;
+  return bareHost(typed) !== bareHost(host);
+}

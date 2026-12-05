@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { addressText, parseMailto, splitQuote, type Address, type Attachment, type Outgoing } from "./compose";
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { addressText, parseMailto, splitQuote, type Address, type Attachment, type Outgoing, type Unsubscribe } from "./compose";
 import { HtmlFrame } from "./HtmlFrame";
-import { prepareHtml } from "./html";
+import { linkHost, misleadingText, prepareHtml } from "./html";
 import type { Conversation, Folder, Inbox, OpenMessage, View as Scope } from "./mail";
 import { Action, Avatar, Icon, IconButton, Loading, errorText, s, useLoad, violet } from "../shared/ui";
 import { formatSize, fullDate, listDate, plural, t } from "../i18n";
@@ -294,6 +294,7 @@ function MessageCard({
             <PlainBody body={m.body} />
           )}
           {m.attachments.length > 0 && <Attachments inbox={inbox} list={m.attachments} />}
+          {m.unsubscribe && !draft && !untrusted && <UnsubscribePanel inbox={inbox} way={m.unsubscribe} write={actions.write} />}
           {draft ? (
             canReply && <Action primary icon="edit-3" label={t.editDraft} onPress={() => actions.editDraft(m)} />
           ) : (
@@ -307,6 +308,85 @@ function MessageCard({
           )}
         </View>
       )}
+    </View>
+  );
+}
+
+/** Before a web link of a message opens: where it really leads, and a warning when its text says otherwise. */
+function LinkSheet({ url, text, close, open }: { url: string; text: string; close: () => void; open: () => void }) {
+  const target = linkHost(url);
+  const host = target?.host ?? url;
+  const mismatch = !!target && misleadingText(text, target.host);
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={close}>
+      <View style={s.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={close} />
+        <View accessibilityViewIsModal style={s.sheet}>
+          <Text accessibilityRole="header" style={[s.title, { fontSize: 22 }]}>
+            {t.openLinkTitle}
+          </Text>
+          <Text style={s.text}>
+            {t.linkLeadsTo} <Text style={[s.bold, { fontSize: 18 }]}>{host}</Text>
+          </Text>
+          <Text selectable numberOfLines={4} style={s.url}>
+            {url}
+          </Text>
+          {(mismatch || target?.foreign) && (
+            <View accessibilityRole="alert" style={[s.inline, s.warning]}>
+              <Icon name="alert-triangle" size={16} color="#a32d43" />
+              <Text style={[s.error, { flex: 1 }]}>
+                {mismatch ? t.linkMismatch(text.trim()) : t.linkForeign}
+              </Text>
+            </View>
+          )}
+          <View style={[s.inline, { justifyContent: "flex-end", flexWrap: "wrap" }]}>
+            <Action label={t.cancel} onPress={close} />
+            <Action primary icon="external-link" label={t.openLink} onPress={open} />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** Leaving the mailing list a message came from: in one click when it allows, else by mail or on its page. */
+function UnsubscribePanel({ inbox, way, write }: { inbox: Inbox; way: Unsubscribe; write: (draft: Outgoing) => void }) {
+  const [phase, setPhase] = useState<"idle" | "asking" | "busy" | "done">("idle");
+  const [error, setError] = useState("");
+  async function leave() {
+    setError("");
+    if (way.oneClick) {
+      setPhase("busy");
+      try {
+        await inbox.unsubscribe(way.oneClick);
+        setPhase("done");
+      } catch (e) {
+        setPhase("asking");
+        setError(errorText(e));
+      }
+    } else if (way.mail) {
+      setPhase("idle");
+      write(parseMailto(way.mail));
+    } else if (way.web) {
+      setPhase("idle");
+      Linking.openURL(way.web).catch(() => setError(t.cannotOpenLink));
+    }
+  }
+  if (phase === "done") return <Text style={s.muted}>{t.unsubscribed}</Text>;
+  return (
+    <View style={{ gap: 8 }}>
+      {phase === "idle" ? (
+        <Action icon="user-x" label={t.unsubscribe} onPress={() => setPhase("asking")} />
+      ) : (
+        <View style={s.reply}>
+          <Text style={s.text}>{way.oneClick ? t.unsubscribeOneClick : way.mail ? t.unsubscribeByMail : t.unsubscribeOnPage}</Text>
+          <View style={[s.inline, { flexWrap: "wrap" }]}>
+            <Action primary label={t.unsubscribe} onPress={() => void leave()} disabled={phase === "busy"} />
+            <Action label={t.cancel} onPress={() => setPhase("idle")} />
+          </View>
+        </View>
+      )}
+      {!!error && <Text style={s.error}>{error}</Text>}
     </View>
   );
 }
@@ -409,9 +489,12 @@ function HtmlBody({
     }
   }
 
-  function open(href: string) {
+  const [pending, setPending] = useState<{ url: string; text: string } | null>(null);
+  function open(href: string, text: string) {
     if (untrusted) return setNotice(t.linksClosed);
     if (/^mailto:/i.test(href)) return write(parseMailto(href));
+    // A web link opens once the reader has seen where it really leads.
+    if (/^https?:/i.test(href)) return setPending({ url: href, text });
     Linking.openURL(href).catch(() => setNotice(t.cannotOpenLink));
   }
 
@@ -435,6 +518,18 @@ function HtmlBody({
         </View>
       )}
       <HtmlFrame document={prepared.document} title={message.subject || t.messageContent} onLink={open} />
+      {pending && (
+        <LinkSheet
+          url={pending.url}
+          text={pending.text}
+          close={() => setPending(null)}
+          open={() => {
+            const url = pending.url;
+            setPending(null);
+            Linking.openURL(url).catch(() => setNotice(t.cannotOpenLink));
+          }}
+        />
+      )}
       {prepared.hasQuote && <QuoteToggle shown={showQuote} toggle={() => setShowQuote((v) => !v)} />}
       {!!notice && <Text style={s.error}>{notice}</Text>}
     </View>

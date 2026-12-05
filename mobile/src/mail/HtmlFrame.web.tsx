@@ -4,7 +4,15 @@ import { createElement, useEffect, useRef, useState } from "react";
  * A prepared message document in a sandboxed iframe: no scripts (no allow-scripts). allow-same-origin
  * only lets the app measure the content and take its links; nothing inside can run to use it.
  */
-export function HtmlFrame({ document, title, onLink }: { document: string; title: string; onLink: (href: string) => void }) {
+export function HtmlFrame({
+  document,
+  title,
+  onLink,
+}: {
+  document: string;
+  title: string;
+  onLink: (href: string, text: string) => void;
+}) {
   const [height, setHeight] = useState(80);
   const observer = useRef<ResizeObserver | null>(null);
   const link = useRef(onLink);
@@ -27,7 +35,7 @@ export function HtmlFrame({ document, title, onLink }: { document: string; title
         const href = anchor?.getAttribute("href");
         if (!href || href.startsWith("#")) return;
         event.preventDefault();
-        link.current(href);
+        link.current(href, anchor?.textContent ?? "");
       });
       // A message wider than the screen (a 600px newsletter table) is zoomed out to fit.
       const wide = doc.documentElement.scrollWidth;

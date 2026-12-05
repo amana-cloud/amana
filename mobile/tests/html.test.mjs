@@ -112,3 +112,14 @@ test("the text of an HTML message keeps its paragraphs, lines and list items apa
   );
   assert.equal(text, "Bonjour,\n\nLe lundi, Léa a écrit :\nTu l'as ?\nLigne 1\nLigne 2\n\n- Un\n- Deux\n\nA B");
 });
+
+test("a link shows where it really leads, and warns when its text names another site", async () => {
+  const { linkHost, misleadingText } = await import("../src/mail/html.ts");
+  assert.deepEqual(linkHost("https://user@Bank.example:443/login"), { host: "bank.example", foreign: false });
+  assert.deepEqual(linkHost("https://раypal.com/"), { host: "раypal.com", foreign: true });
+  assert.equal(linkHost("mailto:lea@amana.test"), null);
+  assert.ok(misleadingText("www.paypal.com", "evil.example"));
+  assert.ok(misleadingText("https://bank.example/login", "bank-secure.example"));
+  assert.ok(!misleadingText("www.bank.example", "bank.example"));
+  assert.ok(!misleadingText("Cliquez ici", "evil.example"));
+});

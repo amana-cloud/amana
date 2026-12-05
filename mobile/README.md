@@ -114,8 +114,16 @@ URLs, and a Content-Security-Policy blocks scripts and every other request.
 The message shows in a WebView on Android and iOS (`HtmlFrame.tsx`) and in a
 sandboxed iframe on the web (`HtmlFrame.web.tsx`). Neither opens a link
 itself: web links open in the system browser, `mailto:` links in the
-composer. A message wider than the screen is zoomed out to fit. Links of
+composer. A web link opens once the reader has seen where it really leads,
+with a warning when its text names another site or its host has unusual
+characters. A message wider than the screen is zoomed out to fit. Links of
 spam and of senders whose domain failed DMARC or SPF stay closed.
+
+A message from a mailing list offers to leave it (List-Unsubscribe): in one
+click through Amana's server when the list allows it (`/api/unsubscribe`,
+RFC 8058), else with a prepared message, else on the list's page. New
+messages, replies and forwards carry the sending identity's signature
+(`textSignature`, the one the web app edits).
 
 ## Install the Android preview
 

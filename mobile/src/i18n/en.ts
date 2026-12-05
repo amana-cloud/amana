@@ -120,6 +120,16 @@ export const en: Messages = {
   showImages: "Show",
   unverifiedSender: "The sender’s address couldn’t be verified: this message may be forged.",
   linksClosed: "Links in this message are disabled: its sender isn’t trustworthy.",
+  openLinkTitle: "Open this link?",
+  linkLeadsTo: "This link leads to",
+  openLink: "Open",
+  linkMismatch: (text) => `The link reads “${text}”, but it leads elsewhere. Be wary if it asks you to sign in or pay.`,
+  linkForeign: "This address has unusual characters: it may imitate a known site.",
+  unsubscribe: "Unsubscribe",
+  unsubscribeOneClick: "Amana will ask this mailing list to unsubscribe you.",
+  unsubscribeByMail: "An unsubscribe message will be prepared, to send to the list.",
+  unsubscribeOnPage: "The list’s unsubscribe page will open.",
+  unsubscribed: "Unsubscribe requested.",
   cannotOpenLink: "Can’t open this link.",
 
   // Writing

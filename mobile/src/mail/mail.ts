@@ -1,7 +1,16 @@
 import { apiOrigin, connectApi } from "../shared/api";
 import { watchEvents } from "../shared/events";
 import type { Session } from "../shared/auth";
-import { collectContacts, sameAddress, type Address, type Attachment, type Outgoing, type Source } from "./compose";
+import {
+  collectContacts,
+  sameAddress,
+  unsubscribeFrom,
+  type Address,
+  type Attachment,
+  type Outgoing,
+  type Source,
+  type Unsubscribe,
+} from "./compose";
 import { htmlToText, rasterType } from "./html";
 import { formatSize, t } from "../i18n";
 
@@ -12,8 +21,10 @@ const METADATA = "urn:ietf:params:jmap:metadata";
 /** Where the web app keeps its own mailbox details (a label's color, the personal folder). */
 const APP_NAMESPACE = "app.amana";
 const AUTHENTICATION_RESULTS = "header:Authentication-Results:asText:all";
+const UNSUBSCRIBE_URLS = "header:List-Unsubscribe:asURLs";
+const UNSUBSCRIBE_POST = "header:List-Unsubscribe-Post:asText";
 
-type Identity = Address & { id: string };
+type Identity = Address & { id: string; textSignature?: string | null };
 export type Account = { id: string; email: string; personal: boolean };
 export type Role = "inbox" | "drafts" | "sent" | "archive" | "junk" | "trash" | "personal";
 /** A label: a mailbox without a role, which messages are in on top of their folder. */
@@ -43,6 +54,8 @@ type Message = Summary & {
   bodyValues: Record<string, { value: string }>;
   attachments: Part[];
   [AUTHENTICATION_RESULTS]: string[] | null;
+  [UNSUBSCRIBE_URLS]?: string[] | null;
+  [UNSUBSCRIBE_POST]?: string | null;
 };
 type Part = Attachment & { partId: string | null; disposition: string | null; cid: string | null };
 /** An image the HTML refers to by `cid:`, to download when the message shows. */
@@ -55,6 +68,8 @@ export type OpenMessage = Omit<Message, "attachments"> &
     inline: InlinePart[];
     /** The receiving server found the sender's domain forged (DMARC or SPF failed). */
     unverified: boolean;
+    /** How to leave the mailing list it came from, when it is from one. */
+    unsubscribe: Unsubscribe | null;
   };
 export type Page = { list: Conversation[]; more: boolean; next: number };
 type Call = [string, Record<string, unknown>, string];
@@ -173,6 +188,8 @@ const fullFields = [
   "bodyValues",
   "attachments",
   AUTHENTICATION_RESULTS,
+  UNSUBSCRIBE_URLS,
+  UNSUBSCRIBE_POST,
 ];
 
 /** A message as the reader shows it: its text, its HTML, its files and inline images. */
@@ -209,6 +226,7 @@ function opened(message: Message): OpenMessage {
     html,
     inline: [...inline.values()],
     unverified: failedAuthentication(message[AUTHENTICATION_RESULTS]),
+    unsubscribe: unsubscribeFrom(message[UNSUBSCRIBE_URLS], message[UNSUBSCRIBE_POST]),
   };
 }
 
@@ -386,6 +404,12 @@ export async function connectMail(session: Session) {
       },
       folder,
       sender: identity && drafts && sent ? identity.email : null,
+      /** The signature of the sending identity, the same as the web app's. */
+      signature: identity?.textSignature ?? "",
+      /** Leaves a mailing list in one click (RFC 8058), the request made by Amana's server. */
+      async unsubscribe(url: string) {
+        await send("/api/unsubscribe", { method: "POST", body: JSON.stringify({ url }) });
+      },
       /** Unread messages by folder id, as the server counts them now. */
       async counts() {
         const { list } = await call<{ list: { id: string; unreadEmails: number }[] }>(account.id, "Mailbox/get", {

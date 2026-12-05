@@ -105,3 +105,22 @@ test("a mailto link opens a message to its addresses, with its subject and text"
   assert.equal(draft.subject, "Café demain");
   assert.equal(draft.body, "1+1");
 });
+
+test("the signature goes under what one writes and above a reply's quote", async () => {
+  const { signed } = await import("../src/mail/compose.ts");
+  assert.equal(signed("", "Camille"), "\n\n-- \nCamille");
+  assert.equal(signed("\n\nLe lundi, Léa a écrit :\n> Bonjour", "Camille"), "\n\n-- \nCamille\n\nLe lundi, Léa a écrit :\n> Bonjour");
+  assert.equal(signed("Texte", "  "), "Texte");
+});
+
+test("leaving a list: one click when the list allows it, else a message, else its page", async () => {
+  const { unsubscribeFrom } = await import("../src/mail/compose.ts");
+  const urls = ["mailto:leave@list.example", "https://list.example/u/1"];
+  assert.deepEqual(unsubscribeFrom(urls, "List-Unsubscribe=One-Click"), {
+    oneClick: "https://list.example/u/1",
+    mail: "mailto:leave@list.example",
+    web: "https://list.example/u/1",
+  });
+  assert.equal(unsubscribeFrom(urls, null).oneClick, undefined);
+  assert.equal(unsubscribeFrom([], null), null);
+});

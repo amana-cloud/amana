@@ -8,7 +8,7 @@ config.server.enhanceMiddleware = (middleware, server) => {
   const metro = enhanceMiddleware?.(middleware, server) ?? middleware;
   return (req, res, next) => {
     const session = req.method === "GET" && req.url === "/jmap/session";
-    const api = req.method === "POST" && ["/jmap", "/jmap/"].includes(req.url);
+    const api = req.method === "POST" && ["/jmap", "/jmap/", "/api/unsubscribe"].includes(req.url);
     const download = req.method === "GET" && req.url.startsWith("/jmap/download/") && !req.url.includes("..");
     const image = req.method === "GET" && (req.url.startsWith("/api/image?") || req.url === "/api/directory");
     const upload = req.method === "POST" && /^\/jmap\/upload\/[^/?]+\/$/.test(req.url);
