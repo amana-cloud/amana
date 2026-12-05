@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import { locale, t } from '../i18n';
-import { c } from '../shared/theme';
+import { c, themed } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton } from '../shared/ui';
 import { callsSupported } from './call/platform';
 import { type Conversation, type Message, PAGE_SIZE, type TimuSource } from './timu';
@@ -321,7 +321,7 @@ export function ConversationView({
         ListEmptyComponent={
           messages ? (
             <View style={{ transform: [{ scaleY: -1 }], padding: 40, alignItems: 'center', gap: 10 }}>
-              <Icon name="message-circle" size={28} color={c.accent} />
+              <Icon name="message-circle" size={28} color={c.accentText} />
               <Text style={[styles.subtitle, { textAlign: 'center' }]}>{t.conversationEmpty}</Text>
             </View>
           ) : undefined
@@ -363,9 +363,9 @@ export function ConversationView({
       <View style={styles.composer}>
         {replyTo && (
           <View style={styles.replying}>
-            <Icon name="corner-up-left" size={16} color={c.accent} />
+            <Icon name="corner-up-left" size={16} color={c.accentText} />
             <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={[styles.time, { color: c.accent, fontWeight: '700' }]}>
+              <Text numberOfLines={1} style={[styles.time, { color: c.accentText, fontWeight: '700' }]}>
                 {t.replyTo(source.personOf(replyTo.author_subject).name)}
               </Text>
               <Text numberOfLines={1} style={styles.quoteText}>
@@ -398,11 +398,11 @@ export function ConversationView({
             onPress={() => void send(text.trim())}
             style={({ pressed }) => [
               styles.send,
-              !text.trim() && { backgroundColor: '#d9d5e3' },
+              !text.trim() && { backgroundColor: c.edge },
               pressed && { opacity: 0.7 },
             ]}
           >
-            <Icon name="arrow-up" size={20} color="#fff" />
+            <Icon name="arrow-up" size={20} color={c.onAccent} />
           </Pressable>
         </View>
       </View>
@@ -492,7 +492,7 @@ function MessageRow({
             </View>
           )}
           {(m.reply_count ?? 0) > 0 && (
-            <Text style={[styles.time, { color: c.accent, fontWeight: '700', fontSize: 13 }]}>
+            <Text style={[styles.time, { color: c.accentText, fontWeight: '700', fontSize: 13 }]}>
               {t.repliesCount(m.reply_count ?? 0)}
             </Text>
           )}
@@ -571,7 +571,7 @@ function SwipeToReply({ reply, children }: { reply?: () => void; children: React
           },
         ]}
       >
-        <Icon name="corner-up-left" size={18} color={c.accent} />
+        <Icon name="corner-up-left" size={18} color={c.accentText} />
       </Animated.View>
       <Animated.View {...responder.panHandlers} style={{ transform: [{ translateX: x }] }}>
         {children}
@@ -580,7 +580,7 @@ function SwipeToReply({ reply, children }: { reply?: () => void; children: React
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   screen: { flex: 1, backgroundColor: c.card },
   swipeIcon: {
     position: 'absolute',
@@ -633,7 +633,7 @@ const styles = StyleSheet.create({
   author: { fontSize: 15, fontWeight: '700', color: c.ink },
   time: { fontSize: 12, color: c.muted, fontVariant: ['tabular-nums'] },
   body: { fontSize: 16, lineHeight: 23, color: c.ink },
-  quote: { borderLeftWidth: 3, borderColor: '#dcd3ec', paddingLeft: 10, gap: 2 },
+  quote: { borderLeftWidth: 3, borderColor: c.edge, paddingLeft: 10, gap: 2 },
   quoteText: { fontSize: 14, lineHeight: 20, color: c.soft },
   file: {
     flexDirection: 'row',
@@ -665,7 +665,7 @@ const styles = StyleSheet.create({
     borderColor: c.line,
     backgroundColor: c.card,
   },
-  typing: { fontSize: 12, color: c.accent, paddingHorizontal: 8, paddingBottom: 4 },
+  typing: { fontSize: 12, color: c.accentText, paddingHorizontal: 8, paddingBottom: 4 },
   field: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -687,4 +687,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: c.accent,
   },
-});
+}));

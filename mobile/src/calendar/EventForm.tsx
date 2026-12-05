@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import { locale, t } from '../i18n';
 import { type Address, formatAddress, parseAddresses, sameAddress, suggestContacts } from '../mail/compose';
-import { Avatar, errorText, Icon, IconButton, s, violet } from '../shared/ui';
+import { themed } from '../shared/theme';
+import { Avatar, errorText, Icon, IconButton, s } from '../shared/ui';
 import type { EventForm } from './calendar';
 import { addDays, isoDate, monthOf, sameDay, sameMonth, weeksOf } from './dates';
 import { calendarLabel } from './parts';
@@ -237,7 +238,7 @@ export function EventFormView({
           onPress={() => void submit()}
           style={({ pressed }) => [form.save, (pressed || busy) && { opacity: 0.6 }]}
         >
-          <Text style={{ color: '#fff', fontSize: 15, fontWeight: '700' }}>{busy ? t.saving : t.save}</Text>
+          <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: '700' }}>{busy ? t.saving : t.save}</Text>
         </Pressable>
       </View>
       {!!error && (
@@ -270,7 +271,7 @@ export function EventFormView({
               accessibilityLabel={t.allDay}
               value={d.allDay}
               onValueChange={(v) => set('allDay', v)}
-              trackColor={{ true: violet, false: '#d6d0e2' }}
+              trackColor={{ true: c.accent, false: c.edge }}
               thumbColor="#fff"
             />
           </View>
@@ -356,7 +357,7 @@ export function EventFormView({
               ]}
             >
               <Icon name="bell" size={18} color={d.reminders.length ? 'transparent' : c.muted} />
-              <Text style={[form.text, { color: c.accent, fontWeight: '600' }]}>{t.addReminder}</Text>
+              <Text style={[form.text, { color: c.accentText, fontWeight: '600' }]}>{t.addReminder}</Text>
             </Pressable>
           )}
         </View>
@@ -510,7 +511,9 @@ function When({
           onPress={() => toggle('Day')}
           style={({ pressed }) => [form.pill, open === 'day' && form.pillOpen, pressed && s.pressed]}
         >
-          <Text style={[form.text, open === 'day' && { color: violet }]}>{capitalized(dayLabel.format(at(day)))}</Text>
+          <Text style={[form.text, open === 'day' && { color: c.accentText }]}>
+            {capitalized(dayLabel.format(at(day)))}
+          </Text>
         </Pressable>
         {!allDay && (
           <Pressable
@@ -520,7 +523,7 @@ function When({
             onPress={() => toggle('Time')}
             style={({ pressed }) => [form.pill, open === 'time' && form.pillOpen, pressed && s.pressed]}
           >
-            <Text style={[form.text, { fontVariant: ['tabular-nums'] }, open === 'time' && { color: violet }]}>
+            <Text style={[form.text, { fontVariant: ['tabular-nums'] }, open === 'time' && { color: c.accentText }]}>
               {time}
             </Text>
           </Pressable>
@@ -538,7 +541,7 @@ function MonthPicker({ value, pick }: { value: string; pick: (day: string) => vo
   const [month, setMonth] = useState(monthOf(chosen));
   const today = shownNow();
   return (
-    <View style={{ paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1, borderColor: '#eeebf1' }}>
+    <View style={{ paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1, borderColor: c.line }}>
       <View style={s.between}>
         <IconButton label={t.previousMonth} icon="chevron-left" onPress={() => setMonth(monthOf(month, -1))} />
         <Text style={s.bold}>{capitalized(monthLabel.format(month))}</Text>
@@ -555,14 +558,14 @@ function MonthPicker({ value, pick }: { value: string; pick: (day: string) => vo
                 accessibilityLabel={dayLabel.format(day)}
                 accessibilityState={{ selected: isChosen }}
                 onPress={() => pick(isoDate(day))}
-                style={({ pressed }) => [s.pickerDay, isChosen && { backgroundColor: violet }, pressed && s.pressed]}
+                style={({ pressed }) => [s.pickerDay, isChosen && { backgroundColor: c.accent }, pressed && s.pressed]}
               >
                 {i === 0 && <Text style={[s.time, { fontSize: 11 }]}>{weekdayLabel.format(day)}</Text>}
                 <Text
                   style={[
                     s.text,
-                    !sameMonth(day, month) && { color: '#b5afc2' },
-                    sameDay(day, today) && { color: violet, fontWeight: '700' },
+                    !sameMonth(day, month) && { color: c.faint },
+                    sameDay(day, today) && { color: c.accentText, fontWeight: '700' },
                     isChosen && s.white,
                   ]}
                 >
@@ -602,7 +605,7 @@ function TimePicker({ value, pick }: { value: string; pick: (time: string) => vo
             style={[
               s.recipient,
               { width: 64, justifyContent: 'center', paddingRight: 12 },
-              on && { backgroundColor: violet },
+              on && { backgroundColor: c.accent },
             ]}
           >
             <Text style={[s.recipientText, { fontVariant: ['tabular-nums'] }, on && s.white]}>{time}</Text>
@@ -679,8 +682,10 @@ function OptionSheet<T extends string>({
                 style={({ pressed }) => [form.option, on && { backgroundColor: c.accentSoft }, pressed && s.pressed]}
               >
                 {o.swatch && <View style={{ width: 12, height: 12, borderRadius: 4, backgroundColor: o.swatch }} />}
-                <Text style={[form.text, { flex: 1 }, on && { color: c.accent, fontWeight: '700' }]}>{o.label}</Text>
-                {on && <Icon name="check" size={18} color={c.accent} />}
+                <Text style={[form.text, { flex: 1 }, on && { color: c.accentText, fontWeight: '700' }]}>
+                  {o.label}
+                </Text>
+                {on && <Icon name="check" size={18} color={c.accentText} />}
               </Pressable>
             );
           })}
@@ -716,7 +721,7 @@ function Participants({
     <View>
       <View style={[s.field, { alignItems: 'flex-start' }]}>
         <View style={{ paddingTop: 14 }}>
-          <Icon name="users" size={18} color="#716a80" />
+          <Icon name="users" size={18} color={c.subtle} />
         </View>
         <View
           style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingVertical: 6 }}
@@ -732,13 +737,13 @@ function Participants({
               <Text numberOfLines={1} style={s.recipientText}>
                 {a.name || a.email}
               </Text>
-              <Icon name="x" size={14} color="#5d5670" />
+              <Icon name="x" size={14} color={c.subtle} />
             </Pressable>
           ))}
           <TextInput
             accessibilityLabel={t.participants}
             placeholder={list.length ? '' : t.participants}
-            placeholderTextColor="#8a8497"
+            placeholderTextColor={c.muted}
             value={text}
             onChangeText={(v) => (/[,;\n]/.test(v) ? commit(v) : setText(v))}
             onSubmitEditing={() => commit(text, true)}
@@ -794,7 +799,7 @@ function Participants({
   );
 }
 
-const form = StyleSheet.create({
+const form = themed(() => ({
   card: {
     backgroundColor: c.card,
     borderRadius: 18,
@@ -811,7 +816,7 @@ const form = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
     justifyContent: 'center',
-    backgroundColor: '#f1eff5',
+    backgroundColor: c.fill,
   },
   pillOpen: { backgroundColor: c.accentSoft },
   save: { minHeight: 40, paddingHorizontal: 18, borderRadius: 20, justifyContent: 'center', backgroundColor: c.accent },
@@ -823,4 +828,4 @@ const form = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 12,
   },
-});
+}));

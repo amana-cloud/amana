@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
+import { themed } from '../shared/theme';
 import { Action, errorText, Icon, IconButton, type IconName } from '../shared/ui';
 import type { CalendarSource, Scope } from './calendar';
 import { addDays, sameDay } from './dates';
@@ -20,9 +21,9 @@ const STATUS_ICONS: Record<ParticipationStatus, IconName> = {
   delegated: 'share',
 };
 const STATUS_COLORS: Record<ParticipationStatus, string> = {
-  accepted: '#27654e',
+  accepted: c.success,
   declined: c.danger,
-  tentative: '#8a5a12',
+  tentative: c.warning,
   'needs-action': c.muted,
   delegated: c.muted,
 };
@@ -175,7 +176,7 @@ export function EventView({
           </View>
         )}
         {confirm && (
-          <View style={[view.card, { gap: 10, borderColor: '#f1c9d1' }]}>
+          <View style={[view.card, { gap: 10, borderColor: c.dangerSoft }]}>
             <Text style={view.cardTitle}>
               {confirm === 'occurrence'
                 ? t.confirmDeleteOccurrence
@@ -193,7 +194,7 @@ export function EventView({
         {e.cancelled && (
           <View
             accessibilityRole="alert"
-            style={[view.card, view.row, { backgroundColor: '#fbeef0', borderColor: '#f1c9d1' }]}
+            style={[view.card, view.row, { backgroundColor: c.dangerSoft, borderColor: c.dangerSoft }]}
           >
             <Icon name="slash" size={16} color={c.danger} />
             <Text style={{ flex: 1, color: c.danger, fontSize: 15 }}>{t.cancelledByOrganizer}</Text>
@@ -271,7 +272,7 @@ export function EventView({
                   onPress={() => choose(value)}
                   style={({ pressed }) => [view.answer, on && view.answerOn, pressed && { opacity: 0.7 }]}
                 >
-                  <Text style={[view.answerText, on && { color: '#fff' }]}>{t.answers[value]}</Text>
+                  <Text style={[view.answerText, on && { color: c.onAccent }]}>{t.answers[value]}</Text>
                 </Pressable>
               );
             })}
@@ -308,10 +309,10 @@ function Person({
     <View style={view.row} accessible accessibilityLabel={`${name}, ${t.answers[status]}${note ? `, ${note}` : ''}`}>
       <View>
         <View style={view.face}>
-          <Text style={{ fontSize: 13, fontWeight: '700', color: '#4b3591' }}>{initialsOf(name, email)}</Text>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: c.accentText }}>{initialsOf(name, email)}</Text>
         </View>
         <View style={[view.status, { backgroundColor: STATUS_COLORS[status] }]}>
-          <Icon name={STATUS_ICONS[status]} size={10} color="#fff" />
+          <Icon name={STATUS_ICONS[status]} size={10} color={c.onAccent} />
         </View>
       </View>
       <View style={{ flex: 1 }}>
@@ -329,7 +330,7 @@ function Person({
   );
 }
 
-const view = StyleSheet.create({
+const view = themed(() => ({
   swatch: { width: 16, height: 16, borderRadius: 5, marginTop: 8 },
   title: { fontSize: 26, lineHeight: 32, fontWeight: '700', letterSpacing: -0.6, color: c.ink },
   card: {
@@ -378,7 +379,7 @@ const view = StyleSheet.create({
     backgroundColor: c.card,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: c.line,
-    shadowColor: '#1d1a26',
+    shadowColor: c.shadow,
     shadowOpacity: 0.08,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: -2 },
@@ -391,8 +392,8 @@ const view = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f1eff5',
+    backgroundColor: c.fill,
   },
   answerOn: { backgroundColor: c.accent },
   answerText: { fontSize: 15, fontWeight: '700', color: c.ink },
-});
+}));

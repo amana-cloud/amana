@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
+import { themed } from '../shared/theme';
 import { isoDate, sameMonth, weeksOf } from './dates';
 import { inBand, isToday, monthBars } from './layout';
 import { capitalized, isOff, Tint, useSwipe } from './parts';
@@ -77,18 +78,14 @@ export function FullMonthView({
                     accessibilityRole="button"
                     accessibilityLabel={`${capitalized(dayLabel.format(day))}${all.length ? `, ${all.length}` : ''}`}
                     onPress={() => openDay(day)}
-                    style={({ pressed }) => [
-                      full.day,
-                      d > 0 && full.dayLine,
-                      pressed && { backgroundColor: '#f1eff5' },
-                    ]}
+                    style={({ pressed }) => [full.day, d > 0 && full.dayLine, pressed && { backgroundColor: c.fill }]}
                   >
                     <View style={[full.date, today && { backgroundColor: c.accent }]}>
                       <Text
                         style={[
                           full.dateText,
                           !sameMonth(day, month) && { color: c.faint },
-                          today && { color: '#fff', fontWeight: '700' },
+                          today && { color: c.onAccent, fontWeight: '700' },
                         ]}
                       >
                         {day.getDate()}
@@ -135,7 +132,7 @@ export function FullMonthView({
   );
 }
 
-const full = StyleSheet.create({
+const full = themed(() => ({
   week: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.line },
   day: { flex: 1, alignItems: 'center', paddingTop: 3 },
   dayLine: { borderLeftWidth: StyleSheet.hairlineWidth, borderColor: c.line },
@@ -151,4 +148,4 @@ const full = StyleSheet.create({
   },
   barText: { fontSize: 10, lineHeight: 13, fontWeight: '600', color: c.ink },
   more: { position: 'absolute', left: 4, fontSize: 10, fontWeight: '700', color: c.muted },
-});
+}));

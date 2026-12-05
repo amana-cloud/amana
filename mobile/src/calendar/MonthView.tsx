@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
+import { themed } from '../shared/theme';
 import { isoDate, sameDay, sameMonth, weeksOf } from './dates';
 import { eventsOn, isToday } from './layout';
 import { capitalized, EventCard, useSwipe } from './parts';
@@ -75,8 +76,8 @@ export function MonthView({
                       style={[
                         grid.dateText,
                         !inMonth && { color: c.faint },
-                        isChosen && { color: c.accent, fontWeight: '700' },
-                        today && { color: '#fff', fontWeight: '700' },
+                        isChosen && { color: c.accentText, fontWeight: '700' },
+                        today && { color: c.onAccent, fontWeight: '700' },
                       ]}
                     >
                       {day.getDate()}
@@ -117,7 +118,7 @@ export function MonthView({
   );
 }
 
-const grid = StyleSheet.create({
+const grid = themed(() => ({
   card: {
     marginHorizontal: 14,
     borderRadius: 18,
@@ -134,4 +135,4 @@ const grid = StyleSheet.create({
   dateText: { fontSize: 14, color: c.ink, fontVariant: ['tabular-nums'] },
   dots: { flexDirection: 'row', gap: 3, height: 6 },
   dot: { width: 5, height: 5, borderRadius: 3 },
-});
+}));

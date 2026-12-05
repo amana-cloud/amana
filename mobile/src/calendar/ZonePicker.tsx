@@ -12,8 +12,8 @@ import {
   View,
 } from 'react-native';
 import { t } from '../i18n';
-import { c } from '../shared/theme';
-import { Icon, IconButton, violet } from '../shared/ui';
+import { c, themed } from '../shared/theme';
+import { Icon, IconButton } from '../shared/ui';
 import { allZones, cityOf, deviceZone, offsetMinutes, offsetOf } from './zone';
 
 const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
@@ -94,7 +94,7 @@ export function ZonePicker({
               accessibilityLabel={t.useDeviceZone}
               value={followsDevice}
               onValueChange={(on) => pick(on ? null : phone)}
-              trackColor={{ true: violet, false: '#d6d0e2' }}
+              trackColor={{ true: c.accent, false: c.edge }}
               thumbColor="#fff"
             />
           </View>
@@ -135,9 +135,9 @@ export function ZonePicker({
                   onPress={() => pick(item.id)}
                   style={({ pressed }) => [z.zone, on && { backgroundColor: c.accentSoft }, pressed && z.pressed]}
                 >
-                  <Text style={[z.offset, on && { color: c.accent }]}>{item.label}</Text>
+                  <Text style={[z.offset, on && { color: c.accentText }]}>{item.label}</Text>
                   <View style={{ flex: 1 }}>
-                    <Text numberOfLines={1} style={[z.label, on && { color: c.accent, fontWeight: '700' }]}>
+                    <Text numberOfLines={1} style={[z.label, on && { color: c.accentText, fontWeight: '700' }]}>
                       {cityOf(item.id)}
                     </Text>
                     <Text numberOfLines={1} style={z.region}>
@@ -145,7 +145,7 @@ export function ZonePicker({
                       {item.id === phone ? ` · ${t.phoneZone}` : ''}
                     </Text>
                   </View>
-                  {on && <Icon name="check" size={18} color={c.accent} />}
+                  {on && <Icon name="check" size={18} color={c.accentText} />}
                 </Pressable>
               );
             }}
@@ -158,7 +158,7 @@ export function ZonePicker({
 
 const ROW = 60;
 
-const z = StyleSheet.create({
+const z = themed(() => ({
   bar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 8 },
   title: { flex: 1, fontSize: 19, fontWeight: '700', color: c.ink },
   group: {
@@ -181,5 +181,5 @@ const z = StyleSheet.create({
   zone: { height: ROW, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderRadius: 12 },
   offset: { width: 76, fontSize: 13, color: c.muted, fontVariant: ['tabular-nums'] },
   region: { fontSize: 12, lineHeight: 16, color: c.muted },
-  pressed: { backgroundColor: '#f1eff5' },
-});
+  pressed: { backgroundColor: c.fill },
+}));

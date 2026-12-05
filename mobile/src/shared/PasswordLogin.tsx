@@ -1,11 +1,12 @@
 import { type ComponentRef, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n';
 import { BrowserNeeded, type Session, signInWithPassword } from './auth';
 import { BrowserLogin } from './BrowserLogin';
 import { DeviceLogin } from './DeviceLogin';
 import { inExpoGo } from './expoGo';
-import { Action, errorText, IconButton, s, violet } from './ui';
+import { c, themed } from './theme';
+import { Action, errorText, IconButton, s } from './ui';
 
 /**
  * Username and password, typed in the app: no browser in between. The provider's page in the
@@ -62,7 +63,7 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
       <TextInput
         accessibilityLabel={t.username}
         placeholder={t.username}
-        placeholderTextColor="#8d879a"
+        placeholderTextColor={c.muted}
         value={username}
         onChangeText={setUsername}
         onSubmitEditing={() => passwordInput.current?.focus()}
@@ -80,7 +81,7 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
           ref={passwordInput}
           accessibilityLabel={t.password}
           placeholder={t.password}
-          placeholderTextColor="#8d879a"
+          placeholderTextColor={c.muted}
           value={password}
           onChangeText={setPassword}
           onSubmitEditing={submit}
@@ -97,7 +98,7 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
           <IconButton
             icon={shown ? 'eye-off' : 'eye'}
             label={shown ? t.hidePassword : t.showPassword}
-            color="#686376"
+            color={c.subtle}
             onPress={() => setShown((v) => !v)}
           />
         </View>
@@ -108,7 +109,7 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
         </Text>
       )}
       {busy ? (
-        <ActivityIndicator accessibilityLabel={t.loading} color={violet} style={form.busy} />
+        <ActivityIndicator accessibilityLabel={t.loading} color={c.accentText} style={form.busy} />
       ) : (
         <Action primary icon="log-in" label={t.signIn} onPress={submit} disabled={!ready} />
       )}
@@ -119,10 +120,10 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
   );
 }
 
-const form = StyleSheet.create({
+const form = themed(() => ({
   input: { minHeight: 0, height: 52, paddingVertical: 0, textAlignVertical: 'center' },
   eye: { position: 'absolute', right: 4, top: 0, bottom: 0, justifyContent: 'center' },
   busy: { height: 48 },
   link: { alignSelf: 'center', paddingVertical: 4 },
-  linkText: { fontSize: 15, color: violet, fontWeight: '600' },
-});
+  linkText: { fontSize: 15, color: c.accentText, fontWeight: '600' },
+}));

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
+import { themed } from '../shared/theme';
 import { Icon } from '../shared/ui';
 import { addDays, isoDate, sameDay, weekOf } from './dates';
 import { boundsOf, eventsOn, inBand, isToday, minutesBetween } from './layout';
@@ -89,13 +90,13 @@ export function DayView({
               onPress={() => select(d)}
               style={({ pressed }) => [day_.chip, chosen && day_.chipOn, pressed && !chosen && { opacity: 0.6 }]}
             >
-              <Text style={[day_.chipDay, chosen && { color: '#ffffffb3' }]}>
+              <Text style={[day_.chipDay, chosen && { color: c.faint }]}>
                 {weekdayShort.format(d).replace('.', '')}
               </Text>
-              <Text style={[day_.chipDate, isToday(d) && { color: c.accent }, chosen && { color: '#fff' }]}>
+              <Text style={[day_.chipDate, isToday(d) && { color: c.accentText }, chosen && { color: c.canvas }]}>
                 {d.getDate()}
               </Text>
-              <View style={[day_.chipDot, { opacity: busy ? 1 : 0 }, chosen && { backgroundColor: '#fff' }]} />
+              <View style={[day_.chipDot, { opacity: busy ? 1 : 0 }, chosen && { backgroundColor: c.canvas }]} />
             </Pressable>
           );
         })}
@@ -103,7 +104,7 @@ export function DayView({
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: 96, gap: 12 }}>
         {rows}
         <View style={day_.end}>
-          <Icon name="moon" size={20} color={c.accent} />
+          <Icon name="moon" size={20} color={c.accentText} />
           <Text style={[cs.cardMeta, { color: c.ink, fontWeight: '600', textAlign: 'center' }]}>
             {list.length === 0 ? t.dayEmpty : today ? t.dayDone : t.dayDoneOther}
           </Text>
@@ -122,7 +123,7 @@ export function DayView({
   );
 }
 
-const day_ = StyleSheet.create({
+const day_ = themed(() => ({
   strip: { flexDirection: 'row', gap: 6, paddingHorizontal: 14, paddingBottom: 6 },
   chip: { flex: 1, alignItems: 'center', gap: 2, paddingTop: 8, paddingBottom: 7, borderRadius: 16 },
   chipOn: { backgroundColor: c.ink },
@@ -140,6 +141,6 @@ const day_ = StyleSheet.create({
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: c.line,
-    backgroundColor: '#fbfafd',
+    backgroundColor: c.fill,
   },
-});
+}));

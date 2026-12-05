@@ -31,14 +31,6 @@ export function initialsOf(name: string, email: string) {
   return ((words[0]?.[0] ?? '?') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
 }
 
-const FACE_COLORS = [
-  ['#e8e1fb', '#4b3591'],
-  ['#dcefe7', '#245b46'],
-  ['#fbe6d8', '#8a4318'],
-  ['#dde9f8', '#22548c'],
-  ['#f8dfe6', '#8f2944'],
-];
-
 /** A few of those invited, as small overlapping initials, and how many more. */
 export function Faces({ people, size = 26 }: { people: { name: string; email: string }[]; size?: number }) {
   const shown = people.slice(0, 3);
@@ -47,7 +39,7 @@ export function Faces({ people, size = 26 }: { people: { name: string; email: st
     <View accessible={false} style={{ flexDirection: 'row', alignItems: 'center' }}>
       {shown.map((p, i) => {
         const hash = Array.from(p.email).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0);
-        const [bg, fg] = FACE_COLORS[hash % FACE_COLORS.length];
+        const [bg, fg] = c.avatars[hash % c.avatars.length];
         return (
           <View
             key={p.email}
@@ -153,7 +145,9 @@ export function EventCard({
           {e.cancelled ? (
             <Text style={[cs.cardMeta, { color: c.danger, fontWeight: '600' }]}>{t.cancelledEvent}</Text>
           ) : (
-            pending && <Text style={[cs.cardMeta, { color: c.accent, fontWeight: '700' }]}>{t.invitationPending}</Text>
+            pending && (
+              <Text style={[cs.cardMeta, { color: c.accentText, fontWeight: '700' }]}>{t.invitationPending}</Text>
+            )
           )}
         </View>
       </View>

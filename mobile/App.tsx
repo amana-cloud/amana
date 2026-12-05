@@ -1,7 +1,8 @@
 import { StatusBar } from 'expo-status-bar';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Appearance,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -15,6 +16,7 @@ import { CalendarScreen } from './src/calendar/Calendar';
 import { t } from './src/i18n';
 import { Mailbox } from './src/mail/Mailbox';
 import { connectAccount } from './src/settings/account';
+import { loadPreferences, onPreferencesChange } from './src/settings/prefs';
 import { SettingsScreen } from './src/settings/Settings';
 import { AccountButton, type Accounts, AccountsProvider } from './src/shared/AccountSwitcher';
 import {
@@ -35,7 +37,8 @@ import { BrowserLogin } from './src/shared/BrowserLogin';
 import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, setInstance } from './src/shared/instance';
 import { PasswordLogin } from './src/shared/PasswordLogin';
-import { Action, errorText, Icon, type IconName, s, violet, Wordmark } from './src/shared/ui';
+import { applyScheme, c, currentScheme, schemeOf, type ThemeChoice } from './src/shared/theme';
+import { Action, errorText, Icon, type IconName, s, Wordmark } from './src/shared/ui';
 import { TimuScreen } from './src/timu/Timu';
 
 /** The card the person signs in on, under the Timu sunrise. */
@@ -49,7 +52,7 @@ function Welcome({ title, intro, children }: { title: string; intro: string; chi
         <View
           style={{
             height: 130,
-            backgroundColor: '#bdeacf',
+            backgroundColor: c.sky,
             overflow: 'hidden',
             alignItems: 'flex-end',
             justifyContent: 'center',
@@ -100,12 +103,19 @@ function Login({
 
 type AppId = 'mail' | 'timu' | 'calendar' | 'settings';
 
+/** The tab shown, kept when the apps are drawn anew in another theme. */
+let lastApp: AppId = 'mail';
+
 /** Mail, Timu, the calendar and the settings, a tab each; each stays as it was while another is shown. */
 function Apps({ session, accounts }: { session: Session; accounts: Omit<Accounts, 'manage'> }) {
-  const [app, setApp] = useState<AppId>('mail');
+  const [app, setAppState] = useState<AppId>(lastApp);
+  const setApp = (next: AppId) => {
+    lastApp = next;
+    setAppState(next);
+  };
   // Timu opens at once: its calls ring whichever tab is shown. The calendar opens the first time it
   // is asked for. Each then stays.
-  const [opened, setOpened] = useState<Set<AppId>>(() => new Set(['mail', 'timu']));
+  const [opened, setOpened] = useState<Set<AppId>>(() => new Set(['mail', 'timu', lastApp]));
   const tabs: { id: AppId; label: string; icon: IconName }[] = [
     { id: 'mail', label: t.mailTab, icon: 'mail' },
     { id: 'timu', label: t.timuTab, icon: 'message-circle' },
@@ -157,8 +167,8 @@ function Apps({ session, accounts }: { session: Session; accounts: Omit<Accounts
                 }}
                 style={s.tabItem}
               >
-                <Icon name={tab.icon} size={22} color={active ? violet : '#716a80'} />
-                <Text style={[s.tabLabel, active && { color: violet }]}>{tab.label}</Text>
+                <Icon name={tab.icon} size={22} color={active ? c.accentText : c.subtle} />
+                <Text style={[s.tabLabel, active && { color: c.accentText }]}>{tab.label}</Text>
               </Pressable>
             );
           })}
@@ -177,6 +187,25 @@ export default function App() {
   const [list, setList] = useState<SavedAccount[]>([]);
   // Adding an account: the one that was in use, to go back to.
   const [adding, setAdding] = useState<string | null | undefined>(undefined);
+  // Light or dark, as chosen in the settings: the apps are drawn anew when it changes.
+  const [scheme, setScheme] = useState(currentScheme);
+  const theme = useRef<ThemeChoice>('system');
+  function applyTheme(choice: ThemeChoice) {
+    theme.current = choice;
+    const next = schemeOf(choice);
+    applyScheme(next);
+    setScheme(next);
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once; applyTheme only sets state.
+  useEffect(() => {
+    const stop = onPreferencesChange((prefs) => prefs.theme !== theme.current && applyTheme(prefs.theme));
+    // The phone's own choice, followed when the settings say so.
+    const sub = Appearance.addChangeListener(() => theme.current === 'system' && applyTheme('system'));
+    return () => {
+      stop();
+      sub.remove();
+    };
+  }, []);
 
   /** The session of the account in use, renewed; signing in when there is none. */
   function restore() {
@@ -213,7 +242,9 @@ export default function App() {
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, at launch.
   useEffect(() => {
-    void loadAccounts().then((accounts) => {
+    // The theme first, so that nothing shows in the other one.
+    void Promise.all([loadAccounts(), loadPreferences()]).then(([accounts, prefs]) => {
+      applyTheme(prefs.theme);
       setList(accounts);
       restore();
     });
@@ -230,6 +261,7 @@ export default function App() {
     setAskingInstance(false);
   }
   async function switchAccount(id: string) {
+    lastApp = 'mail';
     await switchTo(id);
     setList(savedAccounts());
     restore();
@@ -268,7 +300,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={s.screen}>
-        <StatusBar style="dark" />
+        <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
         <KeyboardAvoidingView style={s.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           {!session && (
             <View style={s.bar}>
@@ -276,10 +308,10 @@ export default function App() {
             </View>
           )}
           {session === undefined ? (
-            <ActivityIndicator accessibilityLabel={t.loading} color="#6142b6" style={{ flex: 1 }} />
+            <ActivityIndicator accessibilityLabel={t.loading} color={c.accentText} style={{ flex: 1 }} />
           ) : session ? (
             <Apps
-              key={currentAccount()}
+              key={`${currentAccount()}/${scheme}`}
               session={session}
               accounts={{
                 list,

@@ -4,6 +4,7 @@ import { locale, t } from '../i18n';
 import type { Address } from '../mail/compose';
 import { loadPreferences, onPreferencesChange } from '../settings/prefs';
 import type { Session } from '../shared/auth';
+import { themed } from '../shared/theme';
 import { errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { type CalendarSource, connectCalendar, type Scope } from './calendar';
 import { DayView } from './DayView';
@@ -67,7 +68,7 @@ export function CalendarScreen({ session }: { session: Session }) {
   if (!source.value.hasCalendars) {
     return (
       <View style={[cs.screen, { alignItems: 'center', justifyContent: 'center', gap: 10 }]}>
-        <Icon name="calendar" size={32} color={c.accent} />
+        <Icon name="calendar" size={32} color={c.accentText} />
         <Text style={cs.cardMeta}>{t.noCalendar}</Text>
       </View>
     );
@@ -355,7 +356,7 @@ function Agenda({ source }: { source: CalendarSource }) {
           onPress={() => setEditing({ event: null, scope: 'series', start: day })}
           style={({ pressed }) => [cs.fab, pressed && { opacity: 0.8 }]}
         >
-          <Icon name="plus" size={26} color="#fff" />
+          <Icon name="plus" size={26} color={c.onAccent} />
         </Pressable>
       )}
       <Toast notice={notice} dismiss={dismiss} />
@@ -365,13 +366,15 @@ function Agenda({ source }: { source: CalendarSource }) {
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
-const todayButton = {
-  width: 30,
-  height: 30,
-  borderRadius: 8,
-  borderWidth: 1.5,
-  borderColor: c.ink,
-  alignItems: 'center' as const,
-  justifyContent: 'center' as const,
-  marginHorizontal: 6,
-};
+const { todayButton } = themed(() => ({
+  todayButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: c.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: 6,
+  },
+}));

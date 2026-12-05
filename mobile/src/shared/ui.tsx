@@ -1,12 +1,11 @@
 import Feather from '@expo/vector-icons/Feather';
 import { type ComponentProps, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native';
 import { t } from '../i18n';
+import { c, themed } from './theme';
 
-const ink = '#241f37';
-export const violet = '#6142b6';
 export type IconName = ComponentProps<typeof Feather>['name'];
-export function Icon({ name, size = 20, color = ink }: { name: IconName; size?: number; color?: string }) {
+export function Icon({ name, size = 20, color = c.ink }: { name: IconName; size?: number; color?: string }) {
   return (
     <Feather accessible={false} aria-hidden importantForAccessibility="no" name={name} size={size} color={color} />
   );
@@ -26,7 +25,7 @@ export function IconButton({
   label,
   onPress,
   disabled,
-  color = ink,
+  color = c.ink,
   active,
 }: {
   icon: IconName;
@@ -43,7 +42,11 @@ export function IconButton({
       accessibilityState={{ disabled, ...(active !== undefined && { selected: active }) }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [s.iconButton, active && { backgroundColor: '#e6def8' }, (pressed || disabled) && s.dim]}
+      style={({ pressed }) => [
+        s.iconButton,
+        active && { backgroundColor: c.accentSoft },
+        (pressed || disabled) && s.dim,
+      ]}
     >
       <Icon name={icon} color={color} />
     </Pressable>
@@ -67,7 +70,7 @@ export function Toast({ notice, dismiss }: { notice: Notice | null; dismiss: () 
   return (
     <View pointerEvents="box-none" style={s.toastWrap}>
       <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={s.toast}>
-        <Text style={[s.white, { flex: 1, fontSize: 15 }]}>{notice.text}</Text>
+        <Text style={{ color: c.onInverse, flex: 1, fontSize: 15 }}>{notice.text}</Text>
         {notice.undo && (
           <Pressable
             accessibilityRole="button"
@@ -80,7 +83,7 @@ export function Toast({ notice, dismiss }: { notice: Notice | null; dismiss: () 
               pressed && s.pressed,
             ]}
           >
-            <Text style={{ color: '#d7c8ff', fontWeight: '700', fontSize: 15 }}>{t.undo}</Text>
+            <Text style={{ color: c.inverseAccent, fontWeight: '700', fontSize: 15 }}>{t.undo}</Text>
           </Pressable>
         )}
       </View>
@@ -88,20 +91,12 @@ export function Toast({ notice, dismiss }: { notice: Notice | null; dismiss: () 
   );
 }
 
-const avatarColors = [
-  ['#eee8ff', '#5a389e'],
-  ['#e0efe9', '#27654e'],
-  ['#ffe7dc', '#91492a'],
-  ['#e2edf9', '#386089'],
-  ['#f6e2eb', '#883c60'],
-];
-
 export function Avatar({ name, address }: { name?: string | null; address?: string }) {
   const title = name?.trim() || address?.split('@')[0] || '?';
   const words = title.split(/[\s._-]+/).filter(Boolean);
   const initials = ((words[0]?.[0] ?? '?') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
   const hash = Array.from(address || title).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
-  const [backgroundColor, color] = avatarColors[hash % avatarColors.length];
+  const [backgroundColor, color] = c.avatars[hash % c.avatars.length];
   return (
     <View
       accessible={false}
@@ -159,7 +154,7 @@ export function Action({
   icon?: IconName;
   danger?: boolean;
 }) {
-  const color = primary ? '#fff' : danger ? '#a32d43' : violet;
+  const color = primary ? c.onAccent : danger ? c.danger : c.accentText;
   return (
     <Pressable
       accessibilityRole="button"
@@ -188,44 +183,44 @@ export function Loading({ error, retry }: { error?: string; retry: () => void })
   }
   return (
     <View style={[s.content, s.inline]}>
-      <ActivityIndicator color={violet} />
+      <ActivityIndicator color={c.accentText} />
       <Text style={s.muted}>{t.loading}</Text>
     </View>
   );
 }
 
-export const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#f0edf8' },
-  page: { width: '100%', maxWidth: 760, alignSelf: 'center', flex: 1, backgroundColor: '#fff' },
+export const s = themed(() => ({
+  screen: { flex: 1, backgroundColor: c.screen },
+  page: { width: '100%', maxWidth: 760, alignSelf: 'center', flex: 1, backgroundColor: c.card },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 19,
     paddingVertical: 6,
-    backgroundColor: '#f2eefb',
+    backgroundColor: c.tint,
   },
-  brand: { fontWeight: '700', fontSize: 23, letterSpacing: -1.2, color: ink },
+  brand: { fontWeight: '700', fontSize: 23, letterSpacing: -1.2, color: c.ink },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   content: { padding: 22, gap: 14 },
-  title: { fontSize: 32, lineHeight: 39, letterSpacing: -1.15, fontWeight: '700', color: ink },
-  text: { fontSize: 16, lineHeight: 25, color: '#332e41' },
-  muted: { fontSize: 14, lineHeight: 20, color: '#686376' },
-  error: { fontSize: 15, color: '#a32d43' },
+  title: { fontSize: 32, lineHeight: 39, letterSpacing: -1.15, fontWeight: '700', color: c.ink },
+  text: { fontSize: 16, lineHeight: 25, color: c.text },
+  muted: { fontSize: 14, lineHeight: 20, color: c.subtle },
+  error: { fontSize: 15, color: c.danger },
   card2: {
     marginHorizontal: 14,
     marginVertical: 5,
     padding: 14,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#eeebf1',
-    backgroundColor: '#fff',
+    borderColor: c.line,
+    backgroundColor: c.card,
   },
-  suggestions: { borderBottomWidth: 1, borderColor: '#eeebf1', backgroundColor: '#faf8fd', paddingVertical: 4 },
+  suggestions: { borderBottomWidth: 1, borderColor: c.line, backgroundColor: c.fill, paddingVertical: 4 },
   suggestion: { paddingHorizontal: 22, paddingVertical: 8, minHeight: 56 },
   subTab: { minHeight: 34, paddingHorizontal: 12, borderRadius: 17, justifyContent: 'center' },
-  subTabActive: { backgroundColor: '#fff' },
-  subTabText: { fontSize: 14, fontWeight: '600', color: '#5d5670' },
+  subTabActive: { backgroundColor: c.card },
+  subTabText: { fontSize: 14, fontWeight: '600', color: c.subtle },
   labelChip: {
     fontSize: 12,
     fontWeight: '600',
@@ -234,7 +229,7 @@ export const s = StyleSheet.create({
     borderRadius: 10,
     overflow: 'hidden',
   },
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(25,18,42,0.38)', justifyContent: 'flex-end' },
+  sheetBackdrop: { flex: 1, backgroundColor: c.backdrop, justifyContent: 'flex-end' },
   sheet: {
     gap: 14,
     width: '100%',
@@ -244,13 +239,13 @@ export const s = StyleSheet.create({
     paddingBottom: 32,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    backgroundColor: '#fff',
+    backgroundColor: c.card,
   },
   url: {
     fontFamily: 'monospace',
     fontSize: 12,
-    color: '#5d5670',
-    backgroundColor: '#f6f4fa',
+    color: c.subtle,
+    backgroundColor: c.fill,
     padding: 10,
     borderRadius: 10,
   },
@@ -263,14 +258,14 @@ export const s = StyleSheet.create({
     paddingLeft: 12,
     paddingRight: 8,
     borderRadius: 16,
-    backgroundColor: '#f0ebfa',
+    backgroundColor: c.accentSoft,
   },
-  recipientText: { fontSize: 15, color: ink, flexShrink: 1 },
-  tabBar: { flexDirection: 'row', borderTopWidth: 1, borderColor: '#eeebf1', backgroundColor: '#fff' },
+  recipientText: { fontSize: 15, color: c.ink, flexShrink: 1 },
+  tabBar: { flexDirection: 'row', borderTopWidth: 1, borderColor: c.line, backgroundColor: c.card },
   tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 56 },
-  tabLabel: { fontSize: 12, fontWeight: '600', color: '#716a80' },
+  tabLabel: { fontSize: 12, fontWeight: '600', color: c.subtle },
   pickerDay: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 40, borderRadius: 20 },
-  chosen: { backgroundColor: '#efe9fb' },
+  chosen: { backgroundColor: c.accentSoft },
   badge: {
     minWidth: 22,
     paddingHorizontal: 6,
@@ -280,12 +275,12 @@ export const s = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     lineHeight: 22,
-    color: '#fff',
-    backgroundColor: violet,
+    color: c.onAccent,
+    backgroundColor: c.accent,
   },
-  badgeActive: { color: violet, backgroundColor: '#fff' },
-  warning: { alignItems: 'flex-start', padding: 12, borderRadius: 12, backgroundColor: '#fbeef0' },
-  bold: { color: ink, fontWeight: '600', fontSize: 17 },
+  badgeActive: { color: c.accentText, backgroundColor: c.onAccent },
+  warning: { alignItems: 'flex-start', padding: 12, borderRadius: 12, backgroundColor: c.dangerSoft },
+  bold: { color: c.ink, fontWeight: '600', fontSize: 17 },
   action: {
     gap: 9,
     flexDirection: 'row',
@@ -295,17 +290,17 @@ export const s = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 16,
     borderRadius: 12,
-    backgroundColor: '#f2eefb',
+    backgroundColor: c.tint,
   },
-  primary: { backgroundColor: violet },
-  danger: { backgroundColor: '#fbe9ec' },
+  primary: { backgroundColor: c.accent },
+  danger: { backgroundColor: c.dangerSoft },
   dim: { opacity: 0.55 },
-  actionText: { color: violet, fontSize: 15, fontWeight: '600' },
-  white: { color: '#fff' },
+  actionText: { color: c.accentText, fontSize: 15, fontWeight: '600' },
+  white: { color: c.onAccent },
   pressed: { opacity: 0.65 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
   avatar: { width: 41, height: 41, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  masthead: { backgroundColor: '#f2eefb', paddingHorizontal: 22, paddingTop: 16, paddingBottom: 22, gap: 10 },
+  masthead: { backgroundColor: c.tint, paddingHorizontal: 22, paddingTop: 16, paddingBottom: 22, gap: 10 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   chip: {
     alignSelf: 'flex-start',
@@ -316,36 +311,36 @@ export const s = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 13,
     borderRadius: 22,
-    backgroundColor: '#fff',
+    backgroundColor: c.card,
     borderWidth: 1,
-    borderColor: '#dfd8ec',
+    borderColor: c.edge,
   },
-  chipText: { color: '#4b405e', fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  chipText: { color: c.soft, fontSize: 14, fontWeight: '600', flexShrink: 1 },
   section: {
     paddingHorizontal: 22,
     paddingTop: 21,
     paddingBottom: 5,
     fontSize: 13,
     fontWeight: '600',
-    color: '#736b84',
+    color: c.subtle,
   },
   entry: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 20, paddingTop: 14 },
-  entryBody: { flex: 1, gap: 3, paddingBottom: 14, borderBottomWidth: 1, borderColor: '#eeebf1' },
-  sender: { flex: 1, color: ink, fontSize: 14, lineHeight: 20 },
-  subject: { fontSize: 16, lineHeight: 21, color: ink },
-  snippet: { color: '#696576', fontSize: 14, lineHeight: 20 },
-  time: { color: '#716a80', fontSize: 12, fontVariant: ['tabular-nums'] },
-  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: violet },
+  entryBody: { flex: 1, gap: 3, paddingBottom: 14, borderBottomWidth: 1, borderColor: c.line },
+  sender: { flex: 1, color: c.ink, fontSize: 14, lineHeight: 20 },
+  subject: { fontSize: 16, lineHeight: 21, color: c.ink },
+  snippet: { color: c.subtle, fontSize: 14, lineHeight: 20 },
+  time: { color: c.subtle, fontSize: 12, fontVariant: ['tabular-nums'] },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: c.accent },
   card: {
     borderWidth: 1,
-    borderColor: '#e6e1ed',
+    borderColor: c.line,
     borderRadius: 18,
     overflow: 'hidden',
-    backgroundColor: '#fff',
+    backgroundColor: c.card,
   },
   reply: {
-    backgroundColor: '#f6f3fb',
-    borderColor: '#e5dff0',
+    backgroundColor: c.tint,
+    borderColor: c.edge,
     borderWidth: 1,
     padding: 18,
     gap: 10,
@@ -353,25 +348,25 @@ export const s = StyleSheet.create({
     marginTop: 10,
   },
   input: {
-    backgroundColor: '#fff',
-    borderColor: '#d8d1e4',
+    backgroundColor: c.card,
+    borderColor: c.edge,
     borderWidth: 1,
     borderRadius: 12,
     minHeight: 106,
     textAlignVertical: 'top',
     padding: 14,
     fontSize: 16,
-    color: ink,
+    color: c.ink,
   },
   attachment: {
     minHeight: 48,
     paddingLeft: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#e5dff0',
-    backgroundColor: '#faf8fd',
+    borderColor: c.edge,
+    backgroundColor: c.fill,
   },
-  quote: { borderLeftWidth: 3, borderColor: '#dcd3ec', paddingLeft: 12, lineHeight: 21 },
+  quote: { borderLeftWidth: 3, borderColor: c.edge, paddingLeft: 12, lineHeight: 21 },
   toastWrap: { position: 'absolute', left: 0, right: 0, bottom: 18, alignItems: 'center', paddingHorizontal: 16 },
   toast: {
     flexDirection: 'row',
@@ -383,7 +378,7 @@ export const s = StyleSheet.create({
     paddingLeft: 18,
     paddingRight: 8,
     borderRadius: 16,
-    backgroundColor: '#2c2540',
+    backgroundColor: c.inverse,
   },
   field: {
     flexDirection: 'row',
@@ -392,10 +387,10 @@ export const s = StyleSheet.create({
     minHeight: 50,
     paddingHorizontal: 22,
     borderBottomWidth: 1,
-    borderColor: '#eeebf1',
+    borderColor: c.line,
   },
-  fieldLabel: { width: 42, color: '#686376', fontSize: 15 },
-  fieldInput: { flex: 1, minHeight: 48, fontSize: 16, color: ink, paddingVertical: 10 },
+  fieldLabel: { width: 42, color: c.subtle, fontSize: 15 },
+  fieldInput: { flex: 1, minHeight: 48, fontSize: 16, color: c.ink, paddingVertical: 10 },
   fab: {
     position: 'absolute',
     right: 20,
@@ -406,8 +401,8 @@ export const s = StyleSheet.create({
     minHeight: 54,
     paddingHorizontal: 20,
     borderRadius: 18,
-    backgroundColor: violet,
-    shadowColor: '#2c1d5c',
+    backgroundColor: c.accent,
+    shadowColor: c.shadow,
     shadowOpacity: 0.25,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
@@ -420,11 +415,11 @@ export const s = StyleSheet.create({
     minHeight: 40,
     paddingHorizontal: 13,
     borderRadius: 20,
-    backgroundColor: '#fff',
+    backgroundColor: c.card,
     borderWidth: 1,
-    borderColor: '#dfd8ec',
+    borderColor: c.edge,
   },
-  tabActive: { backgroundColor: violet, borderColor: violet },
+  tabActive: { backgroundColor: c.accent, borderColor: c.accent },
   search: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -432,13 +427,13 @@ export const s = StyleSheet.create({
     minHeight: 46,
     paddingHorizontal: 13,
     borderRadius: 14,
-    backgroundColor: '#fff',
+    backgroundColor: c.card,
     borderWidth: 1,
-    borderColor: '#dfd8ec',
+    borderColor: c.edge,
   },
   code: {
-    color: '#493584',
-    backgroundColor: '#ede7fb',
+    color: c.accentText,
+    backgroundColor: c.accentSoft,
     borderRadius: 10,
     overflow: 'hidden',
     padding: 12,
@@ -448,4 +443,4 @@ export const s = StyleSheet.create({
     letterSpacing: 3,
     fontVariant: ['tabular-nums'],
   },
-});
+}));

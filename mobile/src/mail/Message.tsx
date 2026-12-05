@@ -11,7 +11,8 @@ import {
   View,
 } from 'react-native';
 import { formatSize, fullDate, listDate, plural, t } from '../i18n';
-import { Action, Avatar, errorText, Icon, IconButton, Loading, s, useLoad, violet } from '../shared/ui';
+import { c } from '../shared/theme';
+import { Action, Avatar, errorText, Icon, IconButton, Loading, s, useLoad } from '../shared/ui';
 import {
   type Address,
   type Attachment,
@@ -123,7 +124,7 @@ export function ThreadView({
             onPress={back}
             style={[s.inline, { minHeight: 44, flexShrink: 1 }]}
           >
-            <Icon name="arrow-left" size={18} color={violet} />
+            <Icon name="arrow-left" size={18} color={c.accentText} />
             <Text numberOfLines={1} style={s.actionText}>
               {view.name}
             </Text>
@@ -132,7 +133,7 @@ export function ThreadView({
             <IconButton
               label={isFlagged ? t.unflag : t.flag}
               icon="star"
-              color={isFlagged ? '#c27a00' : undefined}
+              color={isFlagged ? c.star : undefined}
               active={isFlagged}
               onPress={toggleFlag}
             />
@@ -278,7 +279,7 @@ function MessageCard({
         <View style={{ flex: 1, gap: 3 }}>
           <View style={s.between}>
             <Text numberOfLines={1} style={[s.bold, { flexShrink: 1 }]}>
-              {draft && <Text style={{ color: '#a32d43' }}>{t.draftPrefix}</Text>}
+              {draft && <Text style={{ color: c.danger }}>{t.draftPrefix}</Text>}
               {name}
             </Text>
             <Text style={s.time}>{shortDate(m.receivedAt)}</Text>
@@ -355,7 +356,7 @@ function LinkSheet({ url, text, close, open }: { url: string; text: string; clos
           </Text>
           {(mismatch || target?.foreign) && (
             <View accessibilityRole="alert" style={[s.inline, s.warning]}>
-              <Icon name="alert-triangle" size={16} color="#a32d43" />
+              <Icon name="alert-triangle" size={16} color={c.danger} />
               <Text style={[s.error, { flex: 1 }]}>{mismatch ? t.linkMismatch(text.trim()) : t.linkForeign}</Text>
             </View>
           )}
@@ -424,7 +425,7 @@ function QuoteToggle({ shown, toggle }: { shown: boolean; toggle: () => void }) 
       onPress={toggle}
       style={({ pressed }) => [s.inline, { alignSelf: 'flex-start', minHeight: 40 }, pressed && s.pressed]}
     >
-      <Icon name={shown ? 'chevron-up' : 'more-horizontal'} size={18} color={violet} />
+      <Icon name={shown ? 'chevron-up' : 'more-horizontal'} size={18} color={c.accentText} />
       <Text style={s.actionText}>{shown ? t.hideQuote : t.showQuote}</Text>
     </Pressable>
   );
@@ -545,19 +546,19 @@ function HtmlBody({
     return <>{fallback}</>;
   }
   if (!prepared) {
-    return <ActivityIndicator accessibilityLabel={t.loadingMessage} color={violet} style={{ padding: 24 }} />;
+    return <ActivityIndicator accessibilityLabel={t.loadingMessage} color={c.accentText} style={{ padding: 24 }} />;
   }
   return (
     <View style={{ gap: 10 }}>
       {message.unverified && (
         <View accessibilityRole="alert" style={[s.inline, s.warning]}>
-          <Icon name="alert-triangle" size={16} color="#a32d43" />
+          <Icon name="alert-triangle" size={16} color={c.danger} />
           <Text style={[s.error, { flex: 1 }]}>{t.unverifiedSender}</Text>
         </View>
       )}
       {prepared.blockedImages > 0 && images === null && !untrusted && (
         <View style={[s.inline, s.attachment, { paddingRight: 6 }]}>
-          <Icon name="image" size={16} color="#736b84" />
+          <Icon name="image" size={16} color={c.subtle} />
           <Text style={[s.muted, { flex: 1 }]}>{t.imagesHidden}</Text>
           <Action label={fetching ? t.loading : t.showImages} onPress={showImages} disabled={fetching} />
         </View>
@@ -607,12 +608,12 @@ function Attachments({ inbox, list }: { inbox: Inbox; list: Attachment[] }) {
           onPress={() => inbox.download(a).catch((e) => setError(errorText(e)))}
           style={({ pressed }) => [s.inline, s.attachment, { paddingRight: 12 }, pressed && s.pressed]}
         >
-          <Icon name="paperclip" size={16} color={violet} />
+          <Icon name="paperclip" size={16} color={c.accentText} />
           <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
             {a.name || t.attachment}
           </Text>
           <Text style={s.time}>{formatSize(a.size)}</Text>
-          {web && <Icon name="download" size={16} color={violet} />}
+          {web && <Icon name="download" size={16} color={c.accentText} />}
         </Pressable>
       ))}
       {!web && <Text style={s.muted}>{t.attachmentsOnWeb}</Text>}

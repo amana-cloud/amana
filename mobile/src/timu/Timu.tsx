@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Image, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { t } from '../i18n';
 import type { Session } from '../shared/auth';
-import { c } from '../shared/theme';
+import { c, themed } from '../shared/theme';
 import { Action, Avatar, errorText, Icon, Loading, useLoad } from '../shared/ui';
 import { ConversationView } from './ConversationView';
 import { CallScreen } from './call/CallScreen';
@@ -29,7 +29,7 @@ export function TimuScreen({ session }: { session: Session }) {
   if (source.error) {
     return (
       <View style={[styles.screen, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 30 }]}>
-        <Icon name="message-circle" size={32} color={c.accent} />
+        <Icon name="message-circle" size={32} color={c.accentText} />
         <Text style={[styles.muted, { textAlign: 'center' }]}>{t.timuUnavailable}</Text>
         <Action label={t.retry} onPress={source.retry} />
       </View>
@@ -323,7 +323,7 @@ function Row({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && { backgroundColor: '#efedf3' }]}
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: c.fill }]}
     >
       {peer ? (
         <View style={{ transform: [{ scale: 0.8 }], margin: -4 }}>
@@ -339,7 +339,7 @@ function Row({
           {title}
         </Text>
         {typing.length > 0 && (
-          <Text numberOfLines={1} style={[styles.muted, { fontSize: 13, color: c.accent }]}>
+          <Text numberOfLines={1} style={[styles.muted, { fontSize: 13, color: c.accentText }]}>
             {typing.length > 1 ? t.typingMany : t.typingOne(typing[0])}
           </Text>
         )}
@@ -358,7 +358,7 @@ function Row({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   screen: { flex: 1, backgroundColor: c.canvas },
   cover: {
     height: 112,
@@ -366,9 +366,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 14,
     overflow: 'hidden',
-    backgroundColor: '#bdeacf',
+    backgroundColor: c.sky,
   },
-  title: { fontSize: 32, lineHeight: 36, fontWeight: '800', letterSpacing: -2, color: '#142f31' },
+  title: { fontSize: 32, lineHeight: 36, fontWeight: '800', letterSpacing: -2, color: c.skyInk },
   section: {
     paddingHorizontal: 20,
     paddingBottom: 6,
@@ -386,7 +386,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ecebf0',
+    backgroundColor: c.fill,
   },
   badge: {
     minWidth: 22,
@@ -397,6 +397,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: c.accent,
   },
-  badgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  badgeText: { color: c.onAccent, fontSize: 12, fontWeight: '700' },
   muted: { fontSize: 14, lineHeight: 20, color: c.muted },
-});
+}));

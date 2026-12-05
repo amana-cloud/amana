@@ -1,6 +1,7 @@
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
+import { themed } from '../shared/theme';
 import { isoDate } from './dates';
 import { bandBars, isToday, placeDay } from './layout';
 import { capitalized, isOff, myStatus, Tint, time, useSwipe } from './parts';
@@ -80,11 +81,11 @@ export function WeekView({
               onPress={() => openDay(day)}
               style={({ pressed }) => [{ flex: 1, alignItems: 'center', gap: 2 }, pressed && { opacity: 0.6 }]}
             >
-              <Text style={[cs.weekday, today && { color: c.accent }]}>
+              <Text style={[cs.weekday, today && { color: c.accentText }]}>
                 {weekdayShort.format(day).replace('.', '').slice(0, 2)}
               </Text>
               <View style={[week.date, today && { backgroundColor: c.accent }]}>
-                <Text style={[week.dateText, today && { color: '#fff' }]}>{day.getDate()}</Text>
+                <Text style={[week.dateText, today && { color: c.onAccent }]}>{day.getDate()}</Text>
               </View>
             </Pressable>
           );
@@ -138,7 +139,7 @@ export function WeekView({
                   const hour = Math.floor(e.nativeEvent.locationY / HOUR);
                   createAt?.(new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour));
                 }}
-                style={[week.column, today && { backgroundColor: '#faf8ff' }]}
+                style={[week.column, today && { backgroundColor: c.tint }]}
               >
                 {HOURS.map((h) => (
                   <View key={h} style={[week.hourLine, { top: h * HOUR }]} />
@@ -194,7 +195,7 @@ export function WeekView({
   );
 }
 
-const week = StyleSheet.create({
+const week = themed(() => ({
   head: {
     flexDirection: 'row',
     paddingBottom: 8,
@@ -241,4 +242,4 @@ const week = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: c.now,
   },
-});
+}));

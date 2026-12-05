@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, BackHandler, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { composeLabels, listDate, plural, t } from '../i18n';
 import type { Session } from '../shared/auth';
+import { c } from '../shared/theme';
 import {
   Action,
   Avatar,
@@ -14,7 +15,6 @@ import {
   s,
   Toast,
   useLoad,
-  violet,
 } from '../shared/ui';
 import { Composer } from './Composer';
 import { type ComposeKind, emptyOutgoing, forwardDraft, type Outgoing, replyDraft, signed } from './compose';
@@ -657,7 +657,7 @@ function AccountScreen({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: 110 }}
         refreshControl={
-          <RefreshControl refreshing={list.busy && !!list.page} onRefresh={list.refresh} tintColor={violet} />
+          <RefreshControl refreshing={list.busy && !!list.page} onRefresh={list.refresh} tintColor={c.accentText} />
         }
       >
         {selecting ? (
@@ -673,11 +673,11 @@ function AccountScreen({
         ) : (
           <Masthead title={title} refresh={list.refresh} openMenu={() => setMenu(true)}>
             <View style={s.search}>
-              <Icon name="search" size={18} color="#736b84" />
+              <Icon name="search" size={18} color={c.subtle} />
               <TextInput
                 accessibilityLabel={t.search}
                 placeholder={t.searchIn(view.name)}
-                placeholderTextColor="#8a8497"
+                placeholderTextColor={c.muted}
                 value={query}
                 onChangeText={setQuery}
                 onSubmitEditing={() => setSearch(query)}
@@ -784,7 +784,7 @@ function AccountScreen({
           onPress={() => compose('new', emptyOutgoing)}
           style={({ pressed }) => [s.fab, pressed && s.pressed]}
         >
-          <Icon name="edit-3" color="#fff" />
+          <Icon name="edit-3" color={c.onAccent} />
           <Text style={[s.actionText, s.white]}>{t.write}</Text>
         </Pressable>
       )}
@@ -854,7 +854,7 @@ function SelectionBar({
         <IconButton
           label={starred ? t.unflag : t.flag}
           icon="star"
-          color={starred ? '#c27a00' : undefined}
+          color={starred ? c.star : undefined}
           onPress={() => bulk.star(!starred)}
         />
         {view.folder &&
@@ -934,7 +934,7 @@ function MessageList({
   if (!page.list.length) {
     return (
       <View style={[s.content, { alignItems: 'center', paddingVertical: 60 }]}>
-        <Icon name={search ? 'search' : ((view as Tab).icon ?? 'inbox')} size={32} color={violet} />
+        <Icon name={search ? 'search' : ((view as Tab).icon ?? 'inbox')} size={32} color={c.accentText} />
         <Text style={s.muted}>{search ? t.noMatch(search) : t.emptyFolder}</Text>
       </View>
     );
@@ -973,8 +973,8 @@ function MessageList({
               style={({ pressed }) => [s.entry, isChosen && s.chosen, pressed && s.pressed]}
             >
               {isChosen ? (
-                <View style={[s.avatar, { backgroundColor: violet }]}>
-                  <Icon name="check" color="#fff" />
+                <View style={[s.avatar, { backgroundColor: c.accent }]}>
+                  <Icon name="check" color={c.onAccent} />
                 </View>
               ) : (
                 <Avatar name={person?.name} address={person?.email} />
@@ -986,16 +986,16 @@ function MessageList({
                     {count > 1 && <Text style={s.time}>{`  ${count}`}</Text>}
                   </Text>
                   <View style={s.inline}>
-                    {row.answered && <Icon name="corner-up-left" size={13} color="#716a80" />}
-                    {row.forwarded && <Icon name="corner-up-right" size={13} color="#716a80" />}
-                    {row.hasAttachment && <Icon name="paperclip" size={13} color="#716a80" />}
-                    {row.flagged && <Icon name="star" size={13} color="#c27a00" />}
+                    {row.answered && <Icon name="corner-up-left" size={13} color={c.subtle} />}
+                    {row.forwarded && <Icon name="corner-up-right" size={13} color={c.subtle} />}
+                    {row.hasAttachment && <Icon name="paperclip" size={13} color={c.subtle} />}
+                    {row.flagged && <Icon name="star" size={13} color={c.star} />}
                     {unread && <View accessibilityLabel={t.unread} style={s.dot} />}
                     <Text style={s.time}>{date.stamp}</Text>
                   </View>
                 </View>
                 <Text style={[s.subject, unread && { fontWeight: '600' }]} numberOfLines={1}>
-                  {m.keywords.$draft && <Text style={{ color: '#a32d43' }}>{t.draftPrefix}</Text>}
+                  {m.keywords.$draft && <Text style={{ color: c.danger }}>{t.draftPrefix}</Text>}
                   {m.subject || t.noSubject}
                 </Text>
                 {!!m.preview && (

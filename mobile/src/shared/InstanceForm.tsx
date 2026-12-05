@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { inExpoGo } from './expoGo';
 import { connectInstance, type Instance } from './instance';
 import { relayed, servingHost } from './relay';
+import { c } from './theme';
 import { Action, errorText, s } from './ui';
 
 /**
@@ -42,7 +43,7 @@ export function InstanceForm({ onChosen }: { onChosen: (chosen: Instance | null)
       <TextInput
         accessibilityLabel={t.instance}
         placeholder={t.instancePlaceholder}
-        placeholderTextColor="#8d879a"
+        placeholderTextColor={c.muted}
         value={address}
         onChangeText={setAddress}
         onSubmitEditing={submit}

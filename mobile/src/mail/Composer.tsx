@@ -12,7 +12,8 @@ import {
   View,
 } from 'react-native';
 import { formatSize, t } from '../i18n';
-import { Action, Avatar, errorText, Icon, IconButton, s, violet } from '../shared/ui';
+import { c } from '../shared/theme';
+import { Action, Avatar, errorText, Icon, IconButton, s } from '../shared/ui';
 import {
   type Address,
   addressText,
@@ -249,8 +250,8 @@ export function Composer({
     setText: (text: string) => setTyped((all) => ({ ...all, [name]: text })),
   });
   return (
-    <View style={{ flex: 1, backgroundColor: '#fff' }}>
-      <View style={[s.between, { backgroundColor: '#f2eefb', paddingHorizontal: 6, paddingVertical: 6, gap: 0 }]}>
+    <View style={{ flex: 1, backgroundColor: c.card }}>
+      <View style={[s.between, { backgroundColor: c.tint, paddingHorizontal: 6, paddingVertical: 6, gap: 0 }]}>
         <IconButton label={t.close} icon="x" onPress={leave} disabled={phase === 'sending'} />
         <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1, paddingLeft: 4 }]}>
           {t.composeTitles[kind]}
@@ -352,7 +353,7 @@ export function Composer({
           <TextInput
             accessibilityLabel={t.subject}
             placeholder={t.subject}
-            placeholderTextColor="#8a8497"
+            placeholderTextColor={c.muted}
             value={subject}
             onChangeText={setSubject}
             editable={editable}
@@ -367,7 +368,7 @@ export function Composer({
                 accessibilityLabel={`${u.name}, ${t.uploading}`}
                 style={[s.inline, s.attachment, { paddingRight: 12 }]}
               >
-                <ActivityIndicator color={violet} />
+                <ActivityIndicator color={c.accentText} />
                 <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
                   {u.name}
                 </Text>
@@ -376,7 +377,7 @@ export function Composer({
             ))}
             {attachments.map((a) => (
               <View key={a.blobId} style={[s.inline, s.attachment]}>
-                <Icon name="paperclip" size={16} color={violet} />
+                <Icon name="paperclip" size={16} color={c.accentText} />
                 <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
                   {a.name || t.attachment}
                 </Text>
@@ -394,7 +395,7 @@ export function Composer({
         <TextInput
           accessibilityLabel={t.body}
           placeholder={t.bodyPlaceholder}
-          placeholderTextColor="#8a8497"
+          placeholderTextColor={c.muted}
           multiline
           autoFocus={kind === 'reply' || kind === 'replyAll'}
           value={body}
@@ -426,7 +427,7 @@ export function Composer({
               pressed && s.pressed,
             ]}
           >
-            <Icon name="more-horizontal" size={18} color={violet} />
+            <Icon name="more-horizontal" size={18} color={c.accentText} />
             <Text style={s.actionText}>{kind === 'forward' ? t.showForwarded : t.showQuote}</Text>
           </Pressable>
         )}
@@ -501,7 +502,7 @@ function AddressField({
               <Text numberOfLines={1} style={s.recipientText}>
                 {a.name || a.email}
               </Text>
-              {editable && <Icon name="x" size={14} color="#5d5670" />}
+              {editable && <Icon name="x" size={14} color={c.subtle} />}
             </Pressable>
           ))}
           <TextInput

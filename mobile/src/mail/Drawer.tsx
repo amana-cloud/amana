@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { plural, t } from '../i18n';
-import { c } from '../shared/theme';
+import { c, themed } from '../shared/theme';
 import { Icon, type IconName } from '../shared/ui';
 
 /** An entry of the menu: a list of the mailbox, or another mailbox. */
@@ -105,8 +105,8 @@ export function Drawer({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(25,18,42,0.38)' },
+const styles = themed(() => ({
+  backdrop: { flex: 1, backgroundColor: c.backdrop },
   panel: {
     position: 'absolute',
     top: 0,
@@ -115,7 +115,7 @@ const styles = StyleSheet.create({
     backgroundColor: c.card,
     borderTopRightRadius: 20,
     borderBottomRightRadius: 20,
-    shadowColor: '#000',
+    shadowColor: c.shadow,
     shadowOpacity: 0.2,
     shadowRadius: 16,
     elevation: 16,
@@ -144,8 +144,8 @@ const styles = StyleSheet.create({
     borderRadius: 24,
   },
   itemOn: { backgroundColor: c.accentSoft },
-  pressed: { backgroundColor: '#f1eff5' },
+  pressed: { backgroundColor: c.fill },
   name: { flex: 1, fontSize: 15, color: c.ink },
-  nameOn: { color: c.accent, fontWeight: '700' },
+  nameOn: { color: c.accentText, fontWeight: '700' },
   count: { fontSize: 13, color: c.soft, fontVariant: ['tabular-nums'] },
-});
+}));

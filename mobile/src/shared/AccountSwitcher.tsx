@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { t } from '../i18n';
 import type { SavedAccount } from './accounts';
 import { instanceHost } from './instance';
-import { c } from './theme';
+import { c, themed } from './theme';
 import { Avatar, Icon } from './ui';
 
 /** What the account switcher shows and does: the accounts of this device, the one in use first. */
@@ -123,7 +123,7 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
               style={({ pressed }) => [styles.row, pressed && styles.pressed]}
             >
               <View style={styles.roundIcon}>
-                <Icon name="user-plus" size={18} color={c.accent} />
+                <Icon name="user-plus" size={18} color={c.accentText} />
               </View>
               <Text style={styles.rowName}>{t.addAccount}</Text>
             </Pressable>
@@ -144,8 +144,8 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(25,18,42,0.38)', justifyContent: 'flex-end' },
+const styles = themed(() => ({
+  backdrop: { flex: 1, backgroundColor: c.backdrop, justifyContent: 'flex-end' },
   sheet: {
     width: '100%',
     maxWidth: 620,
@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 28,
     backgroundColor: c.canvas,
   },
-  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#d6d2de', marginTop: 10 },
+  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: c.edge, marginTop: 10 },
   current: {
     alignItems: 'center',
     gap: 2,
@@ -189,5 +189,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: c.accentSoft,
   },
-  pressed: { backgroundColor: '#f1eff5' },
-});
+  pressed: { backgroundColor: c.fill },
+}));

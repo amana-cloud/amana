@@ -1,4 +1,5 @@
 import { store } from '../shared/store';
+import type { ThemeChoice } from '../shared/theme';
 
 /** The person's preferences on this device, kept between launches. */
 const KEY = 'amana-preferences';
@@ -8,9 +9,11 @@ export interface Preferences {
   calendarView: 'month' | 'week' | 'list' | 'day';
   /** The time zone the calendar shows (IANA name); null follows the device's. */
   timeZone: string | null;
+  /** Light or dark: the phone's choice, or one always. */
+  theme: ThemeChoice;
 }
 
-const DEFAULTS: Preferences = { calendarView: 'month', timeZone: null };
+const DEFAULTS: Preferences = { calendarView: 'month', timeZone: null, theme: 'system' };
 
 /** Those told of a change, as the calendar is, which stays open under the settings. */
 const listeners = new Set<(prefs: Preferences) => void>();

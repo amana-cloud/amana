@@ -17,7 +17,7 @@ import { lang, t } from '../i18n';
 import { serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { Session } from '../shared/auth';
 import { servingHost } from '../shared/relay';
-import { c } from '../shared/theme';
+import { c, currentScheme, schemeOf, themed } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { type Account, connectAccount, type Profile } from './account';
 import { loadPreferences, type Preferences, savePreferences } from './prefs';
@@ -25,7 +25,7 @@ import { loadPreferences, type Preferences, savePreferences } from './prefs';
 const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
 const LANGUAGES = { fr: 'Français', en: 'English' };
 
-type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone';
+type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone' | 'theme';
 
 export function SettingsScreen({ session, signOut }: { session: Session; signOut: () => void }) {
   const load = useCallback(() => connectAccount(session), [session]);
@@ -40,8 +40,15 @@ export function SettingsScreen({ session, signOut }: { session: Session; signOut
   return <Settings account={account.value} signOut={signOut} />;
 }
 
+/** The screen to open again once the app is drawn anew in the theme just chosen. */
+let reopen: Screen = 'home';
+
 function Settings({ account, signOut }: { account: Account; signOut: () => void }) {
-  const [screen, setScreen] = useState<Screen>('home');
+  const [screen, setScreen] = useState<Screen>(() => {
+    const first = reopen;
+    reopen = 'home';
+    return first;
+  });
   const [profile, setProfile] = useState<Profile | null>(null);
   const [signature, setSignature] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
@@ -69,6 +76,11 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
     { value: 'week', label: t.viewWeek },
     { value: 'list', label: t.viewList },
     { value: 'day', label: t.viewDay },
+  ] as const;
+  const themes = [
+    { value: 'system', label: t.themeSystem },
+    { value: 'light', label: t.themeLight },
+    { value: 'dark', label: t.themeDark },
   ] as const;
   const saved = (text = t.settingsSaved) => {
     setScreen('home');
@@ -121,6 +133,37 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
       />
     );
   }
+  if (screen === 'theme' && prefs) {
+    return (
+      <SubScreen title={t.themeLabel} back={() => setScreen('home')}>
+        <View style={styles.group}>
+          {themes.map((theme, i) => {
+            const on = prefs.theme === theme.value;
+            return (
+              <Pressable
+                key={theme.value}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on }}
+                aria-checked={on}
+                // The app is drawn anew in the theme chosen: this list opens again, to compare.
+                onPress={() => {
+                  if (schemeOf(theme.value) !== currentScheme()) {
+                    reopen = 'theme';
+                  }
+                  void savePreferences({ theme: theme.value }).then(setPrefs);
+                }}
+                style={({ pressed }) => [styles.row, i > 0 && styles.divided, pressed && styles.pressed]}
+              >
+                <Text style={[styles.label, on && { color: c.accentText, fontWeight: '700' }]}>{theme.label}</Text>
+                {on && <Icon name="check" size={18} color={c.accentText} />}
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={styles.hint}>{t.themeHint}</Text>
+      </SubScreen>
+    );
+  }
   if (screen === 'calendarView' && prefs) {
     return (
       <SubScreen title={t.calendarStartView} back={() => setScreen('home')}>
@@ -141,8 +184,8 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
                 }
                 style={({ pressed }) => [styles.row, i > 0 && styles.divided, pressed && styles.pressed]}
               >
-                <Text style={[styles.label, on && { color: c.accent, fontWeight: '700' }]}>{view.label}</Text>
-                {on && <Icon name="check" size={18} color={c.accent} />}
+                <Text style={[styles.label, on && { color: c.accentText, fontWeight: '700' }]}>{view.label}</Text>
+                {on && <Icon name="check" size={18} color={c.accentText} />}
               </Pressable>
             );
           })}
@@ -209,7 +252,13 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
         <AccountsSection />
 
         <Section title={t.settingsGeneral}>
-          <Row icon="globe" label={t.languageLabel} hint={t.languageFromDevice} value={LANGUAGES[lang]} />
+          <Row
+            icon="moon"
+            label={t.themeLabel}
+            value={themes.find((v) => v.value === prefs?.theme)?.label ?? ''}
+            onPress={prefs ? () => setScreen('theme') : undefined}
+          />
+          <Row divided icon="globe" label={t.languageLabel} hint={t.languageFromDevice} value={LANGUAGES[lang]} />
           <Row icon="info" label={t.versionLabel} value={Constants.expoConfig?.version ?? ''} divided />
         </Section>
 
@@ -268,7 +317,7 @@ function AccountsSection() {
                 </Text>
               </View>
               {inUse ? (
-                <Text style={[styles.value, { color: c.accent, fontWeight: '700' }]}>{t.accountInUse}</Text>
+                <Text style={[styles.value, { color: c.accentText, fontWeight: '700' }]}>{t.accountInUse}</Text>
               ) : (
                 <IconButton
                   label={t.removeAccount(a.name || a.email)}
@@ -290,7 +339,7 @@ function AccountsSection() {
                     setRemoving(null);
                     accounts.remove(a.id);
                   }}
-                  style={[styles.smallButton, { backgroundColor: '#fbe9ec' }]}
+                  style={[styles.smallButton, { backgroundColor: c.dangerSoft }]}
                 >
                   <Text style={{ color: c.danger, fontWeight: '700' }}>{t.removeAccountShort}</Text>
                 </Pressable>
@@ -333,7 +382,7 @@ function Row({
   const content = (
     <>
       <View style={styles.icon}>
-        <Icon name={icon} size={16} color={c.accent} />
+        <Icon name={icon} size={16} color={c.accentText} />
       </View>
       <View style={{ flex: 1 }}>
         {/* The label and its value on one line of text: same size, same baseline. */}
@@ -404,7 +453,7 @@ function SubScreen({
             onPress={save}
             style={({ pressed }) => [styles.save, (pressed || busy) && { opacity: 0.6 }]}
           >
-            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>{busy ? t.saving : t.save}</Text>
+            <Text style={{ color: c.onAccent, fontWeight: '700', fontSize: 15 }}>{busy ? t.saving : t.save}</Text>
           </Pressable>
         )}
       </View>
@@ -517,7 +566,7 @@ function Field({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themed(() => ({
   screen: { flex: 1, backgroundColor: c.canvas },
   title: { fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -1, color: c.ink, paddingHorizontal: 16 },
   section: {
@@ -559,8 +608,8 @@ const styles = StyleSheet.create({
   /** A row's value: the label's size, so that both sit on one line of text. */
   rowValue: { fontSize: 16, lineHeight: 22, color: c.muted, textAlign: 'right' },
   hint: { fontSize: 13, lineHeight: 18, color: c.muted, paddingHorizontal: 16 },
-  pressed: { backgroundColor: '#f1eff5' },
-  smallButton: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: '#f1eff5' },
+  pressed: { backgroundColor: c.fill },
+  smallButton: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: c.fill },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -569,4 +618,4 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   save: { minHeight: 38, paddingHorizontal: 18, borderRadius: 19, justifyContent: 'center', backgroundColor: c.accent },
-});
+}));
