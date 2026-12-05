@@ -1,5 +1,6 @@
-// Dev-server endpoints for the device authorization flow in Expo Go.
-// The user enters their password on the computer. Its form posts credentials directly to the provider.
+// Dev-server endpoints for signing in from Expo Go, whose phone can't reach the provider: the
+// password typed in the app (password grant), or the device authorization flow, where the user
+// enters their password on the computer and its form posts it directly to the provider.
 const { URLSearchParams } = require('node:url');
 
 const deviceGrant = 'urn:ietf:params:oauth:grant-type:device_code';
@@ -62,16 +63,25 @@ async function deviceAuth(req, res, next) {
       form.set('token', input.get('token'));
     } else if (req.url === '/expo-go/token') {
       const grant = input.get('grant_type');
-      if (grant !== deviceGrant && grant !== 'refresh_token') {
-        return fail(400, 'unsupported_grant_type');
-      }
-      const key = grant === deviceGrant ? 'device_code' : 'refresh_token';
-      if (!input.get(key)) {
-        return fail(400, 'invalid_request');
-      }
       endpoint = 'token';
       form.set('grant_type', grant);
-      form.set(key, input.get(key));
+      if (grant === 'password') {
+        // The username and password typed in the app, passed on as they came.
+        if (!input.get('username') || !input.get('password')) {
+          return fail(400, 'invalid_request');
+        }
+        form.set('username', input.get('username'));
+        form.set('password', input.get('password'));
+        form.set('scope', 'openid profile email offline_access');
+      } else if (grant === deviceGrant || grant === 'refresh_token') {
+        const key = grant === deviceGrant ? 'device_code' : 'refresh_token';
+        if (!input.get(key)) {
+          return fail(400, 'invalid_request');
+        }
+        form.set(key, input.get(key));
+      } else {
+        return fail(400, 'unsupported_grant_type');
+      }
     } else {
       return fail(400, 'invalid_request');
     }

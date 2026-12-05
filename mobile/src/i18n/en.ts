@@ -9,6 +9,7 @@ export const en: Messages = {
   insecureContext: 'To sign in, open Amana on localhost or over HTTPS.',
   badSignInConfig: 'Invalid sign-in configuration.',
   signInWithBrowser: 'Sign in with the browser',
+  signInWithCode: 'Sign in with a code',
   continueInBrowser: 'Continue in the browser',
   username: 'Username',
   password: 'Password',

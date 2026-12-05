@@ -11,7 +11,7 @@ import {
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 import { lang, t } from '../i18n';
-import { deviceEndpoints } from './expoGo';
+import { deviceEndpoints, inExpoGo } from './expoGo';
 import { instance } from './instance';
 import { store } from './store';
 
@@ -99,14 +99,21 @@ const SCOPES = ['openid', 'profile', 'email', 'offline_access'];
  * password to change, a second factor to set up): the provider's own pages handle those.
  */
 export async function signInWithPassword(username: string, password: string): Promise<Session> {
-  let discovery: Awaited<ReturnType<typeof fetchDiscoveryAsync>>;
-  try {
-    discovery = await fetchDiscoveryAsync(issuer());
-  } catch {
-    throw new Error(t.signInUnreachable);
-  }
-  if (!discovery.tokenEndpoint || discovery.discoveryDocument?.issuer !== issuer()) {
-    throw new Error(t.badSignInConfig);
+  // Expo Go reaches the provider through Metro, which relays the grant (dev/deviceAuth.js).
+  let discovery: Endpoints;
+  if (inExpoGo) {
+    discovery = deviceEndpoints();
+  } else {
+    let found: Awaited<ReturnType<typeof fetchDiscoveryAsync>>;
+    try {
+      found = await fetchDiscoveryAsync(issuer());
+    } catch {
+      throw new Error(t.signInUnreachable);
+    }
+    if (!found.tokenEndpoint || found.discoveryDocument?.issuer !== issuer()) {
+      throw new Error(t.badSignInConfig);
+    }
+    discovery = found;
   }
   const form = new URLSearchParams({
     grant_type: 'password',
@@ -117,7 +124,7 @@ export async function signInWithPassword(username: string, password: string): Pr
   });
   let res: Response;
   try {
-    res = await fetch(discovery.tokenEndpoint, {
+    res = await fetch(discovery.tokenEndpoint as string, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: form.toString(),
@@ -142,7 +149,7 @@ export async function signInWithPassword(username: string, password: string): Pr
     throw new Error(t.signInRefused);
   }
   await signedIn();
-  return createSession(TokenResponse.fromQueryParams(body), discovery, 'password');
+  return createSession(TokenResponse.fromQueryParams(body), discovery, inExpoGo ? 'device' : 'password');
 }
 
 /** The endpoints a kept session is renewed and revoked at, found again on each launch. */

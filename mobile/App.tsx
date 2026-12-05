@@ -16,8 +16,6 @@ import { t } from './src/i18n';
 import { Mailbox } from './src/mail/Mailbox';
 import { forgetSession, restoreSession, type Session } from './src/shared/auth';
 import { BrowserLogin } from './src/shared/BrowserLogin';
-import { DeviceLogin } from './src/shared/DeviceLogin';
-import { inExpoGo } from './src/shared/expoGo';
 import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, instanceHost, loadInstance } from './src/shared/instance';
 import { PasswordLogin } from './src/shared/PasswordLogin';
@@ -81,13 +79,7 @@ function Login({
           {notice}
         </Text>
       )}
-      {inExpoGo ? (
-        <DeviceLogin onSession={onSession} />
-      ) : choosesInstance ? (
-        <PasswordLogin onSession={onSession} />
-      ) : (
-        <BrowserLogin onSession={onSession} />
-      )}
+      {Platform.OS === 'web' ? <BrowserLogin onSession={onSession} /> : <PasswordLogin onSession={onSession} />}
     </Welcome>
   );
 }

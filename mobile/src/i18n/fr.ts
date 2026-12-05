@@ -17,6 +17,7 @@ export const fr = {
   insecureContext: 'Pour vous connecter, ouvrez Amana sur localhost ou en HTTPS.',
   badSignInConfig: 'Configuration de connexion invalide.',
   signInWithBrowser: 'Se connecter avec le navigateur',
+  signInWithCode: 'Se connecter avec un code',
   continueInBrowser: 'Continuer dans le navigateur',
   username: 'Identifiant',
   password: 'Mot de passe',
