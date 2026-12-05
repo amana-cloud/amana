@@ -1,3 +1,4 @@
+import type { ParticipationStatus, Repeat } from "../calendar/types";
 import type { Role } from "../mail/mail";
 
 /**
@@ -175,6 +176,56 @@ export const fr = {
   wrote: (date: string, who: string | null) => `Le ${date}, ${who ?? "l’expéditeur"} a écrit :`,
   forwardedHeader: "---------- Message transféré ----------",
   sizeUnits: ["o", "Ko", "Mo", "Go"] as readonly string[],
+
+  // Calendar
+  mailTab: "Mail",
+  agenda: "Agenda",
+  calendarServer: "Serveur d’agenda",
+  noCalendar: "Aucun agenda pour ce compte.",
+  previousWeek: "Semaine précédente",
+  nextWeek: "Semaine suivante",
+  laterWeeks: "Semaines suivantes",
+  nothingPlanned: "Rien de prévu.",
+  emptyWeeks: "Rien de prévu ces semaines-ci.",
+  allDay: "Toute la journée",
+  allDayUntil: (day: string) => `Jusqu’au ${day}`,
+  startsAt: (at: string) => `À partir de ${at}`,
+  endsAt: (at: string) => `Jusqu’à ${at}`,
+  fromTo: (from: string, to: string) => `Du ${from} au ${to}`,
+  untitled: "(Sans titre)",
+  cancelledEvent: "Annulé",
+  cancelledByOrganizer: "Cet événement a été annulé par son organisateur.",
+  invitationPending: "Invitation en attente de réponse",
+  areYouComing: "Vous participez ?",
+  yourAnswer: "Votre réponse",
+  answers: {
+    accepted: "Oui",
+    tentative: "Peut-être",
+    declined: "Non",
+    "needs-action": "En attente",
+    delegated: "Délégué",
+  } as Record<ParticipationStatus, string>,
+  answerFor: "Répondre pour :",
+  thisOccurrence: "Cette occurrence",
+  wholeSeries: "Toute la série",
+  answerSent: "Réponse envoyée.",
+  answerRefused: "Le serveur a refusé la réponse.",
+  organizer: "organise",
+  you: "vous",
+  participantsCount: (n: number) => (n > 1 ? `${n} participants` : "1 participant"),
+  repeats: {
+    none: "",
+    daily: "Tous les jours",
+    weekdays: "Du lundi au vendredi",
+    weekly: "Toutes les semaines",
+    monthly: "Tous les mois",
+    yearly: "Tous les ans",
+    custom: "Se répète",
+  } as Record<Repeat, string>,
+  reminderAtStart: "Au début",
+  reminderMinutes: (n: number) => `${n} min avant`,
+  reminderHours: (n: number) => `${n} h avant`,
+  reminderDays: (n: number) => (n > 1 ? `${n} jours avant` : "La veille"),
 
   // Mail server answers
   operationRefused: (type: string) => `Opération refusée (${type}).`,

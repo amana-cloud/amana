@@ -1,12 +1,13 @@
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { forgetSession, prepareSignIn, restoreSession, type Session } from "./src/shared/auth";
 import { DeviceLogin } from "./src/shared/DeviceLogin";
 import { inExpoGo } from "./src/shared/expoGo";
+import { CalendarScreen } from "./src/calendar/Calendar";
 import { Mailbox } from "./src/mail/Mailbox";
-import { Action, Loading, Wordmark, errorText, s, useLoad } from "./src/shared/ui";
+import { Action, Icon, Loading, Wordmark, errorText, s, useLoad, violet, type IconName } from "./src/shared/ui";
 import { t } from "./src/i18n";
 
 function BrowserLogin({ onSession }: { onSession: (session: Session) => void }) {
@@ -83,6 +84,52 @@ function Login({ onSession, notice }: { onSession: (session: Session) => void; n
   );
 }
 
+type AppId = "mail" | "calendar";
+
+/** Mail and the calendar, a tab each; both stay as they were while the other is shown. */
+function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
+  const [app, setApp] = useState<AppId>("mail");
+  // The calendar opens the first time it is asked for, then stays.
+  const [calendarOpened, setCalendarOpened] = useState(false);
+  const tabs: { id: AppId; label: string; icon: IconName }[] = [
+    { id: "mail", label: t.mailTab, icon: "mail" },
+    { id: "calendar", label: t.agenda, icon: "calendar" },
+  ];
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={[{ flex: 1 }, app !== "mail" && { display: "none" }]}>
+        <Mailbox session={session} signOut={signOut} />
+      </View>
+      {calendarOpened && (
+        <View style={[{ flex: 1 }, app !== "calendar" && { display: "none" }]}>
+          <CalendarScreen session={session} />
+        </View>
+      )}
+      <View accessibilityRole="tablist" style={s.tabBar}>
+        {tabs.map((tab) => {
+          const active = app === tab.id;
+          return (
+            <Pressable
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              aria-selected={active}
+              onPress={() => {
+                setApp(tab.id);
+                if (tab.id === "calendar") setCalendarOpened(true);
+              }}
+              style={s.tabItem}
+            >
+              <Icon name={tab.icon} size={22} color={active ? violet : "#716a80"} />
+              <Text style={[s.tabLabel, active && { color: violet }]}>{tab.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export default function App() {
   // undefined while the session kept from the last launch is being renewed.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -110,7 +157,7 @@ export default function App() {
           {session === undefined ? (
             <ActivityIndicator accessibilityLabel={t.loading} color="#6142b6" style={{ flex: 1 }} />
           ) : session ? (
-            <Mailbox session={session} signOut={signOut} />
+            <Apps session={session} signOut={signOut} />
           ) : (
             <Login onSession={setSession} notice={notice} />
           )}

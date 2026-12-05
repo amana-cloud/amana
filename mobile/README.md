@@ -96,6 +96,18 @@ The recipient fields suggest people as an address is typed: those written
 with often and lately first (from the last 300 messages), then the rest of
 the organization's directory (`/api/directory`).
 
+## Calendar
+
+The Calendar tab (`src/calendar/`) lists the coming weeks, a week at a time,
+with a strip of its days. Its occurrences come from Amana's server
+(`GET /api/calendar/occurrences`, sync/src/recurrence.rs), which reads the
+events with the person's token and unfolds repeating ones in the device's
+zone: the app computes no recurrence itself. An event opens on its time,
+place, reminders and participants; an invitation is answered there (yes,
+maybe, no), for one occurrence or the whole series of a repeating event, and
+the mail server sends the answer to the organizer. The calendar follows the
+event stream like the mail. Metro relays `/api/calendar/` for Expo Web.
+
 ## Languages
 
 The app speaks French and English, in the device's language (English when
