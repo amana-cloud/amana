@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AppState,
   BackHandler,
@@ -13,10 +13,12 @@ import {
 } from "react-native";
 import type { Session } from "../shared/auth";
 import { Composer } from "./Composer";
+import { matchesWords, plainWords, searchFilter } from "./search";
 import { emptyOutgoing, forwardDraft, replyDraft, type ComposeKind, type Outgoing } from "./compose";
 import {
   connectMail,
   conversation,
+  visibleIn,
   type Account,
   type Conversation,
   type Folder,
@@ -186,6 +188,7 @@ function folderViews(inbox: Inbox): Scope[] {
     filter: { inMailbox: f.id },
     collapse: f.role !== "drafts",
     folder: f,
+    holds: (m: Summary) => !!m.mailboxIds[f.id],
   }));
 }
 
@@ -194,7 +197,9 @@ const rowKey = (row: Conversation) => row.latest.threadId + "/" + row.latest.id;
 /** The conversations of a view (matching a search), a page at a time, with local changes applied. */
 function useList(inbox: Inbox, view: Scope, search: string) {
   const key = view.key + "\n" + search;
-  const filter = search.trim() ? { text: search.trim() } : null;
+  // null: the search matches nothing (in:… a folder this mailbox lacks).
+  const filter = search.trim() ? searchFilter(search, (role) => inbox.folder(role as Folder["role"])) : null;
+  const nothing = filter === null && !!search.trim();
   const [state, setState] = useState<{ key: string; page: Page } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -203,8 +208,7 @@ function useList(inbox: Inbox, view: Scope, search: string) {
     let active = true;
     setError("");
     setBusy(true);
-    inbox
-      .page(view, filter)
+    (nothing ? Promise.resolve({ list: [], more: false, next: 0 }) : inbox.page(view, filter))
       .then(
         (page) => active && setState({ key, page }),
         (e) => active && setError(errorText(e)),
@@ -216,7 +220,31 @@ function useList(inbox: Inbox, view: Scope, search: string) {
     // The key stands for the view and the search.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inbox, key, attempt]);
-  const page = state?.key === key ? state.page : null;
+  const loaded = state?.key === key ? state.page : null;
+  // The mail server matches accents as typed: free words are also looked for in loaded messages.
+  const page = useMemo(() => {
+    const words = loaded && search.trim() ? plainWords(search) : null;
+    if (!loaded || !words) return loaded;
+    const found = new Set(loaded.list.flatMap((r) => r.messages.map((m) => m.threadId)));
+    const extra = new Map<string, Summary[]>();
+    for (const m of inbox.cached()) {
+      if (found.has(m.threadId) || !view.holds(m) || !matchesWords(m, words)) continue;
+      const group = view.collapse ? m.threadId : m.id;
+      extra.set(group, [...(extra.get(group) ?? []), m]);
+    }
+    if (!extra.size) return loaded;
+    // The rest of each conversation found, as far as it was loaded.
+    if (view.collapse)
+      for (const m of inbox.cached())
+        if (extra.has(m.threadId) && visibleIn(m, view) && !extra.get(m.threadId)!.some((x) => x.id === m.id))
+          extra.get(m.threadId)!.push(m);
+    const rows = [...extra.values()].map((messages) => {
+      const latest = messages.reduce((a, b) => (a.receivedAt > b.receivedAt ? a : b));
+      return conversation(latest, messages, view);
+    });
+    const list = [...loaded.list, ...rows].sort((a, b) => b.latest.receivedAt.localeCompare(a.latest.receivedAt));
+    return { ...loaded, list };
+  }, [loaded, search, inbox, view]);
   const edit = (change: (list: Conversation[]) => Conversation[]) =>
     setState((st) => st && { ...st, page: { ...st.page, list: change(st.page.list) } });
   return {

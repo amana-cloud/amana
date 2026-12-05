@@ -1,7 +1,7 @@
 import { apiOrigin, connectApi } from "../shared/api";
 import { watchEvents } from "../shared/events";
 import type { Session } from "../shared/auth";
-import type { Address, Attachment, Outgoing, Source } from "./compose";
+import { collectContacts, sameAddress, type Address, type Attachment, type Outgoing, type Source } from "./compose";
 import { htmlToText, rasterType } from "./html";
 import { formatSize, t } from "../i18n";
 
@@ -99,6 +99,8 @@ export type View = {
   collapse: boolean;
   /** The folder the messages are filed in, when the view is one: moves start from it. */
   folder: Folder | null;
+  /** Whether a loaded message belongs in the view: the search in loaded messages keeps to it. */
+  holds: (m: Summary) => boolean;
 };
 
 /** A row of a list: a conversation, with what it shows of its messages. */
@@ -118,7 +120,7 @@ export type Conversation = {
 
 /** Messages in the trash or the junk folder show in a conversation only when that folder is open. */
 let hiddenFolders: string[] = [];
-function visibleIn(m: Summary, view: View) {
+export function visibleIn(m: Summary, view: View) {
   return !hiddenFolders.some((id) => m.mailboxIds[id] && view.folder?.id !== id);
 }
 
@@ -304,9 +306,46 @@ export async function connectMail(session: Session) {
       if (result.notUpdated && Object.keys(result.notUpdated).length) throw new Error(t.changeRefused);
     }
 
+    /** Every message a list brought, as it was then: what the search in loaded messages looks at. */
+    const seen = new Map<string, Summary>();
+    let known: Promise<Address[]> | null = null;
+
     return {
       account,
       folders,
+      cached: () => [...seen.values()],
+      /**
+       * People to suggest as recipients: those written with lately and often first, then the rest
+       * of the organization's directory. Read once.
+       */
+      contacts() {
+        known ??= (async () => {
+          const [recent, directory] = await Promise.all([
+            batch(account.id, [
+              ["Email/query", { sort: [{ property: "receivedAt", isAscending: false }], limit: 300 }],
+              [
+                "Email/get",
+                {
+                  "#ids": { resultOf: "0", name: "Email/query", path: "/ids" },
+                  properties: ["receivedAt", "from", "to", "cc"],
+                },
+              ],
+            ]).then(([, got]) => got.list as Summary[]),
+            send("/api/directory")
+              .then((r) => r.json() as Promise<{ people?: Address[]; groups?: Address[] }>)
+              .catch(() => ({ people: [], groups: [] })),
+          ]);
+          const ranked = collectContacts(recent, identity?.email ?? account.email);
+          const rest = [...(directory.people ?? []), ...(directory.groups ?? [])].filter(
+            (c) => c.email && !ranked.some((r) => sameAddress(r, c)) && !sameAddress(c, { email: account.email }),
+          );
+          return [...ranked, ...rest.map((c) => ({ email: c.email, name: c.name }))];
+        })().catch(() => {
+          known = null;
+          return [];
+        });
+        return known;
+      },
       folder,
       sender: identity && drafts && sent ? identity.email : null,
       /** Unread messages by folder id, as the server counts them now. */
@@ -348,6 +387,7 @@ export async function connectMail(session: Session) {
         const threads = new Map<string, string[]>(
           ((responses[2]?.list ?? []) as { id: string; emailIds: string[] }[]).map((th) => [th.id, th.emailIds]),
         );
+        for (const m of found.values()) seen.set(m.id, m);
         const list = ids.flatMap((id): Conversation[] => {
           const latest = found.get(id);
           if (!latest) return [];

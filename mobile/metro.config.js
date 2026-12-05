@@ -10,7 +10,7 @@ config.server.enhanceMiddleware = (middleware, server) => {
     const session = req.method === "GET" && req.url === "/jmap/session";
     const api = req.method === "POST" && ["/jmap", "/jmap/"].includes(req.url);
     const download = req.method === "GET" && req.url.startsWith("/jmap/download/") && !req.url.includes("..");
-    const image = req.method === "GET" && req.url.startsWith("/api/image?");
+    const image = req.method === "GET" && (req.url.startsWith("/api/image?") || req.url === "/api/directory");
     const upload = req.method === "POST" && /^\/jmap\/upload\/[^/?]+\/$/.test(req.url);
     const events = req.method === "GET" && req.url.startsWith("/jmap/eventsource/?");
     if (!session && !api && !download && !image && !upload && !events) return deviceAuth(req, res, () => metro(req, res, next));

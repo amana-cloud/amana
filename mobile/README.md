@@ -73,6 +73,19 @@ doesn't. When mail changes, the loaded list and the unread counts are read
 again. The stream closes in the background and opens again, catching up,
 when the app comes back. Metro relays `/jmap/eventsource/` for Expo Web.
 
+## Search and recipients
+
+The search field takes the web app's syntax (`src/mail/search.ts`):
+`from:`, `to:`, `cc:`, `subject:`, `is:unread`, `is:read`, `is:starred`,
+`has:attachment`, `in:archive`, `before:`, `after:`, `older_than:7d`,
+`larger:2M`, `"exact phrase"`, `OR` and `-` to exclude, turned into a JMAP
+filter. The mail server matches accents as typed, so plain words are also
+looked for in the messages already loaded, accents and case aside.
+
+The recipient fields suggest people as an address is typed: those written
+with often and lately first (from the last 300 messages), then the rest of
+the organization's directory (`/api/directory`).
+
 ## Languages
 
 The app speaks French and English, in the device's language (English when

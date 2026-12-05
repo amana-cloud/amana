@@ -3,13 +3,17 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   addressText,
+  completeAddress,
+  formatAddress,
   isEmpty,
+  suggestContacts,
+  type Address,
   parseAddresses,
   type ComposeKind,
   type Outgoing,
 } from "./compose";
 import { Refused, type Inbox } from "./mail";
-import { Action, Icon, IconButton, errorText, s, violet } from "../shared/ui";
+import { Action, Avatar, Icon, IconButton, errorText, s, violet } from "../shared/ui";
 import { formatSize, t } from "../i18n";
 
 /** Words saying a file comes with the message, in what the person wrote (not the quote below). */
@@ -51,6 +55,14 @@ export function Composer({
   const [error, setError] = useState("");
   const [warned, setWarned] = useState("");
   const draft = useRef(initialDraft);
+  const [contacts, setContacts] = useState<Address[]>([]);
+  useEffect(() => {
+    let active = true;
+    inbox.contacts().then((list) => active && setContacts(list));
+    return () => {
+      active = false;
+    };
+  }, [inbox]);
   const busy = useRef(false);
 
   function current(): Outgoing | string {
@@ -240,7 +252,7 @@ export function Composer({
             {inbox.sender}
           </Text>
         </View>
-        <AddressField label={t.to} accessibilityLabel={t.recipients} value={to} onChange={setTo} editable={editable} autoFocus={kind === "new" || kind === "forward"}>
+        <AddressField contacts={contacts} label={t.to} accessibilityLabel={t.recipients} value={to} onChange={setTo} editable={editable} autoFocus={kind === "new" || kind === "forward"}>
           {!copies && (
             <Pressable
               accessibilityRole="button"
@@ -254,8 +266,8 @@ export function Composer({
         </AddressField>
         {copies && (
           <>
-            <AddressField label={t.cc} value={cc} onChange={setCc} editable={editable} />
-            <AddressField label={t.bcc} value={bcc} onChange={setBcc} editable={editable} />
+            <AddressField contacts={contacts} label={t.cc} value={cc} onChange={setCc} editable={editable} />
+            <AddressField contacts={contacts} label={t.bcc} value={bcc} onChange={setBcc} editable={editable} />
           </>
         )}
         <View style={s.field}>
@@ -326,6 +338,7 @@ export function Composer({
 }
 
 function AddressField({
+  contacts,
   label,
   accessibilityLabel,
   value,
@@ -334,6 +347,8 @@ function AddressField({
   autoFocus,
   children,
 }: {
+  /** Known people, the most written with first: suggested as the address is typed. */
+  contacts: Address[];
   label: string;
   accessibilityLabel?: string;
   value: string;
@@ -342,23 +357,57 @@ function AddressField({
   autoFocus?: boolean;
   children?: React.ReactNode;
 }) {
+  const [focused, setFocused] = useState(false);
+  const typed = value.split(/[,;]/).at(-1) ?? "";
+  const chosen = parseAddresses(value.slice(0, value.length - typed.length)).list;
+  const suggestions = focused && editable ? suggestContacts(contacts, typed, chosen) : [];
   return (
-    <View style={s.field}>
-      <Text style={s.fieldLabel}>{label}</Text>
-      <TextInput
-        accessibilityLabel={accessibilityLabel ?? label}
-        value={value}
-        onChangeText={onChange}
-        editable={editable}
-        autoFocus={autoFocus}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="email-address"
-        inputMode="email"
-        multiline
-        style={s.fieldInput}
-      />
-      {children}
+    <View>
+      <View style={s.field}>
+        <Text style={s.fieldLabel}>{label}</Text>
+        <TextInput
+          accessibilityLabel={accessibilityLabel ?? label}
+          value={value}
+          onChangeText={onChange}
+          onFocus={() => setFocused(true)}
+          // Later than a tap on a suggestion, which would otherwise vanish first.
+          onBlur={() => setTimeout(() => setFocused(false), 200)}
+          editable={editable}
+          autoFocus={autoFocus}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          inputMode="email"
+          multiline
+          style={s.fieldInput}
+        />
+        {children}
+      </View>
+      {suggestions.length > 0 && (
+        <View accessibilityRole="list" style={s.suggestions}>
+          {suggestions.map((c) => (
+            <Pressable
+              key={c.email}
+              accessibilityRole="button"
+              accessibilityLabel={formatAddress(c)}
+              onPress={() => onChange(completeAddress(value, c))}
+              style={({ pressed }) => [s.inline, s.suggestion, pressed && s.pressed]}
+            >
+              <Avatar name={c.name} address={c.email} />
+              <View style={{ flex: 1 }}>
+                {!!c.name && (
+                  <Text numberOfLines={1} style={s.bold}>
+                    {c.name}
+                  </Text>
+                )}
+                <Text numberOfLines={1} style={s.muted}>
+                  {c.email}
+                </Text>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }

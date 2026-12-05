@@ -201,3 +201,67 @@ export function forwardDraft(message: Source, attachments: Attachment[], labels:
 export function isEmpty(o: Outgoing) {
   return !o.to.length && !o.cc.length && !o.bcc.length && !o.subject.trim() && !o.body.trim() && !o.attachments.length;
 }
+
+const normalizeName = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+
+/** A message counts half as much every this many days: who one writes with lately comes first. */
+const HALF_LIFE_DAYS = 30;
+
+/** Everyone in these messages except me, the most written with (often, and lately) first. */
+export function collectContacts(
+  messages: { receivedAt: string; from: Address[] | null; to: Address[] | null; cc?: Address[] | null }[],
+  me: string,
+  now = Date.now(),
+): Address[] {
+  const seen = new Map<string, { contact: Address; weight: number }>();
+  for (const m of messages) {
+    const days = Math.max(0, (now - Date.parse(m.receivedAt)) / 86_400_000);
+    const weight = 0.5 ** (days / HALF_LIFE_DAYS) || 0;
+    for (const contact of [...(m.from ?? []), ...(m.to ?? []), ...(m.cc ?? [])]) {
+      const key = contact.email.toLowerCase();
+      const entry = seen.get(key);
+      if (entry) {
+        entry.weight += weight;
+        if (!entry.contact.name && contact.name) entry.contact = contact;
+      } else seen.set(key, { contact, weight });
+    }
+  }
+  seen.delete(me.toLowerCase());
+  return [...seen.values()].sort((a, b) => b.weight - a.weight).map((e) => e.contact);
+}
+
+/** Words of a name or an address: "camille.laurent@example.org" → camille, laurent, example, org. */
+const nameWords = (value: string) => normalizeName(value).split(/[\s.@_+'’-]+/);
+
+/**
+ * Contacts whose name or address holds `text`, minus those already chosen: first those where a
+ * word starts with it ("lau" for Camille Laurent), then the others, each in the order given.
+ */
+export function suggestContacts(contacts: Address[], text: string, exclude: Address[], limit = 5): Address[] {
+  const query = normalizeName(text.trim());
+  if (!query) return [];
+  const starts: Address[] = [];
+  const contains: Address[] = [];
+  for (const contact of contacts) {
+    if (exclude.some((c) => sameAddress(c, contact))) continue;
+    const name = contact.name ?? "";
+    if ([...nameWords(name), ...nameWords(contact.email)].some((w) => w.startsWith(query))) {
+      starts.push(contact);
+      if (starts.length === limit) break;
+    } else if (normalizeName(name).includes(query) || contact.email.toLowerCase().includes(query)) {
+      contains.push(contact);
+    }
+  }
+  return [...starts, ...contains].slice(0, limit);
+}
+
+/** The field's text with its last, unfinished address replaced by a chosen contact. */
+export function completeAddress(text: string, contact: Address) {
+  const cut = Math.max(text.lastIndexOf(","), text.lastIndexOf(";"));
+  const kept = cut < 0 ? "" : text.slice(0, cut + 1).trimEnd() + " ";
+  return `${kept}${formatAddress(contact)}, `;
+}
