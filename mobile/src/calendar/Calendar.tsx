@@ -324,6 +324,7 @@ function Agenda({ source }: { source: CalendarSource }) {
               events={list}
               calendarOf={calendarOf}
               openEvent={setOpen}
+              select={setDay}
               previous={step(-1)}
               next={step(1)}
             />

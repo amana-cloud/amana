@@ -126,7 +126,7 @@ export function EventCard({
         ]}
       >
         <Tint color={colorOf(calendar)} opacity={0.17} />
-        <View style={{ flex: 1, paddingHorizontal: 16, paddingVertical: 14, gap: 6 }}>
+        <View style={{ flex: 1, paddingHorizontal: 18, paddingVertical: showLength ? 18 : 14, gap: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text
               numberOfLines={2}
@@ -138,11 +138,16 @@ export function EventCard({
           </View>
           {!!e.location && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Icon name="map-pin" size={13} color={c.muted} />
+              <Icon name="map-pin" size={13} color={c.soft} />
               <Text numberOfLines={1} style={[cs.cardMeta, { flex: 1 }]}>
                 {e.location}
               </Text>
             </View>
+          )}
+          {showLength && !!e.description.trim() && (
+            <Text numberOfLines={2} style={[cs.cardMeta, { color: c.muted }]}>
+              {e.description.trim()}
+            </Text>
           )}
           {e.cancelled ? (
             <Text style={[cs.cardMeta, { color: c.danger, fontWeight: '600' }]}>{t.cancelledEvent}</Text>

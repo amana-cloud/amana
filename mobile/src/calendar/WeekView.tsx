@@ -159,13 +159,12 @@ export function WeekView({
                           height: Math.max(18, (p.height / 60) * HOUR - 2),
                           left: `${(p.column / p.columns) * 100}%`,
                           width: `${100 / p.columns}%`,
-                          borderLeftColor: color,
                           opacity: isOff(p.event) ? 0.5 : 1,
                         },
                         pending && { borderStyle: 'dashed', borderWidth: 1, borderColor: color },
                       ]}
                     >
-                      <Tint color={color} opacity={0.18} />
+                      <Tint color={color} opacity={0.24} />
                       <Text
                         numberOfLines={days.length > 3 ? 1 : tall ? 3 : 1}
                         style={[week.blockTitle, isOff(p.event) && { textDecorationLine: 'line-through' }]}
@@ -224,7 +223,6 @@ const week = StyleSheet.create({
   block: {
     position: 'absolute',
     borderRadius: 8,
-    borderLeftWidth: 3,
     overflow: 'hidden',
     paddingHorizontal: 3,
     paddingVertical: 3,

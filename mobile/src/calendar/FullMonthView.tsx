@@ -115,10 +115,9 @@ export function FullMonthView({
                         width: (b.to - b.from + 1) * column - 4,
                         opacity: isOff(b.event) ? 0.45 : 1,
                       },
-                      !band && { borderLeftWidth: 2, borderLeftColor: color },
                     ]}
                   >
-                    <Tint color={color} opacity={band ? 0.28 : 0.16} />
+                    <Tint color={color} opacity={band ? 0.3 : 0.18} />
                     <Text
                       numberOfLines={1}
                       ellipsizeMode="clip"

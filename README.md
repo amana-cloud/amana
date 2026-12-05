@@ -32,6 +32,7 @@ to contribute, [CONTRIBUTING.md](CONTRIBUTING.md).
 | `keycloak/` | The same development realm for Keycloak (`docker-compose.keycloak.yml`), and Amana's sign-in page as a Keycloak login theme. |
 | `clamav/` | Antivirus milter configuration: every message is scanned before it is accepted, received over SMTP or sent from the web app. |
 | `scripts/seed-mail.ts` | Fills the development accounts with a few conversations. |
+| `scripts/seed-calendar.ts` | Fills the development accounts' calendars around today with every case the calendar views draw. |
 
 ## Running it locally
 
@@ -41,6 +42,7 @@ Requirements: Docker with Compose, [Bun](https://bun.sh).
 docker compose up -d            # database, mail server, identity provider, antivirus, sync
 docker compose logs -f sync     # wait for the first sync to finish
 bun scripts/seed-mail.ts        # optional: some mail to read (--reset starts over)
+bun scripts/seed-calendar.ts    # optional: events around today for moi and camille (run again to move them)
 
 cd client
 cp .env.example .env.development # where the app finds the identity provider
