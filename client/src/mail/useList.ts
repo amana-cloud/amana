@@ -3,7 +3,7 @@ import type { Email } from '../types';
 import type { ListQuery, MailSource, PageStart } from './source';
 
 /** Rows per page (conversations, or messages): a screen and a half on a large display. */
-export const PAGE_SIZE = 50;
+const PAGE_SIZE = 50;
 
 /** What is loaded of one list (a folder, tab, label or search). */
 export interface ListWindow {

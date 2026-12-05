@@ -91,7 +91,7 @@ const escapeHtml = (text: string) =>
  * Whether DMARC or SPF failed in the Authentication-Results the receiving server recorded. Only
  * the topmost header counts: any below came with the message, and a sender writes what it likes.
  */
-export function failedAuthentication(results: readonly string[] | null | undefined) {
+function failedAuthentication(results: readonly string[] | null | undefined) {
   const ours = results?.[0];
   return !!ours && /\b(dmarc|spf)\s*=\s*fail\b/i.test(ours);
 }

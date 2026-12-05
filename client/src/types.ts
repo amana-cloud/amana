@@ -86,7 +86,7 @@ export interface AdminUser {
 }
 
 /** A person who left: their mail is deleted after `purgeOn` (YYYY-MM-DD), with their account. */
-export interface AdminDeparture {
+interface AdminDeparture {
   purgeOn: string;
   /** Who opens their mailbox until then. */
   successor: string | null;

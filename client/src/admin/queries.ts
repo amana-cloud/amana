@@ -9,7 +9,7 @@ import { type AdminApi, AdminError, ForbiddenError } from '../mail/source';
  * keeps its own state, pushed by the server.
  */
 const ADMIN = ['admin'] as const;
-export const DIRECTORY = [...ADMIN, 'directory'] as const;
+const DIRECTORY = [...ADMIN, 'directory'] as const;
 const DOMAINS = [...ADMIN, 'domains'] as const;
 
 export function createAdminQueryClient(): QueryClient {

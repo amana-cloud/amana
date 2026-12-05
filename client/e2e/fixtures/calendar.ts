@@ -147,7 +147,7 @@ const OUTLOOK = [
 ].join('\r\n');
 
 /** The date of Monday of this week plus `n` days, in the zone, as YYYY-MM-DD. */
-export function dayOf(n: number): string {
+function dayOf(n: number): string {
   const today = new Date(new Date().toLocaleString('en-US', { timeZone: ZONE }));
   const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7) + n);
   const pad = (v: number) => String(v).padStart(2, '0');

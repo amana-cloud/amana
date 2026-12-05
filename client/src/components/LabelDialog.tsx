@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import type { Label } from '../types';
 import { Modal, ModalHeader } from './Modal';
 
-export const LABEL_HUES = [212, 152, 32, 278, 0, 330, 188, 96];
+const LABEL_HUES = [212, 152, 32, 278, 0, 330, 188, 96];
 
 interface Props {
   labels: Label[];

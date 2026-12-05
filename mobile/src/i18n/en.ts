@@ -198,7 +198,6 @@ export const en: Messages = {
   thisOccurrence: 'This occurrence',
   wholeSeries: 'The whole series',
   answerSent: 'Answer sent.',
-  answerRefused: 'The server refused the answer.',
   organizer: 'organizer',
   you: 'you',
   participantsCount: (n) => (n > 1 ? `${n} participants` : '1 participant'),

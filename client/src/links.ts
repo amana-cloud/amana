@@ -25,7 +25,7 @@ function safeDecode(value: string): string {
 }
 
 /** A mailto: URI (RFC 6068) as a draft: recipients, subject and text. */
-export function parseMailto(href: string): Partial<Draft> {
+function parseMailto(href: string): Partial<Draft> {
   const [path, query = ''] = href.replace(/^mailto:/i, '').split('?', 2);
   const draft: Partial<Draft> = { to: addresses(path), cc: [] };
   // Not URLSearchParams: "+" is a plus in a mailto, not a space.
@@ -66,7 +66,7 @@ export function linkTarget(href: string): LinkTarget {
 const DOMAIN = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+\p{L}{2,63}$/u;
 
 /** The host a link's text names, when it reads like an address ("www.bank.example", "https://…"); null otherwise. */
-export function hostInText(text: string): string | null {
+function hostInText(text: string): string | null {
   const word = text.trim().replace(/[.,;:!?)]+$/, '');
   if (!word || /\s/.test(word)) {
     return null;

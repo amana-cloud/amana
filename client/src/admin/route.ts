@@ -30,7 +30,7 @@ const BASE = '/admin';
 /** History state key: the entry was pushed by the app. */
 const PUSHED = 'amanaPushed';
 
-export function parseAdminPath(path: string): AdminRoute | null {
+function parseAdminPath(path: string): AdminRoute | null {
   const parts = path.replace(/\/+$/, '').split('/').slice(1);
   if (parts[0] !== 'admin') {
     return null;
@@ -47,7 +47,7 @@ export function parseAdminPath(path: string): AdminRoute | null {
   return { section, dialog: { kind, id: target } };
 }
 
-export function adminPath({ section, dialog }: AdminRoute): string {
+function adminPath({ section, dialog }: AdminRoute): string {
   const base = `${BASE}/${section}`;
   if (!dialog) {
     return base;

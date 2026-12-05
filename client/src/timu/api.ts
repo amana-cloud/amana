@@ -49,7 +49,7 @@ export interface Attachment {
 }
 
 /** The largest file Timu takes, in bytes. */
-export const MAX_ATTACHMENT_SIZE = 25_000_000;
+const MAX_ATTACHMENT_SIZE = 25_000_000;
 /** The most files one message carries. */
 export const MAX_ATTACHMENTS = 10;
 
@@ -66,7 +66,7 @@ export interface Reaction {
 }
 
 /** A conversation with messages the person has not read, and how many of them name them. */
-export interface Unread {
+interface Unread {
   conversation_id: string;
   unread: number;
   mentions: number;
@@ -158,7 +158,7 @@ export interface TimuApi {
   subscribe(listener: (event: TimuEvent) => void): () => void;
 }
 
-export const PAGE_SIZE = 50;
+const PAGE_SIZE = 50;
 
 export function nextPage(rows: { id: string }[]) {
   return rows.length >= PAGE_SIZE ? rows.at(-1)?.id : undefined;

@@ -7,7 +7,7 @@ import type { Attachment, TimuApi } from './api';
 /** Image types shown in the message; other files are downloaded. */
 const SHOWN = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
-export function formatSize(bytes: number, lang: string) {
+function formatSize(bytes: number, lang: string) {
   const [value, unit] =
     bytes >= 1_000_000 ? [bytes / 1_000_000, 'megabyte'] : bytes >= 1000 ? [bytes / 1000, 'kilobyte'] : [bytes, 'byte'];
   return new Intl.NumberFormat(lang, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: 1 }).format(

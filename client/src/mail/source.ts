@@ -294,7 +294,7 @@ export interface ContactsApi {
 }
 
 /** Messages the server holds back until a time (Email.scheduled), sent from "Sent". */
-export interface SchedulingApi {
+interface SchedulingApi {
   /** How far ahead a message can be held, in seconds. */
   maxDelay: number;
   /** The message stays unsent, back in Drafts. */

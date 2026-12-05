@@ -22,7 +22,7 @@ export interface SieveState {
 export const NO_VACATION: Vacation = { enabled: false, from: null, until: null, subject: '', text: '' };
 
 /** A folder a rule files into, as the mail server names it. */
-export interface Target {
+interface Target {
   id: string;
   name: string;
 }
@@ -35,7 +35,7 @@ interface Build {
 }
 
 /** The text of a string in a script: quoted, with its quotes and backslashes escaped. */
-export function quote(value: string): string {
+function quote(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 

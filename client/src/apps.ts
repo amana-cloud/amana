@@ -19,7 +19,7 @@ export const APPS: { id: AppId; icon: LucideIcon; path: string }[] = [
   { id: 'timu', icon: MessagesSquare, path: '/chat' },
 ];
 
-export function appOf(path: string): AppId {
+function appOf(path: string): AppId {
   const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
   return APPS.find(({ path }) => path !== '/' && under(path))?.id ?? 'mail';
 }

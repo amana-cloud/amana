@@ -104,7 +104,7 @@ const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 864e5);
 const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 
 /** Minutes and days of an ISO 8601 duration (weeks as 7 days). */
-export function parseDuration(duration: string): { days: number; minutes: number } {
+function parseDuration(duration: string): { days: number; minutes: number } {
   const match = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(duration);
   if (!match) {
     return { days: 0, minutes: 0 };
@@ -139,7 +139,7 @@ function reminderOf({ trigger, action }: Alert): number | null {
  * Reminders in minutes before the start, from JSCalendar alerts: shown, offset from the start.
  * Others (at a fixed time, from the end, by email) are not the app's, and left out.
  */
-export function remindersOf(alerts: Record<string, Alert> | null | undefined): number[] {
+function remindersOf(alerts: Record<string, Alert> | null | undefined): number[] {
   const minutes = Object.values(alerts ?? {}).flatMap((alert) => {
     const before = reminderOf(alert);
     return before === null ? [] : [before];
@@ -151,7 +151,7 @@ export function remindersOf(alerts: Record<string, Alert> | null | undefined): n
  * A property of a series as an override changes it (RFC 8984 §1.4.9, PatchObject): replaced
  * whole ("alerts"), or in part by paths ("alerts/r1/trigger"), as servers store it.
  */
-export function patched<T extends Record<string, unknown>>(
+function patched<T extends Record<string, unknown>>(
   base: T | null | undefined,
   override: Override,
   property: string,
@@ -566,7 +566,7 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
 }
 
 /** Which of the app's choices rules are, "custom" when none (kept as they are when the event changes). */
-export function repeatOf(rules: RecurrenceRule[], base: Date): Repeat {
+function repeatOf(rules: RecurrenceRule[], base: Date): Repeat {
   if (rules.length === 0) {
     return 'none';
   }
@@ -595,7 +595,7 @@ export function repeatOf(rules: RecurrenceRule[], base: Date): Repeat {
 }
 
 /** The names of JSCalendar locations, as one line. */
-export const locationOf = (locations: Record<string, { name?: string | null }> | null | undefined) =>
+const locationOf = (locations: Record<string, { name?: string | null }> | null | undefined) =>
   Object.values(locations ?? {})
     .map((l) => l.name)
     .filter(Boolean)
@@ -647,7 +647,7 @@ const CUSTOM_KEYS = new Set([
 ]);
 
 /** Rules as the form edits them; null when the form cannot say them (kept as they are). */
-export function customOf(rules: RecurrenceRule[], base: Date): CustomRule | null {
+function customOf(rules: RecurrenceRule[], base: Date): CustomRule | null {
   if (rules.length !== 1) {
     return null;
   }

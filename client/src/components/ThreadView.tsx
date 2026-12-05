@@ -91,7 +91,7 @@ interface Props extends ConversationHandlers {
 }
 
 /** How a message's invitation is read and answered. */
-export interface Invitations {
+interface Invitations {
   zone: string;
   load: (email: Email) => Promise<Invitation | null>;
   respond: (event: CalendarEvent, status: ParticipationStatus, scope: EventScope) => Promise<void>;

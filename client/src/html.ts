@@ -142,7 +142,7 @@ function unescapeCss(css: string): string {
  * frame and so grows with it. Escapes and comments are undone first: to the browser, "posi\74ion"
  * is "position", and a comment between a property and its value is nothing.
  */
-export function neutralizeCss(css: string): string {
+function neutralizeCss(css: string): string {
   return unescapeCss(css.replace(/\/\*[\s\S]*?\*\//g, ''))
     .replace(/\bposition\s*:\s*(fixed|sticky|-webkit-sticky|absolute)\b/gi, (_, value: string) => {
       return `position: ${POSITIONS[value.toLowerCase()]}`;

@@ -31,7 +31,7 @@ export interface Conversation {
   participants: Contact[];
 }
 
-export function isHidden(email: Email): boolean {
+function isHidden(email: Email): boolean {
   return email.folder === 'trash' || email.folder === 'spam';
 }
 

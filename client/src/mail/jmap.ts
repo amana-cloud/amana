@@ -361,14 +361,14 @@ interface JmapEmail {
 }
 
 /** RFC 9425 quota, the fields the app reads. */
-export interface JmapQuota {
+interface JmapQuota {
   resourceType: string;
   used: number;
   hardLimit: number;
 }
 
 /** Storage to show: of the size limits (octets), the one closest to being reached. */
-export function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
+function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
   const sizes = quotas.filter((q) => q.resourceType === 'octets' && q.hardLimit > 0);
   if (sizes.length === 0) {
     return null;

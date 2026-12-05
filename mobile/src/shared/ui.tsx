@@ -3,7 +3,7 @@ import { type ComponentProps, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { t } from '../i18n';
 
-export const ink = '#241f37';
+const ink = '#241f37';
 export const violet = '#6142b6';
 export type IconName = ComponentProps<typeof Feather>['name'];
 export function Icon({ name, size = 20, color = ink }: { name: IconName; size?: number; color?: string }) {

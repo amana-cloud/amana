@@ -1,8 +1,8 @@
 // The search syntax the web app shares: no React Native here, so `bun test` can load this file.
 
 /** Words of a query: "from:léa", "réunion", "\"exact phrase\"". */
-export type Term = { op: string | null; raw: string; value: string };
-export type Expression =
+type Term = { op: string | null; raw: string; value: string };
+type Expression =
   | { kind: 'term'; term: Term }
   | { kind: 'not'; child: Expression }
   | { kind: 'and' | 'or'; children: Expression[] };
@@ -30,7 +30,7 @@ const OPERATORS = [
 ];
 
 /** A text as search compares it: accents and case aside. */
-export const normalize = (value: string) =>
+const normalize = (value: string) =>
   value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -44,7 +44,7 @@ function group(kind: 'and' | 'or', children: Expression[]): Expression | null {
 }
 
 /** Quotes keep punctuation literal; juxtaposition binds more tightly than OR; "-" negates. */
-export function parseQuery(query: string): Expression | null {
+function parseQuery(query: string): Expression | null {
   const tokens = [...query.matchAll(/-|[()]|(?:[^\s"()]+|"(?:\\.|[^"\\])*"?)+/g)];
   let pos = 0;
   function sequence(close = '', depth = 0): Expression | null {

@@ -289,7 +289,7 @@ function columnOf(header: string): Column | null {
 }
 
 /** The cards of a CSV export of Gmail or Outlook; none when its columns are not theirs. */
-export function parseCsv(text: string): NewContactCard[] {
+function parseCsv(text: string): NewContactCard[] {
   const [headers = [], ...rows] = csvRows(text);
   const columns = headers.map(columnOf);
   if (!columns.some((c) => c === 'emails' || c === 'givenName' || c === 'surname')) {

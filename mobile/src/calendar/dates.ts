@@ -14,7 +14,7 @@ export function weekOf(day: Date): Date {
   return addDays(day, -((day.getDay() + 6) % 7));
 }
 
-export function daysOfWeek(day: Date): Date[] {
+function daysOfWeek(day: Date): Date[] {
   const monday = weekOf(day);
   return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
 }
@@ -28,13 +28,6 @@ export function weeksOf(month: Date): Date[][] {
     monday = addDays(monday, 7);
   } while (monday.getMonth() === month.getMonth());
   return weeks;
-}
-
-/** ISO 8601 week number: weeks start on Monday, week 1 holds the year's first Thursday. */
-export function isoWeek(day: Date): number {
-  const thursday = addDays(weekOf(day), 3);
-  const firstThursday = addDays(weekOf(new Date(thursday.getFullYear(), 0, 4)), 3);
-  return 1 + Math.round((thursday.getTime() - firstThursday.getTime()) / (7 * 864e5));
 }
 
 /** YYYY-MM-DD in local time (toISOString would give the UTC day, a day early east of Greenwich). */

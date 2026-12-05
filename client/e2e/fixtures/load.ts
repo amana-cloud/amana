@@ -187,7 +187,7 @@ export async function resetMail(person: Person) {
 }
 
 /** The fixture mail, every message or those files, put in the mailbox as the index says. */
-export async function loadMail(person: Person, only?: string[]) {
+async function loadMail(person: Person, only?: string[]) {
   const index = JSON.parse(readFileSync(join(MAIL, 'index.json'), 'utf8')) as Index;
   const { accountId, authorization, jmap } = await session(person);
   const [[, boxes]] = await jmap([['Mailbox/get', { accountId, properties: ['name', 'role'] }, 'm']]);

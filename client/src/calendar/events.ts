@@ -17,7 +17,7 @@ const DAY = 24 * 60;
 /** The shortest an event is drawn: enough for its title. */
 const MIN_HEIGHT = 20;
 
-export const isTimed = (e: CalendarEvent): e is CalendarEvent & { allDay: false } => !e.allDay;
+const isTimed = (e: CalendarEvent): e is CalendarEvent & { allDay: false } => !e.allDay;
 
 /**
  * Overlapping events past the lanes a day has room for, drawn as one "+N" in its last lane: from the

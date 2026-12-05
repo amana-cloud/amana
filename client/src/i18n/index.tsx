@@ -31,7 +31,7 @@ export interface I18n {
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
-export function createI18n(lang: Lang): I18n {
+function createI18n(lang: Lang): I18n {
   const t = MESSAGES[lang];
   const locale = LOCALES[lang];
   const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });

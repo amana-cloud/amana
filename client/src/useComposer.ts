@@ -9,7 +9,7 @@ const AUTOSAVE_DELAY = 2000;
  * Saves `message` in place of the version `previousId` (deleted once it is accepted); null only
  * deletes it. Resolves with the new message's server id, and whether the previous one is gone too.
  */
-export type PersistDraft = (
+type PersistDraft = (
   previousId: string | undefined,
   message: Email | null,
 ) => Promise<{ id: string | null; complete: boolean }>;

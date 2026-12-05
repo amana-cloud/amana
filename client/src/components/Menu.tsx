@@ -3,7 +3,7 @@ import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } f
 import { cx } from '../cx';
 import { IconButton } from './IconButton';
 
-export interface MenuItem {
+interface MenuItem {
   id: string;
   label: string;
   icon?: LucideIcon;

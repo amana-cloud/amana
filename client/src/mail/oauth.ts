@@ -168,7 +168,7 @@ export interface Session {
 }
 
 /** The userinfo claims the app reads; the sync service adds roles and groups to them. */
-export interface UserInfo {
+interface UserInfo {
   admin: boolean;
 }
 

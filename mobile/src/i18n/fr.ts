@@ -218,7 +218,6 @@ export const fr = {
   thisOccurrence: 'Cette occurrence',
   wholeSeries: 'Toute la série',
   answerSent: 'Réponse envoyée.',
-  answerRefused: 'Le serveur a refusé la réponse.',
   organizer: 'organise',
   you: 'vous',
   participantsCount: (n: number) => (n > 1 ? `${n} participants` : '1 participant'),

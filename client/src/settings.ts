@@ -5,7 +5,7 @@ import type { MenuMode } from './components/AppRail';
 export type Theme = 'light' | 'dark';
 export type Density = 'comfortable' | 'compact';
 /** "off" shows the list full width and opens conversations in its place. */
-export type ReadingPane = 'right' | 'off';
+type ReadingPane = 'right' | 'off';
 
 export interface Settings {
   theme: Theme;

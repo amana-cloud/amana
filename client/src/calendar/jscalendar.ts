@@ -102,7 +102,7 @@ export function seriesOf(
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** The occurrence an iTIP message is about, as its series keys it: its RECURRENCE-ID, in the series' zone. */
-export function occurrenceOf(parsed: JsEvent, series: EventSeries): string | null {
+function occurrenceOf(parsed: JsEvent, series: EventSeries): string | null {
   if (!parsed.recurrenceId) {
     return null;
   }
@@ -116,7 +116,7 @@ export function occurrenceOf(parsed: JsEvent, series: EventSeries): string | nul
 }
 
 /** An occurrence of a series, by its key; or its first, for none. null when it is not there (removed). */
-export function occurrenceAt(series: EventSeries, id: string | null, floatingZone: string): CalendarEvent | null {
+function occurrenceAt(series: EventSeries, id: string | null, floatingZone: string): CalendarEvent | null {
   const at = id ?? series.start;
   const moved = id ? series.overrides[id]?.start : undefined;
   // Around its date, or the date it was moved to, wide enough for any zone.

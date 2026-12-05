@@ -38,7 +38,7 @@ export type PreparedHtml = {
 };
 
 /** More images than a message reasonably shows: past it, they are left out. */
-export const MAX_IMAGES = 100;
+const MAX_IMAGES = 100;
 
 /** Tags kept, attributes checked. Any other tag gives way to its content, except those in DROPPED. */
 const ALLOWED = new Set(

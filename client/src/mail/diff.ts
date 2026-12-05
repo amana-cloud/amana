@@ -2,7 +2,7 @@ import type { Email, StorageFolder } from '../types';
 import type { Change } from './source';
 
 /** Same folder and labels: where the message is filed. */
-export const samePlace = (a: Email, b: Email) =>
+const samePlace = (a: Email, b: Email) =>
   a.folder === b.folder &&
   a.labels.length === b.labels.length &&
   a.labels.every((label, index) => label === b.labels[index]);
@@ -80,7 +80,7 @@ export function patchOf(before: Email, after: Email): EmailPatch {
 }
 
 /** A message with a patch applied: the fields it names, nothing else. */
-export function applyPatch(email: Email, patch: EmailPatch): Email {
+function applyPatch(email: Email, patch: EmailPatch): Email {
   const next = { ...email };
   if (patch.read !== undefined) {
     next.read = patch.read;

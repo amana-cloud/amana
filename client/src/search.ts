@@ -6,7 +6,6 @@ import type { Contact, Email, Label } from './types';
 
 export type Matcher = (email: Email) => boolean;
 export const QUICK_FILTERS = ['is:unread', 'is:starred', 'has:attachment'] as const;
-export type QuickFilter = (typeof QUICK_FILTERS)[number];
 export const OPERATORS = [
   'from',
   'to',

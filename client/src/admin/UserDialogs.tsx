@@ -22,7 +22,7 @@ const MIN_PASSWORD = 8;
 /** Easy to read out or type: no 0/O, 1/l/I. */
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export function generatePassword(): string {
+function generatePassword(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   const chars = [...bytes].map((b) => ALPHABET[b % ALPHABET.length]).join('');
   return chars.match(/.{4}/g)?.join('-') ?? chars;
