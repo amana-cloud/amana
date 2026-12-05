@@ -810,6 +810,8 @@ test('a disabled person loses their mail at once, signed-in session included, an
 test('a person hands their mailbox to a colleague, who opens it from theirs until the access is removed', async ({
   browser,
 }) => {
+  // Two waits for the sync of up to 30 seconds each, after two sign-ins.
+  test.setTimeout(90_000);
   const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
   const hugo = users.find((u) => u.username === 'hugo');
   if (!hugo) throw new Error('No hugo');
@@ -825,22 +827,16 @@ test('a person hands their mailbox to a colleague, who opens it from theirs unti
 
     // The sync shares hugo's folders: camille's session lists his mailbox.
     const camille = await signedIn(browser, 'camille');
-    await expect
-      .poll(
-        async () => {
-          await camille.reload();
-          return camille
-            .getByRole('navigation', { name: 'Boîtes' })
-            .getByRole('button', { name: /Hugo Bernard/ })
-            .count();
-        },
-        { timeout: 30_000 },
-      )
-      .toBe(1);
-    await camille
-      .getByRole('navigation', { name: 'Boîtes' })
-      .getByRole('button', { name: /Hugo Bernard/ })
-      .click();
+    const mailboxes = camille.getByRole('navigation', { name: 'Boîtes' });
+    // Counted once the mailboxes are listed (her group's Support always is), not right after the reload.
+    const hugoListed = async () => {
+      await camille.reload();
+      await expect(camille.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
+      await expect(mailboxes.getByRole('button', { name: /Support/ })).toBeVisible();
+      return mailboxes.getByRole('button', { name: /Hugo Bernard/ }).count();
+    };
+    await expect.poll(hugoListed, { timeout: 30_000 }).toBe(1);
+    await mailboxes.getByRole('button', { name: /Hugo Bernard/ }).click();
     await expect(camille.getByRole('note')).toContainText('Boîte de Hugo Bernard, qui vous est déléguée');
     await expect(camille.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
 
@@ -854,19 +850,7 @@ test('a person hands their mailbox to a colleague, who opens it from theirs unti
 
     // Removed by an admin: gone at camille's next load.
     await clear();
-    await expect
-      .poll(
-        async () => {
-          await camille.reload();
-          await expect(camille.getByRole('heading', { level: 2, name: 'Boîte de réception' })).toBeVisible();
-          return camille
-            .getByRole('navigation', { name: 'Boîtes' })
-            .getByRole('button', { name: /Hugo Bernard/ })
-            .count();
-        },
-        { timeout: 30_000 },
-      )
-      .toBe(0);
+    await expect.poll(hugoListed, { timeout: 30_000 }).toBe(0);
   } finally {
     await clear();
   }
