@@ -144,7 +144,7 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
           onPress={() => setScreen('profile')}
           style={({ pressed }) => [styles.group, styles.profile, pressed && styles.pressed]}
         >
-          <View style={{ transform: [{ scale: 1.3 }], margin: 8 }}>
+          <View style={{ transform: [{ scale: 1.3 }], margin: 6 }}>
             <Avatar name={name} address={account.email} />
           </View>
           <View style={{ flex: 1, gap: 2 }}>
@@ -177,7 +177,7 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
         </Section>
 
         <Section title={t.settingsGeneral}>
-          <Row icon="globe" label={t.languageLabel} value={t.languageDevice(LANGUAGES[lang])} />
+          <Row icon="globe" label={t.languageLabel} hint={t.languageFromDevice} value={LANGUAGES[lang]} />
           <Row
             icon="server"
             label={t.serverLabel}
@@ -236,14 +236,17 @@ function Row({
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.label}>{label}</Text>
-        {!!hint && <Text style={styles.value}>{hint}</Text>}
+        {!!hint && <Text style={[styles.value, { fontSize: 13, lineHeight: 18 }]}>{hint}</Text>}
       </View>
       {!!value && (
-        <Text numberOfLines={1} style={[styles.value, { maxWidth: '50%' }]}>
+        <Text numberOfLines={1} style={[styles.value, { maxWidth: '45%', textAlign: 'right' }]}>
           {value}
         </Text>
       )}
-      {onPress && <Icon name="chevron-right" size={18} color={c.faint} />}
+      {/* The chevron's place is kept on every row: their values end on one line. */}
+      <View style={{ width: 18, alignItems: 'flex-end' }}>
+        {onPress && <Icon name="chevron-right" size={18} color={c.faint} />}
+      </View>
     </>
   );
   if (!onPress) {
@@ -412,9 +415,9 @@ function Field({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.canvas },
-  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -1, color: c.ink, paddingHorizontal: 4 },
+  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -1, color: c.ink, paddingHorizontal: 16 },
   section: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 16,
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.8,
@@ -430,7 +433,14 @@ const styles = StyleSheet.create({
   },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16 },
   name: { fontSize: 19, fontWeight: '700', color: c.ink },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 54, paddingHorizontal: 16 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
   divided: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.line },
   icon: {
     width: 30,
@@ -440,9 +450,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: c.accentSoft,
   },
-  label: { flex: 1, fontSize: 16, color: c.ink },
-  value: { fontSize: 14, color: c.muted },
-  hint: { fontSize: 13, lineHeight: 18, color: c.muted, paddingHorizontal: 6 },
+  label: { flex: 1, fontSize: 16, lineHeight: 22, color: c.ink },
+  value: { fontSize: 14, lineHeight: 20, color: c.muted },
+  hint: { fontSize: 13, lineHeight: 18, color: c.muted, paddingHorizontal: 16 },
   pressed: { backgroundColor: '#f1eff5' },
   bar: {
     flexDirection: 'row',
