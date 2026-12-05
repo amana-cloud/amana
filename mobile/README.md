@@ -54,6 +54,21 @@ mailboxes. This uses issuerd's OAuth device authorization grant. Both the
 token requests and JMAP go through the project's Metro server. Restart
 Metro after changing its middleware or the local issuer settings.
 
+## Conversations and live updates
+
+Lists show conversations: one `Email/query` with `collapseThreads`, then the
+threads of its rows and all their messages, chained in one request.
+Messages in the trash or the junk folder show in a conversation only when
+that folder is open. Opening a conversation shows its messages oldest
+first, the unread ones and the last open. Archiving or deleting it moves
+its messages filed in the open folder. Drafts stay one row per message.
+
+The app listens to the mail server's event stream (`eventSourceUrl`, RFC
+8620 §7.3) with XMLHttpRequest, which streams on Android and iOS where fetch
+doesn't. When mail changes, the loaded list and the unread counts are read
+again. The stream closes in the background and opens again, catching up,
+when the app comes back. Metro relays `/jmap/eventsource/` for Expo Web.
+
 ## Languages
 
 The app speaks French and English, in the device's language (English when

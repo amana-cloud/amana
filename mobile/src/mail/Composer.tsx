@@ -138,7 +138,7 @@ export function Composer({
     if (busy.current) return;
     busy.current = true;
     try {
-      if (draft.current) await inbox.destroy(draft.current);
+      if (draft.current) await inbox.destroy([draft.current]);
       close();
     } catch (e) {
       setPhase("editing");

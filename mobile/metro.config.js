@@ -12,8 +12,9 @@ config.server.enhanceMiddleware = (middleware, server) => {
     const download = req.method === "GET" && req.url.startsWith("/jmap/download/") && !req.url.includes("..");
     const image = req.method === "GET" && req.url.startsWith("/api/image?");
     const upload = req.method === "POST" && /^\/jmap\/upload\/[^/?]+\/$/.test(req.url);
-    if (!session && !api && !download && !image && !upload) return deviceAuth(req, res, () => metro(req, res, next));
-    const headers = download || image ? {} : { "content-type": upload ? req.headers["content-type"] ?? "application/octet-stream" : "application/json" };
+    const events = req.method === "GET" && req.url.startsWith("/jmap/eventsource/?");
+    if (!session && !api && !download && !image && !upload && !events) return deviceAuth(req, res, () => metro(req, res, next));
+    const headers = events ? { accept: "text/event-stream" } : download || image ? {} : { "content-type": upload ? req.headers["content-type"] ?? "application/octet-stream" : "application/json" };
     if (upload && req.headers["content-length"]) headers["content-length"] = req.headers["content-length"];
     if (req.headers.authorization) headers.authorization = req.headers.authorization;
     const upstream = http.request(
@@ -32,6 +33,8 @@ config.server.enhanceMiddleware = (middleware, server) => {
         reply.pipe(res);
       },
     );
+    // A client that leaves (an event stream closed) closes its upstream request too.
+    res.on("close", () => upstream.destroy());
     upstream.on("error", () => {
       if (!res.headersSent) res.writeHead(502);
       res.end();

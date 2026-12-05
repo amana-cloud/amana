@@ -73,7 +73,7 @@ test("Camille reads the shared inbox and replies as support", { timeout: 90000 }
     await page.getByText(subject, { exact: true }).click();
     await page.getByText("Bonjour au support.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Répondre", exact: true }).click();
-    await page.getByText("support@amana.test", { exact: true }).waitFor();
+    await page.getByText("support@amana.test", { exact: true }).first().waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Destinataires" }).inputValue(), "camille@amana.test");
     const message = page.getByRole("textbox", { name: "Message" });
     const quoted = await message.inputValue();

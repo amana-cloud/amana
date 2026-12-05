@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import {
+  AppState,
   BackHandler,
   Modal,
   Pressable,
@@ -13,8 +14,19 @@ import {
 import type { Session } from "../shared/auth";
 import { Composer } from "./Composer";
 import { emptyOutgoing, forwardDraft, replyDraft, type ComposeKind, type Outgoing } from "./compose";
-import { connectMail, type Account, type Folder, type Inbox, type Mail, type Page, type Summary } from "./mail";
-import { MessageView, type MessageActions } from "./Message";
+import {
+  connectMail,
+  conversation,
+  type Account,
+  type Conversation,
+  type Folder,
+  type Inbox,
+  type Mail,
+  type Page,
+  type Summary,
+  type View as Scope,
+} from "./mail";
+import { ThreadView, type ThreadActions } from "./Message";
 import {
   Action,
   Avatar,
@@ -29,7 +41,7 @@ import {
   type IconName,
   type Notice,
 } from "../shared/ui";
-import { composeLabels, listDate, t } from "../i18n";
+import { composeLabels, listDate, plural, t } from "../i18n";
 
 export function Mailbox({ session, signOut }: { session: Session; signOut: () => void }) {
   const load = useCallback(() => connectMail(session), [session]);
@@ -112,8 +124,8 @@ export function Mailbox({ session, signOut }: { session: Session; signOut: () =>
 
 type Screen =
   | { kind: "list" }
-  | { kind: "message"; id: string }
-  | { kind: "compose"; compose: ComposeKind; initial: Outgoing; draftId: string | null; from: string | null };
+  | { kind: "thread"; row: Conversation }
+  | { kind: "compose"; compose: ComposeKind; initial: Outgoing; draftId: string | null; back: Screen };
 
 function AccountView({ mail, account, choose }: { mail: Mail; account: Account; choose: () => void }) {
   const load = useCallback(() => mail.open(account), [mail, account]);
@@ -125,7 +137,7 @@ function AccountView({ mail, account, choose }: { mail: Mail; account: Account; 
         <Loading {...state} />
       </ScrollView>
     );
-  return <AccountScreen inbox={state.value} choose={choose} />;
+  return <AccountScreen inbox={state.value} watch={mail.watch} choose={choose} />;
 }
 
 function Masthead({
@@ -166,9 +178,23 @@ function Masthead({
   );
 }
 
-/** The messages of a folder (matching a search), a page at a time, with local changes applied. */
-function useList(inbox: Inbox, folderId: string, search: string) {
-  const key = folderId + "\n" + search;
+/** The lists the app shows: the folders, each a view of the messages filed there. */
+function folderViews(inbox: Inbox): Scope[] {
+  return inbox.folders.map((f) => ({
+    key: f.id,
+    name: f.name,
+    filter: { inMailbox: f.id },
+    collapse: f.role !== "drafts",
+    folder: f,
+  }));
+}
+
+const rowKey = (row: Conversation) => row.latest.threadId + "/" + row.latest.id;
+
+/** The conversations of a view (matching a search), a page at a time, with local changes applied. */
+function useList(inbox: Inbox, view: Scope, search: string) {
+  const key = view.key + "\n" + search;
+  const filter = search.trim() ? { text: search.trim() } : null;
   const [state, setState] = useState<{ key: string; page: Page } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -178,7 +204,7 @@ function useList(inbox: Inbox, folderId: string, search: string) {
     setError("");
     setBusy(true);
     inbox
-      .page(folderId, search)
+      .page(view, filter)
       .then(
         (page) => active && setState({ key, page }),
         (e) => active && setError(errorText(e)),
@@ -187,25 +213,37 @@ function useList(inbox: Inbox, folderId: string, search: string) {
     return () => {
       active = false;
     };
-  }, [inbox, folderId, search, key, attempt]);
+    // The key stands for the view and the search.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inbox, key, attempt]);
   const page = state?.key === key ? state.page : null;
-  const edit = (change: (list: Summary[]) => Summary[]) =>
+  const edit = (change: (list: Conversation[]) => Conversation[]) =>
     setState((st) => st && { ...st, page: { ...st.page, list: change(st.page.list) } });
   return {
     page,
     error,
     busy,
     refresh: () => setAttempt((n) => n + 1),
+    /** Reads what is loaded again, quietly: what changed on the server shows, nothing else moves. */
+    async sync() {
+      if (!page) return;
+      try {
+        const fresh = await inbox.page(view, filter, 0, Math.max(page.list.length, 30));
+        setState((st) => (st && st.key === key ? { key, page: fresh } : st));
+      } catch {
+        // The next change or a pull to refresh tries again.
+      }
+    },
     async more() {
       if (!page || busy) return;
       setBusy(true);
       setError("");
       try {
-        const next = await inbox.page(folderId, search, page.next);
+        const next = await inbox.page(view, filter, page.next);
         setState((st) => {
           if (!st || st.key !== key) return st;
-          const rows = new Map(st.page.list.map((m) => [m.id, m]));
-          next.list.forEach((m) => rows.set(m.id, m));
+          const rows = new Map(st.page.list.map((r) => [rowKey(r), r]));
+          next.list.forEach((r) => rows.set(rowKey(r), r));
           return { key, page: { ...next, list: [...rows.values()] } };
         });
       } catch (e) {
@@ -214,42 +252,88 @@ function useList(inbox: Inbox, folderId: string, search: string) {
         setBusy(false);
       }
     },
-    keyword(id: string, keyword: string, on: boolean) {
+    /** Sets a keyword on some messages of the loaded conversations, as the server will have it. */
+    keyword(ids: string[], keyword: string, on: boolean) {
+      const changed = new Set(ids);
       edit((list) =>
-        list.map((m) => (m.id === id ? { ...m, keywords: { ...m.keywords, [keyword]: on } } : m)),
+        list.map((row) => {
+          if (!row.messages.some((m) => changed.has(m.id))) return row;
+          const touch = (m: Summary) => (changed.has(m.id) ? { ...m, keywords: { ...m.keywords, [keyword]: on } } : m);
+          return conversation(touch(row.latest), row.messages.map(touch), view);
+        }),
       );
     },
-    /** Takes a row out, and returns how to put it back where it was. */
-    remove(id: string) {
-      let removed: { row: Summary; index: number } | null = null;
+    /** Takes rows out, and returns how to put them back where they were. */
+    remove(keys: string[]) {
+      let removed: { row: Conversation; index: number }[] = [];
       edit((list) => {
-        const index = list.findIndex((m) => m.id === id);
-        if (index < 0) return list;
-        removed = { row: list[index], index };
-        return list.filter((m) => m.id !== id);
+        removed = list.flatMap((row, index) => (keys.includes(rowKey(row)) ? [{ row, index }] : []));
+        return list.filter((row) => !keys.includes(rowKey(row)));
       });
       return () =>
         edit((list) => {
-          if (!removed || list.some((m) => m.id === id)) return list;
           const copy = [...list];
-          copy.splice(removed.index, 0, removed.row);
+          for (const { row, index } of removed)
+            if (!copy.some((r) => rowKey(r) === rowKey(row))) copy.splice(Math.min(index, copy.length), 0, row);
           return copy;
         });
     },
   };
 }
 
-function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) {
-  const [folder, setFolder] = useState<Folder>(inbox.folders[0]);
+function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["watch"]; choose: () => void }) {
+  const views = folderViews(inbox);
+  const [viewKey, setViewKey] = useState(views[0].key);
+  const view = views.find((v) => v.key === viewKey) ?? views[0];
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
-  const list = useList(inbox, folder.id, search);
+  const list = useList(inbox, view, search);
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [notice, setNotice] = useState<Notice | null>(null);
   const dismiss = useCallback(() => setNotice(null), []);
+  const [counts, setCounts] = useState<Record<string, number>>(() =>
+    Object.fromEntries(inbox.folders.map((f) => [f.id, f.unread])),
+  );
+  // Bumped when the server says mail changed: the list and the counts are read again.
+  const [changes, setChanges] = useState(0);
 
   useEffect(() => {
-    if (screen.kind !== "message") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Changes come in bursts (a message filed, then read): read once they settle.
+    const changed = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setChanges((n) => n + 1), 400);
+    };
+    let stop = watch(changed);
+    // In the background the stream is let go; back in front, it opens again and catches up.
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        stop();
+        stop = watch(changed);
+        changed();
+      } else if (state === "background") {
+        stop();
+        stop = () => undefined;
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+      sub.remove();
+    };
+  }, [watch]);
+
+  const sync = list.sync;
+  useEffect(() => {
+    if (!changes) return;
+    void sync();
+    inbox.counts().then(setCounts, () => undefined);
+    // Only a new change reads again, not a new list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changes, inbox]);
+
+  useEffect(() => {
+    if (screen.kind !== "thread") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       setScreen({ kind: "list" });
       return true;
@@ -257,74 +341,87 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
     return () => sub.remove();
   }, [screen.kind]);
 
-  function compose(kind: ComposeKind, initial: Outgoing, from: string | null, draftId: string | null = null) {
-    setScreen({ kind: "compose", compose: kind, initial, draftId, from });
+  function compose(kind: ComposeKind, initial: Outgoing, draftId: string | null = null) {
+    setScreen((current) => ({ kind: "compose", compose: kind, initial, draftId, back: current.kind === "compose" ? current.back : current }));
   }
 
-  async function select(m: Summary) {
-    if (folder.role === "drafts" && inbox.sender) {
-      try {
-        const d = await inbox.read(m.id);
-        compose(
-          "draft",
-          {
-            ...emptyOutgoing,
-            to: d.to ?? [],
-            cc: d.cc ?? [],
-            bcc: d.bcc ?? [],
-            subject: d.subject,
-            body: d.body,
-            attachments: d.attachments,
-            inReplyTo: d.inReplyTo,
-            references: d.references,
-          },
-          null,
-          d.id,
-        );
-      } catch (e) {
-        setNotice({ text: errorText(e) });
-      }
-      return;
-    }
-    setScreen({ kind: "message", id: m.id });
-    if (!m.keywords.$seen) {
-      list.keyword(m.id, "$seen", true);
-      inbox.mark([m.id], "$seen", true).catch(() => list.keyword(m.id, "$seen", false));
-    }
-  }
-
-  const actions: MessageActions = {
-    reply: (m, all) => compose(all ? "replyAll" : "reply", replyDraft(m, inbox.sender!, all, composeLabels), m.id),
-    forward: (m) => compose("forward", forwardDraft(m, m.attachments, composeLabels), m.id),
-    write: (draft) => (inbox.sender ? compose("new", draft, null) : setNotice({ text: t.cannotSend })),
-    async mark(m, keyword, on) {
-      await inbox.mark([m.id], keyword, on);
-      list.keyword(m.id, keyword, on);
-    },
-    move(m, to) {
-      const restore = list.remove(m.id);
-      setScreen({ kind: "list" });
-      const done = to ? inbox.move(m.id, folder.id, to.id) : inbox.destroy(m.id);
-      done.then(
-        () =>
-          setNotice({
-            text: !to ? t.deleted : to.role === "trash" ? t.trashed : t.movedTo(to.name),
-            undo: to
-              ? () => {
-                  restore();
-                  inbox.move(m.id, to.id, folder.id).catch((e) => setNotice({ text: errorText(e) }));
-                }
-              : undefined,
-          }),
-        (e) => {
-          restore();
-          setNotice({ text: errorText(e) });
+  async function openDraft(id: string) {
+    try {
+      const d = await inbox.read(id);
+      compose(
+        "draft",
+        {
+          ...emptyOutgoing,
+          to: d.to ?? [],
+          cc: d.cc ?? [],
+          bcc: d.bcc ?? [],
+          subject: d.subject,
+          body: d.body,
+          attachments: d.attachments,
+          inReplyTo: d.inReplyTo,
+          references: d.references,
         },
+        d.id,
       );
+    } catch (e) {
+      setNotice({ text: errorText(e) });
+    }
+  }
+
+  function select(row: Conversation) {
+    if (!view.collapse && row.latest.keywords.$draft && inbox.sender) return void openDraft(row.latest.id);
+    setScreen({ kind: "thread", row });
+    const unread = row.messages.filter((m) => !m.keywords.$seen).map((m) => m.id);
+    if (unread.length) {
+      list.keyword(unread, "$seen", true);
+      inbox.mark(unread, "$seen", true).catch(() => list.keyword(unread, "$seen", false));
+    }
+  }
+
+  /** Moves conversations out of the view, with an undo; destroys their messages when `to` is null. */
+  function moveRows(rows: Conversation[], to: Folder | null) {
+    const from = view.folder;
+    const ids = rows.flatMap((r) => (r.filed.length ? r.filed : r.messages.map((m) => m.id)));
+    if (!ids.length || (to && !from)) return;
+    const restore = list.remove(rows.map(rowKey));
+    setScreen({ kind: "list" });
+    const done = to ? inbox.move(ids, from!.id, to.id) : inbox.destroy(ids);
+    done.then(
+      () =>
+        setNotice({
+          text: !to ? t.deleted : to.role === "trash" ? t.trashed : t.movedTo(to.name),
+          undo: to
+            ? () => {
+                restore();
+                inbox.move(ids, to.id, from!.id).catch((e) => setNotice({ text: errorText(e) }));
+              }
+            : undefined,
+        }),
+      (e) => {
+        restore();
+        setNotice({ text: errorText(e) });
+      },
+    );
+  }
+
+  const actions: ThreadActions = {
+    reply: (m, all) => compose(all ? "replyAll" : "reply", replyDraft(m, inbox.sender!, all, composeLabels)),
+    forward: (m) => compose("forward", forwardDraft(m, m.attachments, composeLabels)),
+    write: (draft) => (inbox.sender ? compose("new", draft) : setNotice({ text: t.cannotSend })),
+    editDraft: (m) => void openDraft(m.id),
+    async mark(_row, ids, keyword, on) {
+      await inbox.mark(ids, keyword, on);
+      list.keyword(ids, keyword, on);
     },
+    move: (row, to) => moveRows([row], to),
   };
 
-  if (screen.kind === "compose")
+  if (screen.kind === "compose") {
+    const back = screen.back;
+    const leave = () => {
+      if (view.folder?.role === "drafts") list.refresh();
+      setScreen(back);
+    };
     return (
       <View style={{ flex: 1 }}>
         <Composer
@@ -332,34 +429,31 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
           kind={screen.compose}
           initial={screen.initial}
           draftId={screen.draftId}
-          close={() => {
-            if (folder.role === "drafts") list.refresh();
-            setScreen(screen.from ? { kind: "message", id: screen.from } : { kind: "list" });
-          }}
+          close={leave}
           saved={() => {
-            if (folder.role === "drafts") list.refresh();
             setNotice({ text: t.draftSaved });
-            setScreen(screen.from ? { kind: "message", id: screen.from } : { kind: "list" });
+            leave();
           }}
           sent={(o) => {
-            if (o.answering) list.keyword(o.answering.id, o.answering.keyword, true);
-            if (folder.role === "drafts" || folder.role === "sent") list.refresh();
+            if (o.answering) list.keyword([o.answering.id], o.answering.keyword, true);
+            if (view.folder?.role === "sent") list.refresh();
             setNotice({ text: t.sent });
-            setScreen(screen.from ? { kind: "message", id: screen.from } : { kind: "list" });
+            leave();
           }}
         />
         <Toast notice={notice} dismiss={dismiss} />
       </View>
     );
+  }
 
-  if (screen.kind === "message")
+  if (screen.kind === "thread")
     return (
       <View style={{ flex: 1 }}>
-        <MessageView
-          key={screen.id}
+        <ThreadView
+          key={rowKey(screen.row) + changes}
           inbox={inbox}
-          id={screen.id}
-          folder={folder}
+          row={screen.row}
+          view={view}
           back={() => setScreen({ kind: "list" })}
           actions={actions}
         />
@@ -367,7 +461,7 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
       </View>
     );
 
-  const title = folder.role === "inbox" ? t.inboxTitle : folder.name;
+  const title = view.folder?.role === "inbox" ? t.inboxTitle : view.name;
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
@@ -382,7 +476,7 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
             <Icon name="search" size={18} color="#736b84" />
             <TextInput
               accessibilityLabel={t.search}
-              placeholder={t.searchIn(folder.name)}
+              placeholder={t.searchIn(view.name)}
               placeholderTextColor="#8a8497"
               value={query}
               onChangeText={setQuery}
@@ -403,18 +497,24 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
             )}
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {inbox.folders.map((f) => {
-              const active = f.id === folder.id;
+            {views.map((v) => {
+              const active = v.key === view.key;
+              const count = v.folder && !["sent", "drafts", "trash"].includes(v.folder.role) ? counts[v.folder.id] : 0;
               return (
                 <Pressable
-                  key={f.id}
+                  key={v.key}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
-                  onPress={() => setFolder(f)}
+                  onPress={() => setViewKey(v.key)}
                   style={({ pressed }) => [s.tab, active && s.tabActive, pressed && s.pressed]}
                 >
-                  <Icon name={folderIcons[f.role]} size={15} color={active ? "#fff" : violet} />
-                  <Text style={[s.chipText, active && s.white]}>{f.name}</Text>
+                  <Icon name={v.folder ? folderIcons[v.folder.role] : "tag"} size={15} color={active ? "#fff" : violet} />
+                  <Text style={[s.chipText, active && s.white]}>{v.name}</Text>
+                  {!!count && (
+                    <Text accessibilityLabel={plural(count, t.unreadCount)} style={[s.badge, active && s.badgeActive]}>
+                      {count}
+                    </Text>
+                  )}
                 </Pressable>
               );
             })}
@@ -423,7 +523,8 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
         {list.page ? (
           <MessageList
             page={list.page}
-            folder={folder}
+            view={view}
+            me={inbox.sender ?? inbox.account.email}
             search={search}
             select={select}
             more={list.more}
@@ -438,7 +539,7 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t.newMessage}
-          onPress={() => compose("new", emptyOutgoing, null)}
+          onPress={() => compose("new", emptyOutgoing)}
           style={({ pressed }) => [s.fab, pressed && s.pressed]}
         >
           <Icon name="edit-3" color="#fff" />
@@ -459,9 +560,23 @@ const folderIcons: Record<Folder["role"], IconName> = {
   trash: "trash-2",
 };
 
+/** Who a conversation is with, as its row names them: "Léa, moi (3)". */
+function participants(row: Conversation, me: string, outgoing: boolean) {
+  if (outgoing) return t.labelled(t.to, row.latest.to?.map((a) => a.name || a.email).join(", ") || t.noRecipient);
+  const names: string[] = [];
+  for (const m of row.messages) {
+    const a = m.from?.[0];
+    if (!a) continue;
+    const name = a.email.toLowerCase() === me.toLowerCase() ? t.me : (a.name || a.email).split(" ")[0];
+    if (!names.includes(name)) names.push(name);
+  }
+  return names.join(", ") || t.unknownSender;
+}
+
 function MessageList({
   page,
-  folder,
+  view,
+  me,
   search,
   select,
   more,
@@ -469,9 +584,10 @@ function MessageList({
   error,
 }: {
   page: Page;
-  folder: Folder;
+  view: Scope;
+  me: string;
   search: string;
-  select: (m: Summary) => void;
+  select: (row: Conversation) => void;
   more: () => void;
   busy: boolean;
   error: string;
@@ -479,28 +595,25 @@ function MessageList({
   if (!page.list.length)
     return (
       <View style={[s.content, { alignItems: "center", paddingVertical: 60 }]}>
-        <Icon name={search ? "search" : folderIcons[folder.role]} size={32} color={violet} />
-        <Text style={s.muted}>
-          {search ? t.noMatch(search) : t.emptyFolder}
-        </Text>
+        <Icon name={search ? "search" : view.folder ? folderIcons[view.folder.role] : "tag"} size={32} color={violet} />
+        <Text style={s.muted}>{search ? t.noMatch(search) : t.emptyFolder}</Text>
       </View>
     );
-  const outgoing = folder.role === "sent" || folder.role === "drafts";
+  const outgoing = view.folder?.role === "sent" || view.folder?.role === "drafts";
   const now = new Date();
   let group = "";
   return (
     <>
-      {page.list.map((m) => {
+      {page.list.map((row) => {
+        const m = row.latest;
         const date = listDate(new Date(m.receivedAt), now);
         const showGroup = group !== date.group;
         group = date.group;
         const person = outgoing ? m.to?.[0] : m.from?.[0];
-        const who = outgoing
-          ? t.labelled(t.to, m.to?.map((a) => a.name || a.email).join(", ") || t.noRecipient)
-          : person?.name || person?.email || t.unknownSender;
-        const unread = !outgoing && !m.keywords.$seen;
+        const unread = !outgoing && row.unread;
+        const count = row.messages.length;
         return (
-          <Fragment key={m.id}>
+          <Fragment key={rowKey(row)}>
             {showGroup && (
               <Text accessibilityRole="header" style={s.section}>
                 {group}
@@ -508,26 +621,27 @@ function MessageList({
             )}
             <Pressable
               accessibilityRole="button"
-              onPress={() => select(m)}
+              onPress={() => select(row)}
               style={({ pressed }) => [s.entry, pressed && s.pressed]}
             >
               <Avatar name={person?.name} address={person?.email} />
               <View style={s.entryBody}>
                 <View style={s.between}>
                   <Text numberOfLines={1} style={[s.sender, unread && { fontWeight: "700" }]}>
-                    {who}
+                    {participants(row, me, outgoing)}
+                    {count > 1 && <Text style={s.time}>{`  ${count}`}</Text>}
                   </Text>
                   <View style={s.inline}>
-                    {m.keywords.$answered && <Icon name="corner-up-left" size={13} color="#716a80" />}
-                    {m.keywords.$forwarded && <Icon name="corner-up-right" size={13} color="#716a80" />}
-                    {m.hasAttachment && <Icon name="paperclip" size={13} color="#716a80" />}
-                    {m.keywords.$flagged && <Icon name="star" size={13} color="#c27a00" />}
+                    {row.answered && <Icon name="corner-up-left" size={13} color="#716a80" />}
+                    {row.forwarded && <Icon name="corner-up-right" size={13} color="#716a80" />}
+                    {row.hasAttachment && <Icon name="paperclip" size={13} color="#716a80" />}
+                    {row.flagged && <Icon name="star" size={13} color="#c27a00" />}
                     {unread && <View accessibilityLabel={t.unread} style={s.dot} />}
                     <Text style={s.time}>{date.stamp}</Text>
                   </View>
                 </View>
                 <Text style={[s.subject, unread && { fontWeight: "600" }]} numberOfLines={1}>
-                  {folder.role === "drafts" && <Text style={{ color: "#a32d43" }}>{t.draftPrefix}</Text>}
+                  {m.keywords.$draft && <Text style={{ color: "#a32d43" }}>{t.draftPrefix}</Text>}
                   {m.subject || t.noSubject}
                 </Text>
                 {!!m.preview && (

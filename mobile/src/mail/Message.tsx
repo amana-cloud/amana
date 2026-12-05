@@ -3,51 +3,72 @@ import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View
 import { addressText, parseMailto, splitQuote, type Address, type Attachment, type Outgoing } from "./compose";
 import { HtmlFrame } from "./HtmlFrame";
 import { prepareHtml } from "./html";
-import type { Folder, Inbox, OpenMessage } from "./mail";
+import type { Conversation, Folder, Inbox, OpenMessage, View as Scope } from "./mail";
 import { Action, Avatar, Icon, IconButton, Loading, errorText, s, useLoad, violet } from "../shared/ui";
-import { formatSize, fullDate, plural, t } from "../i18n";
+import { formatSize, fullDate, listDate, plural, t } from "../i18n";
 
-export type MessageActions = {
+const shortDate = (iso: string) => listDate(new Date(iso)).stamp;
+
+export type ThreadActions = {
   reply: (m: OpenMessage, all: boolean) => void;
   forward: (m: OpenMessage) => void;
-  /** Moves the message to the folder with that role, or destroys it when there is none. */
-  move: (m: OpenMessage, to: Folder | null) => void;
-  mark: (m: OpenMessage, keyword: string, on: boolean) => Promise<void>;
-  /** Opens the composer on a new message (a mailto: link of the message). */
+  /** Opens the composer on a new message (a mailto: link of a message). */
   write: (draft: Outgoing) => void;
+  /** Opens a draft of the conversation in the composer. */
+  editDraft: (m: OpenMessage) => void;
+  mark: (row: Conversation, ids: string[], keyword: string, on: boolean) => Promise<void>;
+  /** Moves the conversation to that folder, or destroys its messages when there is none. */
+  move: (row: Conversation, to: Folder | null) => void;
 };
 
-export function MessageView({
+/**
+ * A conversation: its messages oldest first, the unread ones and the last open, the others
+ * folded to a line. Actions at the top apply to the whole conversation.
+ */
+export function ThreadView({
   inbox,
-  id,
-  folder,
+  row,
+  view,
   back,
   actions,
 }: {
   inbox: Inbox;
-  id: string;
-  folder: Folder;
+  row: Conversation;
+  view: Scope;
   back: () => void;
-  actions: MessageActions;
+  actions: ThreadActions;
 }) {
-  const load = useCallback(() => inbox.read(id), [inbox, id]);
+  const load = useCallback(() => inbox.readThread(row), [inbox, row.latest.threadId]); // eslint-disable-line react-hooks/exhaustive-deps
   const state = useLoad(load);
   const [flagged, setFlagged] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const m = state.value;
+  const [open, setOpen] = useState<Set<string> | null>(null);
+  const messages = state.value;
+  const folder = view.folder;
   const archive = inbox.folders.find((f) => f.role === "archive");
   const trash = inbox.folders.find((f) => f.role === "trash");
   const inbound = inbox.folders.find((f) => f.role === "inbox")!;
-  const isFlagged = flagged ?? !!m?.keywords.$flagged;
+  const isFlagged = flagged ?? row.flagged;
   const canReply = !!inbox.sender;
-  const recipients = m ? [...(m.to ?? []), ...(m.cc ?? [])].length : 0;
+  const last = messages?.filter((m) => !m.keywords.$draft).at(-1) ?? messages?.at(-1);
+  const deleteForever = folder?.role === "trash" || !trash;
+
+  // Unread messages and the last one start open.
+  const shown = open ?? new Set(messages?.filter((m) => !m.keywords.$seen || m === last).map((m) => m.id));
+  const toggle = (id: string) =>
+    setOpen(() => {
+      const next = new Set(shown);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   async function toggleFlag() {
-    if (!m) return;
+    const ids = isFlagged ? row.messages.filter((m) => m.keywords.$flagged).map((m) => m.id) : [row.latest.id];
     setFlagged(!isFlagged);
     try {
-      await actions.mark(m, "$flagged", !isFlagged);
+      await actions.mark(row, ids, "$flagged", !isFlagged);
     } catch (e) {
       setFlagged(isFlagged);
       setError(errorText(e));
@@ -60,108 +81,89 @@ export function MessageView({
         <View style={s.between}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={folder.name}
+            accessibilityLabel={view.name}
             onPress={back}
             style={[s.inline, { minHeight: 44, flexShrink: 1 }]}
           >
             <Icon name="arrow-left" size={18} color={violet} />
             <Text numberOfLines={1} style={s.actionText}>
-              {folder.name}
+              {view.name}
             </Text>
           </Pressable>
-          {m && (
-            <View style={[s.inline, { gap: 0 }]}>
-              <IconButton
-                label={isFlagged ? t.unflag : t.flag}
-                icon="star"
-                color={isFlagged ? "#c27a00" : undefined}
-                active={isFlagged}
-                onPress={toggleFlag}
-              />
-              <IconButton
-                label={t.markUnread}
-                icon="mail"
-                onPress={() => {
-                  actions.mark(m, "$seen", false).then(back, (e) => setError(errorText(e)));
-                }}
-              />
-              {folder.role === "archive" || folder.role === "trash" || folder.role === "junk" ? (
-                <IconButton label={t.backToInbox} icon="inbox" onPress={() => actions.move(m, inbound)} />
-              ) : (
-                archive && <IconButton label={t.archive} icon="archive" onPress={() => actions.move(m, archive)} />
-              )}
-              <IconButton
-                label={folder.role === "trash" || !trash ? t.deleteForever : t.delete}
-                icon="trash-2"
-                onPress={() => (folder.role === "trash" || !trash ? setConfirmDelete(true) : actions.move(m, trash))}
-              />
-            </View>
-          )}
+          <View style={[s.inline, { gap: 0 }]}>
+            <IconButton
+              label={isFlagged ? t.unflag : t.flag}
+              icon="star"
+              color={isFlagged ? "#c27a00" : undefined}
+              active={isFlagged}
+              onPress={toggleFlag}
+            />
+            <IconButton
+              label={t.markUnread}
+              icon="mail"
+              onPress={() => {
+                actions.mark(row, row.filed.length ? row.filed : [row.latest.id], "$seen", false).then(back, (e) =>
+                  setError(errorText(e)),
+                );
+              }}
+            />
+            {folder?.role === "archive" || folder?.role === "trash" || folder?.role === "junk" ? (
+              <IconButton label={t.backToInbox} icon="inbox" onPress={() => actions.move(row, inbound)} />
+            ) : (
+              archive && folder?.role !== "sent" && (
+                <IconButton label={t.archive} icon="archive" onPress={() => actions.move(row, archive)} />
+              )
+            )}
+            <IconButton
+              label={deleteForever ? t.deleteForever : t.delete}
+              icon="trash-2"
+              onPress={() => (deleteForever ? setConfirmDelete(true) : actions.move(row, trash!))}
+            />
+          </View>
         </View>
-        {m && (
-          <Text selectable accessibilityRole="header" style={[s.title, { fontSize: 25, lineHeight: 32 }]}>
-            {m.subject || t.noSubject}
-          </Text>
-        )}
+        <Text selectable accessibilityRole="header" style={[s.title, { fontSize: 25, lineHeight: 32 }]}>
+          {row.messages[0]?.subject || row.latest.subject || t.noSubject}
+        </Text>
       </View>
-      {confirmDelete && m && (
+      {confirmDelete && (
         <View style={[s.reply, { marginHorizontal: 22 }]}>
           <Text style={s.bold}>{t.confirmDeleteForever}</Text>
           <View style={[s.inline, { flexWrap: "wrap" }]}>
-            <Action danger icon="trash-2" label={t.deleteForever} onPress={() => actions.move(m, null)} />
+            <Action danger icon="trash-2" label={t.deleteForever} onPress={() => actions.move(row, null)} />
             <Action label={t.cancel} onPress={() => setConfirmDelete(false)} />
           </View>
         </View>
       )}
       {!!error && <Text style={[s.error, { paddingHorizontal: 22, paddingTop: 12 }]}>{error}</Text>}
-      {m ? (
-        <View style={s.content}>
-          <View
-            style={[
-              s.inline,
-              { alignItems: "flex-start", paddingBottom: 16, borderBottomWidth: 1, borderColor: "#eeebf1" },
-            ]}
-          >
-            <Avatar name={m.from?.[0]?.name} address={m.from?.[0]?.email} />
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text selectable style={s.bold}>
-                {m.from?.map((a) => a.name || a.email).join(", ") || t.unknownSender}
-              </Text>
-              {m.from?.some((a) => a.name && a.name !== a.email) && (
-                <Text selectable style={s.muted}>
-                  {m.from.map((a) => a.email).join(", ")}
-                </Text>
-              )}
-              <People label={t.to} list={m.to} />
-              <People label={t.cc} list={m.cc} />
-              <People label={t.bcc} list={m.bcc} />
-              <Text style={s.time}>
-                {fullDate(m.receivedAt)}
-              </Text>
-            </View>
-          </View>
-          {m.html !== null ? (
-            <HtmlBody
+      {messages ? (
+        <View style={{ paddingTop: 6 }}>
+          {messages.map((m) => (
+            <MessageCard
+              key={m.id}
               inbox={inbox}
               message={m}
-              untrusted={m.unverified || folder.role === "junk"}
-              write={actions.write}
-              fallback={<PlainBody body={m.body} />}
+              open={shown.has(m.id)}
+              toggle={() => toggle(m.id)}
+              untrusted={m.unverified || folder?.role === "junk"}
+              actions={actions}
+              canReply={canReply}
+              last={m === last}
             />
-          ) : (
-            <PlainBody body={m.body} />
-          )}
-          {m.attachments.length > 0 && <Attachments inbox={inbox} list={m.attachments} />}
-          {canReply ? (
-            <View style={[s.inline, { flexWrap: "wrap", marginTop: 8 }]}>
-              <Action primary icon="corner-up-left" label={t.reply} onPress={() => actions.reply(m, false)} />
-              {recipients > 1 && (
-                <Action icon="corner-up-left" label={t.replyAll} onPress={() => actions.reply(m, true)} />
+          ))}
+          {last && (
+            <View style={[s.content, { paddingTop: 8 }]}>
+              {canReply ? (
+                <View style={[s.inline, { flexWrap: "wrap" }]}>
+                  <Action primary icon="corner-up-left" label={t.reply} onPress={() => actions.reply(last, false)} />
+                  {[...(last.to ?? []), ...(last.cc ?? [])].length > 1 && (
+                    <Action icon="corner-up-left" label={t.replyAll} onPress={() => actions.reply(last, true)} />
+                  )}
+                  <Action icon="corner-up-right" label={t.forward} onPress={() => actions.forward(last)} />
+                </View>
+              ) : (
+                <Text style={s.muted}>{t.cannotSend}</Text>
               )}
-              <Action icon="corner-up-right" label={t.forward} onPress={() => actions.forward(m)} />
             </View>
-          ) : (
-            <Text style={s.muted}>{t.cannotSend}</Text>
           )}
         </View>
       ) : (
@@ -171,11 +173,105 @@ export function MessageView({
   );
 }
 
+/** One message of a conversation: a line when folded, the whole message when open. */
+function MessageCard({
+  inbox,
+  message: m,
+  open,
+  toggle,
+  untrusted,
+  actions,
+  canReply,
+  last,
+}: {
+  inbox: Inbox;
+  message: OpenMessage;
+  open: boolean;
+  toggle: () => void;
+  untrusted: boolean;
+  actions: ThreadActions;
+  canReply: boolean;
+  /** The last message: the buttons below the conversation answer it. */
+  last: boolean;
+}) {
+  const sender = m.from?.[0];
+  const draft = !!m.keywords.$draft;
+  const name = m.from?.map((a) => a.name || a.email).join(", ") || t.unknownSender;
+  return (
+    <View style={s.card2}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
+        accessibilityLabel={`${name}, ${fullDate(m.receivedAt)}`}
+        onPress={toggle}
+        style={({ pressed }) => [s.inline, { alignItems: "flex-start" }, pressed && s.pressed]}
+      >
+        <Avatar name={sender?.name} address={sender?.email} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <View style={s.between}>
+            <Text numberOfLines={1} style={[s.bold, { flexShrink: 1 }]}>
+              {draft && <Text style={{ color: "#a32d43" }}>{t.draftPrefix}</Text>}
+              {name}
+            </Text>
+            <Text style={s.time}>{shortDate(m.receivedAt)}</Text>
+          </View>
+          {open ? (
+            <>
+              {m.from?.some((a) => a.name && a.name !== a.email) && (
+                <Text selectable style={s.muted}>
+                  {m.from.map((a) => a.email).join(", ")}
+                </Text>
+              )}
+              <People label={t.to} list={m.to} />
+              <People label={t.cc} list={m.cc} />
+              <People label={t.bcc} list={m.bcc} />
+              <Text style={s.time}>{fullDate(m.receivedAt)}</Text>
+            </>
+          ) : (
+            <Text numberOfLines={1} style={s.snippet}>
+              {m.preview}
+            </Text>
+          )}
+        </View>
+      </Pressable>
+      {open && (
+        <View style={{ gap: 12, paddingTop: 12 }}>
+          {m.html !== null ? (
+            <HtmlBody
+              inbox={inbox}
+              message={m}
+              untrusted={untrusted}
+              write={actions.write}
+              fallback={<PlainBody body={m.body} />}
+            />
+          ) : (
+            <PlainBody body={m.body} />
+          )}
+          {m.attachments.length > 0 && <Attachments inbox={inbox} list={m.attachments} />}
+          {draft ? (
+            canReply && <Action primary icon="edit-3" label={t.editDraft} onPress={() => actions.editDraft(m)} />
+          ) : (
+            canReply &&
+            !last && (
+              <View style={[s.inline, { gap: 0, alignSelf: "flex-end" }]}>
+                <IconButton label={t.reply} icon="corner-up-left" onPress={() => actions.reply(m, false)} />
+                <IconButton label={t.forward} icon="corner-up-right" onPress={() => actions.forward(m)} />
+              </View>
+            )
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function QuoteToggle({ shown, toggle }: { shown: boolean; toggle: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded: shown }}
+      aria-expanded={shown}
       onPress={toggle}
       style={({ pressed }) => [s.inline, { alignSelf: "flex-start", minHeight: 40 }, pressed && s.pressed]}
     >
