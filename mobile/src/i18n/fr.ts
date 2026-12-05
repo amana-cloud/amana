@@ -340,6 +340,8 @@ export const fr = {
   callMute: 'Couper le micro',
   callUnmute: 'Activer le micro',
   callHangUp: 'Raccrocher',
+  replyTo: (name: string) => `Répondre à ${name}`,
+  cancelReply: 'Annuler la réponse',
   // Mail server answers
   operationRefused: (type: string) => `Opération refusée (${type}).`,
   inboxNotFound: 'Boîte de réception introuvable.',

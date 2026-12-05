@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   BackHandler,
   FlatList,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   type TextStyle,
+  Vibration,
   View,
 } from 'react-native';
 import { locale, t } from '../i18n';
@@ -87,6 +90,8 @@ export function ConversationView({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
+  /** The message being answered: quoted by the one sent next. */
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
   // A direct conversation's call: whether calls are enabled, and the one on.
   const direct = !conversation.name;
   const [current, setCurrent] = useState<{ enabled: boolean; id: string | null }>({ enabled: false, id: null });
@@ -214,14 +219,18 @@ export function ConversationView({
           created_at_ms: Date.now(),
           body,
           pending: true,
+          ...(replyTo && {
+            quote: { id: replyTo.id, author_subject: replyTo.author_subject, excerpt: replyTo.body.slice(0, 200) },
+          }),
         };
     setPending((list) => [draft, ...list.filter((p) => p.id !== draft.id)]);
     if (!retrying) {
       setText('');
+      setReplyTo(null);
       stopTyping();
     }
     try {
-      const sent = await source.send(id, body);
+      const sent = await source.send(id, body, draft.quote?.id);
       setPending((list) => list.filter((p) => p.id !== draft.id));
       setMessages((shown) => (shown?.some((m) => m.id === sent.id) ? shown : [sent, ...(shown ?? [])]));
     } catch {
@@ -346,11 +355,26 @@ export function ConversationView({
               me={source.me}
               nameOf={(who) => source.personOf(who).name}
               retry={failed ? () => void send(item.message.body, item.message as Pending) : undefined}
+              reply={'pending' in item.message ? undefined : () => setReplyTo(item.message)}
             />
           );
         }}
       />
       <View style={styles.composer}>
+        {replyTo && (
+          <View style={styles.replying}>
+            <Icon name="corner-up-left" size={16} color={c.accent} />
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={[styles.time, { color: c.accent, fontWeight: '700' }]}>
+                {t.replyTo(source.personOf(replyTo.author_subject).name)}
+              </Text>
+              <Text numberOfLines={1} style={styles.quoteText}>
+                {replyTo.body}
+              </Text>
+            </View>
+            <IconButton label={t.cancelReply} icon="x" color={c.muted} onPress={() => setReplyTo(null)} />
+          </View>
+        )}
         {typingNames.length > 0 && (
           <Text style={styles.typing}>{typingNames.length > 1 ? t.typingMany : t.typingOne(typingNames[0])}</Text>
         )}
@@ -394,6 +418,7 @@ function MessageRow({
   me,
   nameOf,
   retry,
+  reply,
 }: {
   message: Message | Pending;
   /** The first of its group: it shows who wrote it and when. */
@@ -404,89 +429,182 @@ function MessageRow({
   nameOf: (id: string) => string;
   /** Of a message that could not be sent: tries again. */
   retry?: () => void;
+  /** Answers it: swiped to the right, or asked by a screen reader. */
+  reply?: () => void;
 }) {
   const pending = 'pending' in m;
   return (
-    <View style={[styles.message, first && { paddingTop: 10 }, pending && !retry && { opacity: 0.55 }]}>
-      <View style={{ width: 36 }}>
-        {first && (
-          <View style={{ transform: [{ scale: 0.88 }], margin: -3 }}>
-            <Avatar name={author} address={email} />
-          </View>
-        )}
+    <SwipeToReply reply={reply}>
+      <View style={[styles.message, first && { paddingTop: 10 }, pending && !retry && { opacity: 0.55 }]}>
+        <View style={{ width: 36 }}>
+          {first && (
+            <View style={{ transform: [{ scale: 0.88 }], margin: -3 }}>
+              <Avatar name={author} address={email} />
+            </View>
+          )}
+        </View>
+        <View style={{ flex: 1, gap: 4 }}>
+          {first && (
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+              <Text style={styles.author}>{author}</Text>
+              <Text style={styles.time}>{time.format(m.created_at_ms)}</Text>
+            </View>
+          )}
+          {m.quote && (
+            <View style={styles.quote}>
+              <Text style={[styles.time, { fontWeight: '700' }]}>{nameOf(m.quote.author_subject)}</Text>
+              <Text numberOfLines={2} style={styles.quoteText}>
+                {m.quote.excerpt}
+              </Text>
+            </View>
+          )}
+          {!!m.body && (
+            <Text selectable style={styles.body}>
+              {m.body}
+            </Text>
+          )}
+          {(m.attachments ?? []).map((a) => (
+            <View key={a.id} style={styles.file}>
+              <Icon name={a.content_type.startsWith('audio/') ? 'mic' : 'paperclip'} size={15} color={c.soft} />
+              <Text numberOfLines={1} style={[styles.quoteText, { flex: 1, color: c.ink }]}>
+                {a.name}
+              </Text>
+            </View>
+          ))}
+          {(m.reactions ?? []).length > 0 && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {(m.reactions ?? []).map((r) => {
+                const mine = r.subjects.includes(me);
+                return (
+                  <View
+                    key={r.emoji}
+                    accessible
+                    accessibilityLabel={`${r.emoji} ${r.subjects.map(nameOf).join(', ')}`}
+                    style={[styles.reaction, mine && { borderColor: c.accent, backgroundColor: c.accentSoft }]}
+                  >
+                    <Text style={{ fontSize: 14 }}>{r.emoji}</Text>
+                    <Text style={[styles.time, { fontWeight: '700', color: mine ? c.accent : c.soft }]}>
+                      {r.subjects.length}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+          {(m.reply_count ?? 0) > 0 && (
+            <Text style={[styles.time, { color: c.accent, fontWeight: '700', fontSize: 13 }]}>
+              {t.repliesCount(m.reply_count ?? 0)}
+            </Text>
+          )}
+          {retry && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={retry}
+              style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}
+            >
+              <Icon name="alert-circle" size={14} color={c.danger} />
+              <Text style={[styles.time, { color: c.danger, fontWeight: '600' }]}>
+                {t.messageNotSent} {t.retry}
+              </Text>
+            </Pressable>
+          )}
+        </View>
       </View>
-      <View style={{ flex: 1, gap: 4 }}>
-        {first && (
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-            <Text style={styles.author}>{author}</Text>
-            <Text style={styles.time}>{time.format(m.created_at_ms)}</Text>
-          </View>
-        )}
-        {m.quote && (
-          <View style={styles.quote}>
-            <Text style={[styles.time, { fontWeight: '700' }]}>{nameOf(m.quote.author_subject)}</Text>
-            <Text numberOfLines={2} style={styles.quoteText}>
-              {m.quote.excerpt}
-            </Text>
-          </View>
-        )}
-        {!!m.body && (
-          <Text selectable style={styles.body}>
-            {m.body}
-          </Text>
-        )}
-        {(m.attachments ?? []).map((a) => (
-          <View key={a.id} style={styles.file}>
-            <Icon name={a.content_type.startsWith('audio/') ? 'mic' : 'paperclip'} size={15} color={c.soft} />
-            <Text numberOfLines={1} style={[styles.quoteText, { flex: 1, color: c.ink }]}>
-              {a.name}
-            </Text>
-          </View>
-        ))}
-        {(m.reactions ?? []).length > 0 && (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {(m.reactions ?? []).map((r) => {
-              const mine = r.subjects.includes(me);
-              return (
-                <View
-                  key={r.emoji}
-                  accessible
-                  accessibilityLabel={`${r.emoji} ${r.subjects.map(nameOf).join(', ')}`}
-                  style={[styles.reaction, mine && { borderColor: c.accent, backgroundColor: c.accentSoft }]}
-                >
-                  <Text style={{ fontSize: 14 }}>{r.emoji}</Text>
-                  <Text style={[styles.time, { fontWeight: '700', color: mine ? c.accent : c.soft }]}>
-                    {r.subjects.length}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        )}
-        {(m.reply_count ?? 0) > 0 && (
-          <Text style={[styles.time, { color: c.accent, fontWeight: '700', fontSize: 13 }]}>
-            {t.repliesCount(m.reply_count ?? 0)}
-          </Text>
-        )}
-        {retry && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={retry}
-            style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}
-          >
-            <Icon name="alert-circle" size={14} color={c.danger} />
-            <Text style={[styles.time, { color: c.danger, fontWeight: '600' }]}>
-              {t.messageNotSent} {t.retry}
-            </Text>
-          </Pressable>
-        )}
-      </View>
+    </SwipeToReply>
+  );
+}
+
+/** How far a message is pulled for its answer to start, and the farthest it follows the finger. */
+const SWIPE_REPLY = 56;
+const SWIPE_MAX = 84;
+
+/**
+ * A message pulled to the right, as in WhatsApp: an arrow shows under it, and past a point, let go,
+ * it springs back and its answer starts. Screen readers have the same as an action.
+ */
+function SwipeToReply({ reply, children }: { reply?: () => void; children: ReactNode }) {
+  const x = useRef(new Animated.Value(0)).current;
+  const answer = useRef(reply);
+  answer.current = reply;
+  const responder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) => !!answer.current && g.dx > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderMove: (_, g) => {
+          // In a browser, the drag would select the text it passes over.
+          if (Platform.OS === 'web') {
+            window.getSelection?.()?.removeAllRanges();
+          }
+          x.setValue(Math.max(0, Math.min(g.dx, SWIPE_MAX)));
+        },
+        onPanResponderRelease: (_, g) => {
+          if (g.dx >= SWIPE_REPLY) {
+            try {
+              Vibration.vibrate(12);
+            } catch {
+              // No vibrator: the answer starts all the same.
+            }
+            answer.current?.();
+          }
+          Animated.spring(x, { toValue: 0, useNativeDriver: Platform.OS !== 'web', bounciness: 6 }).start();
+        },
+        onPanResponderTerminate: () =>
+          Animated.spring(x, { toValue: 0, useNativeDriver: Platform.OS !== 'web' }).start(),
+      }),
+    [x],
+  );
+  return (
+    <View
+      accessibilityActions={reply ? [{ name: 'reply', label: t.reply }] : undefined}
+      onAccessibilityAction={(e) => e.nativeEvent.actionName === 'reply' && reply?.()}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.swipeIcon,
+          {
+            opacity: x.interpolate({ inputRange: [0, SWIPE_REPLY], outputRange: [0, 1], extrapolate: 'clamp' }),
+            transform: [
+              { scale: x.interpolate({ inputRange: [0, SWIPE_REPLY], outputRange: [0.5, 1], extrapolate: 'clamp' }) },
+            ],
+          },
+        ]}
+      >
+        <Icon name="corner-up-left" size={18} color={c.accent} />
+      </Animated.View>
+      <Animated.View {...responder.panHandlers} style={{ transform: [{ translateX: x }] }}>
+        {children}
+      </Animated.View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.card },
+  swipeIcon: {
+    position: 'absolute',
+    left: 14,
+    top: '50%',
+    marginTop: -16,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accentSoft,
+  },
+  replying: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: 12,
+    marginBottom: 6,
+    borderLeftWidth: 3,
+    borderColor: c.accent,
+    borderRadius: 6,
+    backgroundColor: c.canvas,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -175,7 +175,14 @@ export async function connectTimu(session: Session) {
     },
     /** The top-level messages, newest first, by pages. */
     history: (id: string, before?: string) => call<Message[]>(`${room(id)}/messages${cursor(before)}`),
-    send: (id: string, body: string) => post<Message>(`${room(id)}/messages`, { body, mentions: [], attachments: [] }),
+    /** Sends a message; with `replyTo`, quoting that message of the conversation. */
+    send: (id: string, body: string, replyTo?: string) =>
+      post<Message>(`${room(id)}/messages`, {
+        body,
+        mentions: [],
+        attachments: [],
+        ...(replyTo && { reply_to_id: replyTo }),
+      }),
     markRead: (id: string, messageId: string) => post<void>(`${room(id)}/read`, { message_id: messageId }),
     typing: (id: string, active: boolean) => post<void>(`${room(id)}/typing`, { active }),
     unread: () => call<Unread[]>('/unread'),

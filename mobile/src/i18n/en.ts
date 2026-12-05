@@ -320,6 +320,8 @@ export const en: Messages = {
   callMute: 'Mute',
   callUnmute: 'Unmute',
   callHangUp: 'Hang up',
+  replyTo: (name) => `Reply to ${name}`,
+  cancelReply: 'Cancel reply',
   // Mail server answers
   operationRefused: (type) => `Operation refused (${type}).`,
   inboxNotFound: 'Inbox not found.',
