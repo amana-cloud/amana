@@ -19,6 +19,8 @@ export type ThreadActions = {
   mark: (row: Conversation, ids: string[], keyword: string, on: boolean) => Promise<void>;
   /** Moves the conversation to that folder, or destroys its messages when there is none. */
   move: (row: Conversation, to: Folder | null) => void;
+  /** Puts the conversation's messages in labels, and takes them out of others. */
+  label: (row: Conversation, add: string[], remove: string[]) => Promise<void>;
 };
 
 /**
@@ -44,6 +46,20 @@ export function ThreadView({
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [open, setOpen] = useState<Set<string> | null>(null);
+  const [labeling, setLabeling] = useState(false);
+  // The labels each one, as the person sets them here; until then, as the messages have them.
+  const [labelled, setLabelled] = useState<Record<string, boolean>>({});
+  const hasLabel = (id: string) => labelled[id] ?? row.messages.some((m) => m.mailboxIds[id]);
+  async function toggleLabel(id: string) {
+    const on = !hasLabel(id);
+    setLabelled((current) => ({ ...current, [id]: on }));
+    try {
+      await actions.label(row, on ? [id] : [], on ? [] : [id]);
+    } catch (e) {
+      setLabelled((current) => ({ ...current, [id]: !on }));
+      setError(errorText(e));
+    }
+  }
   const messages = state.value;
   const folder = view.folder;
   const archive = inbox.folders.find((f) => f.role === "archive");
@@ -107,24 +123,53 @@ export function ThreadView({
                 );
               }}
             />
-            {folder?.role === "archive" || folder?.role === "trash" || folder?.role === "junk" ? (
-              <IconButton label={t.backToInbox} icon="inbox" onPress={() => actions.move(row, inbound)} />
-            ) : (
-              archive && folder?.role !== "sent" && (
-                <IconButton label={t.archive} icon="archive" onPress={() => actions.move(row, archive)} />
-              )
+            {inbox.labels.length > 0 && (
+              <IconButton label={t.labels} icon="tag" active={labeling} onPress={() => setLabeling((v) => !v)} />
             )}
-            <IconButton
-              label={deleteForever ? t.deleteForever : t.delete}
-              icon="trash-2"
-              onPress={() => (deleteForever ? setConfirmDelete(true) : actions.move(row, trash!))}
-            />
+            {folder &&
+              (folder.role === "archive" || folder.role === "trash" || folder.role === "junk" ? (
+                <IconButton label={t.backToInbox} icon="inbox" onPress={() => actions.move(row, inbound)} />
+              ) : (
+                archive &&
+                folder.role !== "sent" &&
+                folder.role !== "drafts" && (
+                  <IconButton label={t.archive} icon="archive" onPress={() => actions.move(row, archive)} />
+                )
+              ))}
+            {folder && (
+              <IconButton
+                label={deleteForever ? t.deleteForever : t.delete}
+                icon="trash-2"
+                onPress={() => (deleteForever ? setConfirmDelete(true) : actions.move(row, trash!))}
+              />
+            )}
           </View>
         </View>
         <Text selectable accessibilityRole="header" style={[s.title, { fontSize: 25, lineHeight: 32 }]}>
           {row.messages[0]?.subject || row.latest.subject || t.noSubject}
         </Text>
       </View>
+      {labeling && (
+        <View accessibilityLabel={t.editLabels} style={[s.reply, { marginHorizontal: 22, gap: 4 }]}>
+          <Text style={s.bold}>{t.editLabels}</Text>
+          {inbox.labels.map((l) => {
+            const on = hasLabel(l.id);
+            return (
+              <Pressable
+                key={l.id}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: on }}
+                aria-checked={on}
+                onPress={() => void toggleLabel(l.id)}
+                style={({ pressed }) => [s.inline, { minHeight: 44 }, pressed && s.pressed]}
+              >
+                <Icon name={on ? "check-square" : "square"} color={`hsl(${l.hue}, 50%, 35%)`} />
+                <Text style={s.text}>{l.name}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
       {confirmDelete && (
         <View style={[s.reply, { marginHorizontal: 22 }]}>
           <Text style={s.bold}>{t.confirmDeleteForever}</Text>

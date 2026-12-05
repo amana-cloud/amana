@@ -73,6 +73,16 @@ doesn't. When mail changes, the loaded list and the unread counts are read
 again. The stream closes in the background and opens again, catching up,
 when the app comes back. Metro relays `/jmap/eventsource/` for Expo Web.
 
+## Views and labels
+
+Besides the folders, the app shows the starred conversations, the
+person's private folder (marked by the web app in the mailbox metadata)
+and each label (a mailbox without a role, in the web app's color). Rows
+show their labels, and a conversation's labels can be set from it. Under
+the inbox, Primary, Social, Promotions and Newsletters narrow it by the
+keywords the web app sorts messages with; All, the whole inbox, stays the
+default.
+
 ## Search and recipients
 
 The search field takes the web app's syntax (`src/mail/search.ts`):

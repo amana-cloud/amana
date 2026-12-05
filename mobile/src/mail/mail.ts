@@ -8,11 +8,16 @@ import { formatSize, t } from "../i18n";
 const CORE = "urn:ietf:params:jmap:core";
 const MAIL = "urn:ietf:params:jmap:mail";
 const SUBMISSION = "urn:ietf:params:jmap:submission";
+const METADATA = "urn:ietf:params:jmap:metadata";
+/** Where the web app keeps its own mailbox details (a label's color, the personal folder). */
+const APP_NAMESPACE = "app.amana";
 const AUTHENTICATION_RESULTS = "header:Authentication-Results:asText:all";
 
 type Identity = Address & { id: string };
 export type Account = { id: string; email: string; personal: boolean };
-export type Role = "inbox" | "drafts" | "sent" | "archive" | "junk" | "trash";
+export type Role = "inbox" | "drafts" | "sent" | "archive" | "junk" | "trash" | "personal";
+/** A label: a mailbox without a role, which messages are in on top of their folder. */
+export type Label = { id: string; name: string; hue: number };
 export type Folder = { id: string; role: Role; name: string; unread: number };
 export type Summary = {
   id: string;
@@ -86,7 +91,14 @@ async function dataUrl(blob: Blob, type: string) {
   return `data:${type};base64,${read.slice(read.indexOf(",") + 1)}`;
 }
 
-const ROLES: Role[] = ["inbox", "drafts", "sent", "archive", "junk", "trash"];
+const ROLES: Role[] = ["inbox", "drafts", "sent", "archive", "personal", "junk", "trash"];
+
+/** A label's color when the web app set none: the same as its own, from the name. */
+function hueOf(value: string) {
+  let hash = 0;
+  for (const char of value) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  return hash;
+}
 const PAGE = 30;
 const summaryFields = ["id", "threadId", "subject", "from", "to", "receivedAt", "preview", "keywords", "mailboxIds", "hasAttachment"];
 
@@ -230,7 +242,7 @@ export async function connectMail(session: Session) {
     const { methodResponses } = await (
       await send(path, {
         method: "POST",
-        body: JSON.stringify({ using: [CORE, MAIL, SUBMISSION], methodCalls }),
+        body: JSON.stringify({ using: [CORE, MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : [])], methodCalls }),
       })
     ).json();
     return calls.map(([name], i) => {
@@ -250,6 +262,7 @@ export async function connectMail(session: Session) {
   }
   /** The most a file may weigh, as the server says; 50 MB when it doesn't. */
   const maxUpload = raw.capabilities[CORE]?.maxSizeUpload ?? 50_000_000;
+  const hasMetadata = METADATA in raw.capabilities;
 
   async function call<T>(accountId: string, name: string, args: Record<string, unknown> = {}) {
     return (await batch(accountId, [[name, args]]))[0] as T;
@@ -257,16 +270,34 @@ export async function connectMail(session: Session) {
 
   async function open(account: Account) {
     const [mailboxes, identities] = (await batch(account.id, [
-      ["Mailbox/get", { properties: ["id", "role", "name", "unreadEmails"] }],
+      ["Mailbox/get", { properties: ["id", "role", "name", "unreadEmails", ...(hasMetadata ? ["metadata"] : [])] }],
       ["Identity/get", {}],
     ])) as [
-      { list: { id: string; role: string | null; name: string; unreadEmails: number }[] },
+      {
+        list: {
+          id: string;
+          role: string | null;
+          name: string;
+          unreadEmails: number;
+          metadata?: Record<string, Record<string, string>>;
+        }[];
+      },
       { list: Identity[] },
     ];
+    // The folder the person keeps private, marked by the web app: neither a role nor a label.
+    const isPersonal = (m: (typeof mailboxes.list)[number]) => m.metadata?.[APP_NAMESPACE]?.personal === "true";
     const folders: Folder[] = ROLES.flatMap((role) => {
-      const found = mailboxes.list.find((f) => f.role === role);
-      return found ? [{ id: found.id, role, name: t.folders[role], unread: found.unreadEmails }] : [];
+      const found = mailboxes.list.find((f) => (role === "personal" ? isPersonal(f) : f.role === role));
+      return found ? [{ id: found.id, role, name: role === "personal" ? found.name : t.folders[role], unread: found.unreadEmails }] : [];
     });
+    const roles = new Set<string>(ROLES);
+    const labels: Label[] = mailboxes.list
+      .filter((m) => !isPersonal(m) && (!m.role || !roles.has(m.role)))
+      .map((m) => {
+        const hue = Number(m.metadata?.[APP_NAMESPACE]?.hue);
+        return { id: m.id, name: m.name, hue: Number.isFinite(hue) && m.metadata?.[APP_NAMESPACE]?.hue ? hue : hueOf(m.name) };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
     const folder = (role: Role) => folders.find((f) => f.role === role)?.id;
     const inbox = folder("inbox"),
       drafts = folder("drafts"),
@@ -313,6 +344,13 @@ export async function connectMail(session: Session) {
     return {
       account,
       folders,
+      labels,
+      /** Adds messages to labels and takes them out of others; their folder stays. */
+      async label(ids: string[], add: string[], remove: string[]) {
+        const patch = { ...Object.fromEntries(add.map((l) => [`mailboxIds/${l}`, true])), ...Object.fromEntries(remove.map((l) => [`mailboxIds/${l}`, null])) };
+        const result = await call<SetResult>(account.id, "Email/set", { update: Object.fromEntries(ids.map((id) => [id, patch])) });
+        if (result.notUpdated && Object.keys(result.notUpdated).length) throw new Error(t.changeRefused);
+      },
       cached: () => [...seen.values()],
       /**
        * People to suggest as recipients: those written with lately and often first, then the rest

@@ -23,6 +23,7 @@ import {
   type Conversation,
   type Folder,
   type Inbox,
+  type Label,
   type Mail,
   type Page,
   type Summary,
@@ -180,17 +181,76 @@ function Masthead({
   );
 }
 
-/** The lists the app shows: the folders, each a view of the messages filed there. */
-function folderViews(inbox: Inbox): Scope[] {
-  return inbox.folders.map((f) => ({
+/** A list the app shows, with how its tab looks. */
+type Tab = Scope & { icon: IconName; hue?: number };
+
+const CATEGORIES = [
+  { id: "primary", keyword: null, icon: "inbox" },
+  { id: "social", keyword: "$social", icon: "users" },
+  { id: "promotions", keyword: "$promotions", icon: "tag" },
+  { id: "newsletters", keyword: "$newsletters", icon: "rss" },
+] as const;
+const SORTED = ["$social", "$promotions", "$newsletters"];
+
+/**
+ * The lists of a mailbox: its folders, the starred conversations and its labels; and the inbox's
+ * categories, as sorted by the web app (keywords on the messages), which narrow the inbox.
+ */
+function tabsOf(inbox: Inbox): { main: Tab[]; categories: Tab[] } {
+  const folders: Tab[] = inbox.folders.map((f) => ({
     key: f.id,
     name: f.name,
+    icon: folderIcons[f.role],
     filter: { inMailbox: f.id },
     collapse: f.role !== "drafts",
     folder: f,
     holds: (m: Summary) => !!m.mailboxIds[f.id],
   }));
+  const hidden = inbox.folders.filter((f) => f.role === "trash" || f.role === "junk").map((f) => f.id);
+  const starred: Tab = {
+    key: "starred",
+    name: t.starred,
+    icon: "star",
+    filter: {
+      operator: "AND",
+      conditions: [{ hasKeyword: "$flagged" }, ...hidden.map((id) => ({ operator: "NOT", conditions: [{ inMailbox: id }] }))],
+    },
+    collapse: true,
+    folder: null,
+    holds: (m) => !!m.keywords.$flagged && !hidden.some((id) => m.mailboxIds[id]),
+  };
+  const labels: Tab[] = inbox.labels.map((l) => ({
+    key: l.id,
+    name: l.name,
+    icon: "tag",
+    hue: l.hue,
+    filter: { inMailbox: l.id },
+    collapse: true,
+    folder: null,
+    holds: (m) => !!m.mailboxIds[l.id],
+  }));
+  const inboxFolder = inbox.folders.find((f) => f.role === "inbox")!;
+  const categories: Tab[] = CATEGORIES.map(({ id, keyword, icon }) => ({
+    key: `${inboxFolder.id}:${id}`,
+    name: t.categories[id],
+    icon,
+    filter: {
+      operator: "AND",
+      conditions: [
+        { inMailbox: inboxFolder.id },
+        keyword ? { hasKeyword: keyword } : { operator: "NOT", conditions: SORTED.map((k) => ({ hasKeyword: k })) },
+      ],
+    },
+    collapse: true,
+    folder: inboxFolder,
+    holds: (m) => !!m.mailboxIds[inboxFolder.id] && (keyword ? !!m.keywords[keyword] : !SORTED.some((k) => m.keywords[k])),
+  }));
+  const [first, ...rest] = folders;
+  return { main: [first, starred, ...rest, ...labels], categories };
 }
+
+/** A label's colors, as the web app draws them from its hue. */
+const labelColors = (hue: number) => ({ backgroundColor: `hsl(${hue}, 70%, 94%)`, color: `hsl(${hue}, 50%, 30%)` });
 
 const rowKey = (row: Conversation) => row.latest.threadId + "/" + row.latest.id;
 
@@ -310,9 +370,12 @@ function useList(inbox: Inbox, view: Scope, search: string) {
 }
 
 function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["watch"]; choose: () => void }) {
-  const views = folderViews(inbox);
+  const tabs = tabsOf(inbox);
+  const views = [...tabs.main, ...tabs.categories];
   const [viewKey, setViewKey] = useState(views[0].key);
   const view = views.find((v) => v.key === viewKey) ?? views[0];
+  const inboxId = tabs.main[0].key;
+  const inInbox = view.folder?.id === inboxId && view.collapse && (view.key === inboxId || viewKey.startsWith(inboxId + ":"));
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const list = useList(inbox, view, search);
@@ -477,7 +540,7 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
   /** Moves conversations out of the view, with an undo; destroys their messages when `to` is null. */
   function moveRows(rows: Conversation[], to: Folder | null) {
     const from = view.folder;
-    const ids = rows.flatMap((r) => (r.filed.length ? r.filed : r.messages.map((m) => m.id)));
+    const ids = rows.flatMap((r) => r.filed);
     if (!ids.length || (to && !from)) return;
     const restore = list.remove(rows.map(rowKey));
     setScreen({ kind: "list" });
@@ -520,6 +583,14 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
       list.keyword(ids, keyword, on);
     },
     move: (row, to) => moveRows([row], to),
+    async label(row, add, remove) {
+      await inbox.label(
+        row.messages.map((m) => m.id),
+        add,
+        remove,
+      );
+      void list.sync();
+    },
   };
 
   if (screen.kind === "compose") {
@@ -567,7 +638,7 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
       </View>
     );
 
-  const title = view.folder?.role === "inbox" ? t.inboxTitle : view.name;
+  const title = inInbox ? t.inboxTitle : view.name;
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
@@ -614,8 +685,8 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
             )}
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {views.map((v) => {
-              const active = v.key === view.key;
+            {tabs.main.map((v) => {
+              const active = v.key === view.key || (v.key === inboxId && inInbox);
               const count = v.folder && !["sent", "drafts", "trash"].includes(v.folder.role) ? counts[v.folder.id] : 0;
               return (
                 <Pressable
@@ -625,7 +696,11 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
                   onPress={() => setViewKey(v.key)}
                   style={({ pressed }) => [s.tab, active && s.tabActive, pressed && s.pressed]}
                 >
-                  <Icon name={v.folder ? folderIcons[v.folder.role] : "tag"} size={15} color={active ? "#fff" : violet} />
+                  <Icon
+                    name={v.icon}
+                    size={15}
+                    color={active ? "#fff" : v.hue !== undefined ? labelColors(v.hue).color : violet}
+                  />
                   <Text style={[s.chipText, active && s.white]}>{v.name}</Text>
                   {!!count && (
                     <Text accessibilityLabel={plural(count, t.unreadCount)} style={[s.badge, active && s.badgeActive]}>
@@ -636,6 +711,27 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
               );
             })}
           </ScrollView>
+          {inInbox && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {[tabs.main[0], ...tabs.categories].map((v) => {
+                const active = v.key === view.key;
+                return (
+                  <Pressable
+                    key={v.key}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    aria-selected={active}
+                    onPress={() => setViewKey(v.key)}
+                    style={({ pressed }) => [s.subTab, active && s.subTabActive, pressed && s.pressed]}
+                  >
+                    <Text style={[s.subTabText, active && { color: violet }]}>
+                      {v.key === inboxId ? t.allMail : v.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
         </Masthead>
         )}
         {list.page ? (
@@ -643,6 +739,7 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
             page={list.page}
             view={view}
             me={inbox.sender ?? inbox.account.email}
+            labels={inbox.labels}
             search={search}
             select={select}
             selected={selected}
@@ -678,6 +775,7 @@ const folderIcons: Record<Folder["role"], IconName> = {
   archive: "archive",
   junk: "alert-octagon",
   trash: "trash-2",
+  personal: "lock",
 };
 
 /** In place of the masthead while rows are chosen: what to do with them. */
@@ -774,6 +872,7 @@ function MessageList({
   page,
   view,
   me,
+  labels,
   search,
   select,
   selected,
@@ -785,6 +884,7 @@ function MessageList({
   page: Page;
   view: Scope;
   me: string;
+  labels: Label[];
   search: string;
   select: (row: Conversation) => void;
   selected: Set<string>;
@@ -797,7 +897,7 @@ function MessageList({
   if (!page.list.length)
     return (
       <View style={[s.content, { alignItems: "center", paddingVertical: 60 }]}>
-        <Icon name={search ? "search" : view.folder ? folderIcons[view.folder.role] : "tag"} size={32} color={violet} />
+        <Icon name={search ? "search" : ((view as Tab).icon ?? "inbox")} size={32} color={violet} />
         <Text style={s.muted}>{search ? t.noMatch(search) : t.emptyFolder}</Text>
       </View>
     );
@@ -865,6 +965,18 @@ function MessageList({
                     {m.preview}
                   </Text>
                 )}
+                {(() => {
+                  const on = labels.filter((l) => l.id !== view.key && row.messages.some((x) => x.mailboxIds[l.id]));
+                  return on.length > 0 ? (
+                    <View style={[s.inline, { gap: 4, flexWrap: "wrap", marginTop: 2 }]}>
+                      {on.map((l) => (
+                        <Text key={l.id} style={[s.labelChip, labelColors(l.hue)]}>
+                          {l.name}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null;
+                })()}
               </View>
             </Pressable>
           </Fragment>

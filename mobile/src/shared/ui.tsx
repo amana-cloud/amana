@@ -7,7 +7,7 @@ export const ink = "#241f37";
 export const violet = "#6142b6";
 export type IconName = ComponentProps<typeof Feather>["name"];
 export function Icon({ name, size = 20, color = ink }: { name: IconName; size?: number; color?: string }) {
-  return <Feather accessible={false} importantForAccessibility="no" name={name} size={size} color={color} />;
+  return <Feather accessible={false} aria-hidden importantForAccessibility="no" name={name} size={size} color={color} />;
 }
 
 export function Wordmark() {
@@ -206,6 +206,10 @@ export const s = StyleSheet.create({
   card2: { marginHorizontal: 14, marginVertical: 5, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: "#eeebf1", backgroundColor: "#fff" },
   suggestions: { borderBottomWidth: 1, borderColor: "#eeebf1", backgroundColor: "#faf8fd", paddingVertical: 4 },
   suggestion: { paddingHorizontal: 22, paddingVertical: 8, minHeight: 56 },
+  subTab: { minHeight: 34, paddingHorizontal: 12, borderRadius: 17, justifyContent: "center" },
+  subTabActive: { backgroundColor: "#fff" },
+  subTabText: { fontSize: 14, fontWeight: "600", color: "#5d5670" },
+  labelChip: { fontSize: 12, fontWeight: "600", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, overflow: "hidden" },
   chosen: { backgroundColor: "#efe9fb" },
   badge: {
     minWidth: 22,
