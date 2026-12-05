@@ -1,6 +1,8 @@
-import { useCallback, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { addressText, formatSize, splitQuote, type Address, type Attachment } from "./compose";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { addressText, formatSize, parseMailto, splitQuote, type Address, type Attachment, type Outgoing } from "./compose";
+import { HtmlFrame } from "./HtmlFrame";
+import { prepareHtml } from "./html";
 import type { Folder, Inbox, OpenMessage } from "./mail";
 import { Action, Avatar, Icon, IconButton, Loading, errorText, s, useLoad, violet } from "../shared/ui";
 
@@ -10,6 +12,8 @@ export type MessageActions = {
   /** Moves the message to the folder with that role, or destroys it when there is none. */
   move: (m: OpenMessage, to: Folder | null) => void;
   mark: (m: OpenMessage, keyword: string, on: boolean) => Promise<void>;
+  /** Opens the composer on a new message (a mailto: link of the message). */
+  write: (draft: Outgoing) => void;
 };
 
 export function MessageView({
@@ -28,7 +32,6 @@ export function MessageView({
   const load = useCallback(() => inbox.read(id), [inbox, id]);
   const state = useLoad(load);
   const [flagged, setFlagged] = useState<boolean | null>(null);
-  const [quote, setQuote] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const m = state.value;
@@ -36,7 +39,6 @@ export function MessageView({
   const trash = inbox.folders.find((f) => f.role === "trash");
   const inbound = inbox.folders.find((f) => f.role === "inbox")!;
   const isFlagged = flagged ?? !!m?.keywords.$flagged;
-  const { main, quote: quoted } = splitQuote(m?.body ?? "");
   const canReply = !!inbox.sender;
   const recipients = m ? [...(m.to ?? []), ...(m.cc ?? [])].length : 0;
 
@@ -137,26 +139,16 @@ export function MessageView({
               </Text>
             </View>
           </View>
-          <Text selectable style={[s.text, { paddingVertical: 4 }]}>
-            {main || "(Message sans texte)"}
-          </Text>
-          {quoted && (
-            <>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: quote }}
-                onPress={() => setQuote((v) => !v)}
-                style={({ pressed }) => [s.inline, { alignSelf: "flex-start", minHeight: 40 }, pressed && s.pressed]}
-              >
-                <Icon name={quote ? "chevron-up" : "more-horizontal"} size={18} color={violet} />
-                <Text style={s.actionText}>{quote ? "Masquer le texte cité" : "Afficher le texte cité"}</Text>
-              </Pressable>
-              {quote && (
-                <Text selectable style={[s.muted, s.quote]}>
-                  {quoted}
-                </Text>
-              )}
-            </>
+          {m.html !== null ? (
+            <HtmlBody
+              inbox={inbox}
+              message={m}
+              untrusted={m.unverified || folder.role === "junk"}
+              write={actions.write}
+              fallback={<PlainBody body={m.body} />}
+            />
+          ) : (
+            <PlainBody body={m.body} />
           )}
           {m.attachments.length > 0 && <Attachments inbox={inbox} list={m.attachments} />}
           {canReply ? (
@@ -175,6 +167,135 @@ export function MessageView({
         <Loading {...state} />
       )}
     </ScrollView>
+  );
+}
+
+function QuoteToggle({ shown, toggle }: { shown: boolean; toggle: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: shown }}
+      onPress={toggle}
+      style={({ pressed }) => [s.inline, { alignSelf: "flex-start", minHeight: 40 }, pressed && s.pressed]}
+    >
+      <Icon name={shown ? "chevron-up" : "more-horizontal"} size={18} color={violet} />
+      <Text style={s.actionText}>{shown ? "Masquer le texte cité" : "Afficher le texte cité"}</Text>
+    </Pressable>
+  );
+}
+
+function PlainBody({ body }: { body: string }) {
+  const [shown, setShown] = useState(false);
+  const { main, quote } = splitQuote(body);
+  return (
+    <>
+      <Text selectable style={[s.text, { paddingVertical: 4 }]}>
+        {main || "(Message sans texte)"}
+      </Text>
+      {quote && <QuoteToggle shown={shown} toggle={() => setShown((v) => !v)} />}
+      {quote && shown && (
+        <Text selectable style={[s.muted, s.quote]}>
+          {quote}
+        </Text>
+      )}
+    </>
+  );
+}
+
+/** Remote images fetched at once: enough to be quick, few enough to spare the server. */
+const PARALLEL = 6;
+
+/**
+ * The HTML version of a message, sanitized (html.ts) in a frame that opens nothing itself. Remote
+ * images wait for the reader; a message not to trust (spam, forged sender) keeps them hidden and
+ * its links closed.
+ */
+function HtmlBody({
+  inbox,
+  message,
+  untrusted,
+  write,
+  fallback,
+}: {
+  inbox: Inbox;
+  message: OpenMessage;
+  untrusted: boolean;
+  write: (draft: Outgoing) => void;
+  fallback: ReactNode;
+}) {
+  const [inline, setInline] = useState<Record<string, string> | null>(message.inline.length ? null : {});
+  const [images, setImages] = useState<Record<string, string> | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [showQuote, setShowQuote] = useState(false);
+  const [notice, setNotice] = useState("");
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!message.inline.length) return;
+    inbox.inlineImages(message.inline).then((loaded) => mounted.current && setInline(loaded));
+  }, [inbox, message]);
+
+  const prepared = useMemo(() => {
+    if (!inline || message.html === null) return null;
+    try {
+      return prepareHtml(message.html, { remoteImages: images !== null, images: images ?? undefined, inline, showQuote });
+    } catch {
+      return undefined;
+    }
+  }, [message.html, inline, images, showQuote]);
+
+  async function showImages() {
+    if (!prepared) return;
+    setFetching(true);
+    const loaded: Record<string, string> = {};
+    const queue = [...prepared.remoteImages];
+    const worker = async () => {
+      for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
+        const image = await inbox.image(url).catch(() => null);
+        if (image) loaded[url] = image;
+      }
+    };
+    await Promise.all(Array.from({ length: PARALLEL }, worker));
+    if (mounted.current) {
+      setImages(loaded);
+      setFetching(false);
+    }
+  }
+
+  function open(href: string) {
+    if (untrusted) return setNotice("Les liens de ce message sont désactivés : son expéditeur n’est pas fiable.");
+    if (/^mailto:/i.test(href)) return write(parseMailto(href));
+    Linking.openURL(href).catch(() => setNotice("Impossible d’ouvrir ce lien."));
+  }
+
+  if (prepared === undefined) return <>{fallback}</>;
+  if (!prepared) return <ActivityIndicator accessibilityLabel="Chargement du message" color={violet} style={{ padding: 24 }} />;
+  return (
+    <View style={{ gap: 10 }}>
+      {message.unverified && (
+        <View accessibilityRole="alert" style={[s.inline, s.warning]}>
+          <Icon name="alert-triangle" size={16} color="#a32d43" />
+          <Text style={[s.error, { flex: 1 }]}>
+            L’adresse de l’expéditeur n’a pas pu être vérifiée : ce message peut être une usurpation.
+          </Text>
+        </View>
+      )}
+      {prepared.blockedImages > 0 && images === null && !untrusted && (
+        <View style={[s.inline, s.attachment, { paddingRight: 6 }]}>
+          <Icon name="image" size={16} color="#736b84" />
+          <Text style={[s.muted, { flex: 1 }]}>Images masquées pour protéger votre vie privée.</Text>
+          <Action label={fetching ? "Chargement…" : "Afficher"} onPress={showImages} disabled={fetching} />
+        </View>
+      )}
+      <HtmlFrame document={prepared.document} title={message.subject || "Message"} onLink={open} />
+      {prepared.hasQuote && <QuoteToggle shown={showQuote} toggle={() => setShowQuote((v) => !v)} />}
+      {!!notice && <Text style={s.error}>{notice}</Text>}
+    </View>
   );
 }
 

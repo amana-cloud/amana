@@ -2,10 +2,12 @@ import { DomUtils, parseDocument } from "htmlparser2";
 import { connectApi } from "../shared/api";
 import type { Session } from "../shared/auth";
 import type { Address, Attachment, Outgoing, Source } from "./compose";
+import { rasterType } from "./html";
 
 const CORE = "urn:ietf:params:jmap:core";
 const MAIL = "urn:ietf:params:jmap:mail";
 const SUBMISSION = "urn:ietf:params:jmap:submission";
+const AUTHENTICATION_RESULTS = "header:Authentication-Results:asText:all";
 
 type Identity = Address & { id: string };
 export type Account = { id: string; email: string; personal: boolean };
@@ -29,12 +31,24 @@ type Message = Summary & {
   messageId: string[] | null;
   inReplyTo: string[] | null;
   references: string[] | null;
-  textBody: { partId: string; type: string }[];
-  htmlBody: { partId: string; type: string }[];
+  textBody: Part[];
+  htmlBody: Part[];
   bodyValues: Record<string, { value: string }>;
-  attachments: (Attachment & { disposition: string | null; cid: string | null })[];
+  attachments: Part[];
+  [AUTHENTICATION_RESULTS]: string[] | null;
 };
-export type OpenMessage = Omit<Message, "attachments"> & Source & { attachments: Attachment[] };
+type Part = Attachment & { partId: string | null; disposition: string | null; cid: string | null };
+/** An image the HTML refers to by `cid:`, to download when the message shows. */
+export type InlinePart = { cid: string; blobId: string; type: string };
+export type OpenMessage = Omit<Message, "attachments"> &
+  Source & {
+    attachments: Attachment[];
+    /** The HTML version, with any plain text part between, or null when the message has none. */
+    html: string | null;
+    inline: InlinePart[];
+    /** The receiving server found the sender's domain forged (DMARC or SPF failed). */
+    unverified: boolean;
+  };
 export type Page = { list: Summary[]; more: boolean; next: number };
 type Call = [string, Record<string, unknown>, string];
 type SetResult = {
@@ -46,6 +60,29 @@ type SetResult = {
 
 /** The server answered and refused: nothing was sent, so trying again is safe. */
 export class Refused extends Error {}
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+/**
+ * Whether DMARC or SPF failed in the Authentication-Results the receiving server recorded. Only
+ * the topmost header counts: any below came with the message, and a sender writes what it likes.
+ */
+export function failedAuthentication(results: readonly string[] | null | undefined) {
+  const ours = results?.[0];
+  return !!ours && /\b(dmarc|spf)\s*=\s*fail\b/i.test(ours);
+}
+
+/** A downloaded image as a data URL of the given raster type: the message frame loads nothing else. */
+async function dataUrl(blob: Blob, type: string) {
+  const read = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error ?? new Error("Image illisible."));
+    reader.readAsDataURL(blob);
+  });
+  return `data:${type};base64,${read.slice(read.indexOf(",") + 1)}`;
+}
 
 const ROLES: { role: Role; name: string }[] = [
   { role: "inbox", name: "Réception" },
@@ -93,6 +130,15 @@ export async function connectMail(session: Session) {
       if (method !== name) throw new Refused(`Opération refusée (${result?.type ?? name}).`);
       return result;
     });
+  }
+  function downloadPath(accountId: string, a: { blobId: string; type: string; name: string | null }) {
+    const url = raw.downloadUrl
+      .replace("{accountId}", encodeURIComponent(accountId))
+      .replace("{blobId}", encodeURIComponent(a.blobId))
+      .replace("{type}", encodeURIComponent(a.type))
+      .replace("{name}", encodeURIComponent(a.name || "piece-jointe"));
+    const target = new URL(url, "https://mail.invalid");
+    return target.pathname + target.search;
   }
   async function call<T>(accountId: string, name: string, args: Record<string, unknown> = {}) {
     return (await batch(accountId, [[name, args]]))[0] as T;
@@ -185,16 +231,18 @@ export async function connectMail(session: Session) {
             "htmlBody",
             "bodyValues",
             "attachments",
+            AUTHENTICATION_RESULTS,
           ],
           fetchTextBodyValues: true,
           fetchHTMLBodyValues: true,
+          maxBodyValueBytes: 5_000_000,
         });
         const message = list[0];
         if (!message) throw new Error("Ce message a été déplacé ou supprimé.");
         const parts = message.textBody.length ? message.textBody : message.htmlBody;
         const body = parts
           .map((p) => {
-            const value = message.bodyValues[p.partId]?.value ?? "";
+            const value = (p.partId && message.bodyValues[p.partId]?.value) || "";
             return p.type === "text/html" ? DomUtils.innerText(parseDocument(value)) : value;
           })
           .join("\n\n")
@@ -204,9 +252,47 @@ export async function connectMail(session: Session) {
         const attachments = (message.attachments ?? [])
           .filter((a) => a.disposition === "attachment" || !a.cid)
           .map(({ blobId, name, type, size }) => ({ blobId, name, type, size }));
-        return { ...message, body, attachments };
+        const value = (p: Part) => (p.partId && message.bodyValues[p.partId]?.value) || "";
+        // A mixed message can interleave plain text parts with the HTML ones.
+        const html = message.htmlBody.some((p) => p.type === "text/html")
+          ? message.htmlBody
+              .filter((p) => p.type === "text/html" || p.type === "text/plain")
+              .map((p) => (p.type === "text/html" ? value(p) : `<pre>${escapeHtml(value(p))}</pre>`))
+              .join("\n")
+          : null;
+        // Only the raster images the HTML refers to: any other part could be a document of its own.
+        const inline = new Map<string, InlinePart>();
+        for (const p of [...message.htmlBody, ...(message.attachments ?? [])]) {
+          const cid = p.cid?.replace(/^<|>$/g, "");
+          const type = rasterType(p.type);
+          if (html && cid && p.blobId && type && html.includes(`cid:${cid}`)) inline.set(cid, { cid, blobId: p.blobId, type });
+        }
+        return {
+          ...message,
+          body,
+          attachments,
+          html,
+          inline: [...inline.values()],
+          unverified: failedAuthentication(message[AUTHENTICATION_RESULTS]),
+        };
+      },
+      /** The inline images of a message as data URLs by cid; one that fails is left out. */
+      async inlineImages(parts: InlinePart[]) {
+        const loaded: Record<string, string> = {};
+        await Promise.all(
+          parts.map(async (p) => {
+            try {
+              const blob = await (await send(downloadPath(account.id, { ...p, name: p.cid }))).blob();
+              loaded[p.cid] = await dataUrl(blob, p.type);
+            } catch {
+              // The rest of the message still shows.
+            }
+          }),
+        );
+        return loaded;
       },
       mark,
+      image,
       async move(id: string, from: string, to: string) {
         const result = await call<SetResult>(account.id, "Email/set", {
           update: { [id]: { [`mailboxIds/${from}`]: null, [`mailboxIds/${to}`]: true } },
@@ -257,13 +343,7 @@ export async function connectMail(session: Session) {
       },
       /** Web only: downloads an attachment through the authenticated relay and saves it. */
       async download(a: Attachment) {
-        const url = raw.downloadUrl
-          .replace("{accountId}", encodeURIComponent(account.id))
-          .replace("{blobId}", encodeURIComponent(a.blobId))
-          .replace("{type}", encodeURIComponent(a.type))
-          .replace("{name}", encodeURIComponent(a.name || "piece-jointe"));
-        const target = new URL(url, "https://mail.invalid");
-        const blob = await (await send(target.pathname + target.search)).blob();
+        const blob = await (await send(downloadPath(account.id, a))).blob();
         const link = document.createElement("a");
         link.href = URL.createObjectURL(blob);
         link.download = a.name || "piece-jointe";
@@ -272,6 +352,16 @@ export async function connectMail(session: Session) {
       },
     };
   }
+  /**
+   * A remote image of a message, fetched by Amana's server so the sender never sees the reader's
+   * address, as a data URL; null when it is not a raster image.
+   */
+  async function image(url: string) {
+    const blob = await (await send(`/api/image?url=${encodeURIComponent(url)}`)).blob();
+    const type = rasterType(blob.type);
+    return type ? dataUrl(blob, type) : null;
+  }
+
   return { accounts, open };
 }
 

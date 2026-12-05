@@ -202,6 +202,7 @@ export const s = StyleSheet.create({
   text: { fontSize: 16, lineHeight: 25, color: "#332e41" },
   muted: { fontSize: 14, lineHeight: 20, color: "#686376" },
   error: { fontSize: 15, color: "#a32d43" },
+  warning: { alignItems: "flex-start", padding: 12, borderRadius: 12, backgroundColor: "#fbeef0" },
   bold: { color: ink, fontWeight: "600", fontSize: 17 },
   action: {
     gap: 9,

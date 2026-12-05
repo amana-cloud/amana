@@ -98,6 +98,30 @@ export function parseAddresses(text: string): { list: Address[]; invalid: string
 
 export const addressText = (list: Address[]) => list.map(formatAddress).join(", ");
 
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** A mailto: link (RFC 6068) as a new message: recipients, subject and text. */
+export function parseMailto(href: string): Outgoing {
+  const [path, query = ""] = href.replace(/^mailto:/i, "").split("?", 2);
+  const draft: Outgoing = { ...emptyOutgoing, to: parseAddresses(safeDecode(path)).list };
+  // Not URLSearchParams: "+" is a plus in a mailto, not a space.
+  for (const pair of query.split("&")) {
+    const [key, value = ""] = pair.split("=", 2);
+    const name = key.toLowerCase();
+    if (name === "to") draft.to = unique([...draft.to, ...parseAddresses(safeDecode(value)).list]);
+    else if (name === "cc") draft.cc = unique([...draft.cc, ...parseAddresses(safeDecode(value)).list]);
+    else if (name === "subject") draft.subject = safeDecode(value);
+    else if (name === "body") draft.body = safeDecode(value);
+  }
+  return draft;
+}
+
 function unique(list: Address[], except: Address[] = []) {
   const kept: Address[] = [];
   for (const a of list) {

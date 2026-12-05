@@ -23,9 +23,9 @@ for the current app session.
 The default issuer is `http://issuerd.localhost:8080/realms/amana`.
 If the stack uses port 18080 or Keycloak, set `EXPO_PUBLIC_OIDC_ISSUER`
 in `.env.local` to the same issuer as the web client. The default public
-client is `amana-web`. Metro forwards web mail requests to the local Amana
-relay on port 8590. A deployed web app needs an equivalent same-origin
-route for `/jmap`.
+client is `amana-web`. Metro forwards web mail requests and remote message
+images to the local Amana relay on port 8590. A deployed web app needs
+equivalent same-origin routes for `/jmap` and `/api/image`.
 
 For an existing realm, add `http://localhost:8082/`, `http://127.0.0.1:8082/`
 and `amana://auth` to the allowed redirects of the development client. Add
@@ -46,6 +46,18 @@ approve sign-in with your development account. Expo Go then opens the
 mailboxes. This uses issuerd's OAuth device authorization grant. Both the
 token requests and JMAP go through the project's Metro server. Restart
 Metro after changing its middleware or the local issuer settings.
+
+## HTML messages
+
+`src/mail/html.ts` sanitizes a received HTML message with the same layers as
+the web app: only known tags and attributes stay, remote images wait until
+the reader taps **Afficher** and then come through Amana's server as data
+URLs, and a Content-Security-Policy blocks scripts and every other request.
+The message shows in a WebView on Android and iOS (`HtmlFrame.tsx`) and in a
+sandboxed iframe on the web (`HtmlFrame.web.tsx`). Neither opens a link
+itself: web links open in the system browser, `mailto:` links in the
+composer. A message wider than the screen is zoomed out to fit. Links of
+spam and of senders whose domain failed DMARC or SPF stay closed.
 
 ## Install the Android preview
 

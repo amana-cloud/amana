@@ -299,6 +299,7 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
   const actions: MessageActions = {
     reply: (m, all) => compose(all ? "replyAll" : "reply", replyDraft(m, inbox.sender!, all, labels), m.id),
     forward: (m) => compose("forward", forwardDraft(m, m.attachments, labels), m.id),
+    write: (draft) => (inbox.sender ? compose("new", draft, null) : setNotice({ text: "Cette boîte ne peut pas envoyer de messages." })),
     async mark(m, keyword, on) {
       await inbox.mark([m.id], keyword, on);
       list.keyword(m.id, keyword, on);

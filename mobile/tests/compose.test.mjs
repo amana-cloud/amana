@@ -89,3 +89,12 @@ test("the quote is the trailing block with its attribution line", () => {
   });
   assert.deepEqual(splitQuote("Pas de citation"), { main: "Pas de citation", quote: null });
 });
+
+test("a mailto link opens a message to its addresses, with its subject and text", async () => {
+  const { parseMailto } = await import("../src/mail/compose.ts");
+  const draft = parseMailto("mailto:lea@amana.test,hugo@amana.test?cc=max@amana.test&subject=Caf%C3%A9%20demain&body=1+1");
+  assert.deepEqual(draft.to, [{ email: "lea@amana.test" }, { email: "hugo@amana.test" }]);
+  assert.deepEqual(draft.cc, [{ email: "max@amana.test" }]);
+  assert.equal(draft.subject, "Café demain");
+  assert.equal(draft.body, "1+1");
+});
