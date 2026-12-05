@@ -22,9 +22,21 @@ const issuer = () =>
   process.env.EXPO_PUBLIC_OIDC_ISSUER || instance()?.issuer || 'http://issuerd.localhost:8080/realms/amana';
 const clientId = () => process.env.EXPO_PUBLIC_OIDC_CLIENT_ID || instance()?.clientId || 'amana-web';
 
-/** Where the session is kept between launches, and a mark left by signing out. */
-const SESSION_KEY = 'amana-session';
+/**
+ * Where each account's session is kept between launches, and a mark left by signing out. The first
+ * account keeps the key sessions had before there were several.
+ */
 const SIGNED_OUT_KEY = 'amana-signed-out';
+let account = 'main';
+const sessionKey = (id = account) => (id === 'main' ? 'amana-session' : `amana-session-${id}`);
+
+/** The account whose session is read, kept and forgotten from now on. */
+export function selectAccount(id: string) {
+  account = id;
+}
+
+/** Forgets another account's kept session, as when it is removed from the app. */
+export const forgetAccountSession = (id: string) => store.remove(sessionKey(id));
 
 /**
  * How the session was opened: in the browser (OIDC), with the password typed in the app, or with a
@@ -169,13 +181,13 @@ async function endpoints(origin: Origin): Promise<Endpoints> {
 export async function restoreSession(): Promise<Session | null> {
   let stored: Stored;
   try {
-    stored = JSON.parse((await store.get(SESSION_KEY)) ?? 'null');
+    stored = JSON.parse((await store.get(sessionKey())) ?? 'null');
   } catch {
     stored = null as unknown as Stored;
   }
   if (!stored?.refreshToken || stored.issuer !== issuer()) {
     if (stored) {
-      await store.remove(SESSION_KEY);
+      await store.remove(sessionKey());
     }
     return null;
   }
@@ -187,29 +199,34 @@ export async function restoreSession(): Promise<Session | null> {
     if (!(e instanceof TokenError)) {
       throw e;
     }
-    await store.remove(SESSION_KEY);
+    await store.remove(sessionKey());
     return null;
   }
 }
+
+/** The next sign-in asks for credentials, even at a provider still signed in: another account comes. */
+export const askCredentialsNext = () => store.set(SIGNED_OUT_KEY, '1');
 
 /** Signed in again: the next sign-in after this one needn't ask for credentials. */
 export const signedIn = () => store.remove(SIGNED_OUT_KEY);
 
 /** Forgets the kept session, and asks for credentials at the next sign-in. */
 export async function forgetSession() {
-  await store.remove(SESSION_KEY);
+  await store.remove(sessionKey());
   await store.set(SIGNED_OUT_KEY, '1');
 }
 
 export function createSession(tokens: TokenResponse, discovery: Endpoints, origin: Origin): Session {
   let renewing: Promise<TokenResponse> | undefined;
+  // The account's own place: another account may be in use when this session renews its tokens.
+  const key = sessionKey();
   /** Keeps the refresh token for the next launch; a provider may hand out a new one at each renewal. */
   const keep = () => {
     if (!tokens.refreshToken) {
       return;
     }
     const stored: Stored = { issuer: issuer(), origin, refreshToken: tokens.refreshToken };
-    void store.set(SESSION_KEY, JSON.stringify(stored)).catch(() => undefined);
+    void store.set(key, JSON.stringify(stored)).catch(() => undefined);
   };
   keep();
   return {

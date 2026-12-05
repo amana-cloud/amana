@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { lang, t } from '../i18n';
 import type { Session } from '../shared/auth';
-import { choosesInstance, instance, instanceHost } from '../shared/instance';
+import { instance, instanceHost } from '../shared/instance';
 import { c } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { type Account, connectAccount, type Profile } from './account';
@@ -24,16 +24,7 @@ const LANGUAGES = { fr: 'Français', en: 'English' };
 
 type Screen = 'home' | 'profile' | 'signature' | 'calendarView';
 
-export function SettingsScreen({
-  session,
-  signOut,
-  changeServer,
-}: {
-  session: Session;
-  signOut: () => void;
-  /** Signs out and asks for another server: in the installed app. */
-  changeServer: () => void;
-}) {
+export function SettingsScreen({ session, signOut }: { session: Session; signOut: () => void }) {
   const load = useCallback(() => connectAccount(session), [session]);
   const account = useLoad(load);
   if (!account.value) {
@@ -43,18 +34,10 @@ export function SettingsScreen({
       </View>
     );
   }
-  return <Settings account={account.value} signOut={signOut} changeServer={changeServer} />;
+  return <Settings account={account.value} signOut={signOut} />;
 }
 
-function Settings({
-  account,
-  signOut,
-  changeServer,
-}: {
-  account: Account;
-  signOut: () => void;
-  changeServer: () => void;
-}) {
+function Settings({ account, signOut }: { account: Account; signOut: () => void }) {
   const [screen, setScreen] = useState<Screen>('home');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [signature, setSignature] = useState<string | null>(null);
@@ -201,9 +184,6 @@ function Settings({
             value={server ? instanceHost(server) : Platform.OS === 'web' ? window.location.host : ''}
             divided
           />
-          {choosesInstance && (
-            <Row icon="repeat" label={t.changeServer} hint={t.changeServerHint} onPress={changeServer} divided />
-          )}
           <Row icon="info" label={t.versionLabel} value={Constants.expoConfig?.version ?? ''} divided />
         </Section>
 
@@ -214,7 +194,7 @@ function Settings({
             style={({ pressed }) => [styles.row, { justifyContent: 'center' }, pressed && styles.pressed]}
           >
             <Icon name="log-out" size={18} color={c.danger} />
-            <Text style={{ fontSize: 16, color: c.danger, fontWeight: '700' }}>{t.signOut}</Text>
+            <Text style={{ fontSize: 16, color: c.danger, fontWeight: '700' }}>{t.signOutAccount}</Text>
           </Pressable>
         </View>
       </ScrollView>

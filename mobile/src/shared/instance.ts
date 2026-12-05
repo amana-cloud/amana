@@ -24,7 +24,12 @@ export const choosesInstance = Platform.OS !== 'web' && !inExpoGo;
 /** The server chosen, once loaded or chosen; null before, and on the web and in Expo Go. */
 export const instance = () => current;
 
-/** The server chosen at an earlier launch, if any. */
+/** The server of the account in use: its own, or none on the web and in Expo Go. */
+export function setInstance(chosen: Instance | null) {
+  current = chosen;
+}
+
+/** The server chosen at an earlier launch, before there were several accounts, if any. */
 export async function loadInstance() {
   try {
     const kept = JSON.parse((await store.get(INSTANCE_KEY)) ?? 'null');
@@ -64,7 +69,6 @@ export async function connectInstance(address: string): Promise<Instance> {
   if (!isInstance(chosen)) {
     throw new Error(t.instanceNotAmana);
   }
-  await store.set(INSTANCE_KEY, JSON.stringify(chosen));
   current = chosen;
   return chosen;
 }
