@@ -53,6 +53,20 @@ export interface Person {
   username: string;
 }
 
+/** A call ringing for the person, until it expires. */
+export interface IncomingCall {
+  id: string;
+  conversation_id: string;
+  caller: string;
+  expires_at_ms: number;
+}
+
+/** Where to join a call, and the token that admits the person to it. */
+export interface Admission {
+  url: string;
+  token: string;
+}
+
 /** What changed, as it happens: the identifiers of what to read again. */
 export type TimuEvent =
   | { kind: 'message'; conversation_id: string; message_id: string; parent_id?: string }
@@ -64,6 +78,8 @@ export type TimuEvent =
 
 /** Lists come by pages of this many, the newest first. */
 export const PAGE_SIZE = 50;
+/** The most pages of conversations read: a thousand of them. */
+const MAX_PAGES = 20;
 
 /** Where Timu answers: Metro on the web and in Expo Go (it forwards /timu), its own port otherwise. */
 export function timuOrigin() {
@@ -106,13 +122,20 @@ export async function connectTimu(session: Session) {
   const room = (id: string) => `/conversations/${encodeURIComponent(id)}`;
 
   // Who the person is, and everyone they may meet in Timu, named as the directory names them.
-  const [{ id: me }, settings] = await Promise.all([
+  const [{ id: me }, settings, profile] = await Promise.all([
     call<{ id: string }>('/me'),
     directory('/api/me').then(
       (r) =>
         r.json() as Promise<{ colleagues: { id: string; username: string; firstName?: string; lastName?: string }[] }>,
     ),
+    // The person's own name, as others see it; "Me" when it cannot be read.
+    directory('/api/me/profile').then(
+      (r) => r.json() as Promise<{ firstName?: string | null; lastName?: string | null }>,
+      () => null,
+    ),
   ]);
+  const myName =
+    [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') || t.me.charAt(0).toUpperCase() + t.me.slice(1);
   const people = new Map<string, Person>(
     settings.colleagues.map((p) => [
       p.id,
@@ -120,7 +143,7 @@ export async function connectTimu(session: Session) {
     ]),
   );
   const personOf = (id: string): Person =>
-    id === me ? { id, name: t.me, username: '' } : (people.get(id) ?? { id, name: t.someone, username: '' });
+    id === me ? { id, name: myName, username: '' } : (people.get(id) ?? { id, name: t.someone, username: '' });
 
   return {
     me,
@@ -134,13 +157,33 @@ export async function connectTimu(session: Session) {
         .map((id) => personOf(id).name)
         .join(', ') ||
         t.me),
-    conversations: (before?: string) => call<Conversation[]>(`/conversations${cursor(before)}`),
+    /** Every conversation of the person, read page after page. */
+    async conversations(): Promise<Conversation[]> {
+      const all: Conversation[] = [];
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const rows = await call<Conversation[]>(`/conversations${cursor(all.at(-1)?.id)}`);
+        all.push(...rows);
+        if (rows.length < PAGE_SIZE) {
+          break;
+        }
+      }
+      return all;
+    },
     /** The top-level messages, newest first, by pages. */
     history: (id: string, before?: string) => call<Message[]>(`${room(id)}/messages${cursor(before)}`),
     send: (id: string, body: string) => post<Message>(`${room(id)}/messages`, { body, mentions: [], attachments: [] }),
     markRead: (id: string, messageId: string) => post<void>(`${room(id)}/read`, { message_id: messageId }),
     typing: (id: string, active: boolean) => post<void>(`${room(id)}/typing`, { active }),
     unread: () => call<Unread[]>('/unread'),
+    /** The call of a direct conversation, when calls are enabled: its id while one is on, null otherwise. */
+    currentCall: (id: string) => call<{ enabled: boolean; id: string | null }>(`${room(id)}/call`),
+    /** Starts the conversation's call, or gives the one on: its id. The others are rung. */
+    startCall: (id: string) => post<string>(`${room(id)}/call`, {}),
+    joinCall: (id: string, callId: string) =>
+      post<Admission>(`${room(id)}/call/${encodeURIComponent(callId)}/join`, {}),
+    incomingCalls: () => call<IncomingCall[]>('/calls/incoming'),
+    /** Stops a call ringing for the person, on every device. */
+    dismissCall: (callId: string) => post<void>(`/calls/${encodeURIComponent(callId)}/dismiss`, {}),
     /** Calls `onEvent` with each change; a `resync` after the stream was down a while. Returns how to stop. */
     watch(onEvent: (event: TimuEvent) => void) {
       return watchEvents(

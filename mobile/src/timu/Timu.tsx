@@ -5,7 +5,20 @@ import type { Session } from '../shared/auth';
 import { c } from '../shared/theme';
 import { Action, Avatar, errorText, Icon, Loading, useLoad } from '../shared/ui';
 import { ConversationView } from './ConversationView';
-import { type Conversation, connectTimu, type TimuEvent, type TimuSource, type Unread } from './timu';
+import { CallScreen } from './call/CallScreen';
+import { IncomingCall } from './call/IncomingCall';
+import {
+  type Admission,
+  type Conversation,
+  connectTimu,
+  type IncomingCall as Ringing,
+  type TimuEvent,
+  type TimuSource,
+  type Unread,
+} from './timu';
+
+/** Calls ringing are read again this often, should Timu's events not get through. */
+const CALLS_EVERY = 15_000;
 
 /** How long a "typing" lasts without being told again, in ms. */
 const TYPING_FOR = 6000;
@@ -40,6 +53,34 @@ function Chat({ source }: { source: TimuSource }) {
   /** Bumped for a conversation when its messages changed: the one open reads them again. */
   const [changed, setChanged] = useState<Record<string, number>>({});
   const [typing, setTyping] = useState<Typing>({});
+  /** Bumped for a conversation when its call started or ended. */
+  const [callChanged, setCallChanged] = useState<Record<string, number>>({});
+  const [ringing, setRinging] = useState<Ringing[]>([]);
+  /** Calls answered or declined here: they no longer ring. */
+  const [silenced, setSilenced] = useState<string[]>([]);
+  const [calling, setCalling] = useState<{
+    id: string;
+    admission: Admission;
+    conversation: Conversation;
+    video: boolean;
+  } | null>(null);
+  const readCalls = useCallback(() => source.incomingCalls().then(setRinging, () => undefined), [source]);
+  useEffect(() => {
+    void readCalls();
+    const timer = setInterval(() => void readCalls(), CALLS_EVERY);
+    return () => clearInterval(timer);
+  }, [readCalls]);
+  const leaveCall = useCallback(() => setCalling(null), []);
+  /** Starts the conversation's call, or joins the one on, and shows it. */
+  const call = useCallback(
+    async (conversation: Conversation, video: boolean, existing: string | null) => {
+      const id = existing ?? (await source.startCall(conversation.id));
+      const admission = await source.joinCall(conversation.id, id);
+      setSilenced((all) => [...all, id]);
+      setCalling({ id, admission, conversation, video });
+    },
+    [source],
+  );
 
   const readList = useCallback(async () => {
     setBusy(true);
@@ -76,6 +117,14 @@ function Chat({ source }: { source: TimuSource }) {
         return { ...all, [event.conversation_id]: here };
       });
       return;
+    }
+    if (event.kind === 'call' || event.kind === 'resync') {
+      void readCalls();
+      const id = event.kind === 'resync' ? '*' : event.conversation_id;
+      setCallChanged((all) => ({ ...all, [id]: (all[id] ?? 0) + 1 }));
+      if (event.kind === 'call') {
+        return;
+      }
     }
     if (event.kind === 'resync' || event.kind === 'conversation') {
       void readList();
@@ -131,25 +180,72 @@ function Chat({ source }: { source: TimuSource }) {
     ];
   }, [conversations, source]);
 
+  const ring = ringing.find((r) => !silenced.includes(r.id) && r.expires_at_ms > Date.now() && r.id !== calling?.id);
+  const overlays = (
+    <>
+      {ring && (
+        <IncomingCall
+          caller={source.personOf(ring.caller).name}
+          email={source.personOf(ring.caller).username}
+          answer={() => {
+            const conversation = conversations?.find((r) => r.id === ring.conversation_id) ?? {
+              id: ring.conversation_id,
+              name: null,
+              visibility: 'private' as const,
+              owner_subject: null,
+              members: [source.me, ring.caller],
+            };
+            setSilenced((all) => [...all, ring.id]);
+            call(conversation, false, ring.id).catch((e) => setError(errorText(e)));
+          }}
+          decline={() => {
+            setSilenced((all) => [...all, ring.id]);
+            source.dismissCall(ring.id).catch(() => undefined);
+          }}
+        />
+      )}
+      {calling && (
+        <CallScreen
+          admission={calling.admission}
+          title={source.titleOf(calling.conversation)}
+          peer={(() => {
+            const other = source.personOf(calling.conversation.members.find((m) => m !== source.me) ?? source.me);
+            return { name: other.name, email: other.username };
+          })()}
+          video={calling.video}
+          nameOf={(who) => source.personOf(who).name}
+          leave={leaveCall}
+        />
+      )}
+    </>
+  );
+
   if (open) {
     return (
-      <ConversationView
-        source={source}
-        conversation={open}
-        unreadAtOpen={unreadOf(open.id)?.unread ?? 0}
-        changed={(changed[open.id] ?? 0) + (changed['*'] ?? 0)}
-        typers={Object.keys(typing[open.id] ?? {})}
-        back={() => {
-          setOpen(null);
-          void readUnread();
-        }}
-        read={readUnread}
-      />
+      <>
+        {overlays}
+        <ConversationView
+          source={source}
+          conversation={open}
+          unreadAtOpen={unreadOf(open.id)?.unread ?? 0}
+          changed={(changed[open.id] ?? 0) + (changed['*'] ?? 0)}
+          typers={Object.keys(typing[open.id] ?? {})}
+          back={() => {
+            setOpen(null);
+            void readUnread();
+          }}
+          read={readUnread}
+          callChanged={(callChanged[open.id] ?? 0) + (callChanged['*'] ?? 0)}
+          call={(video, existing) => call(open, video, existing)}
+          inCall={calling?.conversation.id === open.id}
+        />
+      </>
     );
   }
 
   return (
     <View style={styles.screen}>
+      {overlays}
       {/* Timu's own mark, as on the web and the sign-in page: a landscape at sunrise. */}
       <View style={styles.cover}>
         <Image

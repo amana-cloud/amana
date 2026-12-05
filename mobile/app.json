@@ -24,7 +24,15 @@
         }
       ],
       "expo-localization",
-      "expo-secure-store"
+      "expo-secure-store",
+      "@livekit/react-native-expo-plugin",
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "Amana utilise la caméra pour les appels vidéo de Timu.",
+          "microphonePermission": "Amana utilise le micro pour les appels de Timu."
+        }
+      ]
     ],
     "scheme": "amana"
   }

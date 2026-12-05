@@ -13,6 +13,7 @@ import {
 import { locale, t } from '../i18n';
 import { c } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton } from '../shared/ui';
+import { callsSupported } from './call/platform';
 import { type Conversation, type Message, PAGE_SIZE, type TimuSource } from './timu';
 
 /** Messages of one author this close together show as one group, under one name. */
@@ -57,6 +58,9 @@ export function ConversationView({
   typers,
   back,
   read,
+  callChanged,
+  call,
+  inCall,
 }: {
   source: TimuSource;
   conversation: Conversation;
@@ -69,6 +73,12 @@ export function ConversationView({
   back: () => void;
   /** Called once messages were marked read. */
   read: () => void;
+  /** Bumped when its call started or ended. */
+  callChanged: number;
+  /** Starts its call (with the camera, or not), or joins the one on. */
+  call: (video: boolean, existing: string | null) => Promise<void>;
+  /** The person is in its call already. */
+  inCall: boolean;
 }) {
   const id = conversation.id;
   const [messages, setMessages] = useState<Message[] | null>(null);
@@ -77,6 +87,29 @@ export function ConversationView({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
+  // A direct conversation's call: whether calls are enabled, and the one on.
+  const direct = !conversation.name;
+  const [current, setCurrent] = useState<{ enabled: boolean; id: string | null }>({ enabled: false, id: null });
+  const [starting, setStarting] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `callChanged` is the trigger, not an input.
+  useEffect(() => {
+    if (direct) {
+      source.currentCall(id).then(setCurrent, () => undefined);
+    }
+  }, [direct, source, id, callChanged]);
+  async function startCall(video: boolean) {
+    if (!callsSupported) {
+      return setError(t.callsNeedApp);
+    }
+    setStarting(true);
+    try {
+      await call(video, current.id);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setStarting(false);
+    }
+  }
   const firstUnread = useRef<string | null>(null);
   const lastRead = useRef<string | null>(null);
   const loaded = useRef(false);
@@ -235,7 +268,39 @@ export function ConversationView({
           </View>
           {channel && <Text style={styles.subtitle}>{t.membersCount(conversation.members.length)}</Text>}
         </View>
+        {direct && current.enabled && (
+          <>
+            <IconButton
+              label={t.callAudio}
+              icon="phone"
+              color={c.ink}
+              disabled={starting || inCall}
+              onPress={() => void startCall(false)}
+            />
+            <IconButton
+              label={t.callVideo}
+              icon="video"
+              color={c.ink}
+              disabled={starting || inCall}
+              onPress={() => void startCall(true)}
+            />
+          </>
+        )}
       </View>
+      {direct && current.id && !inCall && (
+        <View style={styles.callBar}>
+          <Icon name="phone-call" size={16} color="#fff" />
+          <Text style={styles.callBarText}>{t.callOngoing}</Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={starting}
+            onPress={() => void startCall(false)}
+            style={({ pressed }) => [styles.callJoin, pressed && { opacity: 0.7 }]}
+          >
+            <Text style={{ color: '#1f7a4a', fontWeight: '700', fontSize: 14 }}>{t.callJoin}</Text>
+          </Pressable>
+        </View>
+      )}
       {!!error && <Text style={[styles.subtitle, { color: c.danger, paddingHorizontal: 18 }]}>{error}</Text>}
       <FlatList
         inverted
@@ -432,6 +497,16 @@ const styles = StyleSheet.create({
     borderColor: c.line,
   },
   title: { fontSize: 18, fontWeight: '700', color: c.ink, flexShrink: 1 },
+  callBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: '#2f9e62',
+  },
+  callBarText: { flex: 1, color: '#fff', fontWeight: '700', fontSize: 14 },
+  callJoin: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 14, backgroundColor: '#fff' },
   subtitle: { fontSize: 13, color: c.muted },
   day: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
   dayLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: c.line },

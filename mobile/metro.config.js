@@ -15,6 +15,7 @@ config.server.enhanceMiddleware = (middleware, server) => {
       (req.url.startsWith('/api/image?') ||
         req.url === '/api/directory' ||
         req.url === '/api/me' ||
+        req.url === '/api/me/profile' ||
         req.url.startsWith('/api/calendar/'));
     // Timu answers on its own port: its API and its stream of changes, passed on as they come.
     if ((req.url === '/timu' || req.url.startsWith('/timu/')) && !req.url.includes('..')) {

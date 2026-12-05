@@ -17,8 +17,12 @@
     "android:apk": "sh scripts/android-apk.sh"
   },
   "dependencies": {
+    "@config-plugins/react-native-webrtc": "^15.0.2",
     "@expo/metro-runtime": "~58.0.18",
     "@expo/vector-icons": "^15.0.2",
+    "@livekit/react-native": "^3.2.0",
+    "@livekit/react-native-expo-plugin": "^1.2.0",
+    "@livekit/react-native-webrtc": "^150.2.0",
     "domhandler": "^6.0.1",
     "expo": "~58.1.1",
     "expo-auth-session": "~58.0.20",
@@ -30,6 +34,7 @@
     "expo-status-bar": "~58.0.5",
     "expo-web-browser": "~58.1.0",
     "htmlparser2": "^12.0.0",
+    "livekit-client": "^2.26.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",

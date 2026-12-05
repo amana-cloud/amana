@@ -90,8 +90,9 @@ type AppId = 'mail' | 'timu' | 'calendar';
 /** Mail, Timu and the calendar, a tab each; each stays as it was while another is shown. */
 function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
   const [app, setApp] = useState<AppId>('mail');
-  // Timu and the calendar open the first time they are asked for, then stay.
-  const [opened, setOpened] = useState<Set<AppId>>(() => new Set(['mail']));
+  // Timu opens at once: its calls ring whichever tab is shown. The calendar opens the first time it
+  // is asked for. Each then stays.
+  const [opened, setOpened] = useState<Set<AppId>>(() => new Set(['mail', 'timu']));
   const tabs: { id: AppId; label: string; icon: IconName }[] = [
     { id: 'mail', label: t.mailTab, icon: 'mail' },
     { id: 'timu', label: t.timuTab, icon: 'message-circle' },
