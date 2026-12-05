@@ -1,36 +1,16 @@
-import {
-  BookUser,
-  CalendarDays,
-  Inbox,
-  Keyboard,
-  Languages,
-  Moon,
-  PanelRight,
-  Pencil,
-  Plus,
-  Rows3,
-  Settings as SettingsIcon,
-  Sun,
-  Tag,
-} from 'lucide-react';
+import { Pencil, Tag } from 'lucide-react';
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ContactDialog } from './addressbook/ContactDialog';
 import { cardFor, suggestable } from './addressbook/cards';
 import { addressBookChanged, useAddressBook } from './addressbook/useAddressBook';
-import { calendarChanged, Reminders } from './calendar/Reminders';
+import { calendarChanged } from './calendar/Reminders';
 import { deviceZone, savedZone } from './calendar/zone';
 import { CATEGORIES, type Category, categoryOf } from './categories';
-import { AccountMenu } from './components/AccountMenu';
 import { BulkBar } from './components/BulkBar';
 import { CategoryTabs } from './components/CategoryTabs';
-import { type Command, CommandPalette } from './components/CommandPalette';
+import { CommandPalette } from './components/CommandPalette';
 import { Composer } from './components/Composer';
-import {
-  ConversationActions,
-  type ConversationHandlers,
-  primaryAction,
-  QuickActions,
-} from './components/ConversationActions';
+import { ConversationActions, primaryAction, QuickActions } from './components/ConversationActions';
 import { LabelDialog } from './components/LabelDialog';
 import { MailSearch } from './components/MailSearch';
 import { MessageList } from './components/MessageList';
@@ -39,45 +19,45 @@ import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { MailRail, Sidebar } from './components/Sidebar';
 import { ThreadView } from './components/ThreadView';
 import { Toast } from './components/Toast';
-import { emptyDraft, formatAddress, formatSubject, forwardBody } from './compose';
+import { emptyDraft } from './compose';
 import { byUse, collectContacts } from './contacts';
 import { cx } from './cx';
-import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
-import { previewOf, sameAddress } from './format';
-import { I18nOverride, LANGUAGES, useI18n } from './i18n';
-import type { Forms } from './i18n/fr';
+import { archiveTarget, FOLDER_ICONS } from './folders';
+import { sameAddress } from './format';
+import { I18nOverride, useI18n } from './i18n';
 import { navigate, useSearchQuery, writeSearchQuery } from './location';
-import { adjustCounts } from './mail/counts';
-import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
+import { conversationActions } from './mail/conversationActions';
 import { saveFile } from './mail/mbox';
+import { mailNotices } from './mail/notices';
 import {
   AuthError,
   type EventScope,
   type ListQuery,
   type Mailbox,
   type MailSource,
-  PartlyRefusedError,
   SendLimitError,
 } from './mail/source';
 import { type ForgetLists, useList } from './mail/useList';
-import { DESTROY_DELAY, useMailbox } from './mail/useMailbox';
+import { useMailbox } from './mail/useMailbox';
+import { useMailKeys } from './mail/useMailKeys';
 import { useNewMailNotifications } from './mail/useNewMailNotifications';
+import { useCountBaselines, useUnreadCounts } from './mail/useUnreadCounts';
+import { mailCommands } from './mailCommands';
+import { OtherApps, type TimuFocus } from './OtherApps';
+import { draftOfFailed, forwardDraft, replyDraft, resumedDraft, storedEmail } from './replies';
 import { cleanHtml } from './richText';
 import { parseSearch, searchScope } from './search';
 import { type Settings, useSenderRules, useSettings } from './settings';
 import {
   buildConversations,
   type Conversation,
-  type Counts,
   conversationOf,
   groupThreads,
   inView,
   labelOf,
-  quoteMessage,
   replyTarget,
   rowOf,
   type Scope,
-  threadOf,
 } from './threads';
 import { chatPath } from './timu/route';
 import type {
@@ -89,23 +69,16 @@ import type {
   FolderId,
   NewContactCard,
   ParticipationStatus,
-  StorageFolder,
   View,
 } from './types';
 import { useComposer } from './useComposer';
 
 /** Only admins download it, when they open it. */
 const AdminConsole = lazy(() => import('./admin/AdminConsole'));
-/** Downloaded when the calendar is first opened. */
-const CalendarApp = lazy(() => import('./calendar/CalendarApp'));
-const TimuApp = lazy(() => import('./timu/TimuApp'));
-/** Downloaded when the address book is first opened. */
-const ContactsApp = lazy(() => import('./addressbook/ContactsApp'));
 
 import { useAdminRoute } from './admin/route';
 import { useApp } from './apps';
-import { isCalendarPart } from './calendar/jscalendar';
-import { type Notice, NotificationProvider } from './notifications/Notifications';
+import { NotificationProvider } from './notifications/Notifications';
 
 interface ToastState {
   id: number;
@@ -116,24 +89,6 @@ interface ToastState {
 type DialogId = 'settings' | 'shortcuts' | 'palette' | 'label';
 
 const noUnread = (): Record<Category, number> => ({ primary: 0, social: 0, promotions: 0, newsletters: 0 });
-
-const messageIds = (c: Conversation) => new Set(c.messages.map((m) => m.id));
-
-/** Where a message goes when its conversation moves: my own mail stays in "Sent" unless thrown away. */
-function relocate(email: Email, folder: StorageFolder, fromMe: boolean): Email {
-  // Personal takes my own messages and drafts too: none may stay behind in a folder others can open.
-  if (email.folder === 'drafts') {
-    return folder === 'personal' ? { ...email, folder, labels: [] } : email;
-  }
-  const target = fromMe && folder !== 'trash' && folder !== 'personal' ? 'sent' : folder;
-  if (target === 'personal') {
-    return { ...email, folder: target, labels: [] };
-  }
-  return email.folder === target ? email : { ...email, folder: target };
-}
-
-/** Mail list references so a reply stays in its conversation. */
-const referencesOf = (email: Email) => [...(email.references ?? []), ...(email.messageId ? [email.messageId] : [])];
 
 /** Pause in typing before the server is asked, in ms. */
 const SEARCH_DELAY = 250;
@@ -181,7 +136,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   /** The app shown: the mail stays mounted under the calendar, a draft and the list as they were. */
   const [app, goApp] = useApp();
   const calendarOpen = app === 'calendar';
-  const contactsOpen = app === 'contacts';
   /** Conversations a label created from the "Labels" menu gets applied to. */
   const [labelTargets, setLabelTargets] = useState<string[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -219,21 +173,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const unsaved = failed.find((c) => c.type === 'create');
     if (unsaved?.type === 'create') {
       const { email } = unsaved;
-      void composer.compose(
-        {
-          threadId: email.threadId,
-          from: email.from,
-          to: email.to,
-          cc: email.cc ?? [],
-          bcc: email.bcc ?? [],
-          subject: email.subject,
-          // Created here: the text is known.
-          body: email.body ?? '',
-          attachments: email.attachments ?? [],
-          references: email.references,
-        },
-        { fresh: false },
-      );
+      void composer.compose(draftOfFailed(email), { fresh: false });
       notify(email.folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
       return;
     }
@@ -259,7 +199,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   /** The message being written, kept in Drafts as it goes. */
   const composer = useComposer(initialDraft, {
     persist: persistFollowed,
-    storeAs: (value, folder, scheduled) => storeAs(value, folder, scheduled),
+    storeAs: (value, folder, scheduled) => storedEmail(value, folder, me, scheduled),
     notify: (text, undo) =>
       notify(
         text,
@@ -345,28 +285,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   // scope, down to its last loaded conversation) and the conversation open.
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
-  /**
-   * The messages as they were when the unread counts were asked, of the answers awaited and the one
-   * kept (adjustCounts). What a list page brings, or a list let go takes away, is as the server
-   * counts it, not a local edit: they follow it, so that the counts do not.
-   */
-  const baselines = useRef(new Set<Map<string, Email>>());
-  /** Messages pages brought that the mailbox shown may not hold yet (merged, not rendered). */
-  const paged = useRef<Email[]>([]);
-  paged.current = [];
+  const countBaselines = useCountBaselines();
   const mergePage = useCallback(
     (page: Email[]) => {
-      paged.current.push(...page);
-      for (const baseline of baselines.current) {
-        for (const email of page) {
-          if (!baseline.has(email.id)) {
-            baseline.set(email.id, email);
-          }
-        }
-      }
+      countBaselines.notePage(page);
       merge(page);
     },
-    [merge],
+    [merge, countBaselines.notePage],
   );
   const forgetLists = useCallback<ForgetLists>(
     (threads, kept) => {
@@ -378,13 +303,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           (!window.horizon || email.date >= window.horizon);
       });
       const gone = forget(threads, (email) => row(email) === selectedRef.current || shows.some((show) => show(email)));
-      for (const baseline of baselines.current) {
-        for (const id of gone) {
-          baseline.delete(id);
-        }
-      }
+      countBaselines.noteGone(gone);
     },
-    [forget, row, labels],
+    [forget, row, labels, countBaselines.noteGone],
   );
   const list = useList(source, listQuery, {
     merge: mergePage,
@@ -534,71 +455,17 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return byUse(suggestable(cards, directory, collected, me), collected);
   }, [searchFocused, composing, calendarOpen, cards, directory, emails, me]);
 
-  // Unread badges, counted by the server: again whenever its state is read again. Kept with the
-  // messages as they were when asked, so that local edits move them at once (adjustCounts).
-  const [counted, setCounted] = useState<{ query: ListQuery; counts: Counts; baseline: Map<string, Email> } | null>(
-    null,
-  );
-  const emailsNow = useRef(emails);
-  emailsNow.current = emails;
-  useEffect(() => {
-    let current = true;
-    void version; // The trigger: a new server state.
-    // Like the search itself, after a pause in typing.
-    const timer = window.setTimeout(
-      () => {
-        const baseline = new Map(emailsNow.current.map((e) => [e.id, e]));
-        for (const email of paged.current) {
-          if (!baseline.has(email.id)) {
-            baseline.set(email.id, email);
-          }
-        }
-        baselines.current.add(baseline);
-        // Edits on their way may or may not be counted: the answer is kept only when there were none.
-        // Their acknowledgement brings a new server state, counted again.
-        const unsettled = sending();
-        source
-          .counts(senderRules, settings.categories, listQuery)
-          .then((loaded) => {
-            if (!current) {
-              baselines.current.delete(baseline);
-              return;
-            }
-            setCounted((previous) => {
-              const kept =
-                unsettled && previous?.query === listQuery ? previous : { query: listQuery, counts: loaded, baseline };
-              if (kept !== previous && previous) {
-                baselines.current.delete(previous.baseline);
-              }
-              if (kept.baseline !== baseline) {
-                baselines.current.delete(baseline);
-              }
-              return kept;
-            });
-          })
-          .catch((error) => {
-            baselines.current.delete(baseline);
-            console.warn('Unread counts unavailable', error);
-          });
-      },
-      listQuery.search ? SEARCH_DELAY : 0,
-    );
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [source, version, senderRules, settings.categories, listQuery, sending]);
-  const unread = useMemo(
-    () =>
-      counted &&
-      adjustCounts(counted.counts, counted.baseline, emails, {
-        rules: senderRules,
-        tabs: settings.categories,
-        list: { scope, match, category: tabsActive ? category : null },
-        row,
-      }),
-    [counted, emails, senderRules, settings.categories, scope, match, tabsActive, category, row],
-  );
+  const { unread, listCounts } = useUnreadCounts(source, countBaselines, {
+    emails,
+    version,
+    sending,
+    rules: senderRules,
+    tabs: settings.categories,
+    listQuery,
+    list: { scope, match, category: tabsActive ? category : null },
+    row,
+    delay: listQuery.search ? SEARCH_DELAY : 0,
+  });
   const counts = unread?.views ?? {};
   const categoryUnread = unread?.categories ?? noUnread();
 
@@ -618,177 +485,51 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   // ---------- Conversation actions (all take a list: one conversation or a selection) ----------
 
-  /**
-   * Applies a per-conversation change to every message of those conversations. Returns what it
-   * changed, as the list was shown: what an "Undo" takes back.
-   */
-  const updateConversations = (
-    targets: Conversation[],
-    change: (conversation: Conversation) => (email: Email) => Email | null,
-  ): Edit[] => {
-    const changes = new Map(targets.map((c) => [c.id, change(c)]));
-    const edits = emails.flatMap((email) => {
-      const apply = changes.get(row(email));
-      const after = apply ? apply(email) : email;
-      return after === email ? [] : [{ before: email, after }];
-    });
-    setEmails((list) =>
-      list.flatMap((email) => {
-        const apply = changes.get(row(email));
-        if (!apply) {
-          return [email];
-        }
-        const next = apply(email);
-        return next ? [next] : [];
-      }),
-    );
-    return edits;
-  };
-
-  const open = (id: string) => {
-    setSelectedId(id);
-    setEmails((list) => list.map((e) => (!e.read && row(e) === id ? { ...e, read: true } : e)));
-  };
-
-  /** Opens the first conversation after the open one that is not being removed (or before it). */
-  const openNeighbour = (removed: Set<string>) => {
-    const index = conversations.findIndex((c) => c.id === selectedId);
-    const keep = (c: Conversation) => !removed.has(c.id);
-    const next = conversations.slice(index + 1).find(keep) ?? conversations.slice(0, index).findLast(keep);
-    if (next) {
-      open(next.id);
-    } else {
-      setSelectedId(null);
-    }
-  };
-
-  /** Toast whose "Undo" runs `restore` and puts selection back as it was. */
-  const notifyUndo = (text: string, restore: () => void) => {
-    const previous = { selectedId, checked };
-    notify(text, () => {
-      restore();
-      setSelectedId(previous.selectedId);
-      setChecked(previous.checked);
-      setToast(null);
-    });
-  };
-
-  /** A change that takes conversations out of the list, with "Undo". Returns what it changed. */
-  const withUndo = (
-    targets: Conversation[],
-    text: Forms,
-    change: (conversation: Conversation) => (email: Email) => Email | null,
-  ): Edit[] => {
-    if (targets.length === 0) {
-      return [];
-    }
-    setEveryIn(null);
-    const ids = new Set(targets.map((c) => c.id));
-    if (selectedId && ids.has(selectedId)) {
-      openNeighbour(ids);
-    }
-    setChecked(new Set());
-    const edits = updateConversations(targets, change);
-    // Only what this change did is taken back: mail received since, and what another client
-    // changed meanwhile (a star, a label), stay.
-    notifyUndo(plural(targets.length, text), () => setEmails((list) => revert(list, edits)));
-    return edits;
-  };
-
-  const trash = (targets: Conversation[]): Edit[] => {
-    if (scope === 'trash') {
-      return withUndo(targets, t.deletedForever, (c) => {
-        const shown = messageIds(c);
-        return (e) => (shown.has(e.id) ? null : e);
-      });
-    }
-    return withUndo(targets, t.trashed, (c) => {
-      const shown = messageIds(c);
-      return (e) => (shown.has(e.id) ? { ...e, folder: 'trash' } : e);
-    });
-  };
-
-  const moved: Record<Exclude<StorageFolder, 'drafts' | 'sent' | 'trash'>, Forms> = {
-    inbox: t.movedToInbox,
-    archive: t.archived,
-    personal: t.movedToPersonal,
-    spam: t.movedToSpam,
-  };
-
-  const move = (targets: Conversation[], folder: StorageFolder): Edit[] => {
-    if (folder === 'trash') {
-      return trash(targets);
-    }
-    if (folder === 'drafts' || folder === 'sent') {
-      return [];
-    }
-    return withUndo(targets, moved[folder], (c) => {
-      const shown = messageIds(c);
-      return (e) => (shown.has(e.id) ? relocate(e, folder, isMine(e.from)) : e);
-    });
-  };
-
-  /** A change that keeps conversations in the list, with "Undo" (only what it changed is taken back). */
-  const undoable = (targets: Conversation[], text: Forms, edits: Edit[]): Edit[] => {
-    setEveryIn(null);
-    if (edits.length > 0) {
-      notifyUndo(plural(targets.length, text), () => setEmails((list) => revert(list, edits)));
-    }
-    return edits;
-  };
-
-  const markRead = (targets: Conversation[], read: boolean): Edit[] => {
-    if (read) {
-      return undoable(
-        targets,
-        t.markedRead,
-        updateConversations(targets, () => (e) => (e.read ? e : { ...e, read: true })),
-      );
-    }
-    // Leaving it open would make it read again as soon as it's opened.
-    if (selectedId && targets.some((c) => c.id === selectedId)) {
-      setSelectedId(null);
-    }
-    return undoable(
-      targets,
-      t.markedUnread,
-      updateConversations(targets, (c) => (e) => (e.id === c.latest.id ? { ...e, read: false } : e)),
-    );
-  };
-
-  const toggleStar = (targets: Conversation[]) => {
-    const star = !targets.every((c) => c.starred);
-    undoable(
-      targets,
-      star ? t.starredDone : t.unstarredDone,
-      updateConversations(targets, (c) =>
-        star
-          ? (e) => (e.id === c.latest.id && !e.starred ? { ...e, starred: true } : e)
-          : (e) => (e.starred ? { ...e, starred: false } : e),
-      ),
-    );
-  };
-
-  /** Adds the label to every conversation, or removes it if they all have it. */
-  const toggleLabel = (targets: Conversation[], labelId: string): Edit[] => {
-    const add = !targets.every((c) => c.labels.includes(labelId));
-    const edits = updateConversations(targets, (c) => {
-      const shown = messageIds(c);
-      return (e) => {
-        const has = e.labels.includes(labelId);
-        if (add) {
-          return shown.has(e.id) && !has ? { ...e, labels: [...e.labels, labelId] } : e;
-        }
-        return has ? { ...e, labels: e.labels.filter((l) => l !== labelId) } : e;
-      };
-    });
-    return undoable(targets, add ? t.labelAdded : t.labelRemoved, edits);
-  };
-
   const openLabelDialog = (targets: Conversation[] = []) => {
     setLabelTargets(targets.map((c) => c.id));
     setDialog('label');
   };
+
+  const listTotal = listCounts?.total ?? 0;
+  const {
+    open,
+    move,
+    trash,
+    markRead,
+    toggleStar,
+    toggleLabel,
+    moveToPrimary,
+    check,
+    handlers,
+    everyHandlers,
+    folderScope,
+  } = conversationActions({
+    source,
+    emails,
+    setEmails,
+    row,
+    conversations,
+    scope,
+    selectedId,
+    setSelectedId,
+    checked,
+    setChecked,
+    visibleChecked,
+    setEveryIn,
+    everySearch,
+    listQuery,
+    listTotal,
+    isMine,
+    senderRules,
+    setSenderRules,
+    personal: !openAccount?.shared,
+    onCreateLabel: openLabelDialog,
+    notify,
+    dismiss: dismissToast,
+    onSignOut,
+    t,
+    plural,
+  });
 
   const createLabel = async (name: string, hue: number) => {
     const targets = conversations.filter((c) => labelTargets.includes(c.id));
@@ -805,124 +546,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     }
   };
 
-  const moveToPrimary = (c: Conversation) => {
-    const { from } = c.latest;
-    const previous = senderRules;
-    notifyUndo(t.senderToPrimary(from.name), () => setSenderRules(previous));
-    openNeighbour(new Set([c.id]));
-    setSenderRules((rules) => ({ ...rules, [from.email.toLowerCase()]: 'primary' }));
-  };
-
-  const handlers: ConversationHandlers = {
-    onMove: move,
-    onTrash: trash,
-    onMarkRead: markRead,
-    onToggleLabel: toggleLabel,
-    onCreateLabel: openLabelDialog,
-    personal: !openAccount?.shared,
-  };
-
   // ---------- Every conversation of a folder ----------
 
-  const listCounts = counted?.query === listQuery ? unread?.list : null;
-  const listTotal = listCounts?.total ?? 0;
   const allChecked = checkedConversations.length === conversations.length;
-  // In a single folder the same folder patch can be applied directly on the server.
-  const folderScope = (['inbox', 'archive', 'personal', 'spam', 'trash', 'sent'] as StorageFolder[]).find(
-    (f) => f === scope,
-  );
   const canSelectEvery =
     everySearch || ((Boolean(folderScope) || Boolean(deferredQuery)) && listTotal > conversations.length);
   const selectingEvery = canSelectEvery && allChecked && everyIn === listKey;
-
-  /**
-   * An action on every conversation of the folder: done at once on those loaded (`local`), and by
-   * the server on all of them; "Undo" takes back both. Deleting for good waits for its "Undo" delay.
-   */
-  const forEvery = (patch: EmailPatch | null, text: Forms, local: () => Edit[]) => {
-    const query = listQuery;
-    const count = listTotal;
-    const edits = local();
-    setEveryIn(null);
-    let cancelled = false;
-    const failed = (error: unknown) => {
-      if (error instanceof AuthError) {
-        return onSignOut(true);
-      }
-      console.error(error);
-      notify(t.syncError);
-    };
-    const changed = new Promise<string[]>((resolve, reject) => {
-      // Some the server kept refusing: the person is told, and the undo takes back the others.
-      const partly = (error: unknown) => {
-        if (!(error instanceof PartlyRefusedError)) {
-          return reject(error);
-        }
-        notify(t.syncError);
-        resolve(error.changed);
-      };
-      const run = () => (cancelled ? resolve([]) : source.bulk(query, patch).then(resolve, partly));
-      if (patch === null) {
-        window.setTimeout(run, DESTROY_DELAY);
-      } else {
-        run();
-      }
-    });
-    changed.catch(failed);
-    notifyUndo(plural(count, text), () => {
-      setEmails((list) => revert(list, edits));
-      if (patch === null) {
-        cancelled = true;
-        return;
-      }
-      changed.then((ids) => source.bulk(ids, invertPatch(patch))).catch(failed);
-    });
-  };
-
-  const everyHandlers: ConversationHandlers = {
-    ...handlers,
-    onMove: (targets, folder) => {
-      if (folder === 'trash') {
-        return everyHandlers.onTrash(targets);
-      }
-      if (!folderScope || folder === 'drafts' || folder === 'sent') {
-        return;
-      }
-      forEvery({ folder: { from: folderScope, to: folder } }, moved[folder], () => move(targets, folder));
-    },
-    onTrash: (targets) => {
-      if (!folderScope) {
-        return;
-      }
-      if (folderScope === 'trash') {
-        forEvery(null, t.deletedForever, () => trash(targets));
-      } else {
-        forEvery({ folder: { from: folderScope, to: 'trash' } }, t.trashed, () => trash(targets));
-      }
-    },
-    onMarkRead: (targets, read) =>
-      forEvery({ read }, read ? t.markedRead : t.markedUnread, () => markRead(targets, read)),
-    onToggleLabel: (targets, labelId) => {
-      const add = !targets.every((c) => c.labels.includes(labelId));
-      const labels = add ? { add: [labelId], remove: [] } : { add: [], remove: [labelId] };
-      forEvery({ labels }, add ? t.labelAdded : t.labelRemoved, () => toggleLabel(targets, labelId));
-    },
-  };
-
-  const check = (ids: string[], value: boolean) => {
-    setEveryIn(null);
-    setChecked((previous) => {
-      const next = new Set(everySearch ? visibleChecked : previous);
-      for (const id of ids) {
-        if (value) {
-          next.add(id);
-        } else {
-          next.delete(id);
-        }
-      }
-      return next;
-    });
-  };
 
   // ---------- Composing ----------
 
@@ -945,9 +574,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       elsewhere: openAccount?.delegated && ownAccount ? (draft) => onOpenAccount(ownAccount.id, draft) : undefined,
     });
 
-  const quote = (email: Email, body: string) =>
-    // Sent to others: the sender as they are, never "Me".
-    `\n\n\n${quoteMessage(body, t.quoteHeader(formatFull(email.date), formatAddress(email.from)))}`;
+  const quoting = { t, formatFull };
 
   /** Runs `then` with the whole text of the message (lists only carry previews). */
   const withText = (email: Email, then: (body: string) => void) =>
@@ -961,56 +588,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         notify(t.messageUnavailable);
       });
 
-  /**
-   * Replying to my own message goes to its recipients; "all" adds everyone else (minus me) in Cc.
-   * The reply is sent as the address the message was sent as, or to, or came through: a shared
-   * mailbox answers as itself.
-   */
-  const replyDraft = (email: Email, body: string, all: boolean): Draft => {
-    const fromMe = isMine(email.from);
-    const recipients = [...email.to, ...(email.cc ?? [])];
-    const others = recipients.filter((c) => !isMine(c) && !sameAddress(c, email.from));
-    // Not among them (a list, a Bcc, an alias): the address the server delivered it to.
-    const delivered = email.headers?.deliveredTo ?? [];
-    const as = fromMe
-      ? email.from
-      : (identities.find((i) => recipients.some((c) => sameAddress(c, i))) ??
-        identities.find((i) => delivered.some((address) => address.toLowerCase() === i.email.toLowerCase())));
-    return {
-      threadId: threadOf(email),
-      from: as && identities.find((i) => sameAddress(i, as)),
-      to: fromMe ? email.to : (email.replyTo ?? [email.from]),
-      cc: all ? (fromMe ? (email.cc ?? []) : others) : [],
-      // My own blind copies stay blind: only a reply to all of my message goes to them again.
-      bcc: all && fromMe ? (email.bcc ?? []) : [],
-      subject: formatSubject(email.subject, 'reply'),
-      body: quote(email, body),
-      attachments: [],
-      references: referencesOf(email),
-      answering: { id: email.id, as: 'answered' },
-    };
-  };
-
-  const reply = (email: Email) => withText(email, (body) => compose(replyDraft(email, body, false)));
-  const replyAll = (email: Email) => withText(email, (body) => compose(replyDraft(email, body, true)));
-
-  const forward = (email: Email) =>
-    withText(email, (body) =>
-      compose({
-        ...emptyDraft,
-        subject: formatSubject(email.subject, 'forward'),
-        body: forwardBody(email, body, t, formatFull(email.date)),
-        attachments: email.attachments ?? [],
-        answering: { id: email.id, as: 'forwarded' },
-      }),
-    );
-
-  /** The message a saved reply answers (its last reference), when it is loaded. */
-  const answeredBy = (draft: Email): Draft['answering'] => {
-    const replied = draft.references?.at(-1);
-    const original = replied && emails.find((e) => e.messageId === replied);
-    return original ? { id: original.id, as: 'answered' } : undefined;
-  };
+  const reply = (email: Email) =>
+    withText(email, (body) => compose(replyDraft(email, body, false, identities, quoting)));
+  const replyAll = (email: Email) =>
+    withText(email, (body) => compose(replyDraft(email, body, true, identities, quoting)));
+  const forward = (email: Email) => withText(email, (body) => compose(forwardDraft(email, body, quoting)));
 
   /** A formatted draft's HTML, as it was saved; undefined for plain text. */
   const draftHtml = async (email: Email) => {
@@ -1025,26 +607,14 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   };
 
   const editDraft = (email: Email) =>
-    withText(email, async (body) =>
-      compose({
-        html: await draftHtml(email).catch((error) => {
-          // Resumed as plain text: its text is there.
-          console.warn('Formats of the draft unavailable', error);
-          return undefined;
-        }),
-        id: email.id,
-        threadId: email.threadId,
-        from: email.from,
-        to: email.to,
-        cc: email.cc ?? [],
-        bcc: email.bcc ?? [],
-        subject: email.subject,
-        body,
-        attachments: email.attachments ?? [],
-        references: email.references,
-        answering: answeredBy(email),
-      }),
-    );
+    withText(email, async (body) => {
+      const html = await draftHtml(email).catch((error) => {
+        // Resumed as plain text: its text is there.
+        console.warn('Formats of the draft unavailable', error);
+        return undefined;
+      });
+      compose(resumedDraft(email, body, html, emails));
+    });
 
   /** A message held back stays unsent: it goes back to Drafts. */
   const cancelSchedule = (email: Email) =>
@@ -1063,32 +633,6 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         notify(t.syncError);
       },
     );
-
-  const storeAs = (value: Draft, folder: StorageFolder, scheduled?: string): Email => {
-    const id = crypto.randomUUID();
-    return {
-      id,
-      threadId: value.threadId ?? id,
-      folder,
-      from: value.from ?? me,
-      to: value.to,
-      cc: value.cc,
-      bcc: value.bcc.length > 0 ? value.bcc : undefined,
-      // "(No subject)" is only what the app shows: the message goes without one.
-      subject: value.subject.trim(),
-      html: value.html,
-      hasHtml: value.html !== undefined || undefined,
-      body: value.body,
-      preview: previewOf(value.body),
-      date: new Date().toISOString(),
-      read: true,
-      starred: false,
-      labels: [],
-      attachments: value.attachments.length > 0 ? value.attachments : undefined,
-      references: value.references,
-      scheduled,
-    };
-  };
 
   // ---------- Navigation ----------
 
@@ -1128,33 +672,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   // The mail's part of the notification center: unread messages of the last week in the inbox,
   // an invitation told apart. Reading the message clears it.
-  const mailNotices = useMemo<Notice[]>(
-    () =>
-      emails
-        .filter(
-          (e) =>
-            e.folder === 'inbox' &&
-            !e.read &&
-            !identities.some((i) => sameAddress(i, e.from)) &&
-            Date.parse(e.date) > Date.now() - 7 * 864e5,
-        )
-        .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
-        .slice(0, 15)
-        .map((e) => {
-          const invitation = !!e.attachments?.some(isCalendarPart);
-          return {
-            id: `mail:${e.id}`,
-            kind: invitation ? 'invitation' : 'mail',
-            title: invitation ? t.notifInvitation(displayName(e.from, me)) : displayName(e.from, me),
-            body: e.subject || t.noSubject,
-            at: Date.parse(e.date),
-            unread: true,
-            open: () => openNotice.current(e),
-          };
-        }),
+  const notices = useMemo(
+    () => mailNotices(emails, identities, { t, me, displayName, open: (email) => openNotice.current(email) }),
     [emails, identities, t, me, displayName],
   );
-  const [timuFocus, setTimuFocus] = useState<{ id: string; thread?: string; callId?: string; at: number }>();
+  const [timuFocus, setTimuFocus] = useState<TimuFocus>();
   const openTimu = useCallback((id: string, thread?: string, callId?: string) => {
     navigate(chatPath(id, thread));
     setTimuFocus({ id, thread, callId, at: Date.now() });
@@ -1276,43 +798,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     return undefined;
   };
 
-  // Keyboard shortcuts. Re-bound on each render so handlers see fresh state.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      // The administration has keys of its own; the mail's wait until it closes, and while the
-      // calendar is shown.
-      if (adminOpen || app !== 'mail') {
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setDialog((d) => (d === 'palette' ? null : 'palette'));
-        return;
-      }
-      // Dialogs handle their own keys (Escape closes them natively).
-      if (dialog || document.querySelector('dialog[open]')) {
-        return;
-      }
-      const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('input, textarea, [contenteditable="true"]')) {
-        if (e.key === 'Escape' && target === searchRef.current) {
-          searchRef.current.blur();
-        }
-        return;
-      }
-      // The composer has keys of its own; out of it, the mail's still apply.
-      if (e.ctrlKey || e.metaKey || e.altKey || target?.closest('[data-composer]')) {
-        return;
-      }
-
-      const action = shortcut(e.key);
-      if (action) {
-        e.preventDefault();
-        action();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+  useMailKeys({
+    active: !adminOpen && app === 'mail',
+    dialogOpen: dialog !== null,
+    togglePalette: () => setDialog((d) => (d === 'palette' ? null : 'palette')),
+    searchRef,
+    shortcut,
   });
 
   const closeDialog = useCallback(() => {
@@ -1328,98 +819,28 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     [changeQuery],
   );
 
-  const commands = (): Command[] => {
-    const otherLang = lang === 'fr' ? 'en' : 'fr';
-    return [
-      { id: 'compose', group: t.actions, label: t.compose, icon: Pencil, shortcut: 'C', run: () => compose() },
-      ...FOLDERS.map((id) => ({
-        id: `go:${id}`,
-        group: t.goTo,
-        label: t.folders[id],
-        icon: FOLDER_ICONS[id],
-        run: () => changeView(id),
-      })),
-      ...labels.map((l) => ({
-        id: `go:label:${l.id}`,
-        group: t.goTo,
-        label: l.name,
-        icon: Tag,
-        run: () => changeView(`label:${l.id}`),
-      })),
-      {
-        id: 'go:calendar',
-        group: t.goTo,
-        label: t.appNames.calendar,
-        icon: CalendarDays,
-        run: () => goApp('calendar'),
-      },
-      {
-        id: 'go:contacts',
-        group: t.goTo,
-        label: t.appNames.contacts,
-        icon: BookUser,
-        run: () => goApp('contacts'),
-      },
-      { id: 'new-label', group: t.actions, label: t.newLabel, icon: Plus, run: () => openLabelDialog() },
-      {
-        id: 'theme',
-        group: t.preferences,
-        label: settings.theme === 'dark' ? t.lightTheme : t.darkTheme,
-        icon: settings.theme === 'dark' ? Sun : Moon,
-        run: () => changeSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' }),
-      },
-      {
-        id: 'density',
-        group: t.preferences,
-        label: settings.density === 'compact' ? t.useComfortable : t.useCompact,
-        icon: Rows3,
-        run: () => changeSettings({ density: settings.density === 'compact' ? 'comfortable' : 'compact' }),
-      },
-      {
-        id: 'pane',
-        group: t.preferences,
-        label: settings.readingPane === 'right' ? t.hidePane : t.showPane,
-        icon: PanelRight,
-        run: () => changeSettings({ readingPane: settings.readingPane === 'right' ? 'off' : 'right' }),
-      },
-      {
-        id: 'tabs',
-        group: t.preferences,
-        label: settings.categories ? t.disableTabs : t.enableTabs,
-        icon: Inbox,
-        run: () => changeSettings({ categories: !settings.categories }),
-      },
-      {
-        id: 'lang',
-        group: t.preferences,
-        label: LANGUAGES[otherLang],
-        icon: Languages,
-        run: () => setLang(otherLang),
-      },
-      {
-        id: 'settings',
-        group: t.preferences,
-        label: t.settings,
-        icon: SettingsIcon,
-        run: () => setDialog('settings'),
-      },
-      {
-        id: 'shortcuts',
-        group: t.preferences,
-        label: t.shortcuts,
-        icon: Keyboard,
-        shortcut: '?',
-        run: () => setDialog('shortcuts'),
-      },
-    ];
-  };
+  const commands = () =>
+    mailCommands({
+      t,
+      lang,
+      setLang,
+      labels,
+      settings,
+      changeSettings,
+      compose: () => compose(),
+      changeView,
+      goApp,
+      openLabelDialog: () => openLabelDialog(),
+      openSettings: () => setDialog('settings'),
+      openShortcuts: () => setDialog('shortcuts'),
+    });
 
   return (
     <I18nOverride t={t}>
       <NotificationProvider
         timu={source.timu}
         names={colleagueNames}
-        mail={mailNotices}
+        mail={notices}
         notifyChat={settings.notifyChat}
         onOpenTimu={openTimu}
         onOpenCalendar={openCalendar}
@@ -1728,59 +1149,24 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             </Suspense>
           )}
         </div>
-        {app === 'timu' && (
-          <Suspense fallback={null}>
-            <TimuApp
-              me={me}
-              source={source}
-              onSwitch={goApp}
-              onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-              focus={timuFocus}
-              onAnswerConsumed={() => setTimuFocus((f) => f && { ...f, callId: undefined })}
-              menu={settings.timuMenu}
-              onMenu={(timuMenu) => updateSettings({ timuMenu })}
-              account={(compact) => {
-                const own = accounts.find((a) => !a.shared);
-                return (
-                  <AccountMenu
-                    compact={compact}
-                    me={own ? { name: own.name, email: own.email } : me}
-                    loadDetails={source.account}
-                    onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-                    onSignOut={() => onSignOut()}
-                  />
-                );
-              }}
-            />
-          </Suspense>
-        )}
-        {calendarOpen && (
-          <Suspense fallback={null}>
-            <CalendarApp
-              onSwitchApp={goApp}
-              loadAccount={source.account}
-              onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-              calendars={source.calendars}
-              contacts={contacts}
-            />
-          </Suspense>
-        )}
-        {contactsOpen && (
-          <Suspense fallback={null}>
-            <ContactsApp
-              onSwitchApp={goApp}
-              loadAccount={source.account}
-              onOpenAdmin={() => goAdmin({ section: 'users', dialog: null })}
-              contacts={source.contacts}
-              onWrite={(to) => {
-                goApp('mail');
-                compose({ ...emptyDraft, to: Array.isArray(to) ? to : [to] });
-              }}
-            />
-          </Suspense>
-        )}
-        {/* Outside the mail, hidden while the calendar shows: due wherever the person is. */}
-        {source.calendars && <Reminders api={source.calendars} />}
+        <OtherApps
+          app={app}
+          source={source}
+          me={me}
+          accounts={accounts}
+          settings={settings}
+          updateSettings={updateSettings}
+          contacts={contacts}
+          goApp={goApp}
+          goAdmin={goAdmin}
+          onSignOut={() => onSignOut()}
+          timuFocus={timuFocus}
+          onAnswerConsumed={() => setTimuFocus((f) => f && { ...f, callId: undefined })}
+          onWrite={(to) => {
+            goApp('mail');
+            compose({ ...emptyDraft, to });
+          }}
+        />
       </NotificationProvider>
     </I18nOverride>
   );
