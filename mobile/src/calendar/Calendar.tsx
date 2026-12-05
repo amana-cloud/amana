@@ -4,6 +4,8 @@ import { locale, t } from "../i18n";
 import type { Session } from "../shared/auth";
 import { Action, Icon, IconButton, Loading, Toast, errorText, s, useLoad, violet, type Notice } from "../shared/ui";
 import { connectCalendar, type CalendarSource, type Scope } from "./calendar";
+import { EventFormView, draftOf, newDraft } from "./EventForm";
+import type { Address } from "../mail/compose";
 import { addDays, isoDate, sameDay, weekOf } from "./dates";
 import type { Calendar, CalendarEvent, ParticipationStatus } from "./types";
 
@@ -76,6 +78,12 @@ function Agenda({ source }: { source: CalendarSource }) {
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<CalendarEvent | null>(null);
+  // The form open: a new event, or one changed (the occurrence alone, or the whole series).
+  const [editing, setEditing] = useState<{ event: CalendarEvent | null; scope: Scope; day: Date } | null>(null);
+  const [contacts, setContacts] = useState<Address[]>([]);
+  useEffect(() => {
+    if (editing) source.directory().then(setContacts, () => undefined);
+  }, [editing, source]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const dismiss = useCallback(() => setNotice(null), []);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -155,6 +163,33 @@ function Agenda({ source }: { source: CalendarSource }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, week.getTime(), weeks]);
 
+  const own = calendars.filter((c) => c.own);
+  if (editing) {
+    const e = editing.event;
+    const whole = !e || editing.scope === "series";
+    const current = e ? (calendarOf(e) ?? null) : null;
+    const leave = () => setEditing(null);
+    return (
+      <EventFormView
+        title={!e ? t.newEvent : whole ? t.editEvent : t.editOccurrence}
+        initial={e ? draftOf(e, whole, current) : newDraft(editing.day, own[0] ?? null)}
+        calendars={own}
+        contacts={contacts}
+        occurrence={!!e && !whole}
+        floating={!!e && !e.allDay && !e.seriesZone}
+        close={leave}
+        save={async (form, calendar) => {
+          if (e) await source.update(e, form, editing.scope, calendar);
+          else await source.create(calendar, form);
+          setEditing(null);
+          setOpen(null);
+          setNotice({ text: e ? t.eventChanged : t.eventCreated });
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
+
   if (open)
     return (
       <View style={{ flex: 1 }}>
@@ -164,6 +199,12 @@ function Agenda({ source }: { source: CalendarSource }) {
           source={source}
           back={() => setOpen(null)}
           answered={(text) => {
+            setNotice({ text });
+            setAttempt((n) => n + 1);
+          }}
+          edit={(scope) => setEditing({ event: open, scope, day: new Date(open.start) })}
+          removed={(text) => {
+            setOpen(null);
             setNotice({ text });
             setAttempt((n) => n + 1);
           }}
@@ -249,6 +290,17 @@ function Agenda({ source }: { source: CalendarSource }) {
           </>
         )}
       </ScrollView>
+      {own.length > 0 && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t.newEvent}
+          onPress={() => setEditing({ event: null, scope: "series", day: sameDay(week, weekOf(today)) ? today : week })}
+          style={({ pressed }) => [s.fab, pressed && s.pressed]}
+        >
+          <Icon name="plus" color="#fff" />
+          <Text style={[s.actionText, s.white]}>{t.newEventShort}</Text>
+        </Pressable>
+      )}
       <Toast notice={notice} dismiss={dismiss} />
     </View>
   );
@@ -305,12 +357,17 @@ function EventView({
   source,
   back,
   answered,
+  edit,
+  removed,
 }: {
   event: CalendarEvent;
   calendar: Calendar | undefined;
   source: CalendarSource;
   back: () => void;
   answered: (text: string) => void;
+  /** Opens the form: the occurrence alone, or the whole series. */
+  edit: (scope: Scope) => void;
+  removed: (text: string) => void;
 }) {
   const status = myStatus(e);
   const [asking, setAsking] = useState<ParticipationStatus | null>(null);
@@ -335,6 +392,24 @@ function EventView({
       setSending(false);
     }
   }
+  // Asked before changing or removing an occurrence of a repeating event: it alone, or the series.
+  const [scoping, setScoping] = useState<"edit" | "remove" | null>(null);
+  const [confirm, setConfirm] = useState<Scope | null>(null);
+  const editable = !e.organizedElsewhere && !!calendar?.own;
+  async function remove(scope: Scope) {
+    setConfirm(null);
+    setSending(true);
+    setError("");
+    try {
+      await source.remove(e, scope);
+      removed(scope === "occurrence" ? t.occurrenceDeleted : t.eventDeleted);
+    } catch (err) {
+      setError(errorText(err));
+      setSending(false);
+    }
+  }
+  const startEdit = () => (e.occurrence ? setScoping("edit") : edit("series"));
+  const startRemove = () => (e.occurrence ? setScoping("remove") : setConfirm("series"));
   // An occurrence of a repeating event: answered alone, or with the whole series.
   const choose = (value: ParticipationStatus) => (e.occurrence ? setAsking(value) : void answer(value, "series"));
 
@@ -353,15 +428,53 @@ function EventView({
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
       <View style={[s.masthead, { paddingTop: 6 }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t.agenda} onPress={back} style={[s.inline, { minHeight: 44, alignSelf: "flex-start" }]}>
-          <Icon name="arrow-left" size={18} color={violet} />
-          <Text style={s.actionText}>{t.agenda}</Text>
-        </Pressable>
+        <View style={s.between}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t.agenda} onPress={back} style={[s.inline, { minHeight: 44, alignSelf: "flex-start" }]}>
+            <Icon name="arrow-left" size={18} color={violet} />
+            <Text style={s.actionText}>{t.agenda}</Text>
+          </Pressable>
+          <View style={[s.inline, { gap: 0 }]}>
+            {editable && !e.cancelled && <IconButton label={t.editEvent} icon="edit-2" onPress={startEdit} disabled={sending} />}
+            {calendar?.own && <IconButton label={t.deleteEvent} icon="trash-2" onPress={startRemove} disabled={sending} />}
+          </View>
+        </View>
         <Text selectable accessibilityRole="header" style={[s.title, { fontSize: 25, lineHeight: 32 }, e.cancelled && { textDecorationLine: "line-through" }]}>
           {e.title || t.untitled}
         </Text>
       </View>
       <View style={[s.content, { gap: 14 }]}>
+        {scoping && (
+          <View style={[s.reply, { gap: 8 }]}>
+            <Text style={s.bold}>{scoping === "edit" ? t.editWhich : t.deleteWhich}</Text>
+            <View style={[s.inline, { flexWrap: "wrap" }]}>
+              {(["occurrence", "series"] as const).map((scope) => (
+                <Action
+                  key={scope}
+                  primary={scope === "occurrence"}
+                  label={scope === "occurrence" ? t.thisOccurrence : t.wholeSeries}
+                  onPress={() => {
+                    setScoping(null);
+                    if (scoping === "edit") edit(scope);
+                    else setConfirm(scope);
+                  }}
+                />
+              ))}
+              <Action label={t.cancel} onPress={() => setScoping(null)} />
+            </View>
+          </View>
+        )}
+        {confirm && (
+          <View style={[s.reply, { gap: 8 }]}>
+            <Text style={s.bold}>
+              {confirm === "occurrence" ? t.confirmDeleteOccurrence : e.participants.length && !e.organizedElsewhere ? t.confirmDeleteInvited : t.confirmDeleteEvent}
+            </Text>
+            <View style={[s.inline, { flexWrap: "wrap" }]}>
+              <Action danger icon="trash-2" label={t.delete} onPress={() => void remove(confirm)} disabled={sending} />
+              <Action label={t.cancel} onPress={() => setConfirm(null)} />
+            </View>
+          </View>
+        )}
+        {!!error && !status && <Text style={s.error}>{error}</Text>}
         {e.cancelled && (
           <View accessibilityRole="alert" style={[s.inline, s.warning]}>
             <Icon name="slash" size={16} color="#a32d43" />

@@ -105,8 +105,12 @@ events with the person's token and unfolds repeating ones in the device's
 zone: the app computes no recurrence itself. An event opens on its time,
 place, reminders and participants; an invitation is answered there (yes,
 maybe, no), for one occurrence or the whole series of a repeating event, and
-the mail server sends the answer to the organizer. The calendar follows the
-event stream like the mail. Metro relays `/api/calendar/` for Expo Web.
+the mail server sends the answer to the organizer. Events are created,
+changed (the whole series, or one occurrence) and deleted from a form
+(`EventForm.tsx`) that Amana's server turns into JSCalendar
+(`/api/calendar/events`, sync/src/event.rs), telling those invited. The
+calendar follows the event stream like the mail. Metro relays
+`/api/calendar/` for Expo Web.
 
 ## Languages
 

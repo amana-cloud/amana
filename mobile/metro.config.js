@@ -11,10 +11,12 @@ config.server.enhanceMiddleware = (middleware, server) => {
     const api = req.method === "POST" && ["/jmap", "/jmap/", "/api/unsubscribe"].includes(req.url);
     const download = req.method === "GET" && req.url.startsWith("/jmap/download/") && !req.url.includes("..");
     const image = req.method === "GET" && (req.url.startsWith("/api/image?") || req.url === "/api/directory" || req.url.startsWith("/api/calendar/"));
+    // The calendar's changes: made by Amana's server, with a JSON body or none (DELETE).
+    const calendarWrite = ["POST", "PATCH", "DELETE"].includes(req.method) && req.url.startsWith("/api/calendar/events") && !req.url.includes("..");
     const upload = req.method === "POST" && /^\/jmap\/upload\/[^/?]+\/$/.test(req.url);
     const events = req.method === "GET" && req.url.startsWith("/jmap/eventsource/?");
-    if (!session && !api && !download && !image && !upload && !events) return deviceAuth(req, res, () => metro(req, res, next));
-    const headers = events ? { accept: "text/event-stream" } : download || image ? {} : { "content-type": upload ? req.headers["content-type"] ?? "application/octet-stream" : "application/json" };
+    if (!session && !api && !download && !image && !upload && !events && !calendarWrite) return deviceAuth(req, res, () => metro(req, res, next));
+    const headers = events ? { accept: "text/event-stream" } : download || image || (calendarWrite && req.method === "DELETE") ? {} : { "content-type": upload ? req.headers["content-type"] ?? "application/octet-stream" : "application/json" };
     if (upload && req.headers["content-length"]) headers["content-length"] = req.headers["content-length"];
     if (req.headers.authorization) headers.authorization = req.headers.authorization;
     const upstream = http.request(

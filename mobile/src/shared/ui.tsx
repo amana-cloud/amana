@@ -255,6 +255,7 @@ export const s = StyleSheet.create({
   tabBar: { flexDirection: "row", borderTopWidth: 1, borderColor: "#eeebf1", backgroundColor: "#fff" },
   tabItem: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, minHeight: 56 },
   tabLabel: { fontSize: 12, fontWeight: "600", color: "#716a80" },
+  pickerDay: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 40, borderRadius: 20 },
   chosen: { backgroundColor: "#efe9fb" },
   badge: {
     minWidth: 22,

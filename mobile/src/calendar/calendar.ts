@@ -2,7 +2,7 @@ import { t } from "../i18n";
 import { apiOrigin, connectApi } from "../shared/api";
 import type { Session } from "../shared/auth";
 import { watchEvents } from "../shared/events";
-import type { Calendar, CalendarEvent, ParticipationStatus } from "./types";
+import type { Calendar, CalendarEvent, ParticipationStatus, Repeat } from "./types";
 
 const CORE = "urn:ietf:params:jmap:core";
 const CALENDARS = "urn:ietf:params:jmap:calendars";
@@ -19,7 +19,25 @@ export const deviceZone = () => {
 /** An answer to an invitation, for one occurrence of a repeating event or for all of it. */
 export type Scope = "occurrence" | "series";
 
-type Override = Record<string, unknown>;
+/**
+ * An event as the form sends it to Amana's server: times as typed, in the device's zone
+ * (YYYY-MM-DDTHH:mm, or YYYY-MM-DD for whole days, `end` the day after the last).
+ */
+export type EventForm = {
+  title: string;
+  allDay: boolean;
+  start: string;
+  end: string;
+  timeZone: string;
+  floating?: boolean;
+  location: string;
+  description: string;
+  /** "custom" with no rule keeps the rules a series made elsewhere has. */
+  repeat: Repeat;
+  rule: null;
+  reminders: number[];
+  participants: { name: string; email: string }[];
+};
 
 /**
  * The person's calendars. Their occurrences come from Amana's server, which reads the events with
@@ -85,45 +103,48 @@ export async function connectCalendar(session: Session) {
     return ((await res.json()) as { events: CalendarEvent[] }).events;
   }
 
-  /**
-   * The person's answer to an invitation, sent to its organizer by the mail server: for the whole
-   * series, or for one occurrence alone (an override of it, its other changes kept).
-   */
+  /** A change made by Amana's server (sync/src/event.rs), which says why when it refuses one. */
+  async function write(method: string, route: string, body?: unknown) {
+    const res = await fetch(`${apiOrigin()}/api/calendar/${route}`, {
+      method,
+      headers: {
+        authorization: await session.authorization(),
+        ...(body !== undefined && { "content-type": "application/json" }),
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    if (res.ok) return;
+    if (res.status === 401) throw new Error(t.sessionRefused);
+    const refusal = (await res.json().catch(() => null)) as { error?: string; description?: string } | null;
+    throw new Error(t.calendarRefused(refusal?.description || refusal?.error || `HTTP ${res.status}`));
+  }
+  const path = (e: CalendarEvent) => `events/${encodeURIComponent(e.accountId)}/${encodeURIComponent(e.id)}`;
+  const one = (e: CalendarEvent, scope: Scope) => (e.occurrence && scope === "occurrence" ? { occurrence: e.occurrence, scope } : {});
+
+  /** A new event in this calendar, the person its organizer: those invited are sent the invitation. */
+  async function create(calendar: Calendar, form: EventForm) {
+    await write("POST", "events", { calendar: `${calendar.accountId}/${calendar.id}`, event: form });
+  }
+
+  /** An event changed by its organizer: the whole series, or one occurrence alone. */
+  async function update(event: CalendarEvent, form: EventForm, scope: Scope, calendar?: Calendar) {
+    await write("PATCH", path(event), {
+      event: form,
+      ...(calendar && calendar.accountId === event.accountId && { calendar: `${calendar.accountId}/${calendar.id}` }),
+      ...one(event, scope),
+    });
+  }
+
+  /** An event removed: the whole series, or one occurrence alone. */
+  async function remove(event: CalendarEvent, scope: Scope) {
+    const query = event.occurrence && scope === "occurrence" ? `?${new URLSearchParams({ occurrence: event.occurrence, scope })}` : "";
+    await write("DELETE", `${path(event)}${query}`);
+  }
+
+  /** The person's answer to an invitation, sent to its organizer: for the series, or one occurrence. */
   async function respond(event: CalendarEvent, status: ParticipationStatus, scope: Scope) {
-    const me = event.me;
-    if (!me) return;
-    const set = async (update: Record<string, unknown>, scheduling = true) => {
-      const [result] = await jmap([
-        [
-          "CalendarEvent/set",
-          { accountId: event.accountId, update: { [event.id]: update }, ...(scheduling && { sendSchedulingMessages: true }) },
-        ],
-      ]);
-      if (result.notUpdated?.[event.id]) throw new Error(t.answerRefused);
-    };
-    if (!event.occurrence || scope === "series") {
-      return set({ [`participants/${me}/participationStatus`]: status });
-    }
-    const [got] = await jmap([
-      ["CalendarEvent/get", { accountId: event.accountId, ids: [event.id], properties: ["recurrenceOverrides"] }],
-    ]);
-    const overrides: Record<string, Override> = got.list?.[0]?.recurrenceOverrides ?? {};
-    const current = overrides[event.occurrence];
-    const answered = (override: Override, value: ParticipationStatus): Override => {
-      const next: Override = { ...override };
-      delete next.excluded;
-      const whole = next.participants as Record<string, Record<string, unknown>> | undefined;
-      if (whole?.[me]) next.participants = { ...whole, [me]: { ...whole[me], participationStatus: value } };
-      else next[`participants/${me}/participationStatus`] = value;
-      return next;
-    };
-    if (!current) {
-      // The mail server refuses an attendee adding an occurrence with scheduling messages (it reads
-      // it as changing the series' dates), not changing one: added as it stands, quietly, then answered.
-      const now = event.participants.find((p) => p.key === me)?.status ?? "needs-action";
-      await set({ recurrenceOverrides: { ...overrides, [event.occurrence]: answered({}, now) } }, false);
-    }
-    await set({ recurrenceOverrides: { ...overrides, [event.occurrence]: answered(current ?? {}, status) } });
+    if (!event.me) return;
+    await write("POST", `${path(event)}/answer`, { status, ...one(event, scope) });
   }
 
   /** Calls `onChange` whenever a calendar changes on the server. Returns how to stop listening. */
@@ -140,7 +161,15 @@ export async function connectCalendar(session: Session) {
     );
   }
 
-  return { calendars, occurrences, respond, watch, hasCalendars: accounts.length > 0 };
+  /** The organization's people and shared mailboxes, to invite. */
+  async function directory(): Promise<{ name: string; email: string }[]> {
+    const found: { people?: { name: string; email: string }[]; groups?: { name: string; email: string }[] } = await (
+      await send("/api/directory")
+    ).json();
+    return [...(found.people ?? []), ...(found.groups ?? [])].filter((c) => c.email);
+  }
+
+  return { calendars, occurrences, directory, create, update, remove, respond, watch, hasCalendars: accounts.length > 0 };
 }
 
 export type CalendarSource = Awaited<ReturnType<typeof connectCalendar>>;
