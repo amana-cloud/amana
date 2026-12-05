@@ -3,6 +3,7 @@ import { watchEvents } from "../shared/events";
 import type { Session } from "../shared/auth";
 import {
   collectContacts,
+  fullBody,
   sameAddress,
   unsubscribeFrom,
   type Address,
@@ -336,7 +337,7 @@ export async function connectMail(session: Session) {
         ...(o.inReplyTo?.length && { inReplyTo: o.inReplyTo }),
         ...(o.references?.length && { references: o.references }),
         textBody: [{ partId: "body", type: "text/plain" }],
-        bodyValues: { body: { value: o.body } },
+        bodyValues: { body: { value: fullBody(o) } },
         ...(o.attachments.length && {
           attachments: o.attachments.map((a) => ({
             blobId: a.blobId,

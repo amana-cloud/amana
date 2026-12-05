@@ -74,11 +74,10 @@ test("Camille reads the shared inbox and replies as support", { timeout: 90000 }
     await page.getByText("Bonjour au support.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Répondre", exact: true }).click();
     await page.getByText("support@amana.test", { exact: true }).first().waitFor();
-    assert.equal(await page.getByRole("textbox", { name: "Destinataires" }).inputValue(), "camille@amana.test");
-    const message = page.getByRole("textbox", { name: "Message" });
-    const quoted = await message.inputValue();
-    assert.match(quoted, /hugo@amana.test a écrit :\n> Bonjour au support\.$/);
-    await message.fill("Réponse de l’équipe." + quoted);
+    await page.getByRole("button", { name: "Retirer camille@amana.test" }).waitFor();
+    // The quote stays folded below what one writes, and goes with the reply.
+    await page.getByRole("button", { name: "Afficher le texte cité" }).waitFor();
+    await page.getByRole("textbox", { name: "Message" }).fill("Réponse de l’équipe.");
     await page.getByRole("button", { name: "Envoyer", exact: true }).click();
     await page.getByText("Message envoyé.", { exact: true }).waitFor();
 

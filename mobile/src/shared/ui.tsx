@@ -223,6 +223,18 @@ export const s = StyleSheet.create({
     backgroundColor: "#fff",
   },
   url: { fontFamily: "monospace", fontSize: 12, color: "#5d5670", backgroundColor: "#f6f4fa", padding: 10, borderRadius: 10 },
+  recipient: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    maxWidth: "100%",
+    minHeight: 32,
+    paddingLeft: 12,
+    paddingRight: 8,
+    borderRadius: 16,
+    backgroundColor: "#f0ebfa",
+  },
+  recipientText: { fontSize: 15, color: ink, flexShrink: 1 },
   chosen: { backgroundColor: "#efe9fb" },
   badge: {
     minWidth: 22,

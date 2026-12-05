@@ -1,14 +1,24 @@
 import * as DocumentPicker from "expo-document-picker";
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import {
+  ActivityIndicator,
+  BackHandler,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type TextStyle,
+} from "react-native";
 import {
   addressText,
-  completeAddress,
   formatAddress,
   isEmpty,
+  parseAddresses,
+  sameAddress,
   suggestContacts,
   type Address,
-  parseAddresses,
   type ComposeKind,
   type Outgoing,
 } from "./compose";
@@ -19,8 +29,11 @@ import { formatSize, t } from "../i18n";
 /** Words saying a file comes with the message, in what the person wrote (not the quote below). */
 const MENTIONS = /\b(pi[eè]ces?[\s-]+jointes?|pj|ci[\s-]+joint(e|s|es)?|je (te |vous )?joins|attached|attachment)\b/i;
 
-/** Where what the person wrote ends: their signature, or the quote of a reply or a forward, in either language. */
-const OWN_TEXT_END = /\n-- \n|\nLe .* a écrit :|\nOn .* wrote:|\n-{5,} (Message transféré|Forwarded message)/;
+/** Where what the person wrote ends: their signature. */
+const OWN_TEXT_END = /\n-- \n/;
+
+/** The fields of the composer are plain: no browser focus ring around them on the web. */
+const plain = (Platform.OS === "web" ? { outlineStyle: "none" } : {}) as TextStyle;
 
 type Phase = "editing" | "sending" | "unconfirmed" | "closing";
 
@@ -41,17 +54,21 @@ export function Composer({
   sent: (o: Outgoing) => void;
   saved: () => void;
 }) {
-  const [to, setTo] = useState(addressText(initial.to));
-  const [cc, setCc] = useState(addressText(initial.cc));
-  const [bcc, setBcc] = useState(addressText(initial.bcc));
+  const [to, setTo] = useState(initial.to);
+  const [cc, setCc] = useState(initial.cc);
+  const [bcc, setBcc] = useState(initial.bcc);
+  // What is typed in each recipient field and not yet an address of its own.
+  const [typed, setTyped] = useState({ to: "", cc: "", bcc: "" });
   const [copies, setCopies] = useState(initial.cc.length > 0 || initial.bcc.length > 0);
   const [subject, setSubject] = useState(initial.subject);
   const [body, setBody] = useState(initial.body);
+  // The message answered or forwarded, kept out of the way until the person asks to see it.
+  const [quote, setQuote] = useState(initial.quote);
   const [attachments, setAttachments] = useState(initial.attachments);
   /** Files on their way to the server, by a key of their own. */
   const [uploading, setUploading] = useState<{ key: string; name: string }[]>([]);
   const [phase, setPhase] = useState<Phase>("editing");
-  const [height, setHeight] = useState(260);
+  const [height, setHeight] = useState(200);
   const [error, setError] = useState("");
   const [warned, setWarned] = useState("");
   const draft = useRef(initialDraft);
@@ -66,26 +83,29 @@ export function Composer({
   const busy = useRef(false);
 
   function current(): Outgoing | string {
-    const fields = [to, cc, bcc].map(parseAddresses);
-    const invalid = fields.flatMap((f) => f.invalid);
+    const extra = { to: parseAddresses(typed.to), cc: parseAddresses(typed.cc), bcc: parseAddresses(typed.bcc) };
+    const invalid = [...extra.to.invalid, ...extra.cc.invalid, ...extra.bcc.invalid];
     if (invalid.length) return t.invalidAddress(invalid.join(", "));
     return {
       ...initial,
-      to: fields[0].list,
-      cc: fields[1].list,
-      bcc: fields[2].list,
+      to: [...to, ...extra.to.list],
+      cc: [...cc, ...extra.cc.list],
+      bcc: [...bcc, ...extra.bcc.list],
       subject: subject.trim(),
       body,
+      quote,
       attachments,
     };
   }
 
   const changed =
-    to !== addressText(initial.to) ||
-    cc !== addressText(initial.cc) ||
-    bcc !== addressText(initial.bcc) ||
+    addressText(to) !== addressText(initial.to) ||
+    addressText(cc) !== addressText(initial.cc) ||
+    addressText(bcc) !== addressText(initial.bcc) ||
+    !!(typed.to || typed.cc || typed.bcc) ||
     subject !== initial.subject ||
     body !== initial.body ||
+    quote !== initial.quote ||
     attachments.length !== initial.attachments.length;
 
   function leave() {
@@ -197,24 +217,25 @@ export function Composer({
 
   const editable = phase === "editing";
   const ready = editable && !uploading.length;
+  const field = (name: "to" | "cc" | "bcc") => ({
+    text: typed[name],
+    setText: (text: string) => setTyped((all) => ({ ...all, [name]: text })),
+  });
   return (
-    <View style={{ flex: 1 }}>
-      <View style={[s.between, { backgroundColor: "#f2eefb", paddingHorizontal: 10, paddingVertical: 6 }]}>
+    <View style={{ flex: 1, backgroundColor: "#fff" }}>
+      <View style={[s.between, { backgroundColor: "#f2eefb", paddingHorizontal: 6, paddingVertical: 6, gap: 0 }]}>
         <IconButton label={t.close} icon="x" onPress={leave} disabled={phase === "sending"} />
-        <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1 }]}>
+        <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1, paddingLeft: 4 }]}>
           {t.composeTitles[kind]}
         </Text>
         {editable && <IconButton label={t.attach} icon="paperclip" onPress={() => void attach()} />}
-        <Action
-          primary
-          icon="send"
-          label={phase === "sending" ? t.sending : t.send}
-          onPress={send}
-          disabled={!ready}
-        />
+        {editable && <IconButton label={t.saveDraft} icon="save" onPress={save} disabled={!ready} />}
+        <View style={{ paddingLeft: 6 }}>
+          <Action primary icon="send" label={phase === "sending" ? t.sending : t.send} onPress={send} disabled={!ready} />
+        </View>
       </View>
       {phase === "closing" && (
-        <View style={[s.reply, { margin: 14, marginTop: 14 }]}>
+        <View style={[s.reply, { margin: 14 }]}>
           <Text style={s.bold}>{t.keepMessage}</Text>
           <View style={[s.inline, { flexWrap: "wrap" }]}>
             <Action primary icon="save" label={t.saveDraft} onPress={save} />
@@ -237,22 +258,29 @@ export function Composer({
           )}
           {phase === "unconfirmed" && (
             <>
-              <Text style={s.muted}>
-                {t.unconfirmed}
-              </Text>
+              <Text style={s.muted}>{t.unconfirmed}</Text>
               <Action label={t.close} icon="x" onPress={close} />
             </>
           )}
         </View>
       )}
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40, flexGrow: 1 }}>
         <View style={s.field}>
           <Text style={s.fieldLabel}>{t.from}</Text>
-          <Text numberOfLines={1} style={[s.text, { flex: 1 }]}>
+          <Text numberOfLines={1} style={[s.text, { flex: 1, paddingVertical: 12 }]}>
             {inbox.sender}
           </Text>
         </View>
-        <AddressField contacts={contacts} label={t.to} accessibilityLabel={t.recipients} value={to} onChange={setTo} editable={editable} autoFocus={kind === "new" || kind === "forward"}>
+        <AddressField
+          contacts={contacts}
+          label={t.to}
+          accessibilityLabel={t.recipients}
+          list={to}
+          setList={setTo}
+          {...field("to")}
+          editable={editable}
+          autoFocus={kind === "new" || kind === "forward"}
+        >
           {!copies && (
             <Pressable
               accessibilityRole="button"
@@ -266,8 +294,8 @@ export function Composer({
         </AddressField>
         {copies && (
           <>
-            <AddressField contacts={contacts} label={t.cc} value={cc} onChange={setCc} editable={editable} />
-            <AddressField contacts={contacts} label={t.bcc} value={bcc} onChange={setBcc} editable={editable} />
+            <AddressField contacts={contacts} label={t.cc} list={cc} setList={setCc} {...field("cc")} editable={editable} />
+            <AddressField contacts={contacts} label={t.bcc} list={bcc} setList={setBcc} {...field("bcc")} editable={editable} />
           </>
         )}
         <View style={s.field}>
@@ -278,7 +306,7 @@ export function Composer({
             value={subject}
             onChangeText={setSubject}
             editable={editable}
-            style={[s.fieldInput, { fontWeight: "600" }]}
+            style={[s.fieldInput, { fontWeight: "600" }, plain]}
           />
         </View>
         {attachments.length + uploading.length > 0 && (
@@ -319,30 +347,48 @@ export function Composer({
           onChangeText={setBody}
           editable={editable}
           scrollEnabled={false}
+          // The cursor starts at the top, above the signature, where the person writes.
+          selection={kind === "draft" ? undefined : body === initial.body ? { start: 0, end: 0 } : undefined}
           onContentSizeChange={(e) => {
             // Grows with the text; the measured height already counts the padding on web.
             const next = Math.ceil(e.nativeEvent.contentSize.height);
             setHeight((h) => (next > h ? next : h));
           }}
-          style={[s.text, { height, padding: 22, textAlignVertical: "top" }]}
+          style={[s.text, { height, paddingHorizontal: 22, paddingTop: 18, textAlignVertical: "top" }, plain]}
         />
-        {editable && (
-          <View style={[s.inline, { paddingHorizontal: 22, flexWrap: "wrap" }]}>
-            <Action icon="paperclip" label={t.attach} onPress={() => void attach()} />
-            <Action icon="save" label={t.saveDraft} onPress={save} disabled={!ready} />
-          </View>
+        {!!quote && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityHint={t.quoteEditable}
+            disabled={!editable}
+            onPress={() => {
+              // Shown, the quote joins the text: the person may cut or answer it inline.
+              setBody((text) => `${text.replace(/\s+$/, "")}\n\n${quote}`);
+              setQuote("");
+            }}
+            style={({ pressed }) => [s.inline, { alignSelf: "flex-start", minHeight: 44, marginHorizontal: 22 }, pressed && s.pressed]}
+          >
+            <Icon name="more-horizontal" size={18} color={violet} />
+            <Text style={s.actionText}>{kind === "forward" ? t.showForwarded : t.showQuote}</Text>
+          </Pressable>
         )}
       </ScrollView>
     </View>
   );
 }
 
+/**
+ * Recipients as chips, with a field to type more: an address becomes a chip at a comma, a
+ * semicolon or on leaving the field; known people are suggested as one types.
+ */
 function AddressField({
   contacts,
   label,
   accessibilityLabel,
-  value,
-  onChange,
+  list,
+  setList,
+  text,
+  setText,
   editable,
   autoFocus,
   children,
@@ -351,36 +397,81 @@ function AddressField({
   contacts: Address[];
   label: string;
   accessibilityLabel?: string;
-  value: string;
-  onChange: (v: string) => void;
+  list: Address[];
+  setList: (list: Address[]) => void;
+  text: string;
+  setText: (text: string) => void;
   editable: boolean;
   autoFocus?: boolean;
-  children?: React.ReactNode;
+  children?: ReactNode;
 }) {
   const [focused, setFocused] = useState(false);
-  const typed = value.split(/[,;]/).at(-1) ?? "";
-  const chosen = parseAddresses(value.slice(0, value.length - typed.length)).list;
-  const suggestions = focused && editable ? suggestContacts(contacts, typed, chosen) : [];
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const suggestions = focused && editable ? suggestContacts(contacts, text, list) : [];
+
+  const add = (found: Address[]) => setList([...list, ...found.filter((a) => !list.some((b) => sameAddress(a, b)))]);
+  /** Turns what was typed into chips, keeping what doesn't read as an address yet. */
+  function commit(value: string, all = false) {
+    const parts = value.split(/[,;\n]/);
+    const done = all ? parts : parts.slice(0, -1);
+    const rest = all ? "" : parts[parts.length - 1];
+    const parsed = parseAddresses(done.join(","));
+    if (parsed.list.length) add(parsed.list);
+    setText([...parsed.invalid, rest.trimStart()].filter(Boolean).join(", "));
+  }
+
   return (
     <View>
-      <View style={s.field}>
-        <Text style={s.fieldLabel}>{label}</Text>
-        <TextInput
-          accessibilityLabel={accessibilityLabel ?? label}
-          value={value}
-          onChangeText={onChange}
-          onFocus={() => setFocused(true)}
-          // Later than a tap on a suggestion, which would otherwise vanish first.
-          onBlur={() => setTimeout(() => setFocused(false), 200)}
-          editable={editable}
-          autoFocus={autoFocus}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="email-address"
-          inputMode="email"
-          multiline
-          style={s.fieldInput}
-        />
+      <View style={[s.field, { alignItems: "flex-start" }]}>
+        <Text style={[s.fieldLabel, { paddingTop: 13 }]}>{label}</Text>
+        <Pressable
+          accessible={false}
+          onPress={() => input.current?.focus()}
+          style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingVertical: 6 }}
+        >
+          {list.map((a) => (
+            <Pressable
+              key={a.email}
+              accessibilityRole="button"
+              accessibilityLabel={t.removeRecipient(formatAddress(a))}
+              disabled={!editable}
+              onPress={() => setList(list.filter((b) => !sameAddress(a, b)))}
+              style={({ pressed }) => [s.recipient, pressed && s.pressed]}
+            >
+              <Text numberOfLines={1} style={s.recipientText}>
+                {a.name || a.email}
+              </Text>
+              {editable && <Icon name="x" size={14} color="#5d5670" />}
+            </Pressable>
+          ))}
+          <TextInput
+            ref={input}
+            accessibilityLabel={accessibilityLabel ?? label}
+            value={text}
+            onChangeText={(value) => (/[,;\n]/.test(value) ? commit(value) : setText(value))}
+            onKeyPress={(e) => {
+              // Backspace in an empty field takes back the last recipient.
+              if (e.nativeEvent.key === "Backspace" && !text && list.length) setList(list.slice(0, -1));
+            }}
+            onSubmitEditing={() => commit(text, true)}
+            onFocus={() => setFocused(true)}
+            // Later than a tap on a suggestion, which would otherwise vanish first.
+            onBlur={() =>
+              setTimeout(() => {
+                setFocused(false);
+                commit(text, true);
+              }, 200)
+            }
+            editable={editable}
+            autoFocus={autoFocus}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            inputMode="email"
+            blurOnSubmit={false}
+            style={[s.fieldInput, { flexGrow: 1, flexBasis: 60, minWidth: 60, minHeight: 36, paddingVertical: 6 }, plain]}
+          />
+        </Pressable>
         {children}
       </View>
       {suggestions.length > 0 && (
@@ -390,7 +481,11 @@ function AddressField({
               key={c.email}
               accessibilityRole="button"
               accessibilityLabel={formatAddress(c)}
-              onPress={() => onChange(completeAddress(value, c))}
+              onPress={() => {
+                add([c]);
+                setText("");
+                input.current?.focus();
+              }}
               style={({ pressed }) => [s.inline, s.suggestion, pressed && s.pressed]}
             >
               <Avatar name={c.name} address={c.email} />

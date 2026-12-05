@@ -57,9 +57,10 @@ test("a reply quotes only what the author wrote, and threads under the original"
   assert.deepEqual(draft.inReplyTo, ["b@amana.test"]);
   assert.deepEqual(draft.references, ["a@amana.test", "b@amana.test"]);
   assert.deepEqual(draft.answering, { id: "m1", keyword: "$answered" });
+  assert.equal(draft.body, "");
   assert.equal(
-    draft.body,
-    "\n\nLe jeudi 3 décembre 2026 à 10:00, Hugo <hugo@amana.test> a écrit :\n> Bonjour,\n>\n> Voici le planning.",
+    draft.quote,
+    "Le jeudi 3 décembre 2026 à 10:00, Hugo <hugo@amana.test> a écrit :\n> Bonjour,\n>\n> Voici le planning.",
   );
 });
 
@@ -70,9 +71,9 @@ test("a forward keeps the attachments and the whole message under its headers", 
   assert.deepEqual(draft.to, []);
   assert.deepEqual(draft.attachments, [file]);
   assert.deepEqual(draft.answering, { id: "m1", keyword: "$forwarded" });
-  assert.match(draft.body, /---------- Message transféré ----------\nDe : Hugo <hugo@amana.test>/);
-  assert.match(draft.body, /Cc : SUPPORT@amana.test, max@amana.test/);
-  assert.ok(draft.body.endsWith(message.body));
+  assert.match(draft.quote, /^---------- Message transféré ----------\nDe : Hugo <hugo@amana.test>/);
+  assert.match(draft.quote, /Cc : SUPPORT@amana.test, max@amana.test/);
+  assert.ok(draft.quote.endsWith(message.body));
 });
 
 test("subject prefixes never pile up", () => {
@@ -123,4 +124,10 @@ test("leaving a list: one click when the list allows it, else a message, else it
   });
   assert.equal(unsubscribeFrom(urls, null).oneClick, undefined);
   assert.equal(unsubscribeFrom([], null), null);
+});
+
+test("what is sent is what the person wrote, then the message it answers", async () => {
+  const { fullBody } = await import("../src/mail/compose.ts");
+  assert.equal(fullBody({ body: "Merci !\n\n-- \nCamille\n\n", quote: "Le lundi, Léa a écrit :\n> Bonjour" }), "Merci !\n\n-- \nCamille\n\nLe lundi, Léa a écrit :\n> Bonjour");
+  assert.equal(fullBody({ body: "Seul", quote: "" }), "Seul");
 });

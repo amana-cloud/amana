@@ -28,6 +28,8 @@ export type Outgoing = {
   subject: string;
   body: string;
   attachments: Attachment[];
+  /** The message answered or forwarded, below what the person writes: joined to it when sent. */
+  quote: string;
   inReplyTo: string[] | null;
   references: string[] | null;
   /** The message this one answers or forwards: it gets the matching keyword once sent. */
@@ -41,6 +43,7 @@ export const emptyOutgoing: Outgoing = {
   subject: "",
   body: "",
   attachments: [],
+  quote: "",
   inReplyTo: null,
   references: null,
   answering: null,
@@ -174,7 +177,7 @@ export function replyDraft(message: Source, me: string, all: boolean, labels: La
     ...emptyOutgoing,
     ...replyRecipients(message, me, all),
     subject: prefixSubject(message.subject, "reply"),
-    body: `\n\n${header}\n${quoted}`,
+    quote: `${header}\n${quoted}`,
     ...references(message),
     answering: { id: message.id, keyword: "$answered" },
   };
@@ -192,14 +195,21 @@ export function forwardDraft(message: Source, attachments: Attachment[], labels:
   return {
     ...emptyOutgoing,
     subject: prefixSubject(message.subject, "forward"),
-    body: `\n\n${labels.forwarded}\n${headers.join("\n")}\n\n${message.body}`,
+    quote: `${labels.forwarded}\n${headers.join("\n")}\n\n${message.body}`,
     attachments,
     answering: { id: message.id, keyword: "$forwarded" },
   };
 }
 
 export function isEmpty(o: Outgoing) {
-  return !o.to.length && !o.cc.length && !o.bcc.length && !o.subject.trim() && !o.body.trim() && !o.attachments.length;
+  return (
+    !o.to.length && !o.cc.length && !o.bcc.length && !o.subject.trim() && !o.body.trim() && !o.quote && !o.attachments.length
+  );
+}
+
+/** The text a message is sent with: what the person wrote, then the message it answers or forwards. */
+export function fullBody(o: Pick<Outgoing, "body" | "quote">) {
+  return o.quote ? `${o.body.replace(/\s+$/, "")}\n\n${o.quote}` : o.body;
 }
 
 const normalizeName = (value: string) =>
