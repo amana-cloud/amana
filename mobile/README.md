@@ -58,6 +58,10 @@ Metro after changing its middleware or the local issuer settings.
 
 Lists show conversations: one `Email/query` with `collapseThreads`, then the
 threads of its rows and all their messages, chained in one request.
+A long press chooses a conversation; while any is chosen, a tap chooses
+another and a bar acts on all of them (read, star, archive, delete). Every
+change to read, starred or filed messages offers to undo it, putting back
+what each message had.
 Messages in the trash or the junk folder show in a conversation only when
 that folder is open. Opening a conversation shows its messages oldest
 first, the unread ones and the last open. Archiving or deleting it moves

@@ -290,6 +290,10 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
   const list = useList(inbox, view, search);
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [notice, setNotice] = useState<Notice | null>(null);
+  // Rows chosen with a long press: while any is, a tap chooses rather than opens.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selecting = selected.size > 0;
+  const chosen = list.page?.list.filter((r) => selected.has(rowKey(r))) ?? [];
   const dismiss = useCallback(() => setNotice(null), []);
   const [counts, setCounts] = useState<Record<string, number>>(() =>
     Object.fromEntries(inbox.folders.map((f) => [f.id, f.unread])),
@@ -332,6 +336,16 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changes, inbox]);
 
+  useEffect(() => setSelected(new Set()), [view.key, search]);
+  useEffect(() => {
+    if (!selecting || screen.kind !== "list") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSelected(new Set());
+      return true;
+    });
+    return () => sub.remove();
+  }, [selecting, screen.kind]);
+
   useEffect(() => {
     if (screen.kind !== "thread") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -368,7 +382,61 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
     }
   }
 
+  function toggleChosen(row: Conversation) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(rowKey(row))) next.delete(rowKey(row));
+      else next.add(rowKey(row));
+      return next;
+    });
+  }
+
+  /**
+   * Sets a keyword on messages, with an undo that puts back what each had: one already starred
+   * stays starred when starring is undone.
+   */
+  async function setKeyword(ids: string[], keyword: string, on: boolean, text: string) {
+    const was = new Map(
+      (list.page?.list ?? []).flatMap((r) => r.messages).map((m) => [m.id, !!m.keywords[keyword]] as const),
+    );
+    const changed = ids.filter((id) => was.get(id) !== on);
+    if (!changed.length) return;
+    list.keyword(changed, keyword, on);
+    try {
+      await inbox.mark(changed, keyword, on);
+      setNotice({
+        text,
+        undo: () => {
+          list.keyword(changed, keyword, !on);
+          inbox.mark(changed, keyword, !on).catch((e) => setNotice({ text: errorText(e) }));
+        },
+      });
+    } catch (e) {
+      list.keyword(changed, keyword, !on);
+      setNotice({ text: errorText(e) });
+    }
+  }
+
+  /** What the selection bar does to the chosen conversations. */
+  const bulk = {
+    read(on: boolean) {
+      const ids = chosen.flatMap((r) => (on ? r.messages.map((m) => m.id) : r.filed.length ? r.filed : [r.latest.id]));
+      setSelected(new Set());
+      void setKeyword(ids, "$seen", on, plural(chosen.length, on ? t.markedRead : t.markedUnread));
+    },
+    star(on: boolean) {
+      const ids = chosen.flatMap((r) => (on ? [r.latest.id] : r.messages.filter((m) => m.keywords.$flagged).map((m) => m.id)));
+      setSelected(new Set());
+      void setKeyword(ids, "$flagged", on, plural(chosen.length, on ? t.starredMany : t.unstarredMany));
+    },
+    move(to: Folder | null) {
+      setSelected(new Set());
+      moveRows(chosen, to);
+    },
+  };
+
   function select(row: Conversation) {
+    if (selecting) return toggleChosen(row);
     if (!view.collapse && row.latest.keywords.$draft && inbox.sender) return void openDraft(row.latest.id);
     setScreen({ kind: "thread", row });
     const unread = row.messages.filter((m) => !m.keywords.$seen).map((m) => m.id);
@@ -389,7 +457,17 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
     done.then(
       () =>
         setNotice({
-          text: !to ? t.deleted : to.role === "trash" ? t.trashed : t.movedTo(to.name),
+          text:
+            rows.length > 1
+              ? plural(rows.length, !to ? t.deletedMany : to.role === "trash" ? t.trashedMany : t.movedMany).replace(
+                  "{folder}",
+                  to?.name ?? "",
+                )
+              : !to
+                ? t.deleted
+                : to.role === "trash"
+                  ? t.trashed
+                  : t.movedTo(to.name),
           undo: to
             ? () => {
                 restore();
@@ -471,6 +549,17 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
           <RefreshControl refreshing={list.busy && !!list.page} onRefresh={list.refresh} tintColor={violet} />
         }
       >
+        {selecting ? (
+          <SelectionBar
+            inbox={inbox}
+            view={view}
+            rows={chosen}
+            all={list.page?.list.length ?? 0}
+            selectAll={() => setSelected(new Set(list.page?.list.map(rowKey)))}
+            clear={() => setSelected(new Set())}
+            bulk={bulk}
+          />
+        ) : (
         <Masthead title={title} account={inbox.account} choose={choose} refresh={list.refresh}>
           <View style={s.search}>
             <Icon name="search" size={18} color="#736b84" />
@@ -520,6 +609,7 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
             })}
           </ScrollView>
         </Masthead>
+        )}
         {list.page ? (
           <MessageList
             page={list.page}
@@ -527,6 +617,8 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
             me={inbox.sender ?? inbox.account.email}
             search={search}
             select={select}
+            selected={selected}
+            choose={toggleChosen}
             more={list.more}
             busy={list.busy}
             error={list.error}
@@ -535,7 +627,7 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail["wa
           <Loading error={list.error} retry={list.refresh} />
         )}
       </ScrollView>
-      {inbox.sender && (
+      {inbox.sender && !selecting && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t.newMessage}
@@ -560,6 +652,83 @@ const folderIcons: Record<Folder["role"], IconName> = {
   trash: "trash-2",
 };
 
+/** In place of the masthead while rows are chosen: what to do with them. */
+function SelectionBar({
+  inbox,
+  view,
+  rows,
+  all,
+  selectAll,
+  clear,
+  bulk,
+}: {
+  inbox: Inbox;
+  view: Scope;
+  rows: Conversation[];
+  all: number;
+  selectAll: () => void;
+  clear: () => void;
+  bulk: { read: (on: boolean) => void; star: (on: boolean) => void; move: (to: Folder | null) => void };
+}) {
+  const role = view.folder?.role;
+  const archive = inbox.folders.find((f) => f.role === "archive");
+  const trash = inbox.folders.find((f) => f.role === "trash");
+  const inbound = inbox.folders.find((f) => f.role === "inbox")!;
+  const unread = rows.some((r) => r.unread);
+  const starred = rows.length > 0 && rows.every((r) => r.flagged);
+  const [confirm, setConfirm] = useState(false);
+  const deleteForever = role === "trash" || !trash;
+  return (
+    <View style={[s.masthead, { gap: 10 }]}>
+      <View style={s.between}>
+        <View style={[s.inline, { flexShrink: 1 }]}>
+          <IconButton label={t.close} icon="x" onPress={clear} />
+          <Text
+            accessibilityRole="header"
+            accessibilityLiveRegion="polite"
+            numberOfLines={1}
+            style={[s.bold, { fontSize: 20, flexShrink: 1 }]}
+          >
+            {plural(rows.length, t.selectedCount)}
+          </Text>
+        </View>
+        {rows.length < all && <Action label={t.selectAll} onPress={selectAll} />}
+      </View>
+      <View style={[s.inline, { gap: 0, flexWrap: "wrap" }]}>
+        <IconButton label={unread ? t.markRead : t.markUnread} icon={unread ? "eye" : "mail"} onPress={() => bulk.read(unread)} />
+        <IconButton
+          label={starred ? t.unflag : t.flag}
+          icon="star"
+          color={starred ? "#c27a00" : undefined}
+          onPress={() => bulk.star(!starred)}
+        />
+        {view.folder &&
+          (role === "archive" || role === "trash" || role === "junk" ? (
+            <IconButton label={t.backToInbox} icon="inbox" onPress={() => bulk.move(inbound)} />
+          ) : (
+            archive && role !== "sent" && role !== "drafts" && <IconButton label={t.archive} icon="archive" onPress={() => bulk.move(archive)} />
+          ))}
+        {view.folder && (
+          <IconButton
+            label={deleteForever ? t.deleteForever : t.delete}
+            icon="trash-2"
+            onPress={() => (deleteForever ? setConfirm(true) : bulk.move(trash!))}
+          />
+        )}
+      </View>
+      {confirm && (
+        <View style={s.reply}>
+          <Text style={s.bold}>{plural(rows.length, t.confirmDeleteMany)}</Text>
+          <View style={[s.inline, { flexWrap: "wrap" }]}>
+            <Action danger icon="trash-2" label={t.deleteForever} onPress={() => bulk.move(null)} />
+            <Action label={t.cancel} onPress={() => setConfirm(false)} />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 /** Who a conversation is with, as its row names them: "Léa, moi (3)". */
 function participants(row: Conversation, me: string, outgoing: boolean) {
   if (outgoing) return t.labelled(t.to, row.latest.to?.map((a) => a.name || a.email).join(", ") || t.noRecipient);
@@ -579,6 +748,8 @@ function MessageList({
   me,
   search,
   select,
+  selected,
+  choose,
   more,
   busy,
   error,
@@ -588,6 +759,9 @@ function MessageList({
   me: string;
   search: string;
   select: (row: Conversation) => void;
+  selected: Set<string>;
+  /** Adds the row to the selection, or takes it out (a long press). */
+  choose: (row: Conversation) => void;
   more: () => void;
   busy: boolean;
   error: string;
@@ -612,6 +786,7 @@ function MessageList({
         const person = outgoing ? m.to?.[0] : m.from?.[0];
         const unread = !outgoing && row.unread;
         const count = row.messages.length;
+        const isChosen = selected.has(rowKey(row));
         return (
           <Fragment key={rowKey(row)}>
             {showGroup && (
@@ -621,10 +796,23 @@ function MessageList({
             )}
             <Pressable
               accessibilityRole="button"
+              accessibilityState={selected.size ? { selected: isChosen } : undefined}
+              aria-selected={selected.size ? isChosen : undefined}
+              accessibilityHint={selected.size ? undefined : t.longPressToSelect}
+              accessibilityActions={[{ name: "longpress", label: t.select }]}
+              onAccessibilityAction={() => choose(row)}
               onPress={() => select(row)}
-              style={({ pressed }) => [s.entry, pressed && s.pressed]}
+              onLongPress={() => choose(row)}
+              delayLongPress={350}
+              style={({ pressed }) => [s.entry, isChosen && s.chosen, pressed && s.pressed]}
             >
-              <Avatar name={person?.name} address={person?.email} />
+              {isChosen ? (
+                <View style={[s.avatar, { backgroundColor: violet }]}>
+                  <Icon name="check" color="#fff" />
+                </View>
+              ) : (
+                <Avatar name={person?.name} address={person?.email} />
+              )}
               <View style={s.entryBody}>
                 <View style={s.between}>
                   <Text numberOfLines={1} style={[s.sender, unread && { fontWeight: "700" }]}>

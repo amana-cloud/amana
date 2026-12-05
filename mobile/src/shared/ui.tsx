@@ -204,6 +204,7 @@ export const s = StyleSheet.create({
   muted: { fontSize: 14, lineHeight: 20, color: "#686376" },
   error: { fontSize: 15, color: "#a32d43" },
   card2: { marginHorizontal: 14, marginVertical: 5, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: "#eeebf1", backgroundColor: "#fff" },
+  chosen: { backgroundColor: "#efe9fb" },
   badge: {
     minWidth: 22,
     paddingHorizontal: 6,
