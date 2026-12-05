@@ -9,7 +9,7 @@ import {
   type Outgoing,
 } from "./compose";
 import { Refused, type Inbox } from "./mail";
-import { Action, Icon, IconButton, errorText, s, violet } from "./ui";
+import { Action, Icon, IconButton, errorText, s, violet } from "../shared/ui";
 
 const titles: Record<ComposeKind, string> = {
   new: "Nouveau message",

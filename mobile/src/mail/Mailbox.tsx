@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import type { Session } from "./auth";
+import type { Session } from "../shared/auth";
 import { Composer } from "./Composer";
 import { emptyOutgoing, forwardDraft, replyDraft, type ComposeKind, type Outgoing } from "./compose";
 import { connectMail, type Account, type Folder, type Inbox, type Mail, type Page, type Summary } from "./mail";
@@ -28,7 +28,7 @@ import {
   violet,
   type IconName,
   type Notice,
-} from "./ui";
+} from "../shared/ui";
 
 export function Mailbox({ session, signOut }: { session: Session; signOut: () => void }) {
   const load = useCallback(() => connectMail(session), [session]);

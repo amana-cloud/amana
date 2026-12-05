@@ -14,7 +14,7 @@ export function Wordmark() {
     <View style={s.inline}>
       <Image
         accessible={false}
-        source={require("../assets/amana-mark.png")}
+        source={require("../../assets/amana-mark.png")}
         style={{ width: 30, height: 30 }}
       />
       <Text style={s.brand}>amana</Text>

@@ -2,11 +2,11 @@ import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { prepareSignIn, type Session } from "./src/auth";
-import { DeviceLogin } from "./src/DeviceLogin";
-import { inExpoGo } from "./src/expoGo";
-import { Mailbox } from "./src/Mailbox";
-import { Action, Loading, Wordmark, errorText, s, useLoad } from "./src/ui";
+import { prepareSignIn, type Session } from "./src/shared/auth";
+import { DeviceLogin } from "./src/shared/DeviceLogin";
+import { inExpoGo } from "./src/shared/expoGo";
+import { Mailbox } from "./src/mail/Mailbox";
+import { Action, Loading, Wordmark, errorText, s, useLoad } from "./src/shared/ui";
 
 function BrowserLogin({ onSession }: { onSession: (session: Session) => void }) {
   const request = useLoad(prepareSignIn);

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { addressText, formatSize, splitQuote, type Address, type Attachment } from "./compose";
 import type { Folder, Inbox, OpenMessage } from "./mail";
-import { Action, Avatar, Icon, IconButton, Loading, errorText, s, useLoad, violet } from "./ui";
+import { Action, Avatar, Icon, IconButton, Loading, errorText, s, useLoad, violet } from "../shared/ui";
 
 export type MessageActions = {
   reply: (m: OpenMessage, all: boolean) => void;

@@ -1,17 +1,11 @@
 import { DomUtils, parseDocument } from "htmlparser2";
-import { Platform } from "react-native";
-import type { Session } from "./auth";
+import { connectApi } from "../shared/api";
+import type { Session } from "../shared/auth";
 import type { Address, Attachment, Outgoing, Source } from "./compose";
-import { inExpoGo, metroOrigin } from "./expoGo";
 
 const CORE = "urn:ietf:params:jmap:core";
 const MAIL = "urn:ietf:params:jmap:mail";
 const SUBMISSION = "urn:ietf:params:jmap:submission";
-function apiOrigin() {
-  if (process.env.EXPO_PUBLIC_API_ORIGIN) return process.env.EXPO_PUBLIC_API_ORIGIN;
-  if (inExpoGo) return metroOrigin();
-  return Platform.OS === "web" ? "" : "http://127.0.0.1:8590";
-}
 
 type Identity = Address & { id: string };
 export type Account = { id: string; email: string; personal: boolean };
@@ -65,19 +59,7 @@ const PAGE = 30;
 const summaryFields = ["id", "subject", "from", "to", "receivedAt", "preview", "keywords", "mailboxIds", "hasAttachment"];
 
 export async function connectMail(session: Session) {
-  const origin = apiOrigin();
-  async function send(path: string, init?: RequestInit) {
-    const res = await fetch(origin + path, {
-      ...init,
-      headers: {
-        authorization: await session.authorization(),
-        ...(init?.body && { "content-type": "application/json" }),
-      },
-    });
-    if (res.status === 401 || res.status === 403) throw new Error("Session refusée. Reconnectez-vous.");
-    if (!res.ok) throw new Error(`Serveur de messagerie indisponible (HTTP ${res.status}).`);
-    return res;
-  }
+  const send = connectApi(session, "Serveur de messagerie");
 
   const raw: {
     primaryAccounts: Record<string, string>;

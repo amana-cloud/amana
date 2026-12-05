@@ -7,7 +7,7 @@ import {
   replyDraft,
   replyRecipients,
   splitQuote,
-} from "../src/compose.ts";
+} from "../src/mail/compose.ts";
 
 const labels = { date: () => "jeudi 3 décembre 2026 à 10:00" };
 const message = {
