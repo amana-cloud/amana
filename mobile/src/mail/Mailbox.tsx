@@ -1,16 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AppState,
-  BackHandler,
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { AppState, BackHandler, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { composeLabels, listDate, plural, t } from '../i18n';
 import type { Session } from '../shared/auth';
 import {
@@ -29,6 +18,7 @@ import {
 } from '../shared/ui';
 import { Composer } from './Composer';
 import { type ComposeKind, emptyOutgoing, forwardDraft, type Outgoing, replyDraft, signed } from './compose';
+import { Drawer } from './Drawer';
 import { type ThreadActions, ThreadView } from './Message';
 import {
   type Account,
@@ -50,7 +40,6 @@ export function Mailbox({ session, signOut }: { session: Session; signOut: () =>
   const load = useCallback(() => connectMail(session), [session]);
   const mail = useLoad(load);
   const [selected, setSelected] = useState<Account | null>(null);
-  const [choosing, setChoosing] = useState(false);
   if (!mail.value) {
     return (
       <View style={s.content}>
@@ -61,68 +50,13 @@ export function Mailbox({ session, signOut }: { session: Session; signOut: () =>
   }
   const account = selected ?? mail.value.accounts[0];
   return (
-    <>
-      <AccountView key={account.id} mail={mail.value} account={account} choose={() => setChoosing(true)} />
-      <Modal visible={choosing} transparent animationType="fade" onRequestClose={() => setChoosing(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(25,18,42,0.38)', justifyContent: 'flex-end' }}>
-          <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={() => setChoosing(false)} />
-          <View
-            accessibilityViewIsModal
-            style={{
-              backgroundColor: '#fff',
-              borderTopLeftRadius: 28,
-              borderTopRightRadius: 28,
-              width: '100%',
-              maxWidth: 620,
-              maxHeight: '85%',
-              alignSelf: 'center',
-              paddingTop: 16,
-              paddingBottom: 32,
-            }}
-          >
-            <View style={[s.between, { paddingHorizontal: 22 }]}>
-              <Text accessibilityRole="header" style={[s.title, { fontSize: 24 }]}>
-                {t.myMailboxes}
-              </Text>
-              <IconButton label={t.close} icon="x" onPress={() => setChoosing(false)} />
-            </View>
-            <ScrollView contentContainerStyle={{ padding: 14, gap: 6 }}>
-              {mail.value.accounts.map((a) => (
-                <Pressable
-                  key={a.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${a.personal ? t.personalMailbox : t.sharedMailbox}, ${a.email}`}
-                  accessibilityState={{ selected: account.id === a.id }}
-                  style={({ pressed }) => [
-                    s.inline,
-                    {
-                      padding: 14,
-                      borderRadius: 16,
-                      backgroundColor: a.id === account.id ? '#f2eefb' : '#fff',
-                    },
-                    pressed && s.pressed,
-                  ]}
-                  onPress={() => {
-                    setSelected(a);
-                    setChoosing(false);
-                  }}
-                >
-                  <Icon name={a.personal ? 'user' : 'users'} color={violet} />
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <Text style={s.muted}>{a.personal ? t.personalMailbox : t.sharedMailbox}</Text>
-                    <Text style={s.bold}>{a.email}</Text>
-                  </View>
-                  {a.id === account.id && <Icon name="check" color={violet} />}
-                </Pressable>
-              ))}
-              <View style={{ marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderColor: '#eeebf1' }}>
-                <Action label={t.signOut} icon="log-out" onPress={signOut} />
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-    </>
+    <AccountView
+      key={account.id}
+      mail={mail.value}
+      account={account}
+      mailboxes={mail.value.accounts}
+      openMailbox={setSelected}
+    />
   );
 }
 
@@ -131,53 +65,52 @@ type Screen =
   | { kind: 'thread'; row: Conversation }
   | { kind: 'compose'; compose: ComposeKind; initial: Outgoing; draftId: string | null; back: Screen };
 
-function AccountView({ mail, account, choose }: { mail: Mail; account: Account; choose: () => void }) {
+function AccountView({
+  mail,
+  account,
+  mailboxes,
+  openMailbox,
+}: {
+  mail: Mail;
+  account: Account;
+  /** The person's own mailbox and the shared ones they may open. */
+  mailboxes: Account[];
+  openMailbox: (mailbox: Account) => void;
+}) {
   const load = useCallback(() => mail.open(account), [mail, account]);
   const state = useLoad(load);
   if (!state.value) {
     return (
       <ScrollView>
-        <Masthead title={t.inboxTitle} account={account} choose={choose} refresh={state.retry} />
+        <Masthead title={t.inboxTitle} refresh={state.retry} />
         <Loading {...state} />
       </ScrollView>
     );
   }
-  return <AccountScreen inbox={state.value} watch={mail.watch} choose={choose} />;
+  return <AccountScreen inbox={state.value} watch={mail.watch} mailboxes={mailboxes} openMailbox={openMailbox} />;
 }
 
 function Masthead({
   title,
-  account,
-  choose,
   refresh,
+  openMenu,
   children,
 }: {
   title: string;
-  account: Account;
-  choose: () => void;
   refresh: () => void;
+  /** Opens the menu of the mailbox's lists. */
+  openMenu?: () => void;
   children?: React.ReactNode;
 }) {
   return (
     <View style={s.masthead}>
-      <View style={s.between}>
-        <Text accessibilityRole="header" style={[s.title, { flexShrink: 1 }]}>
+      <View style={[s.between, { gap: 4 }]}>
+        {openMenu && <IconButton label={t.mailMenu} icon="menu" onPress={openMenu} />}
+        <Text accessibilityRole="header" numberOfLines={1} style={[s.title, { flex: 1, fontSize: 26, lineHeight: 32 }]}>
           {title}
         </Text>
         <IconButton label={t.refresh} icon="refresh-cw" onPress={refresh} />
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t.switchMailbox(account.email)}
-        onPress={choose}
-        style={({ pressed }) => [s.chip, pressed && s.pressed]}
-      >
-        <Icon name={account.personal ? 'user' : 'users'} size={16} color={violet} />
-        <Text numberOfLines={1} style={s.chipText}>
-          {account.email}
-        </Text>
-        <Icon name="chevron-down" size={16} color={violet} />
-      </Pressable>
       {children}
     </View>
   );
@@ -187,7 +120,7 @@ function Masthead({
 type Tab = Scope & { icon: IconName; hue?: number };
 
 const CATEGORIES = [
-  { id: 'primary', keyword: null, icon: 'inbox' },
+  { id: 'primary', keyword: null, icon: 'mail' },
   { id: 'social', keyword: '$social', icon: 'users' },
   { id: 'promotions', keyword: '$promotions', icon: 'tag' },
   { id: 'newsletters', keyword: '$newsletters', icon: 'rss' },
@@ -397,14 +330,23 @@ function useList(inbox: Inbox, view: Scope, search: string) {
   };
 }
 
-function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail['watch']; choose: () => void }) {
+function AccountScreen({
+  inbox,
+  watch,
+  mailboxes,
+  openMailbox,
+}: {
+  inbox: Inbox;
+  watch: Mail['watch'];
+  mailboxes: Account[];
+  openMailbox: (mailbox: Account) => void;
+}) {
+  const [menu, setMenu] = useState(false);
   const tabs = tabsOf(inbox);
   const views = [...tabs.main, ...tabs.categories];
   const [viewKey, setViewKey] = useState(views[0].key);
   const view = views.find((v) => v.key === viewKey) ?? views[0];
   const inboxId = tabs.main[0].key;
-  const inInbox =
-    view.folder?.id === inboxId && view.collapse && (view.key === inboxId || viewKey.startsWith(`${inboxId}:`));
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const list = useList(inbox, view, search);
@@ -708,7 +650,7 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail['wa
     );
   }
 
-  const title = inInbox ? t.inboxTitle : view.name;
+  const title = view.key === inboxId ? t.inboxTitle : view.name;
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
@@ -729,7 +671,7 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail['wa
             bulk={bulk}
           />
         ) : (
-          <Masthead title={title} account={inbox.account} choose={choose} refresh={list.refresh}>
+          <Masthead title={title} refresh={list.refresh} openMenu={() => setMenu(true)}>
             <View style={s.search}>
               <Icon name="search" size={18} color="#736b84" />
               <TextInput
@@ -754,58 +696,6 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail['wa
                 />
               )}
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {tabs.main.map((v) => {
-                const active = v.key === view.key || (v.key === inboxId && inInbox);
-                const count =
-                  v.folder && !['sent', 'drafts', 'trash'].includes(v.folder.role) ? counts[v.folder.id] : 0;
-                return (
-                  <Pressable
-                    key={v.key}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => setViewKey(v.key)}
-                    style={({ pressed }) => [s.tab, active && s.tabActive, pressed && s.pressed]}
-                  >
-                    <Icon
-                      name={v.icon}
-                      size={15}
-                      color={active ? '#fff' : v.hue !== undefined ? labelColors(v.hue).color : violet}
-                    />
-                    <Text style={[s.chipText, active && s.white]}>{v.name}</Text>
-                    {!!count && (
-                      <Text
-                        accessibilityLabel={plural(count, t.unreadCount)}
-                        style={[s.badge, active && s.badgeActive]}
-                      >
-                        {count}
-                      </Text>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            {inInbox && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {[tabs.main[0], ...tabs.categories].map((v) => {
-                  const active = v.key === view.key;
-                  return (
-                    <Pressable
-                      key={v.key}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: active }}
-                      aria-selected={active}
-                      onPress={() => setViewKey(v.key)}
-                      style={({ pressed }) => [s.subTab, active && s.subTabActive, pressed && s.pressed]}
-                    >
-                      <Text style={[s.subTabText, active && { color: violet }]}>
-                        {v.key === inboxId ? t.allMail : v.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
           </Masthead>
         )}
         {list.page ? (
@@ -826,6 +716,67 @@ function AccountScreen({ inbox, watch, choose }: { inbox: Inbox; watch: Mail['wa
           <Loading error={list.error} retry={list.refresh} />
         )}
       </ScrollView>
+      <Drawer
+        open={menu}
+        close={() => setMenu(false)}
+        heading={t.mailTab}
+        subheading={inbox.account.email}
+        active={view.key}
+        choose={(key) => {
+          const mailbox = mailboxes.find((m) => `mailbox:${m.id}` === key);
+          if (mailbox) {
+            openMailbox(mailbox);
+          } else {
+            setViewKey(key);
+          }
+        }}
+        sections={[
+          {
+            items: [
+              { key: inboxId, name: t.inboxTitle, icon: 'inbox' as const, count: counts[inboxId] },
+              ...tabs.categories.map((v) => ({ key: v.key, name: v.name, icon: v.icon })),
+            ],
+          },
+          {
+            items: tabs.main
+              .filter((v) => v.key !== inboxId && v.hue === undefined)
+              .map((v) => ({
+                key: v.key,
+                name: v.name,
+                icon: v.icon,
+                count:
+                  v.folder && !['sent', 'drafts', 'trash'].includes(v.folder.role) ? counts[v.folder.id] : undefined,
+              })),
+          },
+          ...(inbox.labels.length
+            ? [
+                {
+                  title: t.labelsTitle,
+                  items: tabs.main
+                    .filter((v) => v.hue !== undefined)
+                    .map((v) => ({
+                      key: v.key,
+                      name: v.name,
+                      icon: 'tag' as const,
+                      color: labelColors(v.hue ?? 0).color,
+                    })),
+                },
+              ]
+            : []),
+          ...(mailboxes.length > 1
+            ? [
+                {
+                  title: t.myMailboxes,
+                  items: mailboxes.map((m) => ({
+                    key: `mailbox:${m.id}`,
+                    name: m.email,
+                    icon: (m.personal ? 'user' : 'users') as IconName,
+                  })),
+                },
+              ]
+            : []),
+        ]}
+      />
       {inbox.sender && !selecting && (
         <Pressable
           accessibilityRole="button"
