@@ -70,7 +70,9 @@ Attachments are kept in an S3 bucket: `TIMU_S3_URL`, `TIMU_S3_BUCKET`, `TIMU_S3_
 refused. With `TIMU_CLAMD` (clamd's `host:port`), every file is scanned before it is stored.
 
 From the repository root, run `python3 scripts/seed-timu.py` to populate the local development accounts
-with five public and private channels and their message histories.
+with five public and private channels, direct conversations, a long history over several days, a
+thread, reactions, a quoted message and a mention; each run leaves the last 80 minutes unread for moi
+and camille.
 
 To exercise the API against a fresh database, set `TIMU_TEST_DATABASE_URL` to an empty disposable
 PostgreSQL database and run `cargo test -p amana-timu -- --ignored`.

@@ -1,25 +1,9 @@
 import { StyleSheet } from 'react-native';
+import { c } from '../shared/theme';
 import { violet } from '../shared/ui';
 import type { Calendar } from './types';
 
-/**
- * The calendar's look: a soft off-white canvas, near-black ink, hairline grey grids, soft tints of
- * each calendar's colour for its events, and Amana's violet kept for today, the day chosen and the
- * main action.
- */
-export const c = {
-  canvas: '#f7f6f9',
-  card: '#ffffff',
-  ink: '#1d1a26',
-  soft: '#4a4558',
-  muted: '#8a8597',
-  faint: '#b9b5c2',
-  line: '#ebe9ef',
-  accent: violet,
-  accentSoft: '#ece6fa',
-  now: '#e5484d',
-  danger: '#a32d43',
-};
+export { c } from '../shared/theme';
 
 /** The colour a calendar's events are drawn in: its own, or the app's. */
 export const colorOf = (calendar: Calendar | undefined) => calendar?.color || violet;

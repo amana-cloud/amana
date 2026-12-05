@@ -1,0 +1,306 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { t } from '../i18n';
+import type { Session } from '../shared/auth';
+import { c } from '../shared/theme';
+import { Action, Avatar, errorText, Icon, Loading, useLoad } from '../shared/ui';
+import { ConversationView } from './ConversationView';
+import { type Conversation, connectTimu, type TimuEvent, type TimuSource, type Unread } from './timu';
+
+/** How long a "typing" lasts without being told again, in ms. */
+const TYPING_FOR = 6000;
+
+export function TimuScreen({ session }: { session: Session }) {
+  const load = useCallback(() => connectTimu(session), [session]);
+  const source = useLoad(load);
+  if (source.error) {
+    return (
+      <View style={[styles.screen, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 30 }]}>
+        <Icon name="message-circle" size={32} color={c.accent} />
+        <Text style={[styles.muted, { textAlign: 'center' }]}>{t.timuUnavailable}</Text>
+        <Action label={t.retry} onPress={source.retry} />
+      </View>
+    );
+  }
+  if (!source.value) {
+    return <Loading {...source} />;
+  }
+  return <Chat source={source.value} />;
+}
+
+/** Who is typing where: by conversation, each typer until when. */
+type Typing = Record<string, Record<string, number>>;
+
+function Chat({ source }: { source: TimuSource }) {
+  const [conversations, setConversations] = useState<Conversation[] | null>(null);
+  const [unread, setUnread] = useState<Unread[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<Conversation | null>(null);
+  /** Bumped for a conversation when its messages changed: the one open reads them again. */
+  const [changed, setChanged] = useState<Record<string, number>>({});
+  const [typing, setTyping] = useState<Typing>({});
+
+  const readList = useCallback(async () => {
+    setBusy(true);
+    try {
+      const [list, counts] = await Promise.all([source.conversations(), source.unread()]);
+      setConversations(list);
+      setUnread(counts);
+      setError('');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [source]);
+  const readUnread = useCallback(() => source.unread().then(setUnread, () => undefined), [source]);
+  useEffect(() => {
+    void readList();
+  }, [readList]);
+
+  // What changes reaches every screen at once: the list, the unread counts, the conversation open.
+  const handle = useRef<(event: TimuEvent) => void>(() => undefined);
+  handle.current = (event) => {
+    if (event.kind === 'typing') {
+      if (event.parent_id || event.typer === source.me) {
+        return;
+      }
+      setTyping((all) => {
+        const here = { ...all[event.conversation_id] };
+        if (event.active) {
+          here[event.typer] = Date.now() + TYPING_FOR;
+        } else {
+          delete here[event.typer];
+        }
+        return { ...all, [event.conversation_id]: here };
+      });
+      return;
+    }
+    if (event.kind === 'resync' || event.kind === 'conversation') {
+      void readList();
+    } else {
+      void readUnread();
+    }
+    if (event.kind === 'message' || event.kind === 'reaction' || event.kind === 'resync') {
+      const id = event.kind === 'resync' ? '*' : event.conversation_id;
+      setChanged((all) => ({ ...all, [id]: (all[id] ?? 0) + 1 }));
+    }
+  };
+  useEffect(() => {
+    let stop = source.watch((event) => handle.current(event));
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        stop();
+        stop = source.watch((event) => handle.current(event));
+        handle.current({ kind: 'resync' });
+      } else if (state === 'background') {
+        stop();
+        stop = () => undefined;
+      }
+    });
+    return () => {
+      stop();
+      sub.remove();
+    };
+  }, [source]);
+  // Typing that was not told again ends.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setTyping((all) => {
+        let gone = false;
+        const next: Typing = {};
+        for (const [room, typers] of Object.entries(all)) {
+          next[room] = Object.fromEntries(Object.entries(typers).filter(([, until]) => until > now));
+          gone ||= Object.keys(next[room]).length !== Object.keys(typers).length;
+        }
+        return gone ? next : all;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const unreadOf = (id: string) => unread.find((u) => u.conversation_id === id);
+  const sections = useMemo(() => {
+    const list = conversations ?? [];
+    const byTitle = (a: Conversation, b: Conversation) => source.titleOf(a).localeCompare(source.titleOf(b));
+    return [
+      { title: t.channels, rows: list.filter((r) => r.name).sort(byTitle) },
+      { title: t.directMessages, rows: list.filter((r) => !r.name).sort(byTitle) },
+    ];
+  }, [conversations, source]);
+
+  if (open) {
+    return (
+      <ConversationView
+        source={source}
+        conversation={open}
+        unreadAtOpen={unreadOf(open.id)?.unread ?? 0}
+        changed={(changed[open.id] ?? 0) + (changed['*'] ?? 0)}
+        typers={Object.keys(typing[open.id] ?? {})}
+        back={() => {
+          setOpen(null);
+          void readUnread();
+        }}
+        read={readUnread}
+      />
+    );
+  }
+
+  return (
+    <View style={styles.screen}>
+      {/* Timu's own mark, as on the web and the sign-in page: a landscape at sunrise. */}
+      <View style={styles.cover}>
+        <Image
+          accessible={false}
+          source={require('../../public/timu-sunrise.png')}
+          style={{ position: 'absolute', right: -10, top: -14, width: 180, height: 180 }}
+        />
+        <Text accessibilityRole="header" style={styles.title}>
+          {t.timuTab}
+        </Text>
+      </View>
+      {!conversations ? (
+        <Loading error={error} retry={() => void readList()} />
+      ) : (
+        <ScrollView
+          contentContainerStyle={{ paddingBottom: 40 }}
+          refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void readList()} tintColor={c.accent} />}
+        >
+          {!!error && <Text style={[styles.muted, { color: c.danger, paddingHorizontal: 20 }]}>{error}</Text>}
+          {conversations.length === 0 && (
+            <Text style={[styles.muted, { textAlign: 'center', padding: 40 }]}>{t.noConversations}</Text>
+          )}
+          {sections.map(
+            (section) =>
+              section.rows.length > 0 && (
+                <View key={section.title} style={{ paddingTop: 14 }}>
+                  <Text accessibilityRole="header" style={styles.section}>
+                    {section.title}
+                  </Text>
+                  {section.rows.map((row) => (
+                    <Row
+                      key={row.id}
+                      conversation={row}
+                      title={source.titleOf(row)}
+                      peer={row.name ? null : (row.members.find((id) => id !== source.me) ?? source.me)}
+                      email={(id) => source.personOf(id).username}
+                      unread={unreadOf(row.id)}
+                      typing={Object.keys(typing[row.id] ?? {}).map((id) => source.personOf(id).name)}
+                      onPress={() => setOpen(row)}
+                    />
+                  ))}
+                </View>
+              ),
+          )}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+function Row({
+  conversation,
+  title,
+  peer,
+  email,
+  unread,
+  typing,
+  onPress,
+}: {
+  conversation: Conversation;
+  title: string;
+  /** Of a direct conversation, the other person. */
+  peer: string | null;
+  email: (id: string) => string;
+  unread: Unread | undefined;
+  /** Who is typing there. */
+  typing: string[];
+  onPress: () => void;
+}) {
+  const count = unread?.unread ?? 0;
+  const mentions = unread?.mentions ?? 0;
+  const label = [title, count ? t.unreadLabel(count) : ''].filter(Boolean).join(', ');
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: '#efedf3' }]}
+    >
+      {peer ? (
+        <View style={{ transform: [{ scale: 0.8 }], margin: -4 }}>
+          <Avatar name={title} address={email(peer)} />
+        </View>
+      ) : (
+        <View style={styles.channelIcon}>
+          <Icon name={conversation.visibility === 'private' ? 'lock' : 'hash'} size={16} color={c.soft} />
+        </View>
+      )}
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={1} style={[styles.rowTitle, count > 0 && { fontWeight: '700', color: c.ink }]}>
+          {title}
+        </Text>
+        {typing.length > 0 && (
+          <Text numberOfLines={1} style={[styles.muted, { fontSize: 13, color: c.accent }]}>
+            {typing.length > 1 ? t.typingMany : t.typingOne(typing[0])}
+          </Text>
+        )}
+      </View>
+      {mentions > 0 && (
+        <View style={[styles.badge, { backgroundColor: c.danger }]}>
+          <Text style={styles.badgeText}>@</Text>
+        </View>
+      )}
+      {count > 0 && (
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>{count > 99 ? '99+' : count}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: c.canvas },
+  cover: {
+    height: 112,
+    justifyContent: 'flex-end',
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    overflow: 'hidden',
+    backgroundColor: '#bdeacf',
+  },
+  title: { fontSize: 32, lineHeight: 36, fontWeight: '800', letterSpacing: -2, color: '#142f31' },
+  section: {
+    paddingHorizontal: 20,
+    paddingBottom: 6,
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    color: c.muted,
+  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 20 },
+  rowTitle: { fontSize: 16, color: c.soft },
+  channelIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ecebf0',
+  },
+  badge: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accent,
+  },
+  badgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  muted: { fontSize: 14, lineHeight: 20, color: c.muted },
+});

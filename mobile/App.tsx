@@ -20,6 +20,7 @@ import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, instanceHost, loadInstance } from './src/shared/instance';
 import { PasswordLogin } from './src/shared/PasswordLogin';
 import { errorText, Icon, type IconName, s, violet, Wordmark } from './src/shared/ui';
+import { TimuScreen } from './src/timu/Timu';
 
 /** The card the person signs in on, under the Timu sunrise. */
 function Welcome({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
@@ -84,15 +85,16 @@ function Login({
   );
 }
 
-type AppId = 'mail' | 'calendar';
+type AppId = 'mail' | 'timu' | 'calendar';
 
-/** Mail and the calendar, a tab each; both stay as they were while the other is shown. */
+/** Mail, Timu and the calendar, a tab each; each stays as it was while another is shown. */
 function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
   const [app, setApp] = useState<AppId>('mail');
-  // The calendar opens the first time it is asked for, then stays.
-  const [calendarOpened, setCalendarOpened] = useState(false);
+  // Timu and the calendar open the first time they are asked for, then stay.
+  const [opened, setOpened] = useState<Set<AppId>>(() => new Set(['mail']));
   const tabs: { id: AppId; label: string; icon: IconName }[] = [
     { id: 'mail', label: t.mailTab, icon: 'mail' },
+    { id: 'timu', label: t.timuTab, icon: 'message-circle' },
     { id: 'calendar', label: t.agenda, icon: 'calendar' },
   ];
   return (
@@ -103,7 +105,12 @@ function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
         </View>
         <Mailbox session={session} signOut={signOut} />
       </View>
-      {calendarOpened && (
+      {opened.has('timu') && (
+        <View style={[{ flex: 1 }, app !== 'timu' && { display: 'none' }]}>
+          <TimuScreen session={session} />
+        </View>
+      )}
+      {opened.has('calendar') && (
         <View style={[{ flex: 1 }, app !== 'calendar' && { display: 'none' }]}>
           <CalendarScreen session={session} />
         </View>
@@ -119,9 +126,7 @@ function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
               aria-selected={active}
               onPress={() => {
                 setApp(tab.id);
-                if (tab.id === 'calendar') {
-                  setCalendarOpened(true);
-                }
+                setOpened((all) => (all.has(tab.id) ? all : new Set([...all, tab.id])));
               }}
               style={s.tabItem}
             >

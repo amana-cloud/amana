@@ -1,0 +1,497 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BackHandler,
+  FlatList,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  type TextStyle,
+  View,
+} from 'react-native';
+import { locale, t } from '../i18n';
+import { c } from '../shared/theme';
+import { Avatar, errorText, Icon, IconButton } from '../shared/ui';
+import { type Conversation, type Message, PAGE_SIZE, type TimuSource } from './timu';
+
+/** Messages of one author this close together show as one group, under one name. */
+const GROUP_MS = 5 * 60_000;
+/** Typing is told again this often while the person types, and ends after a pause this long. */
+const TYPING_EVERY = 3000;
+
+const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
+const dayTitle = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' });
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
+
+const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+function dayLabel(ms: number) {
+  const now = Date.now();
+  if (sameDay(ms, now)) {
+    return t.today;
+  }
+  if (sameDay(ms, now - 864e5)) {
+    return t.yesterday;
+  }
+  return capitalized(dayTitle.format(ms));
+}
+
+/** A message sent from here, shown at once, until the server has it. */
+type Pending = Message & { pending: true; failed?: boolean };
+
+type Item =
+  | { kind: 'message'; message: Message | Pending; first: boolean }
+  | { kind: 'day'; key: string; label: string }
+  | { kind: 'new'; key: string };
+
+/**
+ * A conversation: its messages, the newest at the bottom, older ones as the person scrolls up, and
+ * the field to write in. What others send arrives as they send it.
+ */
+export function ConversationView({
+  source,
+  conversation,
+  unreadAtOpen,
+  changed,
+  typers,
+  back,
+  read,
+}: {
+  source: TimuSource;
+  conversation: Conversation;
+  /** How many messages were unread when it opened: a line marks where they start. */
+  unreadAtOpen: number;
+  /** Bumped when its messages changed on the server. */
+  changed: number;
+  /** Who is typing in it now. */
+  typers: string[];
+  back: () => void;
+  /** Called once messages were marked read. */
+  read: () => void;
+}) {
+  const id = conversation.id;
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [more, setMore] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [error, setError] = useState('');
+  const [text, setText] = useState('');
+  const firstUnread = useRef<string | null>(null);
+  const lastRead = useRef<string | null>(null);
+  const loaded = useRef(false);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      back();
+      return true;
+    });
+    return () => sub.remove();
+  }, [back]);
+
+  /** The newest page, merged with what is shown: changed messages replaced, older ones kept. */
+  const readNewest = useCallback(async () => {
+    try {
+      const page = await source.history(id);
+      if (!loaded.current) {
+        loaded.current = true;
+        setMore(page.length >= PAGE_SIZE);
+        // Where the unread start, once: the line stays where it was while the person reads.
+        if (unreadAtOpen > 0) {
+          firstUnread.current = page[Math.min(unreadAtOpen, page.length) - 1]?.id ?? null;
+        }
+      }
+      setMessages((shown) => {
+        if (!shown) {
+          return page;
+        }
+        const fresh = new Map(page.map((m) => [m.id, m]));
+        const oldest = page[page.length - 1]?.id ?? '';
+        const kept = shown.filter((m) => !fresh.has(m.id) && m.id < oldest);
+        return [...page, ...kept];
+      });
+      setError('');
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [source, id, unreadAtOpen]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `changed` is the trigger, not an input.
+  useEffect(() => {
+    void readNewest();
+  }, [readNewest, changed]);
+
+  // What is shown is read: the conversation is marked read up to its newest message.
+  const newest = messages?.[0]?.id;
+  useEffect(() => {
+    if (newest && newest !== lastRead.current) {
+      lastRead.current = newest;
+      source.markRead(id, newest).then(read, () => undefined);
+    }
+  }, [newest, source, id, read]);
+
+  async function readOlder() {
+    const oldest = messages?.[messages.length - 1]?.id;
+    if (!oldest || !more || loadingOlder) {
+      return;
+    }
+    setLoadingOlder(true);
+    try {
+      const page = await source.history(id, oldest);
+      setMore(page.length >= PAGE_SIZE);
+      setMessages((shown) => [...(shown ?? []), ...page.filter((m) => !shown?.some((s) => s.id === m.id))]);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  // Typing is told while the person types, and ended when they stop or send.
+  const typingSince = useRef(0);
+  const typingEnd = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const stopTyping = useCallback(() => {
+    clearTimeout(typingEnd.current);
+    if (typingSince.current) {
+      typingSince.current = 0;
+      source.typing(id, false).catch(() => undefined);
+    }
+  }, [source, id]);
+  useEffect(() => stopTyping, [stopTyping]);
+  function change(value: string) {
+    setText(value);
+    if (!value.trim()) {
+      return stopTyping();
+    }
+    const now = Date.now();
+    if (now - typingSince.current > TYPING_EVERY) {
+      typingSince.current = now;
+      source.typing(id, true).catch(() => undefined);
+    }
+    clearTimeout(typingEnd.current);
+    typingEnd.current = setTimeout(stopTyping, TYPING_EVERY + 1000);
+  }
+
+  async function send(body: string, retrying?: Pending) {
+    const draft: Pending = retrying
+      ? { ...retrying, failed: false }
+      : {
+          id: `pending-${Date.now()}`,
+          author_subject: source.me,
+          created_at_ms: Date.now(),
+          body,
+          pending: true,
+        };
+    setPending((list) => [draft, ...list.filter((p) => p.id !== draft.id)]);
+    if (!retrying) {
+      setText('');
+      stopTyping();
+    }
+    try {
+      const sent = await source.send(id, body);
+      setPending((list) => list.filter((p) => p.id !== draft.id));
+      setMessages((shown) => (shown?.some((m) => m.id === sent.id) ? shown : [sent, ...(shown ?? [])]));
+    } catch {
+      setPending((list) => list.map((p) => (p.id === draft.id ? { ...p, failed: true } : p)));
+    }
+  }
+
+  const items = useMemo(() => {
+    const all: (Message | Pending)[] = [...pending, ...(messages ?? [])];
+    const list: Item[] = [];
+    // Newest first, as the list is drawn from the bottom up.
+    all.forEach((message, i) => {
+      const older = all[i + 1];
+      const first =
+        !older ||
+        older.author_subject !== message.author_subject ||
+        message.created_at_ms - older.created_at_ms > GROUP_MS ||
+        !sameDay(older.created_at_ms, message.created_at_ms);
+      list.push({ kind: 'message', message, first: first || message.id === firstUnread.current });
+      if (message.id === firstUnread.current) {
+        list.push({ kind: 'new', key: `new-${message.id}` });
+      }
+      if (!older || !sameDay(older.created_at_ms, message.created_at_ms)) {
+        list.push({ kind: 'day', key: `day-${message.id}`, label: dayLabel(message.created_at_ms) });
+      }
+    });
+    return list;
+  }, [messages, pending]);
+
+  const title = source.titleOf(conversation);
+  const channel = !!conversation.name;
+  const typingNames = typers.filter((who) => who !== source.me).map((who) => source.personOf(who).name);
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.header}>
+        <IconButton label={t.timuTab} icon="arrow-left" onPress={back} color={c.ink} />
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            {channel && <Icon name={conversation.visibility === 'private' ? 'lock' : 'hash'} size={16} color={c.ink} />}
+            <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
+              {title}
+            </Text>
+          </View>
+          {channel && <Text style={styles.subtitle}>{t.membersCount(conversation.members.length)}</Text>}
+        </View>
+      </View>
+      {!!error && <Text style={[styles.subtitle, { color: c.danger, paddingHorizontal: 18 }]}>{error}</Text>}
+      <FlatList
+        inverted
+        data={items}
+        keyExtractor={(item) => (item.kind === 'message' ? item.message.id : item.key)}
+        contentContainerStyle={{ paddingVertical: 10 }}
+        onEndReached={() => void readOlder()}
+        onEndReachedThreshold={0.4}
+        ListEmptyComponent={
+          messages ? (
+            <View style={{ transform: [{ scaleY: -1 }], padding: 40, alignItems: 'center', gap: 10 }}>
+              <Icon name="message-circle" size={28} color={c.accent} />
+              <Text style={[styles.subtitle, { textAlign: 'center' }]}>{t.conversationEmpty}</Text>
+            </View>
+          ) : undefined
+        }
+        renderItem={({ item }) => {
+          if (item.kind === 'day') {
+            return (
+              <View style={styles.day}>
+                <View style={styles.dayLine} />
+                <Text style={styles.dayText}>{item.label}</Text>
+                <View style={styles.dayLine} />
+              </View>
+            );
+          }
+          if (item.kind === 'new') {
+            return (
+              <View style={styles.day}>
+                <View style={[styles.dayLine, { backgroundColor: c.now }]} />
+                <Text style={[styles.dayText, { color: c.now }]}>{t.newMessages}</Text>
+              </View>
+            );
+          }
+          const author = source.personOf(item.message.author_subject);
+          const failed = 'pending' in item.message && item.message.failed;
+          return (
+            <MessageRow
+              message={item.message}
+              first={item.first}
+              author={author.name}
+              email={author.username}
+              me={source.me}
+              nameOf={(who) => source.personOf(who).name}
+              retry={failed ? () => void send(item.message.body, item.message as Pending) : undefined}
+            />
+          );
+        }}
+      />
+      <View style={styles.composer}>
+        {typingNames.length > 0 && (
+          <Text style={styles.typing}>{typingNames.length > 1 ? t.typingMany : t.typingOne(typingNames[0])}</Text>
+        )}
+        <View style={styles.field}>
+          <TextInput
+            accessibilityLabel={channel ? t.messageIn(title) : t.messageTo(title)}
+            placeholder={channel ? t.messageIn(title) : t.messageTo(title)}
+            placeholderTextColor={c.faint}
+            value={text}
+            onChangeText={change}
+            onBlur={stopTyping}
+            multiline
+            numberOfLines={1}
+            style={[styles.input, plain]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t.send}
+            accessibilityState={{ disabled: !text.trim() }}
+            disabled={!text.trim()}
+            onPress={() => void send(text.trim())}
+            style={({ pressed }) => [
+              styles.send,
+              !text.trim() && { backgroundColor: '#d9d5e3' },
+              pressed && { opacity: 0.7 },
+            ]}
+          >
+            <Icon name="arrow-up" size={20} color="#fff" />
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function MessageRow({
+  message: m,
+  first,
+  author,
+  email,
+  me,
+  nameOf,
+  retry,
+}: {
+  message: Message | Pending;
+  /** The first of its group: it shows who wrote it and when. */
+  first: boolean;
+  author: string;
+  email: string;
+  me: string;
+  nameOf: (id: string) => string;
+  /** Of a message that could not be sent: tries again. */
+  retry?: () => void;
+}) {
+  const pending = 'pending' in m;
+  return (
+    <View style={[styles.message, first && { paddingTop: 10 }, pending && !retry && { opacity: 0.55 }]}>
+      <View style={{ width: 36 }}>
+        {first && (
+          <View style={{ transform: [{ scale: 0.88 }], margin: -3 }}>
+            <Avatar name={author} address={email} />
+          </View>
+        )}
+      </View>
+      <View style={{ flex: 1, gap: 4 }}>
+        {first && (
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+            <Text style={styles.author}>{author}</Text>
+            <Text style={styles.time}>{time.format(m.created_at_ms)}</Text>
+          </View>
+        )}
+        {m.quote && (
+          <View style={styles.quote}>
+            <Text style={[styles.time, { fontWeight: '700' }]}>{nameOf(m.quote.author_subject)}</Text>
+            <Text numberOfLines={2} style={styles.quoteText}>
+              {m.quote.excerpt}
+            </Text>
+          </View>
+        )}
+        {!!m.body && (
+          <Text selectable style={styles.body}>
+            {m.body}
+          </Text>
+        )}
+        {(m.attachments ?? []).map((a) => (
+          <View key={a.id} style={styles.file}>
+            <Icon name={a.content_type.startsWith('audio/') ? 'mic' : 'paperclip'} size={15} color={c.soft} />
+            <Text numberOfLines={1} style={[styles.quoteText, { flex: 1, color: c.ink }]}>
+              {a.name}
+            </Text>
+          </View>
+        ))}
+        {(m.reactions ?? []).length > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {(m.reactions ?? []).map((r) => {
+              const mine = r.subjects.includes(me);
+              return (
+                <View
+                  key={r.emoji}
+                  accessible
+                  accessibilityLabel={`${r.emoji} ${r.subjects.map(nameOf).join(', ')}`}
+                  style={[styles.reaction, mine && { borderColor: c.accent, backgroundColor: c.accentSoft }]}
+                >
+                  <Text style={{ fontSize: 14 }}>{r.emoji}</Text>
+                  <Text style={[styles.time, { fontWeight: '700', color: mine ? c.accent : c.soft }]}>
+                    {r.subjects.length}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        )}
+        {(m.reply_count ?? 0) > 0 && (
+          <Text style={[styles.time, { color: c.accent, fontWeight: '700', fontSize: 13 }]}>
+            {t.repliesCount(m.reply_count ?? 0)}
+          </Text>
+        )}
+        {retry && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={retry}
+            style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}
+          >
+            <Icon name="alert-circle" size={14} color={c.danger} />
+            <Text style={[styles.time, { color: c.danger, fontWeight: '600' }]}>
+              {t.messageNotSent} {t.retry}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: c.card },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.line,
+  },
+  title: { fontSize: 18, fontWeight: '700', color: c.ink, flexShrink: 1 },
+  subtitle: { fontSize: 13, color: c.muted },
+  day: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
+  dayLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: c.line },
+  dayText: { fontSize: 12, fontWeight: '700', color: c.muted },
+  message: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 2 },
+  author: { fontSize: 15, fontWeight: '700', color: c.ink },
+  time: { fontSize: 12, color: c.muted, fontVariant: ['tabular-nums'] },
+  body: { fontSize: 16, lineHeight: 23, color: c.ink },
+  quote: { borderLeftWidth: 3, borderColor: '#dcd3ec', paddingLeft: 10, gap: 2 },
+  quoteText: { fontSize: 14, lineHeight: 20, color: c.soft },
+  file: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: c.canvas,
+  },
+  reaction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: c.line,
+    backgroundColor: c.canvas,
+  },
+  composer: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: c.line,
+    backgroundColor: c.card,
+  },
+  typing: { fontSize: 12, color: c.accent, paddingHorizontal: 8, paddingBottom: 4 },
+  field: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingLeft: 14,
+    paddingRight: 5,
+    paddingVertical: 5,
+    borderRadius: 22,
+    backgroundColor: c.canvas,
+    borderWidth: 1,
+    borderColor: c.line,
+  },
+  input: { flex: 1, maxHeight: 140, minHeight: 34, paddingVertical: 7, fontSize: 16, lineHeight: 21, color: c.ink },
+  send: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.accent,
+  },
+});

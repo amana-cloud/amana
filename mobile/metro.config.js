@@ -12,7 +12,19 @@ config.server.enhanceMiddleware = (middleware, server) => {
     const download = req.method === 'GET' && req.url.startsWith('/jmap/download/') && !req.url.includes('..');
     const image =
       req.method === 'GET' &&
-      (req.url.startsWith('/api/image?') || req.url === '/api/directory' || req.url.startsWith('/api/calendar/'));
+      (req.url.startsWith('/api/image?') ||
+        req.url === '/api/directory' ||
+        req.url === '/api/me' ||
+        req.url.startsWith('/api/calendar/'));
+    // Timu answers on its own port: its API and its stream of changes, passed on as they come.
+    if ((req.url === '/timu' || req.url.startsWith('/timu/')) && !req.url.includes('..')) {
+      return forward(req, res, 8591, {
+        ...(req.headers['content-type'] && { 'content-type': req.headers['content-type'] }),
+        ...(req.headers['content-length'] && { 'content-length': req.headers['content-length'] }),
+        ...(req.headers.accept && { accept: req.headers.accept }),
+        ...(req.headers.authorization && { authorization: req.headers.authorization }),
+      });
+    }
     // The calendar's changes: made by Amana's server, with a JSON body or none (DELETE).
     const calendarWrite =
       ['POST', 'PATCH', 'DELETE'].includes(req.method) &&
@@ -34,31 +46,36 @@ config.server.enhanceMiddleware = (middleware, server) => {
     if (req.headers.authorization) {
       headers.authorization = req.headers.authorization;
     }
-    const upstream = http.request(
-      {
-        hostname: '127.0.0.1',
-        port: 8590,
-        path: req.url,
-        method: req.method,
-        headers,
-      },
-      (reply) => {
-        res.writeHead(reply.statusCode, {
-          'content-type': reply.headers['content-type'] ?? 'application/json',
-          'cache-control': 'no-store',
-        });
-        reply.pipe(res);
-      },
-    );
-    // A client that leaves (an event stream closed) closes its upstream request too.
-    res.on('close', () => upstream.destroy());
-    upstream.on('error', () => {
-      if (!res.headersSent) {
-        res.writeHead(502);
-      }
-      res.end();
-    });
-    req.pipe(upstream);
+    forward(req, res, 8590, headers);
   };
 };
+
+/** The request passed on to a local service, its answer streamed back as it comes. */
+function forward(req, res, port, headers) {
+  const upstream = http.request(
+    {
+      hostname: '127.0.0.1',
+      port,
+      path: req.url,
+      method: req.method,
+      headers,
+    },
+    (reply) => {
+      res.writeHead(reply.statusCode, {
+        'content-type': reply.headers['content-type'] ?? 'application/json',
+        'cache-control': 'no-store',
+      });
+      reply.pipe(res);
+    },
+  );
+  // A client that leaves (an event stream closed) closes its upstream request too.
+  res.on('close', () => upstream.destroy());
+  upstream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(502);
+    }
+    res.end();
+  });
+  req.pipe(upstream);
+}
 module.exports = config;
