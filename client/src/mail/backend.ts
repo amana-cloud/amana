@@ -1,0 +1,81 @@
+import type { AdminDnsCheck, AdminDomain } from '../types';
+import type { JmapClient } from './jmapClient';
+import { type AdminApi, AdminError, type AdminRefusal, ForbiddenError, type PersonalApi } from './source';
+
+/** Refusals the backend names (`reason`). */
+const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use'];
+
+/** A request to Amana's backend, the answer when it is a success. */
+export type Backend = (method: string, path: string, body?: unknown) => Promise<Response>;
+
+export function backendOf(authFetch: JmapClient['authFetch']): Backend {
+  /** Amana's backend, on the app's origin like the mail server, with the same token. */
+  return async function backend(method: string, path: string, body?: unknown): Promise<Response> {
+    const res = await authFetch(path.startsWith('/') ? `/api${path}` : `/api/admin/${path}`, {
+      method,
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (res.ok) {
+      return res;
+    }
+    if (res.status === 403) {
+      throw new ForbiddenError();
+    }
+    const reply: { error?: string; reason?: string } = await res.json().catch(() => ({}));
+    const detail = reply.error ?? '';
+    const refusal: AdminRefusal =
+      reply.reason && REFUSALS.includes(reply.reason as AdminRefusal)
+        ? (reply.reason as AdminRefusal)
+        : res.status === 409
+          ? method === 'PATCH'
+            ? 'self'
+            : 'taken'
+          : res.status === 422
+            ? 'invalid'
+            : res.status === 404
+              ? 'missing'
+              : 'failed';
+    throw new AdminError(refusal, detail || `Backend ${res.status}`);
+  };
+}
+
+/** The administration: people, groups, storage, domains, departures. */
+export function adminApi(backend: Backend): AdminApi {
+  return {
+    directory: async () => (await backend('GET', 'directory')).json(),
+    createUser: async (user) => void (await backend('POST', 'users', user)),
+    setEnabled: async (id, enabled) => void (await backend('PATCH', `users/${encodeURIComponent(id)}`, { enabled })),
+    resetPassword: async (id, password) =>
+      void (await backend('POST', `users/${encodeURIComponent(id)}/password`, { password })),
+    setMember: async (group, user, member) =>
+      void (await backend(
+        member ? 'PUT' : 'DELETE',
+        `groups/${encodeURIComponent(group)}/members/${encodeURIComponent(user)}`,
+      )),
+    setLimit: async (id, limit) => void (await backend('PUT', `storage/${encodeURIComponent(id)}`, { limit })),
+    setAliases: async (id, aliases) => void (await backend('PUT', `aliases/${encodeURIComponent(id)}`, { aliases })),
+    domains: async () => ((await (await backend('GET', 'domains')).json()) as { domains: AdminDomain[] }).domains,
+    checkDomain: async (id) =>
+      ((await (await backend('GET', `domains/${encodeURIComponent(id)}/check`)).json()) as { records: AdminDnsCheck[] })
+        .records,
+    createDomain: async (name) => void (await backend('POST', 'domains', { name })),
+    deleteDomain: async (id) => void (await backend('DELETE', `domains/${encodeURIComponent(id)}`)),
+    planDeparture: async (id, plan) => void (await backend('PUT', `users/${encodeURIComponent(id)}/departure`, plan)),
+    cancelDeparture: async (id) => void (await backend('DELETE', `users/${encodeURIComponent(id)}/departure`)),
+    setDelegates: async (id, delegates) =>
+      void (await backend('PUT', `users/${encodeURIComponent(id)}/delegates`, { delegates })),
+    createGroup: async (name) => void (await backend('POST', 'groups', { name })),
+    deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
+  };
+}
+
+/** The person's own profile and settings. */
+export function personalApi(backend: Backend): PersonalApi {
+  return {
+    profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
+    saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),
+    settings: async () => (await backend('GET', '/me')).json(),
+    setDelegates: async (delegates) => void (await backend('PUT', '/me/delegates', { delegates })),
+  };
+}

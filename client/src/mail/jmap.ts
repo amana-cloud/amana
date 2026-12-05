@@ -1,15 +1,3 @@
-import { type CardNameField, cardName, nameAfter, namePart, sortCards, withGroupNames } from '../addressbook/cards';
-import { addDays, isoDate } from '../calendar/dates';
-import { declineCounterIcs, serializeIcs } from '../calendar/ics';
-import {
-  counterAccepted,
-  eventToAdd,
-  invitationOf,
-  isCalendarPart,
-  type JsEvent,
-  seriesOf,
-} from '../calendar/jscalendar';
-import { addressOf } from '../calendar/recurrence';
 import {
   CATEGORIES,
   CATEGORY_KEYWORDS,
@@ -19,64 +7,67 @@ import {
   sortOnArrival,
 } from '../categories';
 import { hueOf, sameAddress } from '../format';
-import { rasterImage, rasterType } from '../images';
-import { type Counts, labelOf, type Scope } from '../threads';
+import type { Counts } from '../threads';
 import { createTimuApi } from '../timu/api';
-import type {
-  AccountDetails,
-  AdminDnsCheck,
-  AdminDomain,
-  Attachment,
-  Calendar,
-  CalendarEvent,
-  Contact,
-  ContactCard,
-  Email,
-  Identity,
-  Label,
-  MailAccount,
-  NewContactCard,
-  StorageFolder,
-  Vacation,
-} from '../types';
-import { failedAuthentication } from './authentication';
+import type { AccountDetails, Attachment, Contact, Email, Identity, Label, MailAccount, StorageFolder } from '../types';
+import { adminApi, backendOf, personalApi } from './backend';
 import { type EmailPatch, patchOf } from './diff';
-import { toMbox } from './mbox';
-import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
-import { searchFilter } from './searchFilter';
-import { buildScript, NO_VACATION, readScript, SCRIPT_NAME, type SieveState, zoneOffset } from './sieve';
+import { calendarApi } from './jmapCalendars';
 import {
-  type AdminApi,
-  AdminError,
-  type AdminRefusal,
+  type Args,
+  CONTACTS,
+  CORE,
+  chunks,
+  type Invocation,
+  MAIL,
+  METADATA,
+  openJmap,
+  PRINCIPALS,
+  QUOTA,
+  ref,
+  SUBMISSION,
+} from './jmapClient';
+import { contactsApi } from './jmapContacts';
+import { listFilters } from './jmapFilters';
+import {
+  APP_NAMESPACE,
+  type Cached,
+  categoryIn,
+  EMAIL_PROPERTIES,
+  FOLDER_PRIORITY,
+  headersOf,
+  type JmapEmail,
+  type JmapMailbox,
+  type JmapQuota,
+  PERSONAL_KEY,
+  type Principal,
+  ROLES,
+  SORT_BATCH,
+  storageOf,
+  toAddress,
+  toCached,
+  toContact,
+} from './jmapMail';
+import { messageApi } from './jmapMessages';
+import { sieveApis } from './jmapSieve';
+import { ACCOUNT_URL, type Session as AuthSession } from './oauth';
+import {
   AuthError,
-  type CalendarApi,
   type Change,
-  type ContactsApi,
-  type FiltersApi,
-  ForbiddenError,
   type ListQuery,
   type Mailbox,
   type MailSource,
-  type MessageHtml,
   type Page,
   type PageStart,
   PartlyRefusedError,
-  type PersonalApi,
   type PushOptions,
-  SendLimitError,
   UnavailableError,
-  type Uploaded,
-  type VacationApi,
 } from './source';
-import { type Unsubscribe, unsubscribeFrom } from './unsubscribe';
-
-/** Refusals the backend names (`reason`). */
-const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use'];
 
 /**
- * JMAP client (RFC 8620 core, RFC 8621 mail) for the Stalwart server.
- * Requests go to the page's own origin: the dev server proxies /jmap.
+ * The mail source over JMAP (RFC 8621) for the Stalwart server: the open mailbox, kept in step with
+ * it. The protocol is in jmapClient.ts; contacts, calendars, filters and the automatic reply have
+ * modules of their own.
  *
  * Lists load by pages of conversations (Email/query collapsing threads), each
  * with all its messages; later loads only fetch what changed among the
@@ -85,468 +76,33 @@ const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use
  * is read when a conversation opens (texts), and searches run on the server.
  */
 
-const CORE = 'urn:ietf:params:jmap:core';
-const MAIL = 'urn:ietf:params:jmap:mail';
-const SUBMISSION = 'urn:ietf:params:jmap:submission';
-const VACATION = 'urn:ietf:params:jmap:vacationresponse';
-const SIEVE = 'urn:ietf:params:jmap:sieve';
-const BLOB = 'urn:ietf:params:jmap:blob';
-const METADATA = 'urn:ietf:params:jmap:metadata';
-const PRINCIPALS = 'urn:ietf:params:jmap:principals';
-const QUOTA = 'urn:ietf:params:jmap:quota';
-const CALENDARS = 'urn:ietf:params:jmap:calendars';
-const CALENDARS_PARSE = 'urn:ietf:params:jmap:calendars:parse';
-const CONTACTS = 'urn:ietf:params:jmap:contacts';
-
 const NEWEST_FIRST = [{ property: 'receivedAt', isAscending: false }];
 
 /** How often the server pings the event stream, in seconds. */
 const PING_SECONDS = 30;
-
-/** Methods that only read: a request made of them alone can be sent again. */
-const READ_METHOD = /\/(get|query|changes|queryChanges)$|^Core\/echo$/;
-/** Times a read is tried again when the server is out of reach. */
-const READ_RETRIES = 3;
-
-/** How long the server asks to wait (Retry-After, in seconds or as a date), in ms. */
-function retryAfterOf(res: Response): number | undefined {
-  const value = res.headers.get('retry-after');
-  if (!value) {
-    return undefined;
-  }
-  const seconds = Number(value);
-  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
-  return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), 5 * 60_000) : undefined;
-}
-
-/** Mailbox metadata namespace where the app keeps label colours. */
-const APP_NAMESPACE = 'app.amana';
-
-type Invocation = [name: string, args: Record<string, unknown>, callId: string];
-type Args = Record<string, unknown>;
-
-interface JmapSession {
-  apiUrl: string;
-  uploadUrl: string;
-  downloadUrl: string;
-  eventSourceUrl: string;
-  accountId: string;
-  maxObjectsInGet: number;
-  maxObjectsInSet: number;
-  maxCallsInRequest: number;
-  /** Requests the server takes at once from one person: more are refused, not queued. */
-  maxConcurrentRequests: number;
-}
-
-/** JSContact card (RFC 9553) as JMAP for Contacts (RFC 9610) serves it: the fields the app reads. */
-interface JmapCard {
-  id: string;
-  uid?: string;
-  kind?: string;
-  /** Of a group, its members by their cards' uid. */
-  members?: Record<string, boolean> | null;
-  name?: CardNameField | null;
-  emails?: Record<string, { address: string }> | null;
-  phones?: Record<string, { number: string }> | null;
-  organizations?: Record<string, { name?: string }> | null;
-  titles?: Record<string, { name: string }> | null;
-  notes?: Record<string, { note: string }> | null;
-  media?: Record<string, { kind?: string; uri?: string; blobId?: string; mediaType?: string; pref?: number }> | null;
-}
-
-/** A card's photo (RFC 9553 §2.6.4, media of kind photo), the preferred one: shown only from data or https. */
-function photoOf(media: JmapCard['media']): string | undefined {
-  const photos = Object.values(media ?? {})
-    .filter((m) => m.kind === 'photo' && m.uri && /^(data:image\/|https:)/i.test(m.uri))
-    .sort((a, b) => (a.pref ?? 100) - (b.pref ?? 100));
-  return photos[0]?.uri;
-}
-
-/**
- * The photo a card keeps on the server rather than in a link (a picture added by another client,
- * that the server stored as a blob, RFC 9610 §3.1): its blob, the preferred one, when no link shows.
- */
-function photoBlobOf(media: JmapCard['media']): string | undefined {
-  if (photoOf(media)) {
-    return undefined;
-  }
-  const photos = Object.values(media ?? {})
-    .filter((m) => m.kind === 'photo' && m.blobId && /^image\//i.test(m.mediaType ?? 'image/'))
-    .sort((a, b) => (a.pref ?? 100) - (b.pref ?? 100));
-  return photos[0]?.blobId;
-}
-
-/** A card as the app shows it; a group's members as the ids of the cards with their uid. */
-function cardOf(raw: JmapCard, idOfUid: Map<string, string> = new Map()): ContactCard {
-  // Written by another app with a full name only: shown, and changed, as the given name.
-  const givenName = raw.name?.components?.length ? namePart(raw.name, 'given') : (raw.name?.full ?? '');
-  const values = <T>(map: Record<string, T> | null | undefined) => Object.values(map ?? {});
-  const card = {
-    id: raw.id,
-    givenName,
-    surname: namePart(raw.name, 'surname'),
-    emails: values(raw.emails).map((e) => e.address),
-    phones: values(raw.phones).map((p) => p.number),
-    organization: values(raw.organizations)[0]?.name ?? '',
-    title: values(raw.titles)[0]?.name ?? '',
-    note: values(raw.notes)[0]?.note ?? '',
-    photo: photoOf(raw.media),
-    ...(raw.kind === 'group'
-      ? {
-          kind: 'group' as const,
-          members: Object.keys(raw.members ?? {}).flatMap((uid) => idOfUid.get(uid) ?? []),
-        }
-      : {}),
-  };
-  return { ...card, name: cardName(card) };
-}
-
-/**
- * The card's fields as the form left them. An entry kept as it was keeps its key and what another
- * app put on it (labels, contexts); a single field (organization, title, note) changes its first entry.
- */
-function jmapCardOf(next: NewContactCard, previous: JmapCard | null = null): Omit<JmapCard, 'id'> {
-  const list = <T extends object>(
-    values: string[],
-    before: Record<string, T> | null | undefined,
-    entryText: (entry: T) => string,
-    entryOf: (value: string) => T,
-    prefix: string,
-  ) => {
-    const kept = Object.entries(before ?? {});
-    const out: Record<string, T> = {};
-    let n = kept.length;
-    for (const value of values.map((v) => v.trim()).filter(Boolean)) {
-      const same = kept.find(([key, entry]) => !(key in out) && entryText(entry) === value);
-      if (same) {
-        out[same[0]] = same[1];
-      } else {
-        // A key no entry of the card had: a new entry is not mistaken for a removed one.
-        let key = `${prefix}${++n}`;
-        while (before && key in before) {
-          key = `${prefix}${++n}`;
-        }
-        out[key] = entryOf(value);
-      }
-    }
-    return Object.keys(out).length ? out : null;
-  };
-  const single = <T extends object>(
-    value: string,
-    before: Record<string, T> | null | undefined,
-    entryOf: (value: string, entry?: T) => T,
-    key: string,
-  ) => {
-    const [first, ...others] = Object.entries(before ?? {});
-    const trimmed = value.trim();
-    const out = Object.fromEntries(others);
-    if (trimmed) {
-      out[first?.[0] ?? key] = entryOf(trimmed, first?.[1]);
-    }
-    return Object.keys(out).length ? (out as Record<string, T>) : null;
-  };
-  return {
-    name: nameAfter(previous?.name, next.givenName, next.surname),
-    emails: list(
-      next.emails,
-      previous?.emails,
-      (e) => e.address,
-      (address) => ({ address }),
-      'e',
-    ),
-    phones: list(
-      next.phones,
-      previous?.phones,
-      (p) => p.number,
-      (number) => ({ number }),
-      'p',
-    ),
-    organizations: single(next.organization, previous?.organizations, (name, entry) => ({ ...entry, name }), 'o1'),
-    titles: single(next.title, previous?.titles, (name, entry) => ({ ...entry, name }), 't1'),
-    notes: single(next.note, previous?.notes, (note, entry) => ({ ...entry, note }), 'n1'),
-  };
-}
-
-const CARD_PROPERTIES = [
-  'id',
-  'uid',
-  'kind',
-  'members',
-  'name',
-  'emails',
-  'phones',
-  'organizations',
-  'titles',
-  'notes',
-  'media',
-];
-
-interface Principal {
-  type: string;
-  description: string | null;
-  email: string | null;
-}
-
-interface JmapMailbox {
-  id: string;
-  name: string;
-  role: string | null;
-  parentId?: string | null;
-  metadata?: Record<string, Record<string, string>>;
-}
-
-/** JMAP for Calendars (draft-ietf-jmap-calendars), the fields the app reads. */
-interface JmapCalendar {
-  id: string;
-  name: string;
-  color?: string | null;
-  sortOrder?: number;
-  isVisible?: boolean;
-  /** The draft names the right to change a calendar mayAdmin; Stalwart grants it with mayDelete. */
-  myRights?: { mayAdmin?: boolean; mayDelete?: boolean };
-}
-
-/**
- * JSCalendar event (RFC 8984) as JMAP for Calendars serves it. Read whole: Stalwart leaves
- * recurrenceRules out when it is asked for by name.
- */
-type JmapEvent = JsEvent;
-
-const CALENDAR_PROPERTIES = ['id', 'name', 'color', 'sortOrder', 'isVisible', 'myRights'];
-
-interface JmapAddress {
-  name: string | null;
-  email: string;
-}
-
-interface JmapPart {
-  partId: string | null;
-  blobId: string | null;
-  size: number;
-  name: string | null;
-  type: string;
-  cid: string | null;
-  disposition: string | null;
-}
-
-/** Every instance, topmost first: the first is the one the receiving server added (authentication.ts). */
-const AUTHENTICATION_RESULTS = 'header:Authentication-Results:asText:all';
-
-interface JmapEmail {
-  size: number;
-  'header:List-Id:asText'?: string | null;
-  id: string;
-  threadId: string;
-  mailboxIds: Record<string, boolean>;
-  keywords: Record<string, boolean>;
-  from: JmapAddress[] | null;
-  to: JmapAddress[] | null;
-  cc: JmapAddress[] | null;
-  bcc: JmapAddress[] | null;
-  replyTo: JmapAddress[] | null;
-  subject: string | null;
-  preview: string;
-  receivedAt: string;
-  messageId: string[] | null;
-  references: string[] | null;
-  attachments: JmapPart[];
-  textBody: JmapPart[];
-  /** Part list only: the HTML values are fetched when a message is opened. */
-  htmlBody: JmapPart[];
-  bodyValues: Record<string, { value: string; isTruncated?: boolean }>;
-  'header:List-Unsubscribe:asRaw': string | null;
-  'header:Precedence:asText': string | null;
-  'header:Delivered-To:asAddresses:all'?: JmapAddress[][] | null;
-  'header:X-Original-To:asAddresses:all'?: JmapAddress[][] | null;
-}
-
-/** RFC 9425 quota, the fields the app reads. */
-interface JmapQuota {
-  resourceType: string;
-  used: number;
-  hardLimit: number;
-}
-
-/** Storage to show: of the size limits (octets), the one closest to being reached. */
-function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
-  const sizes = quotas.filter((q) => q.resourceType === 'octets' && q.hardLimit > 0);
-  if (sizes.length === 0) {
-    return null;
-  }
-  const tightest = sizes.reduce((a, b) => (b.used / b.hardLimit > a.used / a.hardLimit ? b : a));
-  return { used: tightest.used, limit: tightest.hardLimit };
-}
-
-/** What is kept of a message between loads: its list fields. */
-type Cached = Omit<JmapEmail, 'textBody' | 'htmlBody' | 'bodyValues'> & { hasHtml: boolean };
-
-const EMAIL_PROPERTIES = [
-  'size',
-  'header:List-Id:asText',
-  'id',
-  'threadId',
-  'mailboxIds',
-  'keywords',
-  'from',
-  'to',
-  'cc',
-  'bcc',
-  'replyTo',
-  'subject',
-  'preview',
-  'receivedAt',
-  'messageId',
-  'references',
-  'attachments',
-  // Part list only, to know whether there is an HTML version.
-  'htmlBody',
-  'header:List-Unsubscribe:asRaw',
-  'header:Precedence:asText',
-  // Which of the person's addresses a message came through, to answer from it.
-  'header:Delivered-To:asAddresses:all',
-  'header:X-Original-To:asAddresses:all',
-];
-
-/** JMAP mailbox roles (RFC 8621) behind the app's folders. */
-const ROLES: Record<Exclude<StorageFolder, 'personal'>, string> = {
-  inbox: 'inbox',
-  drafts: 'drafts',
-  sent: 'sent',
-  archive: 'archive',
-  spam: 'junk',
-  trash: 'trash',
-};
-
-/** When a message sits in several role mailboxes, the first one wins. */
-const FOLDER_PRIORITY: Exclude<StorageFolder, 'personal'>[] = ['drafts', 'trash', 'spam', 'inbox', 'sent', 'archive'];
-
-/** Marks, in the app's metadata, the folder a person keeps personal (sync/src/delegation.rs reads it). */
-const PERSONAL_KEY = 'personal';
-
-/** The server advertises absolute URLs for its public hostname: keep only the path, on our origin. */
-const onOrigin = (url: string) => url.replace(/^[a-z]+:\/\/[^/]+/i, '');
-
-function htmlToText(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  return (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
-}
-
-const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-
-function toCached({ htmlBody, ...email }: Omit<JmapEmail, 'textBody' | 'bodyValues'>): Cached {
-  return { ...email, hasHtml: htmlBody.some((part) => part.type === 'text/html') };
-}
-
-/** Bytes as a string of one character each (0 to 255), which any charset survives unchanged. */
-function bytesToText(bytes: Uint8Array): string {
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return text;
-}
-
-/** The text parts of a message, the HTML ones turned into text. */
-
-function textOf({ textBody, bodyValues }: Pick<JmapEmail, 'textBody' | 'bodyValues'>): string {
-  return textBody
-    .map((part) => {
-      const value = (part.partId && bodyValues[part.partId]?.value) || '';
-      return part.type === 'text/html' ? htmlToText(value) : value;
-    })
-    .join('\n\n')
-    .trim();
-}
-
-/** The inbox tab kept in a message's keywords; undefined when not sorted yet. */
-function categoryIn(keywords: Record<string, boolean>): Category | undefined {
-  if (!keywords[SORTED_KEYWORD]) {
-    return undefined;
-  }
-  const found = Object.entries(CATEGORY_KEYWORDS).find(([, keyword]) => keywords[keyword]);
-  return found ? (found[0] as Category) : 'primary';
-}
-
-/** Messages sorted per request by the inbox sort. */
-const SORT_BATCH = 500;
-
-/** The headers sorting reads. */
-function headersOf(
-  e: Pick<
-    JmapEmail,
-    | 'header:List-Id:asText'
-    | 'header:List-Unsubscribe:asRaw'
-    | 'header:Precedence:asText'
-    | 'header:Delivered-To:asAddresses:all'
-    | 'header:X-Original-To:asAddresses:all'
-  >,
-): Email['headers'] {
-  const precedence = e['header:Precedence:asText']?.trim().toLowerCase();
-  const deliveredTo = [
-    ...(e['header:Delivered-To:asAddresses:all'] ?? []),
-    ...(e['header:X-Original-To:asAddresses:all'] ?? []),
-  ]
-    .flat()
-    .map((a) => a.email);
-  return {
-    listId: e['header:List-Id:asText'] ?? undefined,
-    listUnsubscribe: Boolean(e['header:List-Unsubscribe:asRaw']),
-    precedence: precedence === 'bulk' || precedence === 'list' ? precedence : undefined,
-    deliveredTo: deliveredTo.length > 0 ? deliveredTo : undefined,
-  };
-}
-
-const toContact = (a: JmapAddress): Contact => ({ name: a.name || a.email.split('@')[0], email: a.email });
-const toAddress = (c: Contact): JmapAddress => ({ name: c.name || null, email: c.email });
-
-const chunks = <T>(list: T[], size: number) =>
-  Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /**
  * Opens a JMAP session with the signed-in user's token, on one of their mail accounts: their own by
  * default, or the shared mailbox of one of their groups.
  */
 export async function connectJmap(auth: AuthSession, openAccountId?: string): Promise<MailSource> {
-  /**
-   * fetch with the access token; a 401 renews it once, then gives up with AuthError, as does the
-   * mail server's 403 (account disabled).
-   */
-  async function authFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
-    const headers = new Headers(init.headers);
-    headers.set('authorization', await auth.authorization());
-    const res = await fetch(url, { ...init, headers });
-    // The mail server refuses a valid token once the account is disabled: signed out, as when
-    // the session ends. Amana's backend answers 403 to non-admins, which is not that.
-    if (res.status === 403 && !url.startsWith('/api/')) {
-      throw new AuthError();
-    }
-    if (res.status !== 401) {
-      return res;
-    }
-    if (!retry) {
-      throw new AuthError();
-    }
-    await auth.renew();
-    return authFetch(url, init, false);
-  }
-
-  const response = await authFetch('/jmap/session');
-  if (!response.ok) {
-    throw new Error(`JMAP session: ${response.status}`);
-  }
-  const raw = await response.json();
-  const session: JmapSession = {
-    apiUrl: onOrigin(raw.apiUrl),
-    uploadUrl: onOrigin(raw.uploadUrl),
-    downloadUrl: onOrigin(raw.downloadUrl),
-    eventSourceUrl: onOrigin(raw.eventSourceUrl),
-    accountId: openAccountId ?? raw.primaryAccounts[MAIL],
-    maxObjectsInGet: raw.capabilities[CORE]?.maxObjectsInGet ?? 500,
-    maxObjectsInSet: raw.capabilities[CORE]?.maxObjectsInSet ?? 500,
-    maxCallsInRequest: raw.capabilities[CORE]?.maxCallsInRequest ?? 16,
-    maxConcurrentRequests: Math.max(1, raw.capabilities[CORE]?.maxConcurrentRequests ?? 4),
-  };
-  const { accountId } = session;
+  const jmap = await openJmap(auth, openAccountId);
+  const {
+    raw,
+    session,
+    accountId,
+    authFetch,
+    post,
+    request,
+    getEach,
+    requestAll,
+    getMany,
+    queryAll,
+    answerOf,
+    answerOrNull,
+    upload,
+    download,
+  } = jmap;
   const hasMetadata = METADATA in raw.capabilities;
   const hasPrincipals = PRINCIPALS in raw.capabilities;
   const hasQuota = QUOTA in raw.capabilities;
@@ -581,163 +137,6 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** Mailboxes named after the people and groups they belong to, once principals are read. */
   let accounts: MailAccount[] = mailAccounts.map((a) => ({ ...a, name: a.email.split('@')[0] }));
 
-  /**
-   * Requests waiting for one of the server's places (maxConcurrentRequests): lists, counts, changes
-   * and pushes are asked together, and the server refuses those past its limit rather than queue them.
-   */
-  let running = 0;
-  const waiting: (() => void)[] = [];
-  async function withPlace<T>(run: () => Promise<T>): Promise<T> {
-    if (running >= session.maxConcurrentRequests) {
-      await new Promise<void>((resolve) => waiting.push(resolve));
-    } else {
-      running++;
-    }
-    try {
-      return await run();
-    } finally {
-      // The place goes straight to the next one waiting, if any.
-      const next = waiting.shift();
-      if (next) {
-        next();
-      } else {
-        running--;
-      }
-    }
-  }
-
-  /** One request; UnavailableError when the server can't be reached or can't take it now. */
-  function postOnce(using: string[], calls: Invocation[], init: RequestInit): Promise<Invocation[]> {
-    return withPlace(() => postNow(using, calls, init));
-  }
-
-  async function postNow(using: string[], calls: Invocation[], init: RequestInit): Promise<Invocation[]> {
-    let res: Response;
-    try {
-      res = await authFetch(session.apiUrl, {
-        ...init,
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ using: [CORE, ...using], methodCalls: calls }),
-      });
-    } catch (error) {
-      // fetch fails with a TypeError when the network does.
-      if (error instanceof TypeError) {
-        throw new UnavailableError(`JMAP: ${error.message}`);
-      }
-      throw error;
-    }
-    if (res.status === 429 || res.status >= 500) {
-      throw new UnavailableError(`JMAP ${res.status}`, retryAfterOf(res));
-    }
-    if (!res.ok) {
-      const text = await res.text();
-      // Another tab of the person's took the server's places meanwhile: a moment later, there is room.
-      if (/"limit"\s*:\s*"maxConcurrentRequests"/.test(text)) {
-        throw new UnavailableError(`JMAP ${res.status}`, 250);
-      }
-      throw new Error(`JMAP ${res.status}: ${text}`);
-    }
-    return ((await res.json()) as { methodResponses: Invocation[] }).methodResponses;
-  }
-
-  /**
-   * A request. Reads are tried again a few times when the server is out of reach for a moment: they
-   * change nothing, so asking twice is harmless. Writes are left to the caller (useMailbox queues them).
-   */
-  async function post(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Invocation[]> {
-    const reads = !init.keepalive && calls.every(([name]) => READ_METHOD.test(name));
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await postOnce(using, calls, init);
-      } catch (error) {
-        if (!reads || !(error instanceof UnavailableError) || attempt >= READ_RETRIES) {
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, error.retryAfter ?? 500 * 2 ** attempt));
-      }
-    }
-  }
-
-  async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {
-    const methodResponses = await post(using, calls, init);
-    return methodResponses.map(([name, args]) => {
-      if (name === 'error') {
-        throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
-      }
-      for (const key of ['notCreated', 'notUpdated', 'notDestroyed']) {
-        if (!args[key]) {
-          continue;
-        }
-        const refusals = Object.values(args[key] as Record<string, { description?: string }>);
-        const Refused =
-          name === 'EmailSubmission/set' && refusals.some((r) => /\b4\.4\.5\b/.test(r.description ?? ''))
-            ? SendLimitError
-            : Error;
-        throw new Refused(`JMAP ${name} ${key}: ${JSON.stringify(args[key])}`);
-      }
-      return args;
-    });
-  }
-
-  /**
-   * Gets, one per account, in as many requests as the server's limit on calls needs: an account the
-   * server will not answer this method for comes back as null, and the others still do. (A colleague's
-   * delegated mailbox is listed with calendars, but only its mail folders are shared.)
-   */
-  async function getEach(using: string[], calls: Invocation[]): Promise<(Args | null)[]> {
-    const results: (Args | null)[] = [];
-    for (const batch of chunks(calls, session.maxCallsInRequest)) {
-      for (const [name, args] of await post(using, batch)) {
-        if (name !== 'error') {
-          results.push(args);
-        } else if (args.type === 'accountNotSupportedByMethod' || args.type === 'forbidden') {
-          results.push(null);
-        } else {
-          throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
-        }
-      }
-    }
-    return results;
-  }
-
-  /** Independent calls, in as many requests as the server's limit on calls needs. */
-  async function requestAll(using: string[], calls: Invocation[]): Promise<Args[]> {
-    const results: Args[] = [];
-    for (const batch of chunks(calls, session.maxCallsInRequest)) {
-      results.push(...(await request(using, batch)));
-    }
-    return results;
-  }
-
-  /** Objects by id, as many per call and calls per request as the server allows. */
-  async function getMany<T>(
-    ids: string[],
-    args: Args,
-    { method = 'Email/get', using = [MAIL], account = accountId } = {},
-  ): Promise<T[]> {
-    const calls: Invocation[] = chunks(ids, session.maxObjectsInGet).map((chunk, i) => [
-      method,
-      { accountId: account, ids: chunk, ...args },
-      `g${i}`,
-    ]);
-    return (await requestAll(using, calls)).flatMap((result) => result.list as T[]);
-  }
-
-  /** Every id a query finds, by pages when the server returns fewer than it found. */
-  async function queryAll(method: string, using: string[], args: Args, from = 0): Promise<string[]> {
-    const ids: string[] = [];
-    for (;;) {
-      const position = from + ids.length;
-      const [result] = await request(using, [[method, { ...args, position, calculateTotal: true }, 'q']]);
-      const page = result.ids as string[];
-      ids.push(...page);
-      if (page.length === 0 || from + ids.length >= ((result.total as number | undefined) ?? 0)) {
-        return ids;
-      }
-    }
-  }
-
   const getEmails = async (ids: string[]) =>
     (await getMany<JmapEmail>(ids, { properties: EMAIL_PROPERTIES })).map(toCached);
 
@@ -763,6 +162,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** Messages known locally, and the server state they reflect. */
   const cache = new Map<string, Cached>();
   let emailState: string | null = null;
+  const { categoryFilter, filterOf } = listFilters(roleMailbox, () => mailboxes.filter(isLabel));
+  const { texts, exportPersonal, html, image, original, unsubscribeOptions, unsubscribe } = messageApi(
+    jmap,
+    roleMailbox,
+  );
 
   /** The other mailboxes' inboxes, for their unread counts in the sidebar. */
   const otherInboxCalls = () =>
@@ -886,30 +290,6 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     }
     return ids;
   }
-
-  /** The answer to one call of a request, by its id; JMAP errors as thrown errors, with their type. */
-  function answerOf(responses: Invocation[], callId: string): Args {
-    const found = responses.find(([, , id]) => id === callId);
-    if (!found) {
-      throw new Error(`JMAP: no answer to ${callId}`);
-    }
-    const [name, args] = found;
-    if (name === 'error') {
-      throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
-    }
-    return args;
-  }
-
-  /** The same, null when the server would not answer it (an account it won't open). */
-  function answerOrNull(responses: Invocation[], callId: string): Args | null {
-    try {
-      return answerOf(responses, callId);
-    } catch {
-      return null;
-    }
-  }
-
-  const ref = (resultOf: string, name: string, path: string) => ({ resultOf, name, path });
 
   /**
    * Applies what changed on the server since the last load: the mailboxes, the messages, and the
@@ -1332,108 +712,6 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     };
   }
 
-  async function texts(ids: string[]): Promise<Record<string, string>> {
-    type Text = Pick<JmapEmail, 'id' | 'textBody' | 'bodyValues'>;
-    const properties = ['id', 'textBody', 'bodyValues'];
-    const list = await getMany<Text>(ids, { properties, fetchTextBodyValues: true, maxBodyValueBytes: 256_000 });
-    // The few longer ones in full: a draft resumed, then saved, would lose its end otherwise.
-    const truncated = list.filter((email) => Object.values(email.bodyValues).some((v) => v.isTruncated));
-    const whole =
-      truncated.length > 0
-        ? await getMany<Text>(
-            truncated.map((email) => email.id),
-            { properties, fetchTextBodyValues: true },
-          )
-        : [];
-    return Object.fromEntries([...list, ...whole].map((email) => [email.id, textOf(email)]));
-  }
-
-  /** Spam and trash: left out of every list but their own. */
-  function excludeFolders(folders: StorageFolder[]): Args {
-    const conditions = folders.flatMap((f) => {
-      const id = roleMailbox(f);
-      return id ? [{ inMailbox: id }] : [];
-    });
-    return conditions.length ? { operator: 'NOT', conditions } : {};
-  }
-
-  /** The messages of a folder, label or "all mail"; null when it doesn't exist. */
-  function scopeFilter(scope: Scope): Args | null {
-    if (scope === 'anywhere') {
-      return {};
-    }
-    if (scope === 'allExceptSpam') {
-      return excludeFolders(['spam']);
-    }
-    if (scope === 'allExceptTrash') {
-      return excludeFolders(['trash']);
-    }
-    if (scope === 'all') {
-      return excludeFolders(['spam', 'trash']);
-    }
-    if (scope === 'starred') {
-      return { operator: 'AND', conditions: [{ hasKeyword: '$flagged' }, excludeFolders(['spam', 'trash'])] };
-    }
-    const label = labelOf(scope);
-    if (label) {
-      return { operator: 'AND', conditions: [{ inMailbox: label }, excludeFolders(['spam', 'trash'])] };
-    }
-    const id = roleMailbox(scope as StorageFolder);
-    return id ? { inMailbox: id } : null;
-  }
-
-  /**
-   * An inbox tab: its sort (keywords), the user's sender rules over it. Mail
-   * not sorted yet has no keyword: it counts as Primary, as the app shows it
-   * until sorted.
-   */
-  function categoryFilter(category: Category, rules: SenderRules): Args {
-    const senders = (keep: (c: Category) => boolean) =>
-      Object.entries(rules)
-        .filter(([, c]) => keep(c))
-        .map(([address]) => ({ from: address }));
-    const keywords = Object.values(CATEGORY_KEYWORDS).map((keyword) => ({ hasKeyword: keyword }));
-    const sorted =
-      category === 'primary' ? { operator: 'NOT', conditions: keywords } : { hasKeyword: CATEGORY_KEYWORDS[category] };
-    const elsewhere = senders((c) => c !== category);
-    const unruled =
-      elsewhere.length > 0
-        ? { operator: 'AND', conditions: [sorted, { operator: 'NOT', conditions: elsewhere }] }
-        : sorted;
-    const ruled = senders((c) => c === category);
-    return ruled.length > 0 ? { operator: 'OR', conditions: [...ruled, unruled] } : unruled;
-  }
-
-  /**
-   * A list query as a JMAP filter; null when nothing can match. Searches go
-   * through the whole text on the server. Note: Stalwart matches accents as
-   * typed ("equipe" doesn't find "équipe"); the app adds its own
-   * accent-insensitive match on what it has loaded.
-   */
-  function filterOf({ scope, category, search, rules = {}, now = Date.now() }: ListQuery): Args | null {
-    const conditions = [
-      scopeFilter(scope),
-      ...(category ? [categoryFilter(category.id, category.rules)] : []),
-      ...(search
-        ? [
-            searchFilter(
-              search,
-              {
-                labels: mailboxes.filter(isLabel),
-                folder: roleMailbox,
-                category: (id) => categoryFilter(id, rules),
-              },
-              now,
-            ),
-          ]
-        : []),
-    ];
-    if (conditions.includes(null)) {
-      return null;
-    }
-    return conditions.length === 1 ? (conditions[0] as Args) : { operator: 'AND', conditions };
-  }
-
   /**
    * A page of a list in one request (RFC 8620 §3.7 back-references): the conversations' newest
    * matching messages (every matching message when rows are messages), their threads, and every
@@ -1566,189 +844,6 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       ? { total: total(perTab.length), unread: total(perTab.length + 1) }
       : { total: 0, unread: 0 };
     return { views, categories, list };
-  }
-
-  async function upload(file: File): Promise<{ blobId: string; type: string }> {
-    const res = await authFetch(session.uploadUrl.replace('{accountId}', accountId), {
-      method: 'POST',
-      headers: { 'content-type': file.type || 'application/octet-stream' },
-      body: file,
-    });
-    if (!res.ok) {
-      throw new Error(`Upload ${file.name}: ${res.status}`);
-    }
-    return res.json();
-  }
-
-  /** An upload that says how far it got: fetch cannot, XMLHttpRequest can. */
-  async function uploadWithProgress(
-    file: File,
-    progress: (done: number) => void,
-    signal: AbortSignal,
-    retry = true,
-  ): Promise<Uploaded> {
-    const authorization = await auth.authorization();
-    const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', session.uploadUrl.replace('{accountId}', accountId));
-      xhr.setRequestHeader('authorization', authorization);
-      xhr.setRequestHeader('content-type', file.type || 'application/octet-stream');
-      xhr.upload.onprogress = (event) => event.lengthComputable && progress(event.loaded / event.total);
-      xhr.onload = () => resolve({ status: xhr.status, body: xhr.responseText });
-      xhr.onerror = () => reject(new Error(`Upload ${file.name}: network error`));
-      xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
-      signal.addEventListener('abort', () => xhr.abort(), { once: true });
-      xhr.send(file);
-    });
-    if (response.status === 401 && retry) {
-      await auth.renew();
-      return uploadWithProgress(file, progress, signal, false);
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new AuthError();
-    }
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(`Upload ${file.name}: ${response.status}`);
-    }
-    progress(1);
-    return JSON.parse(response.body);
-  }
-
-  async function download(attachment: Attachment): Promise<Blob> {
-    if (attachment.file) {
-      return attachment.file;
-    }
-    if (!attachment.blobId) {
-      throw new Error(`${attachment.name} has no content`);
-    }
-    const type = attachment.type || 'application/octet-stream';
-    const url = session.downloadUrl
-      .replace('{accountId}', encodeURIComponent(accountId))
-      .replace('{blobId}', encodeURIComponent(attachment.blobId))
-      .replace('{name}', encodeURIComponent(attachment.name))
-      .replace('{type}', encodeURIComponent(type));
-    const res = await authFetch(url);
-    if (!res.ok) {
-      throw new Error(`Download ${attachment.name}: ${res.status}`);
-    }
-    return res.blob();
-  }
-
-  async function exportPersonal(): Promise<Blob> {
-    const personal = roleMailbox('personal');
-    if (!personal) {
-      return new Blob([], { type: 'application/mbox' });
-    }
-    const ids = await queryAll('Email/query', [MAIL], { accountId, filter: { inMailbox: personal } });
-    const found = await getMany<{ blobId: string; receivedAt: string }>(ids, { properties: ['blobId', 'receivedAt'] });
-    found.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
-    const messages = [];
-    for (const { blobId, receivedAt } of found) {
-      const raw = await download({ name: 'message.eml', type: 'message/rfc822', size: 0, blobId });
-      messages.push({ raw: bytesToText(new Uint8Array(await raw.arrayBuffer())), date: new Date(receivedAt) });
-    }
-    // Back to the very bytes: a message in another charset than UTF-8 comes out as it came in.
-    const mbox = toMbox(messages);
-    return new Blob([Uint8Array.from(mbox, (char) => char.charCodeAt(0))], { type: 'application/mbox' });
-  }
-
-  /** The HTML parts of one message, object URLs for the inline images it references, and whether its sender was verified. */
-  async function html(email: Email): Promise<MessageHtml> {
-    const [result] = await request(
-      [MAIL],
-      [
-        [
-          'Email/get',
-          {
-            accountId,
-            ids: [email.id],
-            properties: ['htmlBody', 'attachments', 'bodyValues', AUTHENTICATION_RESULTS],
-            fetchHTMLBodyValues: true,
-            maxBodyValueBytes: 5_000_000,
-          },
-          'h',
-        ],
-      ],
-    );
-    const [message] = result.list as (Pick<JmapEmail, 'htmlBody' | 'attachments' | 'bodyValues'> & {
-      [AUTHENTICATION_RESULTS]: string[] | null;
-    })[];
-    if (!message) {
-      throw new Error(`Message ${email.id} not found`);
-    }
-    const value = (part: JmapPart) => (part.partId && message.bodyValues[part.partId]?.value) || '';
-    // A mixed message can interleave plain text parts with the HTML ones.
-    const content = message.htmlBody
-      .filter((part) => part.type === 'text/html' || part.type === 'text/plain')
-      .map((part) => (part.type === 'text/html' ? value(part) : `<pre>${escapeHtml(value(part))}</pre>`))
-      .join('\n');
-
-    // Only the images the HTML refers to are downloaded. One that fails is left out, not the message.
-    // Raster images only: any other part (HTML, SVG) would be served by the app's origin (images.ts).
-    const referenced = new Map<string, JmapPart>();
-    for (const part of [...message.htmlBody, ...message.attachments]) {
-      const cid = part.cid?.replace(/^<|>$/g, '');
-      if (cid && part.blobId && rasterType(part.type) && content.includes(`cid:${cid}`)) {
-        referenced.set(cid, part);
-      }
-    }
-    const inline: Record<string, string> = {};
-    await Promise.all(
-      [...referenced].map(async ([cid, part]) => {
-        try {
-          const blob = await download({
-            name: part.name ?? cid,
-            size: part.size,
-            type: part.type,
-            blobId: part.blobId ?? '',
-          });
-          const image = rasterImage(blob, part.type);
-          if (image) {
-            inline[cid] = URL.createObjectURL(image);
-          }
-        } catch (error) {
-          console.warn(`Inline image ${cid} unavailable`, error);
-        }
-      }),
-    );
-    return { html: content, inline, unverified: failedAuthentication(message[AUTHENTICATION_RESULTS]) };
-  }
-
-  async function image(url: string): Promise<Blob> {
-    const res = await authFetch(`/api/image?url=${encodeURIComponent(url)}`);
-    if (!res.ok) {
-      throw new Error(`Image: ${res.status}`);
-    }
-    return res.blob();
-  }
-
-  async function original(email: Email): Promise<string> {
-    const [found] = await getMany<{ blobId: string }>([email.id], { properties: ['blobId'] });
-    if (!found) {
-      throw new Error(`Message ${email.id} not found`);
-    }
-    const raw = await download({ name: 'message.eml', type: 'message/rfc822', size: 0, blobId: found.blobId });
-    // Mostly ASCII, encoded parts included: shown as UTF-8, a stray byte as a replacement character.
-    return new TextDecoder().decode(await raw.arrayBuffer());
-  }
-
-  async function unsubscribeOptions(email: Email): Promise<Unsubscribe | null> {
-    const urls = 'header:List-Unsubscribe:asURLs';
-    const post = 'header:List-Unsubscribe-Post:asText';
-    type Found = { [urls]: string[] | null; [post]: string | null };
-    const [found] = await getMany<Found>([email.id], { properties: [urls, post] });
-    return found ? unsubscribeFrom(found[urls], found[post]) : null;
-  }
-
-  async function unsubscribe(url: string): Promise<void> {
-    const res = await authFetch('/api/unsubscribe', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url }),
-    });
-    if (!res.ok) {
-      throw new Error(`Unsubscribe: ${res.status}`);
-    }
   }
 
   /**
@@ -2142,530 +1237,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     return { admin: info.admin, shared, storage, manageUrl: ACCOUNT_URL };
   }
 
-  /** Amana's backend, on the app's origin like the mail server, with the same token. */
-  async function backend(method: string, path: string, body?: unknown): Promise<Response> {
-    const res = await authFetch(path.startsWith('/') ? `/api${path}` : `/api/admin/${path}`, {
-      method,
-      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (res.ok) {
-      return res;
-    }
-    if (res.status === 403) {
-      throw new ForbiddenError();
-    }
-    const reply: { error?: string; reason?: string } = await res.json().catch(() => ({}));
-    const detail = reply.error ?? '';
-    const refusal: AdminRefusal =
-      reply.reason && REFUSALS.includes(reply.reason as AdminRefusal)
-        ? (reply.reason as AdminRefusal)
-        : res.status === 409
-          ? method === 'PATCH'
-            ? 'self'
-            : 'taken'
-          : res.status === 422
-            ? 'invalid'
-            : res.status === 404
-              ? 'missing'
-              : 'failed';
-    throw new AdminError(refusal, detail || `Backend ${res.status}`);
-  }
-
-  const admin: AdminApi = {
-    directory: async () => (await backend('GET', 'directory')).json(),
-    createUser: async (user) => void (await backend('POST', 'users', user)),
-    setEnabled: async (id, enabled) => void (await backend('PATCH', `users/${encodeURIComponent(id)}`, { enabled })),
-    resetPassword: async (id, password) =>
-      void (await backend('POST', `users/${encodeURIComponent(id)}/password`, { password })),
-    setMember: async (group, user, member) =>
-      void (await backend(
-        member ? 'PUT' : 'DELETE',
-        `groups/${encodeURIComponent(group)}/members/${encodeURIComponent(user)}`,
-      )),
-    setLimit: async (id, limit) => void (await backend('PUT', `storage/${encodeURIComponent(id)}`, { limit })),
-    setAliases: async (id, aliases) => void (await backend('PUT', `aliases/${encodeURIComponent(id)}`, { aliases })),
-    domains: async () => ((await (await backend('GET', 'domains')).json()) as { domains: AdminDomain[] }).domains,
-    checkDomain: async (id) =>
-      ((await (await backend('GET', `domains/${encodeURIComponent(id)}/check`)).json()) as { records: AdminDnsCheck[] })
-        .records,
-    createDomain: async (name) => void (await backend('POST', 'domains', { name })),
-    deleteDomain: async (id) => void (await backend('DELETE', `domains/${encodeURIComponent(id)}`)),
-    planDeparture: async (id, plan) => void (await backend('PUT', `users/${encodeURIComponent(id)}/departure`, plan)),
-    cancelDeparture: async (id) => void (await backend('DELETE', `users/${encodeURIComponent(id)}/departure`)),
-    setDelegates: async (id, delegates) =>
-      void (await backend('PUT', `users/${encodeURIComponent(id)}/delegates`, { delegates })),
-    createGroup: async (name) => void (await backend('POST', 'groups', { name })),
-    deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
-  };
-
-  // Accounts with calendars: the person's own, and those of the groups and colleagues sharing theirs.
-  const ownCalendarsId: string | undefined = raw.primaryAccounts[CALENDARS];
-  const calendarAccounts = Object.entries(raw.accounts as Record<string, { name: string; accountCapabilities: object }>)
-    .filter(([, account]) => CALENDARS in account.accountCapabilities)
-    .map(([id, account]) => ({ id, name: account.name, own: id === ownCalendarsId }));
-
-  /** The person's addresses as a participant, the default one first: fetched once. */
-  let participantAddresses: Promise<Contact[]> | null = null;
-  const participantIdentities = () => {
-    participantAddresses ??= (async () => {
-      if (!ownCalendarsId) {
-        return [];
-      }
-      const [result] = await request([CALENDARS], [['ParticipantIdentity/get', { accountId: ownCalendarsId }, 'p']]);
-      return (result.list as { name?: string; calendarAddress: string; isDefault?: boolean }[])
-        .sort((a, b) => Number(b.isDefault ?? false) - Number(a.isDefault ?? false))
-        .map((p) => ({ name: p.name ?? '', email: addressOf(p.calendarAddress) }));
-    })().catch((error) => {
-      participantAddresses = null;
-      throw error;
-    });
-    return participantAddresses;
-  };
-  const setEvent = async (accountId: string, change: Args) => {
-    // Invitations, changes and cancellations reach the participants, when there are some.
-    await request([CALENDARS], [['CalendarEvent/set', { accountId, sendSchedulingMessages: true, ...change }, 's']]);
-  };
-
-  /** The event a message carries, as the mail server reads it from the message's own mailbox. */
-  const parsedOf = async (email: Email): Promise<JmapEvent | null> => {
-    const part = email.attachments?.find((a) => isCalendarPart(a) && a.blobId);
-    if (!part?.blobId) {
-      return null;
-    }
-    const [parsed] = await request(
-      [CALENDARS, CALENDARS_PARSE],
-      [['CalendarEvent/parse', { accountId, blobIds: [part.blobId] }, 'p']],
-    );
-    return ((parsed.parsed as Record<string, JmapEvent[]> | null)?.[part.blobId] ?? [])[0] ?? null;
-  };
-
-  /** The event of this UID in the person's own calendars (where the server puts invitations), if there. */
-  const storedOf = async (uid: string): Promise<JmapEvent | undefined> => {
-    if (!ownCalendarsId) {
-      return undefined;
-    }
-    const [, got] = await request(
-      [CALENDARS],
-      [
-        ['CalendarEvent/query', { accountId: ownCalendarsId, filter: { uid } }, 'q'],
-        [
-          'CalendarEvent/get',
-          { accountId: ownCalendarsId, '#ids': { resultOf: 'q', name: 'CalendarEvent/query', path: '/ids' } },
-          'g',
-        ],
-      ],
-    );
-    return (got.list as JmapEvent[])[0];
-  };
-
-  /** An event's place in Amana's calendar routes: its account and id. */
-  const eventPath = (event: CalendarEvent) => `${encodeURIComponent(event.accountId)}/${encodeURIComponent(event.id)}`;
-
-  /** A change of the calendar made by Amana's server, which says why when it refuses. */
-  async function calendarWrite(method: string, route: string, body?: unknown): Promise<void> {
-    const res = await authFetch(`/api/calendar/${route}`, {
-      method,
-      ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-    });
-    if (!res.ok) {
-      const refusal = (await res.json().catch(() => null)) as { error?: string; description?: string } | null;
-      throw new Error(
-        `Calendar ${method} ${route}: ${res.status} ${refusal?.description || refusal?.error || ''}`.trim(),
-      );
-    }
-  }
-
-  /** Events of these calendars from Amana's server: the occurrences of a period, or those a search finds. */
-  async function calendarEvents(
-    route: 'occurrences' | 'search',
-    shown: Calendar[],
-    params: Record<string, string>,
-  ): Promise<CalendarEvent[]> {
-    const query = new URLSearchParams({ ...params, calendars: shown.map((c) => `${c.accountId}/${c.id}`).join(',') });
-    const res = await authFetch(`/api/calendar/${route}?${query}`);
-    if (!res.ok) {
-      throw new Error(`Calendar ${route}: ${res.status}`);
-    }
-    return ((await res.json()) as { events: CalendarEvent[] }).events;
-  }
-
-  const calendars: CalendarApi = {
-    async list() {
-      const results = await getEach(
-        [CALENDARS],
-        calendarAccounts.map(({ id }, i) => [
-          'Calendar/get',
-          { accountId: id, properties: CALENDAR_PROPERTIES },
-          `c${i}`,
-        ]),
-      );
-      return calendarAccounts
-        .flatMap((account, i) =>
-          ((results[i]?.list ?? []) as JmapCalendar[])
-            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name))
-            .map(
-              (c): Calendar => ({
-                id: c.id,
-                accountId: account.id,
-                name: c.name,
-                color: c.color ?? null,
-                visible: c.isVisible ?? true,
-                own: account.own,
-                owner: account.name,
-                editable: c.myRights?.mayAdmin ?? c.myRights?.mayDelete ?? account.own,
-              }),
-            ),
-        )
-        .sort((a, b) => Number(b.own) - Number(a.own));
-    },
-    async create(name, color) {
-      if (!ownCalendarsId) {
-        throw new Error('No calendar account in the session');
-      }
-      const [result] = await request(
-        [CALENDARS],
-        [['Calendar/set', { accountId: ownCalendarsId, create: { c: { name, color } } }, 's']],
-      );
-      const { id } = (result.created as Record<string, { id: string }>).c;
-      const account = calendarAccounts.find((a) => a.id === ownCalendarsId);
-      return {
-        id,
-        accountId: ownCalendarsId,
-        name,
-        color,
-        visible: true,
-        own: true,
-        owner: account?.name ?? '',
-        editable: true,
-      };
-    },
-    // The occurrences are computed by Amana's server (sync/src/recurrence.rs), from the events it
-    // reads with the person's token: repeating ones unfolded, overrides applied, in the zone shown.
-    async searchEvents(shown, text, zone) {
-      if (!shown.length) {
-        return [];
-      }
-      return calendarEvents('search', shown, { text, zone });
-    },
-    async events(shown, from, to, floatingZone) {
-      if (shown.length === 0) {
-        return [];
-      }
-      return calendarEvents('occurrences', shown, {
-        from: from.toISOString(),
-        to: to.toISOString(),
-        zone: floatingZone,
-      });
-    },
-    // Made, changed, removed and answered by Amana's server (sync/src/event.rs): it keeps what the
-    // form cannot show, moves a series' changed occurrences along, and tells those invited.
-    async createEvent(next) {
-      const { calendar, ...event } = next;
-      await calendarWrite('POST', 'events', { calendar: `${calendar.accountId}/${calendar.id}`, event });
-    },
-    async updateEvent(event, next, scope) {
-      const { calendar, ...form } = next;
-      await calendarWrite('PATCH', `events/${eventPath(event)}`, {
-        event: form,
-        ...(calendar.accountId === event.accountId && { calendar: `${calendar.accountId}/${calendar.id}` }),
-        ...(event.occurrence && scope === 'occurrence' && { occurrence: event.occurrence, scope }),
-      });
-    },
-    async deleteEvent(event, scope) {
-      const one = event.occurrence && scope === 'occurrence';
-      const query = one ? `?${new URLSearchParams({ occurrence: event.occurrence ?? '', scope })}` : '';
-      await calendarWrite('DELETE', `events/${eventPath(event)}${query}`);
-    },
-    async fromMessage(email, floatingZone) {
-      const invited = await parsedOf(email);
-      if (!invited?.uid || !ownCalendarsId) {
-        return null;
-      }
-      const mine = (await participantIdentities()).map((p) => p.email);
-      // The server put the invitation in the person's own calendar: found there by its UID.
-      const event = await storedOf(invited.uid);
-      const calendar =
-        event && (await calendars.list()).find((c) => c.accountId === ownCalendarsId && event.calendarIds?.[c.id]);
-      // Not in the person's calendars: as the message has it, to be added.
-      const stored = event && calendar ? seriesOf(event, calendar, mine) : null;
-      return invitationOf(invited, stored, mine, floatingZone);
-    },
-    async importEvents(calendar, file) {
-      // Read by the mail server, whatever type the browser gave the file.
-      const { blobId } = await upload(new File([file], file.name, { type: 'text/calendar' }));
-      const [parsed] = await request(
-        [CALENDARS, CALENDARS_PARSE],
-        [['CalendarEvent/parse', { accountId, blobIds: [blobId] }, 'p']],
-      );
-      const events = ((parsed.parsed as Record<string, JmapEvent[]> | null)?.[blobId] ?? []) as JmapEvent[];
-      let added = 0;
-      let skipped = 0;
-      for (const batch of chunks(events, 50)) {
-        const create = Object.fromEntries(batch.map((e, i) => [`e${i}`, eventToAdd(e, calendar.id)]));
-        // Added, not sent: an import invites no one.
-        const [result] = await request(
-          [CALENDARS],
-          [['CalendarEvent/set', { accountId: calendar.accountId, create }, 's']],
-        );
-        added += Object.keys((result.created as object | null) ?? {}).length;
-        skipped += Object.keys((result.notCreated as object | null) ?? {}).length;
-      }
-      return { added, skipped };
-    },
-    async exportEvents(calendar) {
-      const ids = await queryAll('CalendarEvent/query', [CALENDARS], {
-        accountId: calendar.accountId,
-        filter: { inCalendar: calendar.id },
-      });
-      const events = await getMany<JmapEvent>(
-        ids,
-        {},
-        {
-          method: 'CalendarEvent/get',
-          using: [CALENDARS],
-          account: calendar.accountId,
-        },
-      );
-      return serializeIcs(events, calendar.name);
-    },
-    async acceptCounter(email) {
-      const parsed = await parsedOf(email);
-      if (!parsed?.uid) {
-        throw new Error('No proposal');
-      }
-      const stored = await storedOf(parsed.uid);
-      if (!stored || !ownCalendarsId) {
-        throw new Error('The event is gone');
-      }
-      const mine = (await participantIdentities()).map((p) => p.email);
-      // Those invited hear of the new time.
-      await setEvent(ownCalendarsId, { update: { [stored.id]: counterAccepted(parsed, stored, mine) } });
-    },
-    async declineCounter(email, note) {
-      const parsed = await parsedOf(email);
-      if (!parsed?.uid) {
-        throw new Error('No proposal');
-      }
-      const stored = await storedOf(parsed.uid);
-      if (!stored) {
-        throw new Error('The event is gone');
-      }
-      const proposer = Object.values(parsed.participants ?? {}).find((p) => !p.roles?.owner);
-      const proposerEmail = (proposer?.calendarAddress ?? proposer?.sendTo?.imip ?? '').replace(/^mailto:/i, '');
-      if (!proposerEmail) {
-        throw new Error('No one proposed it');
-      }
-      const organizer = (stored.organizerCalendarAddress ?? '').replace(/^mailto:/i, '') || me.email;
-      const ics = declineCounterIcs(stored, parsed, organizer, { email: proposerEmail, name: proposer?.name });
-      const blob = await upload(new File([ics], 'invite.ics', { type: 'text/calendar' }));
-      const drafts = roleMailbox('drafts');
-      const sent = roleMailbox('sent');
-      if (!drafts || !sent) {
-        throw new Error('No drafts or sent mailbox');
-      }
-      // The organizer's own address when the person has it, else theirs by default.
-      const from = identityOf({ name: '', email: organizer });
-      // Sent as any message the person writes: from the drafts, then filed in "sent" once accepted.
-      await request(
-        [MAIL, SUBMISSION],
-        [
-          [
-            'Email/set',
-            {
-              accountId,
-              create: {
-                d: {
-                  mailboxIds: { [drafts]: true },
-                  keywords: { $draft: true, $seen: true },
-                  from: [{ name: from?.name ?? me.name, email: from?.email ?? organizer }],
-                  to: [{ name: proposer?.name ?? null, email: proposerEmail }],
-                  subject: note.subject,
-                  bodyValues: { body: { value: note.text } },
-                  textBody: [{ partId: 'body', type: 'text/plain' }],
-                  attachments: [{ blobId: blob.blobId, type: 'text/calendar', name: 'invite.ics' }],
-                },
-              },
-            },
-            'e',
-          ],
-          [
-            'EmailSubmission/set',
-            {
-              accountId,
-              create: { s: { emailId: '#d', identityId: from?.id ?? '' } },
-              onSuccessUpdateEmail: {
-                '#s': { [`mailboxIds/${drafts}`]: null, [`mailboxIds/${sent}`]: true, 'keywords/$draft': null },
-              },
-            },
-            's',
-          ],
-        ],
-      );
-    },
-    async addFromMessage(email) {
-      const parsed = await parsedOf(email);
-      const calendar = (await calendars.list()).find((c) => c.own && c.editable);
-      if (!parsed || !calendar) {
-        throw new Error('Nothing to add');
-      }
-      // Added, not sent: the organizer hears from the person when they answer.
-      await request(
-        [CALENDARS],
-        [['CalendarEvent/set', { accountId: calendar.accountId, create: { e: eventToAdd(parsed, calendar.id) } }, 's']],
-      );
-    },
-    async respond(event, status, scope) {
-      if (!event.me) {
-        return;
-      }
-      await calendarWrite('POST', `events/${eventPath(event)}/answer`, {
-        status,
-        ...(event.occurrence && scope === 'occurrence' && { occurrence: event.occurrence, scope }),
-      });
-    },
-    async update(calendar, { name, color, visible }) {
-      const patch = { name, color, isVisible: visible };
-      await request(
-        [CALENDARS],
-        [['Calendar/set', { accountId: calendar.accountId, update: { [calendar.id]: patch } }, 'u']],
-      );
-    },
-  };
-
-  // The person's own address book: the cards they keep, in the address book the server made them.
+  const backend = backendOf(authFetch);
+  // The person's own address book.
   const ownContactsId: string | undefined = raw.primaryAccounts[CONTACTS];
-  /** Cards as last read, whole: a change keeps what the app does not show. */
-  const rawCards = new Map<string, JmapCard>();
-  let addressBookId: string | null = null;
-  const defaultAddressBook = async (account: string) => {
-    if (addressBookId) {
-      return addressBookId;
-    }
-    const [result] = await request([CONTACTS], [['AddressBook/get', { accountId: account }, 'a']]);
-    const books = result.list as { id: string; isDefault?: boolean }[];
-    const found = books.find((b) => b.isDefault) ?? books[0];
-    if (found) {
-      addressBookId = found.id;
-    } else {
-      const [created] = await request(
-        [CONTACTS],
-        [['AddressBook/set', { accountId: account, create: { b: { name: 'Contacts' } } }, 's']],
-      );
-      addressBookId = (created.created as Record<string, { id: string }>).b.id;
-    }
-    return addressBookId;
-  };
-  const setCard = async (account: string, change: Args) =>
-    (await request([CONTACTS], [['ContactCard/set', { accountId: account, ...change }, 's']]))[0];
-
-  /** The ids of the cards read, by uid: how a group names its members. */
-  const idsOfUids = () =>
-    new Map([...rawCards.values()].flatMap((card) => (card.uid ? [[card.uid, card.id] as const] : [])));
-  /**
-   * A card's fields as JMAP keeps them; of a group, its name whole and its members by uid (those of
-   * cards the app does not list, in another address book, kept).
-   */
-  const fieldsOf = (next: NewContactCard, previous?: JmapCard): Omit<JmapCard, 'id'> => {
-    const fields = jmapCardOf(next, previous);
-    if (next.kind !== 'group') {
-      return fields;
-    }
-    const known = new Set([...rawCards.values()].map((card) => card.uid));
-    const kept = Object.keys(previous?.members ?? {}).filter((uid) => !known.has(uid));
-    const chosen = (next.members ?? []).flatMap((id) => rawCards.get(id)?.uid ?? []);
-    return {
-      ...fields,
-      kind: 'group',
-      name: { ...previous?.name, full: next.givenName.trim(), components: undefined },
-      members: Object.fromEntries([...kept, ...chosen].map((uid) => [uid, true])),
-    };
-  };
-  /** The card with its photo read from the server when it keeps it as a blob: shown as data, as the page may not fetch it. */
-  async function withStoredPhoto(account: string, card: ContactCard, raw: JmapCard): Promise<ContactCard> {
-    const blobId = photoBlobOf(raw.media);
-    if (!blobId) {
-      return card;
-    }
-    try {
-      const url = session.downloadUrl
-        .replace('{accountId}', encodeURIComponent(account))
-        .replace('{blobId}', encodeURIComponent(blobId))
-        .replace('{name}', 'photo')
-        .replace('{type}', encodeURIComponent('application/octet-stream'));
-      const res = await authFetch(url);
-      if (!res.ok) {
-        return card;
-      }
-      const blob = await res.blob();
-      const type = Object.values(raw.media ?? {}).find((m) => m.blobId === blobId)?.mediaType ?? blob.type;
-      if (!/^image\//i.test(type)) {
-        return card;
-      }
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
-      return { ...card, photo: `data:${type};base64,${btoa(binary)}` };
-    } catch {
-      // Without its photo: the initials show.
-      return card;
-    }
-  }
-  /** A new card's uid, made here: a group may name it at once. */
-  const newUid = () => `urn:uuid:${crypto.randomUUID()}`;
-
-  const contacts = (account: string): ContactsApi => ({
-    async list() {
-      const ids = await queryAll('ContactCard/query', [CONTACTS], { accountId: account });
-      const cards = await getMany<JmapCard>(
-        ids,
-        { properties: CARD_PROPERTIES },
-        { method: 'ContactCard/get', using: [CONTACTS], account },
-      );
-      rawCards.clear();
-      for (const card of cards) {
-        rawCards.set(card.id, card);
-      }
-      const idOfUid = idsOfUids();
-      return sortCards(await Promise.all(cards.map((card) => withStoredPhoto(account, cardOf(card, idOfUid), card))));
-    },
-    async createMany(list) {
-      const book = await defaultAddressBook(account);
-      // A hundred a call: well within what servers take in one /set.
-      for (const batch of chunks(list, 100)) {
-        const create = Object.fromEntries(
-          batch.map((next, i) => [`c${i}`, { addressBookIds: { [book]: true }, uid: newUid(), ...fieldsOf(next) }]),
-        );
-        const result = await setCard(account, { create });
-        if (result.notCreated && Object.keys(result.notCreated as object).length > 0) {
-          throw new Error('Some cards were refused');
-        }
-      }
-    },
-    async create(next) {
-      const fields = { uid: newUid(), ...fieldsOf(next) };
-      const card = { addressBookIds: { [await defaultAddressBook(account)]: true }, ...fields };
-      const result = await setCard(account, { create: { c: card } });
-      const id = (result.created as Record<string, { id: string }>).c.id;
-      const created = { id, ...fields };
-      rawCards.set(id, created);
-      return cardOf(created, idsOfUids());
-    },
-    async update(card, next) {
-      const patch = fieldsOf(next, rawCards.get(card.id));
-      await setCard(account, { update: { [card.id]: patch } });
-      const updated = { ...rawCards.get(card.id), id: card.id, ...patch };
-      rawCards.set(card.id, updated);
-      return cardOf(updated, idsOfUids());
-    },
-    async remove(card) {
-      await setCard(account, { destroy: [card.id] });
-      rawCards.delete(card.id);
-    },
-    directory: async () => withGroupNames(await (await backend('GET', '/directory')).json()),
-  });
 
   const setSignature = async (identity: Contact, signature: string) => {
     const found = identities.find((i) => sameAddress(i, identity));
@@ -2681,170 +1255,19 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     found.signature = signature;
   };
 
-  // The automatic reply of the person's own mailbox, and their filters. The mail server runs one
-  // Sieve script per account: both live in Amana's (sieve.ts). Its own automatic reply
-  // (VacationResponse) is only read, when something else turned it on (a departure, another app).
-  const ownCapabilities = (raw.accounts[ownId]?.accountCapabilities as object | undefined) ?? {};
-  const hasVacation = VACATION in ownCapabilities;
-  const hasSieve = SIEVE in ownCapabilities;
-
-  /** Amana's script on the server: its id, whether it runs, and what it holds. */
-  async function readSieve(): Promise<{ id: string | null; active: boolean; state: SieveState | null }> {
-    const [result] = await request([SIEVE], [['SieveScript/get', { accountId: ownId }, 'g']]);
-    const script = (result.list as { id: string; name: string; blobId: string; isActive: boolean }[]).find(
-      (s) => s.name === SCRIPT_NAME,
-    );
-    if (!script) {
-      return { id: null, active: false, state: null };
-    }
-    const url = session.downloadUrl
-      .replace('{accountId}', encodeURIComponent(ownId))
-      .replace('{blobId}', encodeURIComponent(script.blobId))
-      .replace('{name}', SCRIPT_NAME)
-      .replace('{type}', encodeURIComponent('text/plain'));
-    const res = await authFetch(url);
-    if (!res.ok) {
-      throw new Error(`Sieve script: ${res.status}`);
-    }
-    return { id: script.id, active: script.isActive, state: readScript(await res.text()) };
-  }
-
-  /** The server's own automatic reply, as the form shows one. */
-  async function serverVacation(): Promise<Vacation | null> {
-    if (!hasVacation) {
-      return null;
-    }
-    const [result] = await request([VACATION], [['VacationResponse/get', { accountId: ownId }, 'v']]);
-    const v = (result.list as Args[])[0] ?? {};
-    const day = (instant: unknown) => (typeof instant === 'string' ? isoDate(new Date(instant)) : null);
-    return {
-      enabled: v.isEnabled === true,
-      from: day(v.fromDate),
-      // It stops at the midnight after the last day: that day is the one before.
-      until: typeof v.toDate === 'string' ? day(new Date(Date.parse(v.toDate) - 1).toISOString()) : null,
-      subject: typeof v.subject === 'string' ? v.subject : '',
-      text: typeof v.textBody === 'string' ? v.textBody : '',
-    };
-  }
-
-  /** What the settings show: Amana's script, unless the server's own reply was turned on since. */
-  async function currentSieve(): Promise<SieveState> {
-    const [{ state }, server] = await Promise.all([readSieve(), serverVacation()]);
-    return {
-      rules: state?.rules ?? [],
-      vacation: server?.enabled ? server : (state?.vacation ?? NO_VACATION),
-    };
-  }
-
-  /** Writes Amana's script and makes it the one that runs; removes it when it would do nothing. */
-  async function writeSieve(next: SieveState) {
-    // Folders and labels of the person's own mailbox, whichever is open.
-    const [mailboxResult] = await request(
-      [MAIL],
-      [['Mailbox/get', { accountId: ownId, properties: ['name', 'role'] }, 'm']],
-    );
-    const own = mailboxResult.list as JmapMailbox[];
-    const target = (id: string) => {
-      const role = (ROLES as Record<string, string>)[id];
-      const found = role ? own.find((m) => m.role === role) : own.find((m) => m.id === id);
-      return found ? { id: found.id, name: found.name } : null;
-    };
-    const text = buildScript(next, {
-      target,
-      zone: zoneOffset(next.vacation.from ? new Date(`${next.vacation.from}T12:00`) : new Date()),
-    });
-    const current = await readSieve();
-    // The server's own reply, once copied into Amana's script, must not run instead of it.
-    if ((await serverVacation())?.enabled) {
-      await request(
-        [VACATION],
-        [['VacationResponse/set', { accountId: ownId, update: { singleton: { isEnabled: false } } }, 'v']],
-      );
-    }
-    if (text === null) {
-      if (!current.id) {
-        return;
-      }
-      if (current.active) {
-        await request([SIEVE], [['SieveScript/set', { accountId: ownId, onSuccessDeactivateScript: true }, 'd']]);
-      }
-      await request([SIEVE], [['SieveScript/set', { accountId: ownId, destroy: [current.id] }, 'x']]);
-      return;
-    }
-    const script = current.id
-      ? { update: { [current.id]: { blobId: '#b' } }, onSuccessActivateScript: current.id }
-      : { create: { s: { name: SCRIPT_NAME, blobId: '#b' } }, onSuccessActivateScript: '#s' };
-    await request(
-      [SIEVE, BLOB],
-      [
-        [
-          'Blob/upload',
-          { accountId: ownId, create: { b: { data: [{ 'data:asText': text }], type: 'application/sieve' } } },
-          'u',
-        ],
-        ['SieveScript/set', { accountId: ownId, ...script }, 's'],
-      ],
-    );
-  }
-
-  /**
-   * Changes the script from what it holds now, one change after the other: the reply and the
-   * filters are saved apart, and one saved while the other is would otherwise put it back as it was.
-   */
-  let sieveQueue: Promise<unknown> = Promise.resolve();
-  const changeSieve = (change: (state: SieveState) => SieveState): Promise<void> => {
-    const next = sieveQueue.then(async () => writeSieve(change(await currentSieve())));
-    sieveQueue = next.catch(() => {});
-    return next;
-  };
-
-  const vacation: VacationApi = hasSieve
-    ? {
-        get: async () => (await currentSieve()).vacation,
-        set: (next) => changeSieve((state) => ({ ...state, vacation: next })),
-      }
-    : {
-        get: async () => (await serverVacation()) ?? NO_VACATION,
-        async set(next) {
-          const midnight = (day: string, shift = 0) => addDays(new Date(`${day}T00:00`), shift).toISOString();
-          const patch = {
-            isEnabled: next.enabled,
-            fromDate: next.from ? midnight(next.from) : null,
-            toDate: next.until ? midnight(next.until, 1) : null,
-            subject: next.subject.trim() || null,
-            textBody: next.text,
-            htmlBody: null,
-          };
-          await request(
-            [VACATION],
-            [['VacationResponse/set', { accountId: ownId, update: { singleton: patch } }, 's']],
-          );
-        },
-      };
-
-  const filters: FiltersApi = {
-    list: async () => (await currentSieve()).rules,
-    save: (rules) => changeSieve((state) => ({ ...state, rules })),
-  };
-
-  const personal: PersonalApi = {
-    profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
-    saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),
-    settings: async () => (await backend('GET', '/me')).json(),
-    setDelegates: async (delegates) => void (await backend('PUT', '/me/delegates', { delegates })),
-  };
+  const { vacation, filters } = sieveApis(jmap, ownId);
 
   return {
     timu: createTimuApi(authFetch),
     exportPersonal,
     setSignature,
-    vacation: hasVacation || hasSieve ? vacation : undefined,
+    vacation,
     // Filters sort the person's own mail, with its labels: offered from their own mailbox only.
-    filters: hasSieve && accountId === ownId ? filters : undefined,
-    admin,
-    personal,
-    calendars: calendarAccounts.length > 0 ? calendars : undefined,
-    contacts: ownContactsId ? contacts(ownContactsId) : undefined,
+    filters: accountId === ownId ? filters : undefined,
+    admin: adminApi(backend),
+    personal: personalApi(backend),
+    calendars: calendarApi(jmap, { me: () => me, roleMailbox, identityOf }),
+    contacts: ownContactsId ? contactsApi(jmap, backend, ownContactsId) : undefined,
     scheduling: maxDelayedSend > 0 && !delegated ? { maxDelay: maxDelayedSend, cancel: cancelHeld } : undefined,
     load,
     push,
@@ -2867,7 +1290,7 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     unsubscribeOptions,
     unsubscribe,
     download,
-    upload: uploadWithProgress,
+    upload: jmap.uploadWithProgress,
     limits,
     account,
     signOut: auth.signOut,
