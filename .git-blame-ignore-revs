@@ -1,0 +1,5 @@
+# Reformatting commits, hidden from git blame (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+# The mobile app reformatted by Biome.
+7cd5ed85561bccf955aac9fc4469674a09607195
+# Braces on every block in the web app.
+ca4f0942b37261180a7f12bb5b1bcbed85d58ebb
