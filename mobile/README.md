@@ -47,11 +47,34 @@ mailboxes. This uses issuerd's OAuth device authorization grant. Both the
 token requests and JMAP go through the project's Metro server. Restart
 Metro after changing its middleware or the local issuer settings.
 
-For a native development build, configure the same issuer and set
-`EXPO_PUBLIC_API_ORIGIN` to the HTTPS origin of the Amana relay reachable
-from the device. Build with `bun expo run:android` or `bun expo run:ios`.
-The native build registers the `amana://auth` callback and displays the Timu
-sunrise at launch. Expo Go does not register this custom scheme.
+## Install the Android preview
+
+From `mobile/`, run `bun run android:apk` to build **dist/amana-preview.apk**
+for arm64 Android devices and x86_64 emulators. The APK includes the
+JavaScript bundle and uses the Android development signing key. The build
+requires the Android SDK/NDK for this Expo SDK, a JDK, Bun, Git and rsync.
+Prebuild and Gradle run in a temporary copy of the project.
+
+For the local Compose stack, set `EXPO_PUBLIC_OIDC_ISSUER` in `.env.local`
+before building (use the same URL as the web client). With USB debugging
+enabled or an emulator running, connect the device to the two local services
+and install the APK. Replace 8080 with the issuer port on both sides if needed.
+
+```sh
+adb reverse tcp:8080 tcp:8080
+adb reverse tcp:8590 tcp:8590
+adb install -r dist/amana-preview.apk
+```
+
+Open **Amana**, tap **Se connecter** and sign in on the provider's page on the
+device. Android returns to Amana through `amana://auth`. The app talks to
+the mail relay directly. USB port forwarding is needed while using the
+computer's loopback services. To use a development server reachable over
+Wi-Fi, set `EXPO_PUBLIC_OIDC_ISSUER` and `EXPO_PUBLIC_API_ORIGIN` to its
+HTTPS endpoints and rebuild. Expo Go and Metro are optional for this APK.
+
+For an iOS development build, configure reachable HTTPS endpoints and run
+`bun expo run:ios`.
 
 With the development stack and Expo Web running, `bun run test:stack` tests
 sign-in, the shared inbox, reply delivery to the personal inbox and sign-out
