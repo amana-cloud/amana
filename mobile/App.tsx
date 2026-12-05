@@ -14,6 +14,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { CalendarScreen } from './src/calendar/Calendar';
 import { t } from './src/i18n';
 import { Mailbox } from './src/mail/Mailbox';
+import { SettingsScreen } from './src/settings/Settings';
 import { forgetSession, restoreSession, type Session } from './src/shared/auth';
 import { BrowserLogin } from './src/shared/BrowserLogin';
 import { InstanceForm } from './src/shared/InstanceForm';
@@ -85,10 +86,10 @@ function Login({
   );
 }
 
-type AppId = 'mail' | 'timu' | 'calendar';
+type AppId = 'mail' | 'timu' | 'calendar' | 'settings';
 
-/** Mail, Timu and the calendar, a tab each; each stays as it was while another is shown. */
-function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
+/** Mail, Timu, the calendar and the settings, a tab each; each stays as it was while another is shown. */
+function Apps({ session, signOut, changeServer }: { session: Session; signOut: () => void; changeServer: () => void }) {
   const [app, setApp] = useState<AppId>('mail');
   // Timu opens at once: its calls ring whichever tab is shown. The calendar opens the first time it
   // is asked for. Each then stays.
@@ -97,6 +98,7 @@ function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
     { id: 'mail', label: t.mailTab, icon: 'mail' },
     { id: 'timu', label: t.timuTab, icon: 'message-circle' },
     { id: 'calendar', label: t.agenda, icon: 'calendar' },
+    { id: 'settings', label: t.settingsTab, icon: 'settings' },
   ];
   return (
     <View style={{ flex: 1 }}>
@@ -114,6 +116,11 @@ function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
       {opened.has('calendar') && (
         <View style={[{ flex: 1 }, app !== 'calendar' && { display: 'none' }]}>
           <CalendarScreen session={session} />
+        </View>
+      )}
+      {opened.has('settings') && (
+        <View style={[{ flex: 1 }, app !== 'settings' && { display: 'none' }]}>
+          <SettingsScreen session={session} signOut={signOut} changeServer={changeServer} />
         </View>
       )}
       <View accessibilityRole="tablist" style={s.tabBar}>
@@ -191,7 +198,14 @@ export default function App() {
           {session === undefined ? (
             <ActivityIndicator accessibilityLabel={t.loading} color="#6142b6" style={{ flex: 1 }} />
           ) : session ? (
-            <Apps session={session} signOut={signOut} />
+            <Apps
+              session={session}
+              signOut={signOut}
+              changeServer={() => {
+                signOut();
+                setAskingInstance(true);
+              }}
+            />
           ) : askingInstance ? (
             <Welcome title={t.instanceTitle} intro={t.instanceIntro}>
               <InstanceForm

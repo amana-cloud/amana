@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, BackHandler, Pressable, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
 import type { Address } from '../mail/compose';
+import { loadPreferences } from '../settings/prefs';
 import type { Session } from '../shared/auth';
 import { errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { type CalendarSource, connectCalendar, type Scope } from './calendar';
@@ -75,6 +76,10 @@ export function CalendarScreen({ session }: { session: Session }) {
 
 function Agenda({ source }: { source: CalendarSource }) {
   const [view, setView] = useState<ViewId>('month');
+  // The view chosen in the settings, once read.
+  useEffect(() => {
+    void loadPreferences().then((prefs) => setView(prefs.calendarView));
+  }, []);
   const [day, setDay] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), now.getDate());

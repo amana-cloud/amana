@@ -26,6 +26,8 @@ config.server.enhanceMiddleware = (middleware, server) => {
         ...(req.headers.authorization && { authorization: req.headers.authorization }),
       });
     }
+    // The person's names, changed from the settings.
+    const profile = req.method === 'PUT' && req.url === '/api/me/profile';
     // The calendar's changes: made by Amana's server, with a JSON body or none (DELETE).
     const calendarWrite =
       ['POST', 'PATCH', 'DELETE'].includes(req.method) &&
@@ -33,7 +35,7 @@ config.server.enhanceMiddleware = (middleware, server) => {
       !req.url.includes('..');
     const upload = req.method === 'POST' && /^\/jmap\/upload\/[^/?]+\/$/.test(req.url);
     const events = req.method === 'GET' && req.url.startsWith('/jmap/eventsource/?');
-    if (!session && !api && !download && !image && !upload && !events && !calendarWrite) {
+    if (!session && !api && !download && !image && !upload && !events && !calendarWrite && !profile) {
       return deviceAuth(req, res, () => metro(req, res, next));
     }
     const headers = events
