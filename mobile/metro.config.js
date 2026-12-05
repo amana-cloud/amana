@@ -9,8 +9,9 @@ config.server.enhanceMiddleware = (middleware, server) => {
   return (req, res, next) => {
     const session = req.method === "GET" && req.url === "/jmap/session";
     const api = req.method === "POST" && ["/jmap", "/jmap/"].includes(req.url);
-    if (!session && !api) return deviceAuth(req, res, () => metro(req, res, next));
-    const headers = { "content-type": "application/json" };
+    const download = req.method === "GET" && req.url.startsWith("/jmap/download/") && !req.url.includes("..");
+    if (!session && !api && !download) return deviceAuth(req, res, () => metro(req, res, next));
+    const headers = download ? {} : { "content-type": "application/json" };
     if (req.headers.authorization) headers.authorization = req.headers.authorization;
     const upstream = http.request(
       {

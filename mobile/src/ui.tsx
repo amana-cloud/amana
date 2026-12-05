@@ -22,16 +22,63 @@ export function Wordmark() {
   );
 }
 
-export function IconButton({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  disabled,
+  color = ink,
+  active,
+}: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  color?: string;
+  active?: boolean;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled, ...(active !== undefined && { selected: active }) }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
+      style={({ pressed }) => [s.iconButton, active && { backgroundColor: "#e6def8" }, (pressed || disabled) && s.dim]}
     >
-      <Icon name={icon} />
+      <Icon name={icon} color={color} />
     </Pressable>
+  );
+}
+
+export type Notice = { text: string; undo?: () => void };
+
+/** A short confirmation at the bottom of the screen, with an optional undo. */
+export function Toast({ notice, dismiss }: { notice: Notice | null; dismiss: () => void }) {
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(dismiss, notice.undo ? 6000 : 3500);
+    return () => clearTimeout(timer);
+  }, [notice, dismiss]);
+  if (!notice) return null;
+  return (
+    <View pointerEvents="box-none" style={s.toastWrap}>
+      <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={s.toast}>
+        <Text style={[s.white, { flex: 1, fontSize: 15 }]}>{notice.text}</Text>
+        {notice.undo && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              notice.undo?.();
+              dismiss();
+            }}
+            style={({ pressed }) => [{ minHeight: 40, justifyContent: "center", paddingHorizontal: 8 }, pressed && s.pressed]}
+          >
+            <Text style={{ color: "#d7c8ff", fontWeight: "700", fontSize: 15 }}>Annuler</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -94,13 +141,16 @@ export function Action({
   primary,
   disabled,
   icon,
+  danger,
 }: {
   label: string;
   onPress: () => void;
   primary?: boolean;
   disabled?: boolean;
   icon?: IconName;
+  danger?: boolean;
 }) {
+  const color = primary ? "#fff" : danger ? "#a32d43" : violet;
   return (
     <Pressable
       accessibilityRole="button"
@@ -108,10 +158,10 @@ export function Action({
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [s.action, primary && s.primary, (pressed || disabled) && s.dim]}
+      style={({ pressed }) => [s.action, primary && s.primary, danger && s.danger, (pressed || disabled) && s.dim]}
     >
-      {icon && <Icon name={icon} size={17} color={primary ? "#fff" : violet} />}
-      <Text style={[s.actionText, primary && s.white]}>{label}</Text>
+      {icon && <Icon name={icon} size={17} color={color} />}
+      <Text style={[s.actionText, { color }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -165,6 +215,7 @@ export const s = StyleSheet.create({
     backgroundColor: "#f2eefb",
   },
   primary: { backgroundColor: violet },
+  danger: { backgroundColor: "#fbe9ec" },
   dim: { opacity: 0.55 },
   actionText: { color: violet, fontSize: 15, fontWeight: "600" },
   white: { color: "#fff" },
@@ -228,6 +279,79 @@ export const s = StyleSheet.create({
     padding: 14,
     fontSize: 16,
     color: ink,
+  },
+  attachment: {
+    minHeight: 48,
+    paddingLeft: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#e5dff0",
+    backgroundColor: "#faf8fd",
+  },
+  quote: { borderLeftWidth: 3, borderColor: "#dcd3ec", paddingLeft: 12, lineHeight: 21 },
+  toastWrap: { position: "absolute", left: 0, right: 0, bottom: 18, alignItems: "center", paddingHorizontal: 16 },
+  toast: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    width: "100%",
+    maxWidth: 520,
+    minHeight: 52,
+    paddingLeft: 18,
+    paddingRight: 8,
+    borderRadius: 16,
+    backgroundColor: "#2c2540",
+  },
+  field: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 50,
+    paddingHorizontal: 22,
+    borderBottomWidth: 1,
+    borderColor: "#eeebf1",
+  },
+  fieldLabel: { width: 42, color: "#686376", fontSize: 15 },
+  fieldInput: { flex: 1, minHeight: 48, fontSize: 16, color: ink, paddingVertical: 10 },
+  fab: {
+    position: "absolute",
+    right: 20,
+    bottom: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    minHeight: 54,
+    paddingHorizontal: 20,
+    borderRadius: 18,
+    backgroundColor: violet,
+    shadowColor: "#2c1d5c",
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
+  },
+  tab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    minHeight: 40,
+    paddingHorizontal: 13,
+    borderRadius: 20,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#dfd8ec",
+  },
+  tabActive: { backgroundColor: violet, borderColor: violet },
+  search: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 46,
+    paddingHorizontal: 13,
+    borderRadius: 14,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#dfd8ec",
   },
   code: {
     color: "#493584",

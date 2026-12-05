@@ -72,11 +72,15 @@ test("Camille reads the shared inbox and replies as support", { timeout: 90000 }
     await page.getByRole("button", { name: /Boîte partagée.*support@amana.test/ }).click();
     await page.getByText(subject, { exact: true }).click();
     await page.getByText("Bonjour au support.", { exact: true }).waitFor();
-    await page.getByText("De : support@amana.test", { exact: true }).waitFor();
-    await page.getByText("À : camille@amana.test", { exact: true }).waitFor();
-    await page.getByRole("textbox", { name: "Votre réponse" }).fill("Réponse de l’équipe.");
-    await page.getByRole("button", { name: "Envoyer la réponse" }).click();
-    await page.getByText("Réponse envoyée.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Répondre", exact: true }).click();
+    await page.getByText("support@amana.test", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("textbox", { name: "Destinataires" }).inputValue(), "camille@amana.test");
+    const message = page.getByRole("textbox", { name: "Message" });
+    const quoted = await message.inputValue();
+    assert.match(quoted, /hugo@amana.test a écrit :\n> Bonjour au support\.$/);
+    await message.fill("Réponse de l’équipe." + quoted);
+    await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+    await page.getByText("Message envoyé.", { exact: true }).waitFor();
 
     const deadline = Date.now() + 20000;
     let ids = [];
@@ -87,13 +91,22 @@ test("Camille reads the shared inbox and replies as support", { timeout: 90000 }
     assert.equal(ids.length, 1, "The reply arrived in Camille's inbox");
     const {
       list: [reply],
-    } = await jmap(own, "Email/get", { ids, properties: ["from", "to", "subject", "inReplyTo", "preview"] });
+    } = await jmap(own, "Email/get", {
+      ids,
+      properties: ["from", "to", "subject", "inReplyTo", "bodyValues", "textBody"],
+      fetchTextBodyValues: true,
+    });
     assert.equal(reply.from[0].email, "support@amana.test");
     assert.equal(reply.to[0].email, "camille@amana.test");
     assert.equal(reply.subject, "Re: " + subject);
     assert.ok(reply.inReplyTo?.length);
-    assert.match(reply.preview, /Réponse de l’équipe/);
-    await page.getByRole("button", { name: "Boîte de réception", exact: true }).click();
+    const text = reply.bodyValues[reply.textBody[0].partId].value;
+    assert.match(text, /^Réponse de l’équipe\.\n\nLe .*, hugo@amana.test a écrit :\n> Bonjour au support\./);
+    const {
+      list: [original],
+    } = await jmap(support, "Email/get", { ids: [received.created.message.id], properties: ["keywords"] });
+    assert.equal(original.keywords.$answered, true, "The original is marked as answered");
+    await page.getByRole("button", { name: "Réception", exact: true }).click();
     await page.getByRole("button", { name: /Changer de boîte/ }).click();
     await page.getByRole("button", { name: "Se déconnecter" }).click();
     await page.getByRole("button", { name: "Se connecter" }).waitFor();
