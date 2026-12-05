@@ -4,6 +4,7 @@ import { connectApi } from '../shared/api';
 import type { Session } from '../shared/auth';
 import { watchEvents } from '../shared/events';
 import { inExpoGo, metroOrigin } from '../shared/expoGo';
+import { instance } from '../shared/instance';
 
 /** Timu's types, as its API answers (timu/README.md) and the web app reads them (client/src/timu/api.ts). */
 export interface Conversation {
@@ -81,7 +82,10 @@ export const PAGE_SIZE = 50;
 /** The most pages of conversations read: a thousand of them. */
 const MAX_PAGES = 20;
 
-/** Where Timu answers: Metro on the web and in Expo Go (it forwards /timu), its own port otherwise. */
+/**
+ * Where Timu answers: Metro on the web and in Expo Go (it forwards /timu), the chosen instance in an
+ * installed app (`/timu` under it, as the web app has it), its own local port until then.
+ */
 export function timuOrigin() {
   if (process.env.EXPO_PUBLIC_TIMU_ORIGIN) {
     return process.env.EXPO_PUBLIC_TIMU_ORIGIN;
@@ -89,7 +93,7 @@ export function timuOrigin() {
   if (inExpoGo) {
     return metroOrigin();
   }
-  return Platform.OS === 'web' ? '' : 'http://127.0.0.1:8591';
+  return Platform.OS === 'web' ? '' : (instance()?.origin ?? 'http://127.0.0.1:8591');
 }
 
 /**

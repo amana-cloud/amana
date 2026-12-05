@@ -167,7 +167,9 @@ reads `/api/instance` there to learn the issuer and the client to sign in with,
 and keeps the instance; **Changer** on the sign-in screen picks another. With
 the local stack, enter `http://127.0.0.1:8590` (prefilled from
 `EXPO_PUBLIC_API_ORIGIN` when set). `EXPO_PUBLIC_*` values, when set, still win
-over what the instance tells.
+over what the instance tells. The local relay doesn't serve `/timu`: for Timu,
+set `EXPO_PUBLIC_TIMU_ORIGIN=http://127.0.0.1:8591` and `adb reverse tcp:8591
+tcp:8591`.
 
 Then sign in with your username and password, typed in the app: it uses the
 provider's password grant (issuerd takes it; Keycloak needs direct access
