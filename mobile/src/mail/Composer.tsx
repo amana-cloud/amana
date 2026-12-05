@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { BackHandler, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   addressText,
-  formatSize,
   isEmpty,
   parseAddresses,
   type ComposeKind,
@@ -10,17 +9,13 @@ import {
 } from "./compose";
 import { Refused, type Inbox } from "./mail";
 import { Action, Icon, IconButton, errorText, s, violet } from "../shared/ui";
-
-const titles: Record<ComposeKind, string> = {
-  new: "Nouveau message",
-  reply: "Répondre",
-  replyAll: "Répondre à tous",
-  forward: "Transférer",
-  draft: "Brouillon",
-};
+import { formatSize, t } from "../i18n";
 
 /** Words saying a file comes with the message, in what the person wrote (not the quote below). */
 const MENTIONS = /\b(pi[eè]ces?[\s-]+jointes?|pj|ci[\s-]+joint(e|s|es)?|je (te |vous )?joins|attached|attachment)\b/i;
+
+/** Where what the person wrote ends: their signature, or the quote of a reply or a forward, in either language. */
+const OWN_TEXT_END = /\n-- \n|\nLe .* a écrit :|\nOn .* wrote:|\n-{5,} (Message transféré|Forwarded message)/;
 
 type Phase = "editing" | "sending" | "unconfirmed" | "closing";
 
@@ -58,7 +53,7 @@ export function Composer({
   function current(): Outgoing | string {
     const fields = [to, cc, bcc].map(parseAddresses);
     const invalid = fields.flatMap((f) => f.invalid);
-    if (invalid.length) return `Adresse invalide : ${invalid.join(", ")}`;
+    if (invalid.length) return t.invalidAddress(invalid.join(", "));
     return {
       ...initial,
       to: fields[0].list,
@@ -126,11 +121,11 @@ export function Composer({
   async function send() {
     const o = current();
     if (typeof o === "string") return setError(o);
-    if (!o.to.length && !o.cc.length && !o.bcc.length) return setError("Ajoutez au moins un destinataire.");
+    if (!o.to.length && !o.cc.length && !o.bcc.length) return setError(t.needRecipient);
     const warning = !o.subject
-      ? "Ce message n’a pas d’objet."
-      : MENTIONS.test(body.split(/\n-- \n|\nLe .* a écrit :|\n-{5,} Message transféré/)[0]) && !attachments.length
-        ? "Le message parle d’une pièce jointe, mais aucune n’est jointe."
+      ? t.noSubjectWarning
+      : MENTIONS.test(body.split(OWN_TEXT_END)[0]) && !attachments.length
+        ? t.missingAttachment
         : "";
     if (warning && warned !== warning) {
       setWarned(warning);
@@ -162,25 +157,25 @@ export function Composer({
   return (
     <View style={{ flex: 1 }}>
       <View style={[s.between, { backgroundColor: "#f2eefb", paddingHorizontal: 10, paddingVertical: 6 }]}>
-        <IconButton label="Fermer" icon="x" onPress={leave} disabled={phase === "sending"} />
+        <IconButton label={t.close} icon="x" onPress={leave} disabled={phase === "sending"} />
         <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1 }]}>
-          {titles[kind]}
+          {t.composeTitles[kind]}
         </Text>
         <Action
           primary
           icon="send"
-          label={phase === "sending" ? "Envoi…" : "Envoyer"}
+          label={phase === "sending" ? t.sending : t.send}
           onPress={send}
           disabled={!editable}
         />
       </View>
       {phase === "closing" && (
         <View style={[s.reply, { margin: 14, marginTop: 14 }]}>
-          <Text style={s.bold}>Garder ce message ?</Text>
+          <Text style={s.bold}>{t.keepMessage}</Text>
           <View style={[s.inline, { flexWrap: "wrap" }]}>
-            <Action primary icon="save" label="Enregistrer le brouillon" onPress={save} />
-            <Action danger icon="trash-2" label="Supprimer" onPress={discard} />
-            <Action label="Continuer" onPress={() => setPhase("editing")} />
+            <Action primary icon="save" label={t.saveDraft} onPress={save} />
+            <Action danger icon="trash-2" label={t.delete} onPress={discard} />
+            <Action label={t.continue} onPress={() => setPhase("editing")} />
           </View>
         </View>
       )}
@@ -193,49 +188,48 @@ export function Composer({
           )}
           {!!warned && (
             <Text accessibilityRole="alert" style={s.text}>
-              {warned} Appuyez à nouveau sur Envoyer pour l’envoyer quand même.
+              {warned} {t.sendAnyway}
             </Text>
           )}
           {phase === "unconfirmed" && (
             <>
               <Text style={s.muted}>
-                L’envoi n’a pas été confirmé. Le message est peut-être parti : vérifiez les Envoyés et les
-                Brouillons avant de réessayer.
+                {t.unconfirmed}
               </Text>
-              <Action label="Fermer" icon="x" onPress={close} />
+              <Action label={t.close} icon="x" onPress={close} />
             </>
           )}
         </View>
       )}
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
         <View style={s.field}>
-          <Text style={s.fieldLabel}>De</Text>
+          <Text style={s.fieldLabel}>{t.from}</Text>
           <Text numberOfLines={1} style={[s.text, { flex: 1 }]}>
             {inbox.sender}
           </Text>
         </View>
-        <AddressField label="À" value={to} onChange={setTo} editable={editable} autoFocus={kind === "new" || kind === "forward"}>
+        <AddressField label={t.to} accessibilityLabel={t.recipients} value={to} onChange={setTo} editable={editable} autoFocus={kind === "new" || kind === "forward"}>
           {!copies && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Ajouter Cc et Cci"
+              accessibilityLabel={t.addCopies}
               onPress={() => setCopies(true)}
               style={({ pressed }) => [{ minHeight: 44, justifyContent: "center", paddingHorizontal: 6 }, pressed && s.pressed]}
             >
-              <Text style={s.actionText}>Cc/Cci</Text>
+              <Text style={s.actionText}>{t.copies}</Text>
             </Pressable>
           )}
         </AddressField>
         {copies && (
           <>
-            <AddressField label="Cc" value={cc} onChange={setCc} editable={editable} />
-            <AddressField label="Cci" value={bcc} onChange={setBcc} editable={editable} />
+            <AddressField label={t.cc} value={cc} onChange={setCc} editable={editable} />
+            <AddressField label={t.bcc} value={bcc} onChange={setBcc} editable={editable} />
           </>
         )}
         <View style={s.field}>
           <TextInput
-            accessibilityLabel="Objet"
-            placeholder="Objet"
+            accessibilityLabel={t.subject}
+            placeholder={t.subject}
             placeholderTextColor="#8a8497"
             value={subject}
             onChangeText={setSubject}
@@ -249,11 +243,11 @@ export function Composer({
               <View key={a.blobId} style={[s.inline, s.attachment]}>
                 <Icon name="paperclip" size={16} color={violet} />
                 <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
-                  {a.name || "Pièce jointe"}
+                  {a.name || t.attachment}
                 </Text>
                 <Text style={s.time}>{formatSize(a.size)}</Text>
                 <IconButton
-                  label={`Retirer ${a.name || "la pièce jointe"}`}
+                  label={t.removeAttachment(a.name)}
                   icon="x"
                   disabled={!editable}
                   onPress={() => setAttachments((list) => list.filter((b) => b.blobId !== a.blobId))}
@@ -263,8 +257,8 @@ export function Composer({
           </View>
         )}
         <TextInput
-          accessibilityLabel="Message"
-          placeholder="Votre message"
+          accessibilityLabel={t.body}
+          placeholder={t.bodyPlaceholder}
           placeholderTextColor="#8a8497"
           multiline
           autoFocus={kind === "reply" || kind === "replyAll"}
@@ -281,7 +275,7 @@ export function Composer({
         />
         {editable && (
           <View style={{ paddingHorizontal: 22 }}>
-            <Action icon="save" label="Enregistrer le brouillon" onPress={save} />
+            <Action icon="save" label={t.saveDraft} onPress={save} />
           </View>
         )}
       </ScrollView>
@@ -291,6 +285,7 @@ export function Composer({
 
 function AddressField({
   label,
+  accessibilityLabel,
   value,
   onChange,
   editable,
@@ -298,6 +293,7 @@ function AddressField({
   children,
 }: {
   label: string;
+  accessibilityLabel?: string;
   value: string;
   onChange: (v: string) => void;
   editable: boolean;
@@ -308,7 +304,7 @@ function AddressField({
     <View style={s.field}>
       <Text style={s.fieldLabel}>{label}</Text>
       <TextInput
-        accessibilityLabel={label === "À" ? "Destinataires" : label}
+        accessibilityLabel={accessibilityLabel ?? label}
         value={value}
         onChangeText={onChange}
         editable={editable}

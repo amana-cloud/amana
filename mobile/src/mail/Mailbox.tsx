@@ -29,6 +29,7 @@ import {
   type IconName,
   type Notice,
 } from "../shared/ui";
+import { composeLabels, listDate, t } from "../i18n";
 
 export function Mailbox({ session, signOut }: { session: Session; signOut: () => void }) {
   const load = useCallback(() => connectMail(session), [session]);
@@ -39,7 +40,7 @@ export function Mailbox({ session, signOut }: { session: Session; signOut: () =>
     return (
       <View style={s.content}>
         <Loading {...mail} />
-        {mail.error && <Action label="Se déconnecter" icon="log-out" onPress={signOut} />}
+        {mail.error && <Action label={t.signOut} icon="log-out" onPress={signOut} />}
       </View>
     );
   const account = selected ?? mail.value.accounts[0];
@@ -65,16 +66,16 @@ export function Mailbox({ session, signOut }: { session: Session; signOut: () =>
           >
             <View style={[s.between, { paddingHorizontal: 22 }]}>
               <Text accessibilityRole="header" style={[s.title, { fontSize: 24 }]}>
-                Mes boîtes
+                {t.myMailboxes}
               </Text>
-              <IconButton label="Fermer" icon="x" onPress={() => setChoosing(false)} />
+              <IconButton label={t.close} icon="x" onPress={() => setChoosing(false)} />
             </View>
             <ScrollView contentContainerStyle={{ padding: 14, gap: 6 }}>
               {mail.value.accounts.map((a) => (
                 <Pressable
                   key={a.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`${a.personal ? "Boîte personnelle" : "Boîte partagée"}, ${a.email}`}
+                  accessibilityLabel={`${a.personal ? t.personalMailbox : t.sharedMailbox}, ${a.email}`}
                   accessibilityState={{ selected: account.id === a.id }}
                   style={({ pressed }) => [
                     s.inline,
@@ -92,14 +93,14 @@ export function Mailbox({ session, signOut }: { session: Session; signOut: () =>
                 >
                   <Icon name={a.personal ? "user" : "users"} color={violet} />
                   <View style={{ flex: 1, gap: 3 }}>
-                    <Text style={s.muted}>{a.personal ? "Boîte personnelle" : "Boîte partagée"}</Text>
+                    <Text style={s.muted}>{a.personal ? t.personalMailbox : t.sharedMailbox}</Text>
                     <Text style={s.bold}>{a.email}</Text>
                   </View>
                   {a.id === account.id && <Icon name="check" color={violet} />}
                 </Pressable>
               ))}
               <View style={{ marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderColor: "#eeebf1" }}>
-                <Action label="Se déconnecter" icon="log-out" onPress={signOut} />
+                <Action label={t.signOut} icon="log-out" onPress={signOut} />
               </View>
             </ScrollView>
           </View>
@@ -108,10 +109,6 @@ export function Mailbox({ session, signOut }: { session: Session; signOut: () =>
     </>
   );
 }
-
-const fullDate = (iso: string) =>
-  new Date(iso).toLocaleString("fr-FR", { dateStyle: "full", timeStyle: "short" });
-const labels = { date: fullDate };
 
 type Screen =
   | { kind: "list" }
@@ -124,7 +121,7 @@ function AccountView({ mail, account, choose }: { mail: Mail; account: Account; 
   if (!state.value)
     return (
       <ScrollView>
-        <Masthead title="Boîte de réception" account={account} choose={choose} refresh={state.retry} />
+        <Masthead title={t.inboxTitle} account={account} choose={choose} refresh={state.retry} />
         <Loading {...state} />
       </ScrollView>
     );
@@ -150,11 +147,11 @@ function Masthead({
         <Text accessibilityRole="header" style={[s.title, { flexShrink: 1 }]}>
           {title}
         </Text>
-        <IconButton label="Actualiser" icon="refresh-cw" onPress={refresh} />
+        <IconButton label={t.refresh} icon="refresh-cw" onPress={refresh} />
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Changer de boîte, ${account.email}`}
+        accessibilityLabel={t.switchMailbox(account.email)}
         onPress={choose}
         style={({ pressed }) => [s.chip, pressed && s.pressed]}
       >
@@ -297,9 +294,9 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
   }
 
   const actions: MessageActions = {
-    reply: (m, all) => compose(all ? "replyAll" : "reply", replyDraft(m, inbox.sender!, all, labels), m.id),
-    forward: (m) => compose("forward", forwardDraft(m, m.attachments, labels), m.id),
-    write: (draft) => (inbox.sender ? compose("new", draft, null) : setNotice({ text: "Cette boîte ne peut pas envoyer de messages." })),
+    reply: (m, all) => compose(all ? "replyAll" : "reply", replyDraft(m, inbox.sender!, all, composeLabels), m.id),
+    forward: (m) => compose("forward", forwardDraft(m, m.attachments, composeLabels), m.id),
+    write: (draft) => (inbox.sender ? compose("new", draft, null) : setNotice({ text: t.cannotSend })),
     async mark(m, keyword, on) {
       await inbox.mark([m.id], keyword, on);
       list.keyword(m.id, keyword, on);
@@ -311,7 +308,7 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
       done.then(
         () =>
           setNotice({
-            text: !to ? "Message supprimé." : to.role === "trash" ? "Message mis à la corbeille." : `Message déplacé dans ${to.name}.`,
+            text: !to ? t.deleted : to.role === "trash" ? t.trashed : t.movedTo(to.name),
             undo: to
               ? () => {
                   restore();
@@ -341,13 +338,13 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
           }}
           saved={() => {
             if (folder.role === "drafts") list.refresh();
-            setNotice({ text: "Brouillon enregistré." });
+            setNotice({ text: t.draftSaved });
             setScreen(screen.from ? { kind: "message", id: screen.from } : { kind: "list" });
           }}
           sent={(o) => {
             if (o.answering) list.keyword(o.answering.id, o.answering.keyword, true);
             if (folder.role === "drafts" || folder.role === "sent") list.refresh();
-            setNotice({ text: "Message envoyé." });
+            setNotice({ text: t.sent });
             setScreen(screen.from ? { kind: "message", id: screen.from } : { kind: "list" });
           }}
         />
@@ -370,7 +367,7 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
       </View>
     );
 
-  const title = folder.role === "inbox" ? "Boîte de réception" : folder.name;
+  const title = folder.role === "inbox" ? t.inboxTitle : folder.name;
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
@@ -384,8 +381,8 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
           <View style={s.search}>
             <Icon name="search" size={18} color="#736b84" />
             <TextInput
-              accessibilityLabel="Rechercher"
-              placeholder={`Rechercher dans ${folder.name}`}
+              accessibilityLabel={t.search}
+              placeholder={t.searchIn(folder.name)}
               placeholderTextColor="#8a8497"
               value={query}
               onChangeText={setQuery}
@@ -396,7 +393,7 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
             />
             {!!(query || search) && (
               <IconButton
-                label="Effacer la recherche"
+                label={t.clearSearch}
                 icon="x"
                 onPress={() => {
                   setQuery("");
@@ -440,12 +437,12 @@ function AccountScreen({ inbox, choose }: { inbox: Inbox; choose: () => void }) 
       {inbox.sender && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Nouveau message"
+          accessibilityLabel={t.newMessage}
           onPress={() => compose("new", emptyOutgoing, null)}
           style={({ pressed }) => [s.fab, pressed && s.pressed]}
         >
           <Icon name="edit-3" color="#fff" />
-          <Text style={[s.actionText, s.white]}>Écrire</Text>
+          <Text style={[s.actionText, s.white]}>{t.write}</Text>
         </Pressable>
       )}
       <Toast notice={notice} dismiss={dismiss} />
@@ -461,18 +458,6 @@ const folderIcons: Record<Folder["role"], IconName> = {
   junk: "alert-octagon",
   trash: "trash-2",
 };
-
-const monthFormat = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" });
-const dateFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
-const timeFormat = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
-function dateLabel(date: Date, today: Date, yesterday: Date) {
-  if (date.toDateString() === today.toDateString())
-    return { group: "Aujourd’hui", stamp: timeFormat.format(date) };
-  if (date.toDateString() === yesterday.toDateString())
-    return { group: "Hier", stamp: timeFormat.format(date) };
-  const month = monthFormat.format(date);
-  return { group: month[0].toUpperCase() + month.slice(1), stamp: dateFormat.format(date) };
-}
 
 function MessageList({
   page,
@@ -496,25 +481,23 @@ function MessageList({
       <View style={[s.content, { alignItems: "center", paddingVertical: 60 }]}>
         <Icon name={search ? "search" : folderIcons[folder.role]} size={32} color={violet} />
         <Text style={s.muted}>
-          {search ? `Aucun message ne correspond à « ${search} ».` : "Aucun message dans ce dossier."}
+          {search ? t.noMatch(search) : t.emptyFolder}
         </Text>
       </View>
     );
   const outgoing = folder.role === "sent" || folder.role === "drafts";
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
+  const now = new Date();
   let group = "";
   return (
     <>
       {page.list.map((m) => {
-        const date = dateLabel(new Date(m.receivedAt), today, yesterday);
+        const date = listDate(new Date(m.receivedAt), now);
         const showGroup = group !== date.group;
         group = date.group;
         const person = outgoing ? m.to?.[0] : m.from?.[0];
         const who = outgoing
-          ? "À : " + (m.to?.map((a) => a.name || a.email).join(", ") || "(aucun destinataire)")
-          : person?.name || person?.email || "Expéditeur inconnu";
+          ? t.labelled(t.to, m.to?.map((a) => a.name || a.email).join(", ") || t.noRecipient)
+          : person?.name || person?.email || t.unknownSender;
         const unread = !outgoing && !m.keywords.$seen;
         return (
           <Fragment key={m.id}>
@@ -539,13 +522,13 @@ function MessageList({
                     {m.keywords.$forwarded && <Icon name="corner-up-right" size={13} color="#716a80" />}
                     {m.hasAttachment && <Icon name="paperclip" size={13} color="#716a80" />}
                     {m.keywords.$flagged && <Icon name="star" size={13} color="#c27a00" />}
-                    {unread && <View accessibilityLabel="Non lu" style={s.dot} />}
+                    {unread && <View accessibilityLabel={t.unread} style={s.dot} />}
                     <Text style={s.time}>{date.stamp}</Text>
                   </View>
                 </View>
                 <Text style={[s.subject, unread && { fontWeight: "600" }]} numberOfLines={1}>
-                  {folder.role === "drafts" && <Text style={{ color: "#a32d43" }}>Brouillon · </Text>}
-                  {m.subject || "(Sans objet)"}
+                  {folder.role === "drafts" && <Text style={{ color: "#a32d43" }}>{t.draftPrefix}</Text>}
+                  {m.subject || t.noSubject}
                 </Text>
                 {!!m.preview && (
                   <Text style={s.snippet} numberOfLines={1}>
@@ -560,7 +543,7 @@ function MessageList({
       {!!error && <Text style={[s.error, { padding: 16 }]}>{error}</Text>}
       {page.more && (
         <View style={s.content}>
-          <Action label="Messages précédents" onPress={more} disabled={busy} />
+          <Action label={t.olderMessages} onPress={more} disabled={busy} />
         </View>
       )}
     </>

@@ -9,7 +9,14 @@ import {
   splitQuote,
 } from "../src/mail/compose.ts";
 
-const labels = { date: () => "jeudi 3 décembre 2026 à 10:00" };
+const names = { from: "De", date: "Date", subject: "Objet", to: "À", cc: "Cc" };
+const labels = {
+  date: () => "jeudi 3 décembre 2026 à 10:00",
+  wrote: (date, who) => `Le ${date}, ${who ?? "l’expéditeur"} a écrit :`,
+  forwarded: "---------- Message transféré ----------",
+  noSubject: "(Sans objet)",
+  header: (name, value) => `${names[name]} : ${value}`,
+};
 const message = {
   id: "m1",
   subject: "Planning",

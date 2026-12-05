@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import { createSession, type Session } from "./auth";
 import { metroOrigin } from "./expoGo";
 import { Action, errorText, s } from "./ui";
+import { t } from "../i18n";
 
 type DeviceCode = {
   user_code: string;
@@ -37,10 +38,10 @@ export function DeviceLogin({ onSession }: { onSession: (session: Session) => vo
         });
       const response = await post("/device", {});
       if (!response.ok)
-        throw new Error("Connexion à Amana impossible. Vérifiez le serveur de développement.");
+        throw new Error(t.deviceUnreachable);
       const device: DeviceCode = await response.json();
       if (!device.device_code || !device.verification_uri || !device.user_code || !device.expires_in) {
-        throw new Error("Le serveur n’a pas fourni de code de connexion.");
+        throw new Error(t.deviceNoCode);
       }
       if (controller.signal.aborted) return;
       setCode(device);
@@ -67,11 +68,11 @@ export function DeviceLogin({ onSession }: { onSession: (session: Session) => vo
         if (data.error === "slow_down") interval += 5000;
         else if (data.error !== "authorization_pending") {
           throw new Error(
-            data.error === "access_denied" ? "Connexion refusée." : "Code expiré ou connexion interrompue.",
+            data.error === "access_denied" ? t.deviceDenied : t.deviceInterrupted,
           );
         }
       }
-      throw new Error("Ce code a expiré. Demandez un nouveau code.");
+      throw new Error(t.deviceExpired);
     } catch (e) {
       if (!controller.signal.aborted) setError(errorText(e));
     } finally {
@@ -95,19 +96,19 @@ export function DeviceLogin({ onSession }: { onSession: (session: Session) => vo
     <View style={{ gap: 12, alignSelf: "stretch" }}>
       {code ? (
         <>
-          <Text style={s.text}>Sur l’ordinateur qui lance Expo, ouvre cette adresse et saisis le code.</Text>
+          <Text style={s.text}>{t.deviceInstructions}</Text>
           <Text selectable style={s.muted}>
             {code.verification_uri}
           </Text>
           <Text selectable style={s.code}>
             {code.user_code}
           </Text>
-          <Text style={s.muted}>La messagerie s’ouvrira ici après ta confirmation.</Text>
+          <Text style={s.muted}>{t.deviceAfter}</Text>
         </>
       ) : (
-        <Action primary icon="log-in" label="Se connecter" onPress={start} disabled={busy} />
+        <Action primary icon="log-in" label={t.signIn} onPress={start} disabled={busy} />
       )}
-      {busy && <Action label="Annuler" onPress={cancel} />}
+      {busy && <Action label={t.cancel} onPress={cancel} />}
       {!!error && (
         <Text accessibilityRole="alert" style={s.error}>
           {error}

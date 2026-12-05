@@ -7,6 +7,7 @@ import { DeviceLogin } from "./src/shared/DeviceLogin";
 import { inExpoGo } from "./src/shared/expoGo";
 import { Mailbox } from "./src/mail/Mailbox";
 import { Action, Loading, Wordmark, errorText, s, useLoad } from "./src/shared/ui";
+import { t } from "./src/i18n";
 
 function BrowserLogin({ onSession }: { onSession: (session: Session) => void }) {
   const request = useLoad(prepareSignIn);
@@ -30,7 +31,7 @@ function BrowserLogin({ onSession }: { onSession: (session: Session) => void }) 
   return (
     <>
       {request.value ? (
-        <Action primary icon="log-in" label="Se connecter" onPress={signIn} disabled={busy} />
+        <Action primary icon="log-in" label={t.signIn} onPress={signIn} disabled={busy} />
       ) : (
         <Loading {...request} />
       )}
@@ -67,9 +68,9 @@ function Login({ onSession }: { onSession: (session: Session) => void }) {
         </View>
         <View style={[s.content, { paddingVertical: 26 }]}>
           <Text accessibilityRole="header" style={s.title}>
-            Messagerie Amana
+            {t.loginTitle}
           </Text>
-          <Text style={s.muted}>Connectez-vous avec votre compte d’organisation.</Text>
+          <Text style={s.muted}>{t.loginIntro}</Text>
           {inExpoGo ? <DeviceLogin onSession={onSession} /> : <BrowserLogin onSession={onSession} />}
         </View>
       </View>

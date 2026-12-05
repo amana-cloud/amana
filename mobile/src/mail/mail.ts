@@ -3,6 +3,7 @@ import { connectApi } from "../shared/api";
 import type { Session } from "../shared/auth";
 import type { Address, Attachment, Outgoing, Source } from "./compose";
 import { rasterType } from "./html";
+import { t } from "../i18n";
 
 const CORE = "urn:ietf:params:jmap:core";
 const MAIL = "urn:ietf:params:jmap:mail";
@@ -78,25 +79,18 @@ async function dataUrl(blob: Blob, type: string) {
   const read = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error ?? new Error("Image illisible."));
+    reader.onerror = () => reject(reader.error ?? new Error(t.unreadableImage));
     reader.readAsDataURL(blob);
   });
   return `data:${type};base64,${read.slice(read.indexOf(",") + 1)}`;
 }
 
-const ROLES: { role: Role; name: string }[] = [
-  { role: "inbox", name: "Réception" },
-  { role: "drafts", name: "Brouillons" },
-  { role: "sent", name: "Envoyés" },
-  { role: "archive", name: "Archives" },
-  { role: "junk", name: "Indésirables" },
-  { role: "trash", name: "Corbeille" },
-];
+const ROLES: Role[] = ["inbox", "drafts", "sent", "archive", "junk", "trash"];
 const PAGE = 30;
 const summaryFields = ["id", "subject", "from", "to", "receivedAt", "preview", "keywords", "mailboxIds", "hasAttachment"];
 
 export async function connectMail(session: Session) {
-  const send = connectApi(session, "Serveur de messagerie");
+  const send = connectApi(session, t.mailServer);
 
   const raw: {
     primaryAccounts: Record<string, string>;
@@ -114,7 +108,7 @@ export async function connectMail(session: Session) {
     .sort((a, b) => Number(b.personal) - Number(a.personal) || a.email.localeCompare(b.email));
   const path = new URL(raw.apiUrl, "https://mail.invalid").pathname;
   if (!accounts.length || !["/jmap", "/jmap/"].includes(path))
-    throw new Error("Boîte de réception introuvable.");
+    throw new Error(t.inboxNotFound);
 
   /** Several method calls in one request, each answered in order; any error response throws. */
   async function batch(accountId: string, calls: [string, Record<string, unknown>][]) {
@@ -127,7 +121,7 @@ export async function connectMail(session: Session) {
     ).json();
     return calls.map(([name], i) => {
       const [method, result] = methodResponses[i] ?? [];
-      if (method !== name) throw new Refused(`Opération refusée (${result?.type ?? name}).`);
+      if (method !== name) throw new Refused(t.operationRefused(result?.type ?? name));
       return result;
     });
   }
@@ -136,7 +130,7 @@ export async function connectMail(session: Session) {
       .replace("{accountId}", encodeURIComponent(accountId))
       .replace("{blobId}", encodeURIComponent(a.blobId))
       .replace("{type}", encodeURIComponent(a.type))
-      .replace("{name}", encodeURIComponent(a.name || "piece-jointe"));
+      .replace("{name}", encodeURIComponent(a.name || t.attachmentFile));
     const target = new URL(url, "https://mail.invalid");
     return target.pathname + target.search;
   }
@@ -152,15 +146,15 @@ export async function connectMail(session: Session) {
       { list: { id: string; role: string | null; name: string; unreadEmails: number }[] },
       { list: Identity[] },
     ];
-    const folders: Folder[] = ROLES.flatMap(({ role, name }) => {
+    const folders: Folder[] = ROLES.flatMap((role) => {
       const found = mailboxes.list.find((f) => f.role === role);
-      return found ? [{ id: found.id, role, name, unread: found.unreadEmails }] : [];
+      return found ? [{ id: found.id, role, name: t.folders[role], unread: found.unreadEmails }] : [];
     });
     const folder = (role: Role) => folders.find((f) => f.role === role)?.id;
     const inbox = folder("inbox"),
       drafts = folder("drafts"),
       sent = folder("sent");
-    if (!inbox) throw new Error("Boîte de réception inaccessible.");
+    if (!inbox) throw new Error(t.inboxUnreachable);
     const identity = identities.list.find((i) => i.email.toLowerCase() === account.email.toLowerCase());
 
     function draftObject(o: Outgoing) {
@@ -191,7 +185,7 @@ export async function connectMail(session: Session) {
     async function mark(ids: string[], keyword: string, on: boolean) {
       const update = Object.fromEntries(ids.map((id) => [id, { [`keywords/${keyword}`]: on || null }]));
       const result = await call<SetResult>(account.id, "Email/set", { update });
-      if (result.notUpdated && Object.keys(result.notUpdated).length) throw new Error("Modification refusée.");
+      if (result.notUpdated && Object.keys(result.notUpdated).length) throw new Error(t.changeRefused);
     }
 
     return {
@@ -238,7 +232,7 @@ export async function connectMail(session: Session) {
           maxBodyValueBytes: 5_000_000,
         });
         const message = list[0];
-        if (!message) throw new Error("Ce message a été déplacé ou supprimé.");
+        if (!message) throw new Error(t.messageGone);
         const parts = message.textBody.length ? message.textBody : message.htmlBody;
         const body = parts
           .map((p) => {
@@ -297,21 +291,21 @@ export async function connectMail(session: Session) {
         const result = await call<SetResult>(account.id, "Email/set", {
           update: { [id]: { [`mailboxIds/${from}`]: null, [`mailboxIds/${to}`]: true } },
         });
-        if (result.notUpdated?.[id]) throw new Error("Déplacement refusé.");
+        if (result.notUpdated?.[id]) throw new Error(t.moveRefused);
       },
       async destroy(id: string) {
         const result = await call<SetResult>(account.id, "Email/set", { destroy: [id] });
-        if (result.notDestroyed?.[id]) throw new Error("Suppression refusée.");
+        if (result.notDestroyed?.[id]) throw new Error(t.deleteRefused);
       },
       /** Saves the draft, replacing the previous version of it in the same request. Returns its new id. */
       async saveDraft(o: Outgoing, replacing: string | null) {
-        if (!identity || !drafts) throw new Refused("Cette boîte ne peut pas enregistrer de brouillon.");
+        if (!identity || !drafts) throw new Refused(t.cannotSaveDraft);
         const result = await call<SetResult>(account.id, "Email/set", {
           create: { draft: draftObject(o) },
           ...(replacing && { destroy: [replacing] }),
         });
         const created = result.created?.draft;
-        if (!created) throw new Refused(result.notCreated?.draft?.description ?? "Le serveur a refusé le brouillon.");
+        if (!created) throw new Refused(result.notCreated?.draft?.description ?? t.draftRefused);
         return created.id;
       },
       /**
@@ -319,7 +313,7 @@ export async function connectMail(session: Session) {
        * when the server answered no (nothing went out); any other error leaves delivery unknown.
        */
       async submit(draftId: string, answering: Outgoing["answering"]) {
-        if (!identity || !sent || !drafts) throw new Refused("Identité d’envoi indisponible.");
+        if (!identity || !sent || !drafts) throw new Refused(t.noIdentity);
         const result = await call<SetResult>(account.id, "EmailSubmission/set", {
           create: { mail: { emailId: draftId, identityId: identity.id } },
           onSuccessUpdateEmail: {
@@ -334,8 +328,8 @@ export async function connectMail(session: Session) {
           const reason = result.notCreated?.mail;
           throw new Refused(
             reason?.type === "invalidRecipients"
-              ? "Une adresse de destinataire est refusée."
-              : (reason?.description ?? "Envoi refusé. Le message reste dans les brouillons."),
+              ? t.recipientRefused
+              : (reason?.description ?? t.sendRefused),
           );
         }
         // Sent already: a failure to mark the original must not read as a failure to send.
@@ -346,7 +340,7 @@ export async function connectMail(session: Session) {
         const blob = await (await send(downloadPath(account.id, a))).blob();
         const link = document.createElement("a");
         link.href = URL.createObjectURL(blob);
-        link.download = a.name || "piece-jointe";
+        link.download = a.name || t.attachmentFile;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 10000);
       },

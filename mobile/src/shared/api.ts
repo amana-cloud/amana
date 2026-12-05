@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import type { Session } from "./auth";
 import { inExpoGo, metroOrigin } from "./expoGo";
+import { t } from "../i18n";
 
 /** Where Amana's backend answers: same origin on the web, Metro in Expo Go, the relay otherwise. */
 export function apiOrigin() {
@@ -12,7 +13,7 @@ export function apiOrigin() {
 export type Api = (path: string, init?: RequestInit) => Promise<Response>;
 
 /** Requests to Amana's backend with the session's token, failing on a refusal or an unavailable server. */
-export function connectApi(session: Session, service = "Serveur"): Api {
+export function connectApi(session: Session, service = t.server): Api {
   const origin = apiOrigin();
   return async (path, init) => {
     const res = await fetch(origin + path, {
@@ -23,8 +24,8 @@ export function connectApi(session: Session, service = "Serveur"): Api {
         ...init?.headers,
       },
     });
-    if (res.status === 401 || res.status === 403) throw new Error("Session refusée. Reconnectez-vous.");
-    if (!res.ok) throw new Error(`${service} indisponible (HTTP ${res.status}).`);
+    if (res.status === 401 || res.status === 403) throw new Error(t.sessionRefused);
+    if (!res.ok) throw new Error(t.unavailable(service, res.status));
     return res;
   };
 }

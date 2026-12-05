@@ -9,6 +9,7 @@ import {
 } from "expo-auth-session";
 import * as WebBrowser from "expo-web-browser";
 import { Platform } from "react-native";
+import { lang, t } from "../i18n";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -22,7 +23,7 @@ export interface Session {
 
 export async function prepareSignIn() {
   if (Platform.OS === "web" && !window.isSecureContext) {
-    throw new Error("Pour vous connecter, ouvrez Amana sur localhost ou en HTTPS.");
+    throw new Error(t.insecureContext);
   }
   const discovery = await fetchDiscoveryAsync(issuer);
   if (
@@ -30,7 +31,7 @@ export async function prepareSignIn() {
     !discovery.tokenEndpoint ||
     discovery.discoveryDocument?.issuer !== issuer
   ) {
-    throw new Error("Configuration de connexion invalide.");
+    throw new Error(t.badSignInConfig);
   }
   const redirectUri = Platform.OS === "web" ? `${location.origin}/` : "amana://auth";
   const request = new AuthRequest({
@@ -39,14 +40,14 @@ export async function prepareSignIn() {
     scopes: ["openid", "profile", "email"],
     usePKCE: true,
     prompt: Prompt.Login,
-    extraParams: { ui_locales: "fr" },
+    extraParams: { ui_locales: lang },
   });
   await request.makeAuthUrlAsync(discovery);
   return async (): Promise<Session | null> => {
     const result = await request.promptAsync(discovery);
     if (result.type === "cancel" || result.type === "dismiss") return null;
     if (result.type !== "success" || !result.params.code || !request.codeVerifier) {
-      throw new Error("La connexion a été refusée.");
+      throw new Error(t.signInRefused);
     }
     const tokens = await exchangeCodeAsync(
       {
@@ -66,7 +67,7 @@ export function createSession(tokens: TokenResponse, discovery: DiscoveryDocumen
   return {
     async authorization() {
       if (!TokenResponse.isTokenFresh(tokens, 20)) {
-        if (!tokens.refreshToken) throw new Error("Session expirée. Reconnectez-vous.");
+        if (!tokens.refreshToken) throw new Error(t.sessionExpired);
         renewing ??= tokens.refreshAsync({ clientId }, discovery).finally(() => {
           renewing = undefined;
         });

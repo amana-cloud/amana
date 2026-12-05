@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { addressText, formatSize, parseMailto, splitQuote, type Address, type Attachment, type Outgoing } from "./compose";
+import { addressText, parseMailto, splitQuote, type Address, type Attachment, type Outgoing } from "./compose";
 import { HtmlFrame } from "./HtmlFrame";
 import { prepareHtml } from "./html";
 import type { Folder, Inbox, OpenMessage } from "./mail";
 import { Action, Avatar, Icon, IconButton, Loading, errorText, s, useLoad, violet } from "../shared/ui";
+import { formatSize, fullDate, plural, t } from "../i18n";
 
 export type MessageActions = {
   reply: (m: OpenMessage, all: boolean) => void;
@@ -71,26 +72,26 @@ export function MessageView({
           {m && (
             <View style={[s.inline, { gap: 0 }]}>
               <IconButton
-                label={isFlagged ? "Retirer le suivi" : "Suivre"}
+                label={isFlagged ? t.unflag : t.flag}
                 icon="star"
                 color={isFlagged ? "#c27a00" : undefined}
                 active={isFlagged}
                 onPress={toggleFlag}
               />
               <IconButton
-                label="Marquer comme non lu"
+                label={t.markUnread}
                 icon="mail"
                 onPress={() => {
                   actions.mark(m, "$seen", false).then(back, (e) => setError(errorText(e)));
                 }}
               />
               {folder.role === "archive" || folder.role === "trash" || folder.role === "junk" ? (
-                <IconButton label="Remettre dans la réception" icon="inbox" onPress={() => actions.move(m, inbound)} />
+                <IconButton label={t.backToInbox} icon="inbox" onPress={() => actions.move(m, inbound)} />
               ) : (
-                archive && <IconButton label="Archiver" icon="archive" onPress={() => actions.move(m, archive)} />
+                archive && <IconButton label={t.archive} icon="archive" onPress={() => actions.move(m, archive)} />
               )}
               <IconButton
-                label={folder.role === "trash" || !trash ? "Supprimer définitivement" : "Supprimer"}
+                label={folder.role === "trash" || !trash ? t.deleteForever : t.delete}
                 icon="trash-2"
                 onPress={() => (folder.role === "trash" || !trash ? setConfirmDelete(true) : actions.move(m, trash))}
               />
@@ -99,16 +100,16 @@ export function MessageView({
         </View>
         {m && (
           <Text selectable accessibilityRole="header" style={[s.title, { fontSize: 25, lineHeight: 32 }]}>
-            {m.subject || "(Sans objet)"}
+            {m.subject || t.noSubject}
           </Text>
         )}
       </View>
       {confirmDelete && m && (
         <View style={[s.reply, { marginHorizontal: 22 }]}>
-          <Text style={s.bold}>Supprimer définitivement ce message ?</Text>
+          <Text style={s.bold}>{t.confirmDeleteForever}</Text>
           <View style={[s.inline, { flexWrap: "wrap" }]}>
-            <Action danger icon="trash-2" label="Supprimer définitivement" onPress={() => actions.move(m, null)} />
-            <Action label="Annuler" onPress={() => setConfirmDelete(false)} />
+            <Action danger icon="trash-2" label={t.deleteForever} onPress={() => actions.move(m, null)} />
+            <Action label={t.cancel} onPress={() => setConfirmDelete(false)} />
           </View>
         </View>
       )}
@@ -124,18 +125,18 @@ export function MessageView({
             <Avatar name={m.from?.[0]?.name} address={m.from?.[0]?.email} />
             <View style={{ flex: 1, gap: 3 }}>
               <Text selectable style={s.bold}>
-                {m.from?.map((a) => a.name || a.email).join(", ") || "Expéditeur inconnu"}
+                {m.from?.map((a) => a.name || a.email).join(", ") || t.unknownSender}
               </Text>
               {m.from?.some((a) => a.name && a.name !== a.email) && (
                 <Text selectable style={s.muted}>
                   {m.from.map((a) => a.email).join(", ")}
                 </Text>
               )}
-              <People label="À" list={m.to} />
-              <People label="Cc" list={m.cc} />
-              <People label="Cci" list={m.bcc} />
+              <People label={t.to} list={m.to} />
+              <People label={t.cc} list={m.cc} />
+              <People label={t.bcc} list={m.bcc} />
               <Text style={s.time}>
-                {new Date(m.receivedAt).toLocaleString("fr-FR", { dateStyle: "full", timeStyle: "short" })}
+                {fullDate(m.receivedAt)}
               </Text>
             </View>
           </View>
@@ -153,14 +154,14 @@ export function MessageView({
           {m.attachments.length > 0 && <Attachments inbox={inbox} list={m.attachments} />}
           {canReply ? (
             <View style={[s.inline, { flexWrap: "wrap", marginTop: 8 }]}>
-              <Action primary icon="corner-up-left" label="Répondre" onPress={() => actions.reply(m, false)} />
+              <Action primary icon="corner-up-left" label={t.reply} onPress={() => actions.reply(m, false)} />
               {recipients > 1 && (
-                <Action icon="corner-up-left" label="Répondre à tous" onPress={() => actions.reply(m, true)} />
+                <Action icon="corner-up-left" label={t.replyAll} onPress={() => actions.reply(m, true)} />
               )}
-              <Action icon="corner-up-right" label="Transférer" onPress={() => actions.forward(m)} />
+              <Action icon="corner-up-right" label={t.forward} onPress={() => actions.forward(m)} />
             </View>
           ) : (
-            <Text style={s.muted}>Cette boîte ne peut pas envoyer de messages.</Text>
+            <Text style={s.muted}>{t.cannotSend}</Text>
           )}
         </View>
       ) : (
@@ -179,7 +180,7 @@ function QuoteToggle({ shown, toggle }: { shown: boolean; toggle: () => void }) 
       style={({ pressed }) => [s.inline, { alignSelf: "flex-start", minHeight: 40 }, pressed && s.pressed]}
     >
       <Icon name={shown ? "chevron-up" : "more-horizontal"} size={18} color={violet} />
-      <Text style={s.actionText}>{shown ? "Masquer le texte cité" : "Afficher le texte cité"}</Text>
+      <Text style={s.actionText}>{shown ? t.hideQuote : t.showQuote}</Text>
     </Pressable>
   );
 }
@@ -190,7 +191,7 @@ function PlainBody({ body }: { body: string }) {
   return (
     <>
       <Text selectable style={[s.text, { paddingVertical: 4 }]}>
-        {main || "(Message sans texte)"}
+        {main || t.noText}
       </Text>
       {quote && <QuoteToggle shown={shown} toggle={() => setShown((v) => !v)} />}
       {quote && shown && (
@@ -268,31 +269,31 @@ function HtmlBody({
   }
 
   function open(href: string) {
-    if (untrusted) return setNotice("Les liens de ce message sont désactivés : son expéditeur n’est pas fiable.");
+    if (untrusted) return setNotice(t.linksClosed);
     if (/^mailto:/i.test(href)) return write(parseMailto(href));
-    Linking.openURL(href).catch(() => setNotice("Impossible d’ouvrir ce lien."));
+    Linking.openURL(href).catch(() => setNotice(t.cannotOpenLink));
   }
 
   if (prepared === undefined) return <>{fallback}</>;
-  if (!prepared) return <ActivityIndicator accessibilityLabel="Chargement du message" color={violet} style={{ padding: 24 }} />;
+  if (!prepared) return <ActivityIndicator accessibilityLabel={t.loadingMessage} color={violet} style={{ padding: 24 }} />;
   return (
     <View style={{ gap: 10 }}>
       {message.unverified && (
         <View accessibilityRole="alert" style={[s.inline, s.warning]}>
           <Icon name="alert-triangle" size={16} color="#a32d43" />
           <Text style={[s.error, { flex: 1 }]}>
-            L’adresse de l’expéditeur n’a pas pu être vérifiée : ce message peut être une usurpation.
+            {t.unverifiedSender}
           </Text>
         </View>
       )}
       {prepared.blockedImages > 0 && images === null && !untrusted && (
         <View style={[s.inline, s.attachment, { paddingRight: 6 }]}>
           <Icon name="image" size={16} color="#736b84" />
-          <Text style={[s.muted, { flex: 1 }]}>Images masquées pour protéger votre vie privée.</Text>
-          <Action label={fetching ? "Chargement…" : "Afficher"} onPress={showImages} disabled={fetching} />
+          <Text style={[s.muted, { flex: 1 }]}>{t.imagesHidden}</Text>
+          <Action label={fetching ? t.loading : t.showImages} onPress={showImages} disabled={fetching} />
         </View>
       )}
-      <HtmlFrame document={prepared.document} title={message.subject || "Message"} onLink={open} />
+      <HtmlFrame document={prepared.document} title={message.subject || t.messageContent} onLink={open} />
       {prepared.hasQuote && <QuoteToggle shown={showQuote} toggle={() => setShowQuote((v) => !v)} />}
       {!!notice && <Text style={s.error}>{notice}</Text>}
     </View>
@@ -303,7 +304,7 @@ function People({ label, list }: { label: string; list: Address[] | null }) {
   if (!list?.length) return null;
   return (
     <Text selectable style={s.muted}>
-      {label} : {addressText(list)}
+      {t.labelled(label, addressText(list))}
     </Text>
   );
 }
@@ -314,26 +315,26 @@ function Attachments({ inbox, list }: { inbox: Inbox; list: Attachment[] }) {
   return (
     <View style={{ gap: 6 }}>
       <Text style={[s.muted, { fontWeight: "600" }]}>
-        {list.length === 1 ? "1 pièce jointe" : `${list.length} pièces jointes`}
+        {plural(list.length, t.attachments)}
       </Text>
       {list.map((a) => (
         <Pressable
           key={a.blobId}
           accessibilityRole={web ? "button" : undefined}
-          accessibilityLabel={`${a.name || "Pièce jointe"}, ${formatSize(a.size)}${web ? ", télécharger" : ""}`}
+          accessibilityLabel={`${a.name || t.attachment}, ${formatSize(a.size)}${web ? `, ${t.download}` : ""}`}
           disabled={!web}
           onPress={() => inbox.download(a).catch((e) => setError(errorText(e)))}
           style={({ pressed }) => [s.inline, s.attachment, { paddingRight: 12 }, pressed && s.pressed]}
         >
           <Icon name="paperclip" size={16} color={violet} />
           <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
-            {a.name || "Pièce jointe"}
+            {a.name || t.attachment}
           </Text>
           <Text style={s.time}>{formatSize(a.size)}</Text>
           {web && <Icon name="download" size={16} color={violet} />}
         </Pressable>
       ))}
-      {!web && <Text style={s.muted}>Les pièces jointes s’ouvrent depuis le webmail pour l’instant.</Text>}
+      {!web && <Text style={s.muted}>{t.attachmentsOnWeb}</Text>}
       {!!error && <Text style={s.error}>{error}</Text>}
     </View>
   );

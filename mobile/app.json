@@ -2,8 +2,13 @@
   "expo": {
     "name": "Amana",
     "slug": "amana-mobile",
-    "ios": { "bundleIdentifier": "test.amana.mobile" },
-    "android": { "package": "test.amana.mobile", "icon": "./assets/amana-mark.png" },
+    "ios": {
+      "bundleIdentifier": "test.amana.mobile"
+    },
+    "android": {
+      "package": "test.amana.mobile",
+      "icon": "./assets/amana-mark.png"
+    },
     "version": "0.1.0",
     "platforms": [
       "android",
@@ -21,7 +26,8 @@
           "backgroundColor": "#bdeacf",
           "imageWidth": 132
         }
-      ]
+      ],
+      "expo-localization"
     ],
     "scheme": "amana"
   }

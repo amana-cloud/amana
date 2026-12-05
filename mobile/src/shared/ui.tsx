@@ -1,6 +1,7 @@
 import Feather from "@expo/vector-icons/Feather";
 import { useEffect, useState, type ComponentProps } from "react";
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { t } from "../i18n";
 
 export const ink = "#241f37";
 export const violet = "#6142b6";
@@ -74,7 +75,7 @@ export function Toast({ notice, dismiss }: { notice: Notice | null; dismiss: () 
             }}
             style={({ pressed }) => [{ minHeight: 40, justifyContent: "center", paddingHorizontal: 8 }, pressed && s.pressed]}
           >
-            <Text style={{ color: "#d7c8ff", fontWeight: "700", fontSize: 15 }}>Annuler</Text>
+            <Text style={{ color: "#d7c8ff", fontWeight: "700", fontSize: 15 }}>{t.undo}</Text>
           </Pressable>
         )}
       </View>
@@ -111,7 +112,7 @@ export function Avatar({ name, address }: { name?: string | null; address?: stri
 }
 
 export function errorText(error: unknown) {
-  return error instanceof Error ? error.message : "Une erreur est survenue.";
+  return error instanceof Error ? error.message : t.unknownError;
 }
 
 type Load<T> = { value?: T; error?: string };
@@ -173,13 +174,13 @@ export function Loading({ error, retry }: { error?: string; retry: () => void })
         <Text accessibilityRole="alert" style={s.error}>
           {error}
         </Text>
-        <Action label="Réessayer" icon="refresh-cw" onPress={retry} />
+        <Action label={t.retry} icon="refresh-cw" onPress={retry} />
       </View>
     );
   return (
     <View style={[s.content, s.inline]}>
       <ActivityIndicator color={violet} />
-      <Text style={s.muted}>Chargement…</Text>
+      <Text style={s.muted}>{t.loading}</Text>
     </View>
   );
 }

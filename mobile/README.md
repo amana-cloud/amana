@@ -47,6 +47,15 @@ mailboxes. This uses issuerd's OAuth device authorization grant. Both the
 token requests and JMAP go through the project's Metro server. Restart
 Metro after changing its middleware or the local issuer settings.
 
+## Languages
+
+The app speaks French and English, in the device's language (English when
+it is neither). `src/i18n/fr.ts` is the reference: `en.ts` has the same
+keys, and a missing one fails `bun run typecheck`. Dates, sizes, plurals
+and the lines a reply or a forward writes above the quote follow the
+language too (`src/i18n/index.ts`). The identity provider's sign-in page
+gets the same language through `ui_locales`.
+
 ## HTML messages
 
 `src/mail/html.ts` sanitizes a received HTML message with the same layers as

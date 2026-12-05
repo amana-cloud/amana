@@ -145,7 +145,15 @@ export function replyRecipients(message: Source, me: string, all: boolean) {
   return { to, cc: unique(everyone, [...to, self]) };
 }
 
-export type Labels = { date: (iso: string) => string };
+/** The words a reply or a forward writes, in the person's language. */
+export type Labels = {
+  date: (iso: string) => string;
+  /** The line above a reply's quote; `who` is null when the sender is unknown. */
+  wrote: (date: string, who: string | null) => string;
+  forwarded: string;
+  noSubject: string;
+  header: (name: "from" | "date" | "subject" | "to" | "cc", value: string) => string;
+};
 
 function references(message: Source) {
   return {
@@ -157,7 +165,7 @@ function references(message: Source) {
 /** The draft a reply starts from: the recipients, the subject, and the message quoted below room to write. */
 export function replyDraft(message: Source, me: string, all: boolean, labels: Labels): Outgoing {
   const sender = message.from?.[0];
-  const header = `Le ${labels.date(message.receivedAt)}, ${sender ? formatAddress(sender) : "l’expéditeur"} a écrit :`;
+  const header = labels.wrote(labels.date(message.receivedAt), sender ? formatAddress(sender) : null);
   const quoted = splitQuote(message.body)
     .main.split("\n")
     .map((line) => (line ? `> ${line}` : ">"))
@@ -175,16 +183,16 @@ export function replyDraft(message: Source, me: string, all: boolean, labels: La
 /** The draft a forward starts from: room to write, then the whole message under its headers. */
 export function forwardDraft(message: Source, attachments: Attachment[], labels: Labels): Outgoing {
   const headers = [
-    `De : ${addressText(message.from ?? [])}`,
-    `Date : ${labels.date(message.receivedAt)}`,
-    `Objet : ${message.subject || "(Sans objet)"}`,
-    `À : ${addressText(message.to ?? [])}`,
-    ...(message.cc?.length ? [`Cc : ${addressText(message.cc)}`] : []),
+    labels.header("from", addressText(message.from ?? [])),
+    labels.header("date", labels.date(message.receivedAt)),
+    labels.header("subject", message.subject || labels.noSubject),
+    labels.header("to", addressText(message.to ?? [])),
+    ...(message.cc?.length ? [labels.header("cc", addressText(message.cc))] : []),
   ];
   return {
     ...emptyOutgoing,
     subject: prefixSubject(message.subject, "forward"),
-    body: `\n\n---------- Message transféré ----------\n${headers.join("\n")}\n\n${message.body}`,
+    body: `\n\n${labels.forwarded}\n${headers.join("\n")}\n\n${message.body}`,
     attachments,
     answering: { id: message.id, keyword: "$forwarded" },
   };
@@ -192,17 +200,4 @@ export function forwardDraft(message: Source, attachments: Attachment[], labels:
 
 export function isEmpty(o: Outgoing) {
   return !o.to.length && !o.cc.length && !o.bcc.length && !o.subject.trim() && !o.body.trim() && !o.attachments.length;
-}
-
-/** Bytes as a person reads them: "820 o", "14 Ko", "2,3 Mo". */
-export function formatSize(bytes: number) {
-  if (bytes < 1000) return `${bytes} o`;
-  const units = ["Ko", "Mo", "Go"];
-  let value = bytes / 1000;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  return `${value.toLocaleString("fr-FR", { maximumFractionDigits: value < 10 ? 1 : 0 })} ${units[unit]}`;
 }
