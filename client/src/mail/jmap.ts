@@ -111,7 +111,9 @@ const READ_RETRIES = 3;
 /** How long the server asks to wait (Retry-After, in seconds or as a date), in ms. */
 function retryAfterOf(res: Response): number | undefined {
   const value = res.headers.get('retry-after');
-  if (!value) return undefined;
+  if (!value) {
+    return undefined;
+  }
   const seconds = Number(value);
   const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
   return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), 5 * 60_000) : undefined;
@@ -165,7 +167,9 @@ function photoOf(media: JmapCard['media']): string | undefined {
  * that the server stored as a blob, RFC 9610 §3.1): its blob, the preferred one, when no link shows.
  */
 function photoBlobOf(media: JmapCard['media']): string | undefined {
-  if (photoOf(media)) return undefined;
+  if (photoOf(media)) {
+    return undefined;
+  }
   const photos = Object.values(media ?? {})
     .filter((m) => m.kind === 'photo' && m.blobId && /^image\//i.test(m.mediaType ?? 'image/'))
     .sort((a, b) => (a.pref ?? 100) - (b.pref ?? 100));
@@ -214,11 +218,14 @@ function jmapCardOf(next: NewContactCard, previous: JmapCard | null = null): Omi
     let n = kept.length;
     for (const value of values.map((v) => v.trim()).filter(Boolean)) {
       const same = kept.find(([key, entry]) => !(key in out) && entryText(entry) === value);
-      if (same) out[same[0]] = same[1];
-      else {
+      if (same) {
+        out[same[0]] = same[1];
+      } else {
         // A key no entry of the card had: a new entry is not mistaken for a removed one.
         let key = `${prefix}${++n}`;
-        while (before && key in before) key = `${prefix}${++n}`;
+        while (before && key in before) {
+          key = `${prefix}${++n}`;
+        }
         out[key] = entryOf(value);
       }
     }
@@ -233,7 +240,9 @@ function jmapCardOf(next: NewContactCard, previous: JmapCard | null = null): Omi
     const [first, ...others] = Object.entries(before ?? {});
     const trimmed = value.trim();
     const out = Object.fromEntries(others);
-    if (trimmed) out[first?.[0] ?? key] = entryOf(trimmed, first?.[1]);
+    if (trimmed) {
+      out[first?.[0] ?? key] = entryOf(trimmed, first?.[1]);
+    }
     return Object.keys(out).length ? (out as Record<string, T>) : null;
   };
   return {
@@ -361,7 +370,9 @@ export interface JmapQuota {
 /** Storage to show: of the size limits (octets), the one closest to being reached. */
 export function storageOf(quotas: JmapQuota[]): AccountDetails['storage'] {
   const sizes = quotas.filter((q) => q.resourceType === 'octets' && q.hardLimit > 0);
-  if (sizes.length === 0) return null;
+  if (sizes.length === 0) {
+    return null;
+  }
   const tightest = sizes.reduce((a, b) => (b.used / b.hardLimit > a.used / a.hardLimit ? b : a));
   return { used: tightest.used, limit: tightest.hardLimit };
 }
@@ -429,7 +440,9 @@ function toCached({ htmlBody, ...email }: Omit<JmapEmail, 'textBody' | 'bodyValu
 /** Bytes as a string of one character each (0 to 255), which any charset survives unchanged. */
 function bytesToText(bytes: Uint8Array): string {
   let text = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
   return text;
 }
 
@@ -447,7 +460,9 @@ function textOf({ textBody, bodyValues }: Pick<JmapEmail, 'textBody' | 'bodyValu
 
 /** The inbox tab kept in a message's keywords; undefined when not sorted yet. */
 function categoryIn(keywords: Record<string, boolean>): Category | undefined {
-  if (!keywords[SORTED_KEYWORD]) return undefined;
+  if (!keywords[SORTED_KEYWORD]) {
+    return undefined;
+  }
   const found = Object.entries(CATEGORY_KEYWORDS).find(([, keyword]) => keywords[keyword]);
   return found ? (found[0] as Category) : 'primary';
 }
@@ -502,15 +517,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const res = await fetch(url, { ...init, headers });
     // The mail server refuses a valid token once the account is disabled: signed out, as when
     // the session ends. Amana's backend answers 403 to non-admins, which is not that.
-    if (res.status === 403 && !url.startsWith('/api/')) throw new AuthError();
-    if (res.status !== 401) return res;
-    if (!retry) throw new AuthError();
+    if (res.status === 403 && !url.startsWith('/api/')) {
+      throw new AuthError();
+    }
+    if (res.status !== 401) {
+      return res;
+    }
+    if (!retry) {
+      throw new AuthError();
+    }
     await auth.renew();
     return authFetch(url, init, false);
   }
 
   const response = await authFetch('/jmap/session');
-  if (!response.ok) throw new Error(`JMAP session: ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`JMAP session: ${response.status}`);
+  }
   const raw = await response.json();
   const session: JmapSession = {
     apiUrl: onOrigin(raw.apiUrl),
@@ -549,7 +572,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       delegated: id !== ownId && !(SUBMISSION in account.accountCapabilities),
     }))
     .sort((a, b) => Number(a.shared) - Number(b.shared) || a.email.localeCompare(b.email));
-  if (!mailAccounts.some((a) => a.id === accountId)) throw new Error(`No mail account ${accountId} in the session`);
+  if (!mailAccounts.some((a) => a.id === accountId)) {
+    throw new Error(`No mail account ${accountId} in the session`);
+  }
   const shared = mailAccounts.filter((a) => a.shared).map((a) => a.email);
   /** A colleague's mailbox: its identities and sending are the person's own. */
   const delegated = mailAccounts.find((a) => a.id === accountId)?.delegated ?? false;
@@ -563,15 +588,21 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   let running = 0;
   const waiting: (() => void)[] = [];
   async function withPlace<T>(run: () => Promise<T>): Promise<T> {
-    if (running >= session.maxConcurrentRequests) await new Promise<void>((resolve) => waiting.push(resolve));
-    else running++;
+    if (running >= session.maxConcurrentRequests) {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    } else {
+      running++;
+    }
     try {
       return await run();
     } finally {
       // The place goes straight to the next one waiting, if any.
       const next = waiting.shift();
-      if (next) next();
-      else running--;
+      if (next) {
+        next();
+      } else {
+        running--;
+      }
     }
   }
 
@@ -591,7 +622,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       });
     } catch (error) {
       // fetch fails with a TypeError when the network does.
-      if (error instanceof TypeError) throw new UnavailableError(`JMAP: ${error.message}`);
+      if (error instanceof TypeError) {
+        throw new UnavailableError(`JMAP: ${error.message}`);
+      }
       throw error;
     }
     if (res.status === 429 || res.status >= 500) {
@@ -600,7 +633,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     if (!res.ok) {
       const text = await res.text();
       // Another tab of the person's took the server's places meanwhile: a moment later, there is room.
-      if (/"limit"\s*:\s*"maxConcurrentRequests"/.test(text)) throw new UnavailableError(`JMAP ${res.status}`, 250);
+      if (/"limit"\s*:\s*"maxConcurrentRequests"/.test(text)) {
+        throw new UnavailableError(`JMAP ${res.status}`, 250);
+      }
       throw new Error(`JMAP ${res.status}: ${text}`);
     }
     return ((await res.json()) as { methodResponses: Invocation[] }).methodResponses;
@@ -616,7 +651,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       try {
         return await postOnce(using, calls, init);
       } catch (error) {
-        if (!reads || !(error instanceof UnavailableError) || attempt >= READ_RETRIES) throw error;
+        if (!reads || !(error instanceof UnavailableError) || attempt >= READ_RETRIES) {
+          throw error;
+        }
         await new Promise((resolve) => setTimeout(resolve, error.retryAfter ?? 500 * 2 ** attempt));
       }
     }
@@ -625,9 +662,13 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   async function request(using: string[], calls: Invocation[], init: RequestInit = {}): Promise<Args[]> {
     const methodResponses = await post(using, calls, init);
     return methodResponses.map(([name, args]) => {
-      if (name === 'error') throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+      if (name === 'error') {
+        throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+      }
       for (const key of ['notCreated', 'notUpdated', 'notDestroyed']) {
-        if (!args[key]) continue;
+        if (!args[key]) {
+          continue;
+        }
         const refusals = Object.values(args[key] as Record<string, { description?: string }>);
         const Refused =
           name === 'EmailSubmission/set' && refusals.some((r) => /\b4\.4\.5\b/.test(r.description ?? ''))
@@ -648,9 +689,13 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const results: (Args | null)[] = [];
     for (const batch of chunks(calls, session.maxCallsInRequest)) {
       for (const [name, args] of await post(using, batch)) {
-        if (name !== 'error') results.push(args);
-        else if (args.type === 'accountNotSupportedByMethod' || args.type === 'forbidden') results.push(null);
-        else throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+        if (name !== 'error') {
+          results.push(args);
+        } else if (args.type === 'accountNotSupportedByMethod' || args.type === 'forbidden') {
+          results.push(null);
+        } else {
+          throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+        }
       }
     }
     return results;
@@ -659,7 +704,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** Independent calls, in as many requests as the server's limit on calls needs. */
   async function requestAll(using: string[], calls: Invocation[]): Promise<Args[]> {
     const results: Args[] = [];
-    for (const batch of chunks(calls, session.maxCallsInRequest)) results.push(...(await request(using, batch)));
+    for (const batch of chunks(calls, session.maxCallsInRequest)) {
+      results.push(...(await request(using, batch)));
+    }
     return results;
   }
 
@@ -685,7 +732,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       const [result] = await request(using, [[method, { ...args, position, calculateTotal: true }, 'q']]);
       const page = result.ids as string[];
       ids.push(...page);
-      if (page.length === 0 || from + ids.length >= ((result.total as number | undefined) ?? 0)) return ids;
+      if (page.length === 0 || from + ids.length >= ((result.total as number | undefined) ?? 0)) {
+        return ids;
+      }
     }
   }
 
@@ -765,11 +814,15 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const names = new Map<string, string>();
     const groups = new Map<string, string>();
     for (const p of (principalResult?.list ?? []) as Principal[]) {
-      if (!p.email || !p.description) continue;
+      if (!p.email || !p.description) {
+        continue;
+      }
       const group = p.type === 'group';
       const name = group ? p.description[0].toUpperCase() + p.description.slice(1) : p.description;
       names.set(p.email.toLowerCase(), name);
-      if (group) groups.set(p.email.toLowerCase(), name);
+      if (group) {
+        groups.set(p.email.toLowerCase(), name);
+      }
     }
     accounts = accounts.map((a) => ({
       ...a,
@@ -792,7 +845,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     }));
     const own = listed.find((i) => i.email === raw.username) ?? listed[0];
     identities = own ? [own, ...listed.filter((i) => i !== own)] : [];
-    if (own) me = { name: own.name, email: own.email };
+    if (own) {
+      me = { name: own.name, email: own.email };
+    }
     // The person's private folder, in their own mailbox: where the server can mark it.
     if (accountId === ownId && hasMetadata && !roleMailbox('personal')) {
       // A label of that name may be there already: it stays a label (its mail is often in the inbox too).
@@ -820,20 +875,28 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
    */
   async function loadThreads(threadIds: string[], missingOnly = false): Promise<string[]> {
     const unique = [...new Set(threadIds)];
-    if (unique.length === 0) return [];
+    if (unique.length === 0) {
+      return [];
+    }
     const [threads] = await request([MAIL], [['Thread/get', { accountId, ids: unique }, 't']]);
     const ids = (threads.list as { emailIds: string[] }[]).flatMap((t) => t.emailIds);
     const wanted = missingOnly ? ids.filter((id) => !cache.has(id)) : ids;
-    for (const email of await getEmails(wanted)) cache.set(email.id, email);
+    for (const email of await getEmails(wanted)) {
+      cache.set(email.id, email);
+    }
     return ids;
   }
 
   /** The answer to one call of a request, by its id; JMAP errors as thrown errors, with their type. */
   function answerOf(responses: Invocation[], callId: string): Args {
     const found = responses.find(([, , id]) => id === callId);
-    if (!found) throw new Error(`JMAP: no answer to ${callId}`);
+    if (!found) {
+      throw new Error(`JMAP: no answer to ${callId}`);
+    }
     const [name, args] = found;
-    if (name === 'error') throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+    if (name === 'error') {
+      throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+    }
     return args;
   }
 
@@ -885,20 +948,26 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     try {
       result = answerOf(responses, 'ec');
     } catch (error) {
-      if ((error as { type?: string }).type === 'cannotCalculateChanges') return false;
+      if ((error as { type?: string }).type === 'cannotCalculateChanges') {
+        return false;
+      }
       throw error;
     }
     for (;;) {
       await applyEmailChanges(result);
       emailState = result.newState as string;
-      if (!result.hasMoreChanges) return true;
+      if (!result.hasMoreChanges) {
+        return true;
+      }
       try {
         [result] = await request(
           [MAIL],
           [['Email/changes', { accountId, sinceState: emailState, maxChanges: 1000 }, 'c']],
         );
       } catch (error) {
-        if ((error as { type?: string }).type === 'cannotCalculateChanges') return false;
+        if ((error as { type?: string }).type === 'cannotCalculateChanges') {
+          return false;
+        }
         throw error;
       }
     }
@@ -910,7 +979,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     try {
       changes = answerOf(responses, 'mc');
     } catch (error) {
-      if ((error as { type?: string }).type !== 'cannotCalculateChanges') throw error;
+      if ((error as { type?: string }).type !== 'cannotCalculateChanges') {
+        throw error;
+      }
       changes = { hasMoreChanges: true };
     }
     if (changes.hasMoreChanges) {
@@ -932,7 +1003,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     // Only counts changed (new mail, read): nothing the app shows from the mailboxes themselves.
     const byId = new Map(mailboxes.map((m) => [m.id, m]));
     const same = (m: JmapMailbox) => JSON.stringify(byId.get(m.id)) === JSON.stringify(m);
-    if (destroyed.size === 0 && fetched.every(same)) return;
+    if (destroyed.size === 0 && fetched.every(same)) {
+      return;
+    }
     const updated = new Map(fetched.map((m) => [m.id, m]));
     mailboxes = [
       ...mailboxes.filter((m) => !destroyed.has(m.id)).map((m) => updated.get(m.id) ?? m),
@@ -965,9 +1038,15 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
    */
   async function loadMoved(ids: string[]) {
     const missing = ids.filter((id) => !cache.has(id));
-    if (missing.length === 0 || cache.size === 0) return;
+    if (missing.length === 0 || cache.size === 0) {
+      return;
+    }
     let oldest = '';
-    for (const email of cache.values()) if (!oldest || email.receivedAt < oldest) oldest = email.receivedAt;
+    for (const email of cache.values()) {
+      if (!oldest || email.receivedAt < oldest) {
+        oldest = email.receivedAt;
+      }
+    }
     const found = await getMany<{ threadId: string; receivedAt: string }>(missing, {
       properties: ['threadId', 'receivedAt'],
     });
@@ -979,7 +1058,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   /** The new messages with the rest of their conversation, and the loaded ones that changed. */
   async function applyLoaded(created: string[], updated: string[]) {
-    if (created.length === 0 && updated.length === 0) return;
+    if (created.length === 0 && updated.length === 0) {
+      return;
+    }
     const calls: Invocation[] = [];
     if (created.length > 0) {
       calls.push(
@@ -992,7 +1073,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         ],
       );
     }
-    if (updated.length > 0) calls.push(['Email/get', { accountId, ids: updated, properties: EMAIL_PROPERTIES }, 'u']);
+    if (updated.length > 0) {
+      calls.push(['Email/get', { accountId, ids: updated, properties: EMAIL_PROPERTIES }, 'u']);
+    }
     try {
       if (created.length > session.maxObjectsInGet || updated.length > session.maxObjectsInGet) {
         throw new Error('More changes than one request takes');
@@ -1002,12 +1085,18 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         ...(created.length > 0 ? (answerOf(responses, 'n').list as JmapEmail[]) : []),
         ...(updated.length > 0 ? (answerOf(responses, 'u').list as JmapEmail[]) : []),
       ];
-      for (const email of fetched.map(toCached)) cache.set(email.id, email);
+      for (const email of fetched.map(toCached)) {
+        cache.set(email.id, email);
+      }
     } catch (error) {
-      if (error instanceof UnavailableError || error instanceof AuthError) throw error;
+      if (error instanceof UnavailableError || error instanceof AuthError) {
+        throw error;
+      }
       // Too many at once (a large conversation, a lot of mail): by parts, as the server's limits allow.
       const fetched = await getEmails([...created, ...updated]);
-      for (const email of fetched) cache.set(email.id, email);
+      for (const email of fetched) {
+        cache.set(email.id, email);
+      }
       const fresh = new Set(created);
       await loadThreads(
         fetched.filter((e) => fresh.has(e.id)).map((e) => e.threadId),
@@ -1026,8 +1115,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   let labelIds = { version: -1, ids: new Set<string>() };
   function emailOf(cached: Cached): Email {
     const memo = shown.get(cached.id);
-    if (memo && memo.from === cached && memo.version === mailboxesVersion) return memo.email;
-    if (labelIds.version !== mailboxesVersion) labelIds = { version: mailboxesVersion, ids: labelIdSet() };
+    if (memo && memo.from === cached && memo.version === mailboxesVersion) {
+      return memo.email;
+    }
+    if (labelIds.version !== mailboxesVersion) {
+      labelIds = { version: mailboxesVersion, ids: labelIdSet() };
+    }
     const email = toEmail(cached, labelIds.ids);
     shown.set(cached.id, { from: cached, version: mailboxesVersion, email });
     return email;
@@ -1087,7 +1180,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   let sorting: Promise<void> | null = null;
   function sortInbox() {
     const inbox = roleMailbox('inbox');
-    if (!inbox || sorting) return;
+    if (!inbox || sorting) {
+      return;
+    }
     sorting = (async () => {
       for (;;) {
         const [, found] = await request(
@@ -1110,7 +1205,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           ],
         );
         const list = found.list as JmapEmail[];
-        if (list.length === 0) return;
+        if (list.length === 0) {
+          return;
+        }
         const update: Args = {};
         for (const e of list) {
           const category = sortOnArrival({
@@ -1124,7 +1221,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           };
         }
         await request([MAIL], [['Email/set', { accountId, update }, 's']]);
-        if (list.length < SORT_BATCH) return;
+        if (list.length < SORT_BATCH) {
+          return;
+        }
       }
     })()
       .catch((error) => console.warn('Sorting the inbox failed', error))
@@ -1148,7 +1247,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   let held = new Map<string, { submission: string; sendAt: string }>();
 
   async function loadHeld() {
-    if (!maxDelayedSend) return;
+    if (!maxDelayedSend) {
+      return;
+    }
     try {
       const [, found] = await request(
         [MAIL, SUBMISSION],
@@ -1202,8 +1303,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   async function loadOnce(): Promise<Mailbox> {
     await Promise.all([mailboxState === null ? loadMailboxes() : undefined, loadHeld()]);
-    if (emailState === null) await startOver();
-    else if (!(await loadChanges())) {
+    if (emailState === null) {
+      await startOver();
+    } else if (!(await loadChanges())) {
       await startOver();
       generation++;
     }
@@ -1257,15 +1359,25 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   /** The messages of a folder, label or "all mail"; null when it doesn't exist. */
   function scopeFilter(scope: Scope): Args | null {
-    if (scope === 'anywhere') return {};
-    if (scope === 'allExceptSpam') return excludeFolders(['spam']);
-    if (scope === 'allExceptTrash') return excludeFolders(['trash']);
-    if (scope === 'all') return excludeFolders(['spam', 'trash']);
+    if (scope === 'anywhere') {
+      return {};
+    }
+    if (scope === 'allExceptSpam') {
+      return excludeFolders(['spam']);
+    }
+    if (scope === 'allExceptTrash') {
+      return excludeFolders(['trash']);
+    }
+    if (scope === 'all') {
+      return excludeFolders(['spam', 'trash']);
+    }
     if (scope === 'starred') {
       return { operator: 'AND', conditions: [{ hasKeyword: '$flagged' }, excludeFolders(['spam', 'trash'])] };
     }
     const label = labelOf(scope);
-    if (label) return { operator: 'AND', conditions: [{ inMailbox: label }, excludeFolders(['spam', 'trash'])] };
+    if (label) {
+      return { operator: 'AND', conditions: [{ inMailbox: label }, excludeFolders(['spam', 'trash'])] };
+    }
     const id = roleMailbox(scope as StorageFolder);
     return id ? { inMailbox: id } : null;
   }
@@ -1316,7 +1428,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           ]
         : []),
     ];
-    if (conditions.includes(null)) return null;
+    if (conditions.includes(null)) {
+      return null;
+    }
     return conditions.length === 1 ? (conditions[0] as Args) : { operator: 'AND', conditions };
   }
 
@@ -1327,7 +1441,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
    */
   async function page(query: ListQuery, start: PageStart | null, size: number): Promise<Page> {
     const filter = filterOf(query);
-    if (!filter) return { emails: [], hits: [], more: false };
+    if (!filter) {
+      return { emails: [], hits: [], more: false };
+    }
     const ask = (at: Args) =>
       post(
         [MAIL],
@@ -1361,7 +1477,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       result = answerOf(responses, 'q');
     } catch (error) {
       // The last message of the previous page is gone meanwhile: its position stands in.
-      if (!start || (error as { type?: string }).type !== 'anchorNotFound') throw error;
+      if (!start || (error as { type?: string }).type !== 'anchorNotFound') {
+        throw error;
+      }
       responses = await ask({ position: start.position });
       result = answerOf(responses, 'q');
     }
@@ -1376,7 +1494,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     );
     let ids = threads.flatMap((t) => t.emailIds);
     try {
-      for (const email of (answerOf(responses, 'e').list as JmapEmail[]).map(toCached)) cache.set(email.id, email);
+      for (const email of (answerOf(responses, 'e').list as JmapEmail[]).map(toCached)) {
+        cache.set(email.id, email);
+      }
     } catch {
       // Too many messages for one call (long conversations): by parts, as the server's limits allow.
       ids = await loadThreads([...wanted].filter((id): id is string => Boolean(id)));
@@ -1436,7 +1556,11 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       spam: unreadRows(byRole('spam')),
     };
     const labelIds = labelIdSet();
-    for (const m of mailboxList) if (labelIds.has(m.id)) views[`label:${m.id}`] = unreadRows(m);
+    for (const m of mailboxList) {
+      if (labelIds.has(m.id)) {
+        views[`label:${m.id}`] = unreadRows(m);
+      }
+    }
 
     const list = listFilter
       ? { total: total(perTab.length), unread: total(perTab.length + 1) }
@@ -1450,7 +1574,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       headers: { 'content-type': file.type || 'application/octet-stream' },
       body: file,
     });
-    if (!res.ok) throw new Error(`Upload ${file.name}: ${res.status}`);
+    if (!res.ok) {
+      throw new Error(`Upload ${file.name}: ${res.status}`);
+    }
     return res.json();
   }
 
@@ -1478,15 +1604,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       await auth.renew();
       return uploadWithProgress(file, progress, signal, false);
     }
-    if (response.status === 401 || response.status === 403) throw new AuthError();
-    if (response.status < 200 || response.status >= 300) throw new Error(`Upload ${file.name}: ${response.status}`);
+    if (response.status === 401 || response.status === 403) {
+      throw new AuthError();
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Upload ${file.name}: ${response.status}`);
+    }
     progress(1);
     return JSON.parse(response.body);
   }
 
   async function download(attachment: Attachment): Promise<Blob> {
-    if (attachment.file) return attachment.file;
-    if (!attachment.blobId) throw new Error(`${attachment.name} has no content`);
+    if (attachment.file) {
+      return attachment.file;
+    }
+    if (!attachment.blobId) {
+      throw new Error(`${attachment.name} has no content`);
+    }
     const type = attachment.type || 'application/octet-stream';
     const url = session.downloadUrl
       .replace('{accountId}', encodeURIComponent(accountId))
@@ -1494,13 +1628,17 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       .replace('{name}', encodeURIComponent(attachment.name))
       .replace('{type}', encodeURIComponent(type));
     const res = await authFetch(url);
-    if (!res.ok) throw new Error(`Download ${attachment.name}: ${res.status}`);
+    if (!res.ok) {
+      throw new Error(`Download ${attachment.name}: ${res.status}`);
+    }
     return res.blob();
   }
 
   async function exportPersonal(): Promise<Blob> {
     const personal = roleMailbox('personal');
-    if (!personal) return new Blob([], { type: 'application/mbox' });
+    if (!personal) {
+      return new Blob([], { type: 'application/mbox' });
+    }
     const ids = await queryAll('Email/query', [MAIL], { accountId, filter: { inMailbox: personal } });
     const found = await getMany<{ blobId: string; receivedAt: string }>(ids, { properties: ['blobId', 'receivedAt'] });
     found.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
@@ -1535,7 +1673,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const [message] = result.list as (Pick<JmapEmail, 'htmlBody' | 'attachments' | 'bodyValues'> & {
       [AUTHENTICATION_RESULTS]: string[] | null;
     })[];
-    if (!message) throw new Error(`Message ${email.id} not found`);
+    if (!message) {
+      throw new Error(`Message ${email.id} not found`);
+    }
     const value = (part: JmapPart) => (part.partId && message.bodyValues[part.partId]?.value) || '';
     // A mixed message can interleave plain text parts with the HTML ones.
     const content = message.htmlBody
@@ -1548,7 +1688,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const referenced = new Map<string, JmapPart>();
     for (const part of [...message.htmlBody, ...message.attachments]) {
       const cid = part.cid?.replace(/^<|>$/g, '');
-      if (cid && part.blobId && rasterType(part.type) && content.includes(`cid:${cid}`)) referenced.set(cid, part);
+      if (cid && part.blobId && rasterType(part.type) && content.includes(`cid:${cid}`)) {
+        referenced.set(cid, part);
+      }
     }
     const inline: Record<string, string> = {};
     await Promise.all(
@@ -1561,7 +1703,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
             blobId: part.blobId ?? '',
           });
           const image = rasterImage(blob, part.type);
-          if (image) inline[cid] = URL.createObjectURL(image);
+          if (image) {
+            inline[cid] = URL.createObjectURL(image);
+          }
         } catch (error) {
           console.warn(`Inline image ${cid} unavailable`, error);
         }
@@ -1572,13 +1716,17 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   async function image(url: string): Promise<Blob> {
     const res = await authFetch(`/api/image?url=${encodeURIComponent(url)}`);
-    if (!res.ok) throw new Error(`Image: ${res.status}`);
+    if (!res.ok) {
+      throw new Error(`Image: ${res.status}`);
+    }
     return res.blob();
   }
 
   async function original(email: Email): Promise<string> {
     const [found] = await getMany<{ blobId: string }>([email.id], { properties: ['blobId'] });
-    if (!found) throw new Error(`Message ${email.id} not found`);
+    if (!found) {
+      throw new Error(`Message ${email.id} not found`);
+    }
     const raw = await download({ name: 'message.eml', type: 'message/rfc822', size: 0, blobId: found.blobId });
     // Mostly ASCII, encoded parts included: shown as UTF-8, a stray byte as a replacement character.
     return new TextDecoder().decode(await raw.arrayBuffer());
@@ -1598,7 +1746,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ url }),
     });
-    if (!res.ok) throw new Error(`Unsubscribe: ${res.status}`);
+    if (!res.ok) {
+      throw new Error(`Unsubscribe: ${res.status}`);
+    }
   }
 
   /**
@@ -1607,13 +1757,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
    */
   function jmapPatch(patch: EmailPatch): Args {
     const update: Args = {};
-    if (patch.read !== undefined) update['keywords/$seen'] = patch.read || null;
-    if (patch.starred !== undefined) update['keywords/$flagged'] = patch.starred || null;
-    if (patch.answered !== undefined) update['keywords/$answered'] = patch.answered || null;
-    if (patch.forwarded !== undefined) update['keywords/$forwarded'] = patch.forwarded || null;
+    if (patch.read !== undefined) {
+      update['keywords/$seen'] = patch.read || null;
+    }
+    if (patch.starred !== undefined) {
+      update['keywords/$flagged'] = patch.starred || null;
+    }
+    if (patch.answered !== undefined) {
+      update['keywords/$answered'] = patch.answered || null;
+    }
+    if (patch.forwarded !== undefined) {
+      update['keywords/$forwarded'] = patch.forwarded || null;
+    }
     if (patch.folder?.to === 'personal') {
       const personal = roleMailbox('personal');
-      if (!personal) throw new Error('No mailbox for personal');
+      if (!personal) {
+        throw new Error('No mailbox for personal');
+      }
       // Alone in it: a label is a folder too, which a delegate may open.
       update.mailboxIds = { [personal]: true };
       return update;
@@ -1621,24 +1781,36 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     if (patch.folder) {
       const from = roleMailbox(patch.folder.from);
       const to = roleMailbox(patch.folder.to);
-      if (!to) throw new Error(`No mailbox for ${patch.folder.to}`);
-      if (from && from !== to) update[`mailboxIds/${from}`] = null;
+      if (!to) {
+        throw new Error(`No mailbox for ${patch.folder.to}`);
+      }
+      if (from && from !== to) {
+        update[`mailboxIds/${from}`] = null;
+      }
       update[`mailboxIds/${to}`] = true;
     }
-    for (const id of patch.labels?.add ?? []) update[`mailboxIds/${id}`] = true;
-    for (const id of patch.labels?.remove ?? []) update[`mailboxIds/${id}`] = null;
+    for (const id of patch.labels?.add ?? []) {
+      update[`mailboxIds/${id}`] = true;
+    }
+    for (const id of patch.labels?.remove ?? []) {
+      update[`mailboxIds/${id}`] = null;
+    }
     return update;
   }
 
   /** A draft or a message to send, as a JMAP Email (always created as a draft first). */
   async function toJmap(email: Email): Promise<Args> {
     const drafts = roleMailbox('drafts');
-    if (!drafts) throw new Error('No drafts mailbox');
+    if (!drafts) {
+      throw new Error('No drafts mailbox');
+    }
     const attachments = [];
     for (const a of email.attachments ?? []) {
       // One kept on the server, or a file picked in the composer.
       const blob = a.blobId ? { blobId: a.blobId, type: a.type } : a.file ? await upload(a.file) : null;
-      if (blob) attachments.push({ blobId: blob.blobId, type: blob.type, name: a.name, disposition: 'attachment' });
+      if (blob) {
+        attachments.push({ blobId: blob.blobId, type: blob.type, name: a.name, disposition: 'attachment' });
+      }
     }
     const references = email.references ?? [];
     return {
@@ -1684,11 +1856,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const refused: string[] = [];
     for (const batch of chunks(calls, session.maxCallsInRequest)) {
       for (const [name, args] of await post([MAIL], batch, init)) {
-        if (name === 'error')
+        if (name === 'error') {
           throw Object.assign(new Error(`JMAP error: ${JSON.stringify(args)}`), { type: args.type });
+        }
         refused.push(...Object.keys((args.notUpdated as Args | null) ?? {}));
         for (const [id, why] of Object.entries((args.notDestroyed as Record<string, { type: string }> | null) ?? {})) {
-          if (why.type !== 'notFound') refused.push(id);
+          if (why.type !== 'notFound') {
+            refused.push(id);
+          }
         }
       }
     }
@@ -1750,7 +1925,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       );
     }
     const refused = await setEach(update, destroy, { keepalive });
-    if (refused.length > 0) throw new PartlyRefusedError(refused);
+    if (refused.length > 0) {
+      throw new PartlyRefusedError(refused);
+    }
     return created;
   }
 
@@ -1761,10 +1938,14 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       ids = target;
     } else {
       const filter = filterOf(target);
-      if (!filter) return [];
+      if (!filter) {
+        return [];
+      }
       ids = await queryAll('Email/query', [MAIL], { accountId, filter });
     }
-    if (ids.length === 0) return [];
+    if (ids.length === 0) {
+      return [];
+    }
     const change = (some: string[]) =>
       patch === null ? setEach({}, some) : setEach(Object.fromEntries(some.map((id) => [id, jmapPatch(patch)])), []);
     // The messages the list holds are changed at the same moment, one by one: the server turns down
@@ -1777,14 +1958,18 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     }
     const kept = new Set(refused);
     const changed = ids.filter((id) => !kept.has(id));
-    if (refused.length > 0) throw new PartlyRefusedError(refused, changed);
+    if (refused.length > 0) {
+      throw new PartlyRefusedError(refused, changed);
+    }
     return changed;
   }
 
   /** Stops a message held back, and puts it back in Drafts. */
   async function cancelHeld(email: Email) {
     const submission = held.get(email.id)?.submission;
-    if (!submission) throw new Error(`${email.id} is not held back`);
+    if (!submission) {
+      throw new Error(`${email.id} is not held back`);
+    }
     await request(
       [MAIL, SUBMISSION],
       [
@@ -1834,8 +2019,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     try {
       const { changed } = JSON.parse(data) as { changed?: Record<string, Record<string, string>> };
       return Object.entries(changed ?? {}).some(([account, types]) => {
-        if (account !== accountId)
+        if (account !== accountId) {
           return mailAccounts.some((a) => a.id === account) && ('Email' in types || 'Mailbox' in types);
+        }
         return (
           (types.Email !== undefined && types.Email !== emailState) ||
           (types.Mailbox !== undefined && types.Mailbox !== mailboxState)
@@ -1877,22 +2063,30 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       try {
         watch();
         const res = await authFetch(url, { headers: { accept: 'text/event-stream' }, signal });
-        if (!res.ok || !res.body) throw new Error(`Event source: ${res.status}`);
+        if (!res.ok || !res.body) {
+          throw new Error(`Event source: ${res.status}`);
+        }
         failures = 0;
-        if (connectedBefore) onChange();
+        if (connectedBefore) {
+          onChange();
+        }
         connectedBefore = true;
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer = '';
         for (;;) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done) {
+            break;
+          }
           // Anything, a ping included, shows the stream is alive.
           watch();
           buffer += value.replaceAll('\r', '');
           let end = buffer.indexOf('\n\n');
           while (end !== -1) {
             const event = buffer.slice(0, end);
-            if (/^event:\s*state$/m.test(event) && concernsMail(event)) onChange();
+            if (/^event:\s*state$/m.test(event) && concernsMail(event)) {
+              onChange();
+            }
             buffer = buffer.slice(end + 2);
             end = buffer.indexOf('\n\n');
           }
@@ -1901,7 +2095,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         // Network error, silence or abort: tried again below unless unsubscribed.
       }
       window.clearTimeout(watchdog);
-      if (stopped) return;
+      if (stopped) {
+        return;
+      }
       failures++;
       // A second, doubling up to a minute, with some jitter: tabs cut off together don't come back together.
       const delay = Math.min(1000 * 2 ** (failures - 1), 60_000) + Math.random() * 1000;
@@ -1911,7 +2107,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
     // Back online: no need to wait for the next try.
     const reconnect = () => {
-      if (retry !== undefined) connect();
+      if (retry !== undefined) {
+        connect();
+      }
     };
     window.addEventListener('online', reconnect);
 
@@ -1951,8 +2149,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (res.ok) return res;
-    if (res.status === 403) throw new ForbiddenError();
+    if (res.ok) {
+      return res;
+    }
+    if (res.status === 403) {
+      throw new ForbiddenError();
+    }
     const reply: { error?: string; reason?: string } = await res.json().catch(() => ({}));
     const detail = reply.error ?? '';
     const refusal: AdminRefusal =
@@ -2007,7 +2209,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   let participantAddresses: Promise<Contact[]> | null = null;
   const participantIdentities = () => {
     participantAddresses ??= (async () => {
-      if (!ownCalendarsId) return [];
+      if (!ownCalendarsId) {
+        return [];
+      }
       const [result] = await request([CALENDARS], [['ParticipantIdentity/get', { accountId: ownCalendarsId }, 'p']]);
       return (result.list as { name?: string; calendarAddress: string; isDefault?: boolean }[])
         .sort((a, b) => Number(b.isDefault ?? false) - Number(a.isDefault ?? false))
@@ -2026,7 +2230,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** The event a message carries, as the mail server reads it from the message's own mailbox. */
   const parsedOf = async (email: Email): Promise<JmapEvent | null> => {
     const part = email.attachments?.find((a) => isCalendarPart(a) && a.blobId);
-    if (!part?.blobId) return null;
+    if (!part?.blobId) {
+      return null;
+    }
     const [parsed] = await request(
       [CALENDARS, CALENDARS_PARSE],
       [['CalendarEvent/parse', { accountId, blobIds: [part.blobId] }, 'p']],
@@ -2036,7 +2242,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   /** The event of this UID in the person's own calendars (where the server puts invitations), if there. */
   const storedOf = async (uid: string): Promise<JmapEvent | undefined> => {
-    if (!ownCalendarsId) return undefined;
+    if (!ownCalendarsId) {
+      return undefined;
+    }
     const [, got] = await request(
       [CALENDARS],
       [
@@ -2076,7 +2284,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   ): Promise<CalendarEvent[]> {
     const query = new URLSearchParams({ ...params, calendars: shown.map((c) => `${c.accountId}/${c.id}`).join(',') });
     const res = await authFetch(`/api/calendar/${route}?${query}`);
-    if (!res.ok) throw new Error(`Calendar ${route}: ${res.status}`);
+    if (!res.ok) {
+      throw new Error(`Calendar ${route}: ${res.status}`);
+    }
     return ((await res.json()) as { events: CalendarEvent[] }).events;
   }
 
@@ -2110,7 +2320,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         .sort((a, b) => Number(b.own) - Number(a.own));
     },
     async create(name, color) {
-      if (!ownCalendarsId) throw new Error('No calendar account in the session');
+      if (!ownCalendarsId) {
+        throw new Error('No calendar account in the session');
+      }
       const [result] = await request(
         [CALENDARS],
         [['Calendar/set', { accountId: ownCalendarsId, create: { c: { name, color } } }, 's']],
@@ -2131,11 +2343,15 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     // The occurrences are computed by Amana's server (sync/src/recurrence.rs), from the events it
     // reads with the person's token: repeating ones unfolded, overrides applied, in the zone shown.
     async searchEvents(shown, text, zone) {
-      if (!shown.length) return [];
+      if (!shown.length) {
+        return [];
+      }
       return calendarEvents('search', shown, { text, zone });
     },
     async events(shown, from, to, floatingZone) {
-      if (shown.length === 0) return [];
+      if (shown.length === 0) {
+        return [];
+      }
       return calendarEvents('occurrences', shown, {
         from: from.toISOString(),
         to: to.toISOString(),
@@ -2163,7 +2379,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     },
     async fromMessage(email, floatingZone) {
       const invited = await parsedOf(email);
-      if (!invited?.uid || !ownCalendarsId) return null;
+      if (!invited?.uid || !ownCalendarsId) {
+        return null;
+      }
       const mine = (await participantIdentities()).map((p) => p.email);
       // The server put the invitation in the person's own calendar: found there by its UID.
       const event = await storedOf(invited.uid);
@@ -2213,27 +2431,39 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     },
     async acceptCounter(email) {
       const parsed = await parsedOf(email);
-      if (!parsed?.uid) throw new Error('No proposal');
+      if (!parsed?.uid) {
+        throw new Error('No proposal');
+      }
       const stored = await storedOf(parsed.uid);
-      if (!stored || !ownCalendarsId) throw new Error('The event is gone');
+      if (!stored || !ownCalendarsId) {
+        throw new Error('The event is gone');
+      }
       const mine = (await participantIdentities()).map((p) => p.email);
       // Those invited hear of the new time.
       await setEvent(ownCalendarsId, { update: { [stored.id]: counterAccepted(parsed, stored, mine) } });
     },
     async declineCounter(email, note) {
       const parsed = await parsedOf(email);
-      if (!parsed?.uid) throw new Error('No proposal');
+      if (!parsed?.uid) {
+        throw new Error('No proposal');
+      }
       const stored = await storedOf(parsed.uid);
-      if (!stored) throw new Error('The event is gone');
+      if (!stored) {
+        throw new Error('The event is gone');
+      }
       const proposer = Object.values(parsed.participants ?? {}).find((p) => !p.roles?.owner);
       const proposerEmail = (proposer?.calendarAddress ?? proposer?.sendTo?.imip ?? '').replace(/^mailto:/i, '');
-      if (!proposerEmail) throw new Error('No one proposed it');
+      if (!proposerEmail) {
+        throw new Error('No one proposed it');
+      }
       const organizer = (stored.organizerCalendarAddress ?? '').replace(/^mailto:/i, '') || me.email;
       const ics = declineCounterIcs(stored, parsed, organizer, { email: proposerEmail, name: proposer?.name });
       const blob = await upload(new File([ics], 'invite.ics', { type: 'text/calendar' }));
       const drafts = roleMailbox('drafts');
       const sent = roleMailbox('sent');
-      if (!drafts || !sent) throw new Error('No drafts or sent mailbox');
+      if (!drafts || !sent) {
+        throw new Error('No drafts or sent mailbox');
+      }
       // The organizer's own address when the person has it, else theirs by default.
       const from = identityOf({ name: '', email: organizer });
       // Sent as any message the person writes: from the drafts, then filed in "sent" once accepted.
@@ -2276,7 +2506,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     async addFromMessage(email) {
       const parsed = await parsedOf(email);
       const calendar = (await calendars.list()).find((c) => c.own && c.editable);
-      if (!parsed || !calendar) throw new Error('Nothing to add');
+      if (!parsed || !calendar) {
+        throw new Error('Nothing to add');
+      }
       // Added, not sent: the organizer hears from the person when they answer.
       await request(
         [CALENDARS],
@@ -2284,7 +2516,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       );
     },
     async respond(event, status, scope) {
-      if (!event.me) return;
+      if (!event.me) {
+        return;
+      }
       await calendarWrite('POST', `events/${eventPath(event)}/answer`, {
         status,
         ...(event.occurrence && scope === 'occurrence' && { occurrence: event.occurrence, scope }),
@@ -2305,12 +2539,15 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   const rawCards = new Map<string, JmapCard>();
   let addressBookId: string | null = null;
   const defaultAddressBook = async (account: string) => {
-    if (addressBookId) return addressBookId;
+    if (addressBookId) {
+      return addressBookId;
+    }
     const [result] = await request([CONTACTS], [['AddressBook/get', { accountId: account }, 'a']]);
     const books = result.list as { id: string; isDefault?: boolean }[];
     const found = books.find((b) => b.isDefault) ?? books[0];
-    if (found) addressBookId = found.id;
-    else {
+    if (found) {
+      addressBookId = found.id;
+    } else {
       const [created] = await request(
         [CONTACTS],
         [['AddressBook/set', { accountId: account, create: { b: { name: 'Contacts' } } }, 's']],
@@ -2331,7 +2568,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
    */
   const fieldsOf = (next: NewContactCard, previous?: JmapCard): Omit<JmapCard, 'id'> => {
     const fields = jmapCardOf(next, previous);
-    if (next.kind !== 'group') return fields;
+    if (next.kind !== 'group') {
+      return fields;
+    }
     const known = new Set([...rawCards.values()].map((card) => card.uid));
     const kept = Object.keys(previous?.members ?? {}).filter((uid) => !known.has(uid));
     const chosen = (next.members ?? []).flatMap((id) => rawCards.get(id)?.uid ?? []);
@@ -2345,7 +2584,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
   /** The card with its photo read from the server when it keeps it as a blob: shown as data, as the page may not fetch it. */
   async function withStoredPhoto(account: string, card: ContactCard, raw: JmapCard): Promise<ContactCard> {
     const blobId = photoBlobOf(raw.media);
-    if (!blobId) return card;
+    if (!blobId) {
+      return card;
+    }
     try {
       const url = session.downloadUrl
         .replace('{accountId}', encodeURIComponent(account))
@@ -2353,13 +2594,19 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         .replace('{name}', 'photo')
         .replace('{type}', encodeURIComponent('application/octet-stream'));
       const res = await authFetch(url);
-      if (!res.ok) return card;
+      if (!res.ok) {
+        return card;
+      }
       const blob = await res.blob();
       const type = Object.values(raw.media ?? {}).find((m) => m.blobId === blobId)?.mediaType ?? blob.type;
-      if (!/^image\//i.test(type)) return card;
+      if (!/^image\//i.test(type)) {
+        return card;
+      }
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
       return { ...card, photo: `data:${type};base64,${btoa(binary)}` };
     } catch {
       // Without its photo: the initials show.
@@ -2378,7 +2625,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         { method: 'ContactCard/get', using: [CONTACTS], account },
       );
       rawCards.clear();
-      for (const card of cards) rawCards.set(card.id, card);
+      for (const card of cards) {
+        rawCards.set(card.id, card);
+      }
       const idOfUid = idsOfUids();
       return sortCards(await Promise.all(cards.map((card) => withStoredPhoto(account, cardOf(card, idOfUid), card))));
     },
@@ -2390,8 +2639,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
           batch.map((next, i) => [`c${i}`, { addressBookIds: { [book]: true }, uid: newUid(), ...fieldsOf(next) }]),
         );
         const result = await setCard(account, { create });
-        if (result.notCreated && Object.keys(result.notCreated as object).length > 0)
+        if (result.notCreated && Object.keys(result.notCreated as object).length > 0) {
           throw new Error('Some cards were refused');
+        }
       }
     },
     async create(next) {
@@ -2419,7 +2669,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
 
   const setSignature = async (identity: Contact, signature: string) => {
     const found = identities.find((i) => sameAddress(i, identity));
-    if (!found) throw new Error(`No identity ${identity.email}`);
+    if (!found) {
+      throw new Error(`No identity ${identity.email}`);
+    }
     // A delegated mailbox's identities are the person's own (loadMailboxes).
     const account = delegated ? ownId : accountId;
     await request(
@@ -2442,20 +2694,26 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     const script = (result.list as { id: string; name: string; blobId: string; isActive: boolean }[]).find(
       (s) => s.name === SCRIPT_NAME,
     );
-    if (!script) return { id: null, active: false, state: null };
+    if (!script) {
+      return { id: null, active: false, state: null };
+    }
     const url = session.downloadUrl
       .replace('{accountId}', encodeURIComponent(ownId))
       .replace('{blobId}', encodeURIComponent(script.blobId))
       .replace('{name}', SCRIPT_NAME)
       .replace('{type}', encodeURIComponent('text/plain'));
     const res = await authFetch(url);
-    if (!res.ok) throw new Error(`Sieve script: ${res.status}`);
+    if (!res.ok) {
+      throw new Error(`Sieve script: ${res.status}`);
+    }
     return { id: script.id, active: script.isActive, state: readScript(await res.text()) };
   }
 
   /** The server's own automatic reply, as the form shows one. */
   async function serverVacation(): Promise<Vacation | null> {
-    if (!hasVacation) return null;
+    if (!hasVacation) {
+      return null;
+    }
     const [result] = await request([VACATION], [['VacationResponse/get', { accountId: ownId }, 'v']]);
     const v = (result.list as Args[])[0] ?? {};
     const day = (instant: unknown) => (typeof instant === 'string' ? isoDate(new Date(instant)) : null);
@@ -2504,9 +2762,12 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
       );
     }
     if (text === null) {
-      if (!current.id) return;
-      if (current.active)
+      if (!current.id) {
+        return;
+      }
+      if (current.active) {
         await request([SIEVE], [['SieveScript/set', { accountId: ownId, onSuccessDeactivateScript: true }, 'd']]);
+      }
       await request([SIEVE], [['SieveScript/set', { accountId: ownId, destroy: [current.id] }, 'x']]);
       return;
     }

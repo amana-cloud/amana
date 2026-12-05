@@ -29,7 +29,9 @@ export function useApp(): [AppId, (app: AppId) => void] {
   const app = appOf(usePathname());
   const go = useCallback((next: AppId) => {
     const target = APPS.find((a) => a.id === next);
-    if (target && appOf(location.pathname) !== next) navigate(target.path);
+    if (target && appOf(location.pathname) !== next) {
+      navigate(target.path);
+    }
   }, []);
   return [app, go];
 }

@@ -60,7 +60,9 @@ export function WeekView({ days, now, zone, events, colorOf, onCreateAt, onOpen 
   const allDayRows = allDay.reduce((rows, p) => Math.max(rows, p.row + 1), 0);
 
   useLayoutEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 7 * HOUR;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 7 * HOUR;
+    }
   }, []);
 
   return (
@@ -136,7 +138,9 @@ export function WeekView({ days, now, zone, events, colorOf, onCreateAt, onOpen 
                 backgroundSize: `100% ${HOUR}px`,
               }}
               onClick={(e) => {
-                if (e.target !== e.currentTarget) return;
+                if (e.target !== e.currentTarget) {
+                  return;
+                }
                 const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
                 onCreateAt(d, Math.min(23, Math.max(0, Math.floor(y / HOUR))));
               }}

@@ -123,7 +123,9 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       const request = ++requestId;
       try {
         const calls = await timu.incomingCalls();
-        if (!cancelled && request === requestId) setIncoming(calls);
+        if (!cancelled && request === requestId) {
+          setIncoming(calls);
+        }
       } catch {
         /* Retry on reconnect or the next poll. */
       }
@@ -141,16 +143,27 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
           available = false;
         }
       }
-      if (!available || cancelled) return;
+      if (!available || cancelled) {
+        return;
+      }
       unsubscribe ??= timu.subscribe((event) => {
-        if (event.kind === 'typing') return;
-        if (event.kind === 'call') void refreshCalls();
-        else if (event.kind !== 'reaction' && event.kind !== 'conversation') void refresh(event.kind === 'resync');
+        if (event.kind === 'typing') {
+          return;
+        }
+        if (event.kind === 'call') {
+          void refreshCalls();
+        } else if (event.kind !== 'reaction' && event.kind !== 'conversation') {
+          void refresh(event.kind === 'resync');
+        }
       });
-      if (includeCalls) void refreshCalls();
+      if (includeCalls) {
+        void refreshCalls();
+      }
       try {
         const rows = await timu.notifications();
-        if (!cancelled) setActivity(rows);
+        if (!cancelled) {
+          setActivity(rows);
+        }
       } catch (error) {
         console.warn('Timu notifications unavailable', error);
       }
@@ -173,12 +186,16 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
   // New Timu messages for the person, while Amana is not in front: a system notification each.
   useEffect(() => {
     if (!known.current) {
-      if (activity.length) known.current = new Set(activity.map((a) => a.id));
+      if (activity.length) {
+        known.current = new Set(activity.map((a) => a.id));
+      }
       return;
     }
     const seen = known.current;
     const fresh = activity.filter((a) => !seen.has(a.id) && !a.read);
-    for (const a of activity) seen.add(a.id);
+    for (const a of activity) {
+      seen.add(a.id);
+    }
     const { notifyChat, onOpenTimu, who, t } = latest.current;
     if (
       !fresh.length ||
@@ -240,7 +257,9 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       at: a.created_at_ms,
       unread: !a.read,
       open: () => {
-        if (!a.read) void timu.readNotifications([a.id]).then(refreshTimu, () => {});
+        if (!a.read) {
+          void timu.readNotifications([a.id]).then(refreshTimu, () => {});
+        }
         onOpenTimu(a.conversation_id, a.thread_id ?? undefined);
       },
     }));
@@ -290,9 +309,12 @@ type Strings = ReturnType<typeof useI18n>['t'];
 function textOf(a: TimuNotification, who: Map<string, string>, t: Strings) {
   const author = who.get(a.author_subject) ?? a.author_subject;
   const where = a.name ? `#${a.name}` : t.notifConversation;
-  if (a.kind === 'reply')
+  if (a.kind === 'reply') {
     return { title: a.thread_id ? t.notifReply(author, where) : t.notifQuotedReply(author, where), body: a.body };
-  if (a.kind === 'mention') return { title: t.notifMention(author, where), body: a.body };
+  }
+  if (a.kind === 'mention') {
+    return { title: t.notifMention(author, where), body: a.body };
+  }
   return { title: author, body: a.body };
 }
 
@@ -309,10 +331,16 @@ const ICONS = {
 function ago(at: number, now: number, lang: string) {
   const format = new Intl.RelativeTimeFormat(lang, { numeric: 'auto', style: 'short' });
   const minutes = Math.round((at - now) / 60_000);
-  if (Math.abs(minutes) < 1) return format.format(0, 'minute');
-  if (Math.abs(minutes) < 60) return format.format(minutes, 'minute');
+  if (Math.abs(minutes) < 1) {
+    return format.format(0, 'minute');
+  }
+  if (Math.abs(minutes) < 60) {
+    return format.format(minutes, 'minute');
+  }
   const hours = Math.round(minutes / 60);
-  if (Math.abs(hours) < 24) return format.format(hours, 'hour');
+  if (Math.abs(hours) < 24) {
+    return format.format(hours, 'hour');
+  }
   return format.format(Math.round(hours / 24), 'day');
 }
 
@@ -329,7 +357,9 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
   useLayoutEffect(() => {
     const popup = panel.current;
     const bell = trigger.current;
-    if (!open || !popup || !bell) return;
+    if (!open || !popup || !bell) {
+      return;
+    }
     const position = () => {
       const rect = bell.getBoundingClientRect();
       const left = window.matchMedia('(min-width: 64rem)').matches ? rect.left : 12;
@@ -349,9 +379,13 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     const onOutside = (e: Event) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
+      if (!root.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onOutside);
     document.addEventListener('focusin', onOutside);
@@ -361,14 +395,18 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
     };
   }, [open]);
 
-  if (!center) return null;
+  if (!center) {
+    return null;
+  }
   const { notices, unseen, markSeen, readAll, canReadAll } = center;
   const close = () => {
     setOpen(false);
     trigger.current?.focus();
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape') {
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     close();
@@ -390,7 +428,9 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
         aria-controls={open ? panelId : undefined}
         onKeyDown={onKeyDown}
         onClick={() => {
-          if (!open) markSeen();
+          if (!open) {
+            markSeen();
+          }
           setOpen(!open);
         }}
       >

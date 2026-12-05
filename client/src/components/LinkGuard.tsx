@@ -35,10 +35,15 @@ export function LinkGuard({ onCompose, children }: Props) {
   const [blocked, setBlocked] = useState(false);
 
   const open: OpenLink = (href, text, refused) => {
-    if (refused) return setBlocked(true);
+    if (refused) {
+      return setBlocked(true);
+    }
     const target = linkTarget(href);
-    if (target.kind === 'mail') onCompose(target.draft);
-    else if (target.kind === 'web') setPending({ url: target.url, host: target.host, text });
+    if (target.kind === 'mail') {
+      onCompose(target.draft);
+    } else if (target.kind === 'web') {
+      setPending({ url: target.url, host: target.host, text });
+    }
   };
 
   const close = () => setPending(null);

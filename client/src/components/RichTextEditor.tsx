@@ -36,15 +36,21 @@ export function RichTextEditor({ initial, label, placeholder, autoFocus, onChang
   // biome-ignore lint/correctness/useExhaustiveDependencies: set once, see above.
   useEffect(() => {
     const editor = ref.current;
-    if (!editor) return;
+    if (!editor) {
+      return;
+    }
     editor.innerHTML = cleanHtml(initial);
-    if (autoFocus) editor.focus();
+    if (autoFocus) {
+      editor.focus();
+    }
   }, []);
 
   useEffect(() => {
     const follow = () => {
       const editor = ref.current;
-      if (!editor?.contains(document.getSelection()?.anchorNode ?? null)) return;
+      if (!editor?.contains(document.getSelection()?.anchorNode ?? null)) {
+        return;
+      }
       setActive({
         bold: document.queryCommandState('bold'),
         italic: document.queryCommandState('italic'),
@@ -71,19 +77,28 @@ export function RichTextEditor({ initial, label, placeholder, autoFocus, onChang
 
   const link = () => {
     const address = window.prompt(t.linkPrompt, 'https://')?.trim();
-    if (!address) return;
+    if (!address) {
+      return;
+    }
     const href = /^(https?:|mailto:)/i.test(address) ? address : address.includes('@') ? `mailto:${address}` : null;
-    if (href) run('createLink', href);
+    if (href) {
+      run('createLink', href);
+    }
   };
 
   const paste = (e: ClipboardEvent) => {
     const files = [...e.clipboardData.files].filter((file) => file.type.startsWith('image/'));
     e.preventDefault();
-    if (files.length > 0) return onPasteFiles(files);
+    if (files.length > 0) {
+      return onPasteFiles(files);
+    }
     // Text from elsewhere comes in cleaned: its formats, not its styles.
     const html = e.clipboardData.getData('text/html');
-    if (html) document.execCommand('insertHTML', false, cleanHtml(html));
-    else document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+    if (html) {
+      document.execCommand('insertHTML', false, cleanHtml(html));
+    } else {
+      document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+    }
     changed();
   };
 

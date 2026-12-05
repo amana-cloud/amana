@@ -47,18 +47,26 @@ export function createI18n(lang: Lang): I18n {
     formatShort(iso) {
       const date = new Date(iso);
       const now = new Date();
-      if (sameDay(date, now)) return time.format(date);
+      if (sameDay(date, now)) {
+        return time.format(date);
+      }
       const yesterday = new Date(now);
       yesterday.setDate(now.getDate() - 1);
-      if (sameDay(date, yesterday)) return t.yesterday;
-      if (date.getFullYear() === now.getFullYear()) return dayMonth.format(date);
+      if (sameDay(date, yesterday)) {
+        return t.yesterday;
+      }
+      if (date.getFullYear() === now.getFullYear()) {
+        return dayMonth.format(date);
+      }
       return numeric.format(date);
     },
     formatFull: (iso) => full.format(new Date(iso)),
     plural: (count, [one, other]) => (rules.select(count) === 'one' ? one : other).replace('{n}', number.format(count)),
     summarizeContacts(contacts, visible = 2) {
       const names = (list: { name: string }[]) => list.map((c) => c.name).join(', ');
-      if (contacts.length <= visible + 1) return names(contacts);
+      if (contacts.length <= visible + 1) {
+        return names(contacts);
+      }
       return t.andOthers(names(contacts.slice(0, visible)), number.format(contacts.length - visible));
     },
     displayName: (contact, me) => (sameAddress(contact, me) ? t.me : contact.name),
@@ -78,7 +86,9 @@ export function createI18n(lang: Lang): I18n {
 function initialLang(): Lang {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored === 'fr' || stored === 'en') return stored;
+    if (stored === 'fr' || stored === 'en') {
+      return stored;
+    }
   } catch {
     // Storage unavailable: fall back to the browser language.
   }
@@ -112,6 +122,8 @@ export function I18nOverride({ t, children }: { t: Messages; children: ReactNode
 
 export function useI18n() {
   const i18n = useContext(I18nContext);
-  if (!i18n) throw new Error('useI18n must be used inside <I18nProvider>');
+  if (!i18n) {
+    throw new Error('useI18n must be used inside <I18nProvider>');
+  }
   return i18n;
 }

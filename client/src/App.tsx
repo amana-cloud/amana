@@ -122,9 +122,13 @@ const messageIds = (c: Conversation) => new Set(c.messages.map((m) => m.id));
 /** Where a message goes when its conversation moves: my own mail stays in "Sent" unless thrown away. */
 function relocate(email: Email, folder: StorageFolder, fromMe: boolean): Email {
   // Personal takes my own messages and drafts too: none may stay behind in a folder others can open.
-  if (email.folder === 'drafts') return folder === 'personal' ? { ...email, folder, labels: [] } : email;
+  if (email.folder === 'drafts') {
+    return folder === 'personal' ? { ...email, folder, labels: [] } : email;
+  }
   const target = fromMe && folder !== 'trash' && folder !== 'personal' ? 'sent' : folder;
-  if (target === 'personal') return { ...email, folder: target, labels: [] };
+  if (target === 'personal') {
+    return { ...email, folder: target, labels: [] };
+  }
   return email.folder === target ? email : { ...email, folder: target };
 }
 
@@ -207,7 +211,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     persistDraft,
     sending,
   } = useMailbox(source, initial, (error, failed) => {
-    if (error instanceof AuthError) return onSignOut(true);
+    if (error instanceof AuthError) {
+      return onSignOut(true);
+    }
     console.error(error);
     // A message the server refused goes back to the editor instead of being lost.
     const unsaved = failed.find((c) => c.type === 'create');
@@ -245,7 +251,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const before = previousId ? emailsById.current.get(previousId) : undefined;
     const following = Boolean(before && openRow.current && row(before) === openRow.current);
     const result = await persistDraft(previousId, message);
-    if (following && result.id) followDraft.current = result.id;
+    if (following && result.id) {
+      followDraft.current = result.id;
+    }
     return result;
   };
   /** The message being written, kept in Drafts as it goes. */
@@ -266,7 +274,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       answering && setEmails((list) => list.map((e) => (e.id === answering.id ? { ...e, [answering.as]: true } : e))),
     expire: (id) => setToast((shown) => (shown?.id === id ? { ...shown, undo: undefined } : shown)),
     onError: (error, folder) => {
-      if (error instanceof AuthError) return onSignOut(true);
+      if (error instanceof AuthError) {
+        return onSignOut(true);
+      }
       console.error(error);
       notify(folder !== 'sent' ? t.syncError : error instanceof SendLimitError ? t.sendLimited : t.sendFailed);
     },
@@ -285,7 +295,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     ? async (attachment: Attachment) => {
         try {
           const blob = await source.download?.(attachment);
-          if (!blob) return;
+          if (!blob) {
+            return;
+          }
           // Whatever the sender called it, saved as bytes: never shown as a page of the app's origin.
           const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
           const link = document.createElement('a');
@@ -346,7 +358,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     (page: Email[]) => {
       paged.current.push(...page);
       for (const baseline of baselines.current) {
-        for (const email of page) if (!baseline.has(email.id)) baseline.set(email.id, email);
+        for (const email of page) {
+          if (!baseline.has(email.id)) {
+            baseline.set(email.id, email);
+          }
+        }
       }
       merge(page);
     },
@@ -362,7 +378,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
           (!window.horizon || email.date >= window.horizon);
       });
       const gone = forget(threads, (email) => row(email) === selectedRef.current || shows.some((show) => show(email)));
-      for (const baseline of baselines.current) for (const id of gone) baseline.delete(id);
+      for (const baseline of baselines.current) {
+        for (const id of gone) {
+          baseline.delete(id);
+        }
+      }
     },
     [forget, row, labels],
   );
@@ -408,14 +428,18 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   useEffect(() => {
     const id = followDraft.current;
     const draft = id ? emailIndex.get(id) : undefined;
-    if (!draft) return;
+    if (!draft) {
+      return;
+    }
     followDraft.current = null;
     setSelectedId(row(draft));
   }, [emailIndex, row]);
 
   const selected = useMemo(() => {
     const listed = conversations.find((c) => c.id === selectedId);
-    if (listed || !deferredQuery || !selectedId) return listed ?? null;
+    if (listed || !deferredQuery || !selectedId) {
+      return listed ?? null;
+    }
     // Opening an unread search hit marks it read. Keep its reader open until the next navigation.
     const messages = threads.get(selectedId);
     return messages
@@ -428,7 +452,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   }, [conversations, selectedId, deferredQuery, threads, scope, senderRules]);
   /** Rows of messages: the conversation of the one open, as loaded, which it can show whole. */
   const whole = useMemo(() => {
-    if (settings.conversations || !selected) return undefined;
+    if (settings.conversations || !selected) {
+      return undefined;
+    }
     const messages = conversationOf(emails, selected.latest, scope);
     return messages.length > 1 ? messages : undefined;
   }, [settings.conversations, selected, emails, scope]);
@@ -440,7 +466,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const everySearch = Boolean(deferredQuery && everyIn === listKey);
   const resolvingSearch = everySearch && Boolean(list.window?.next || list.window?.loading || list.window?.failed);
   useEffect(() => {
-    if (everySearch) list.loadMore();
+    if (everySearch) {
+      list.loadMore();
+    }
   }, [everySearch, list.loadMore]);
 
   // Checked ids can outlive their conversation (archived, filtered out): only visible ones count.
@@ -457,7 +485,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   // Invitations answered from the message, in the zone the calendar shows.
   const invitations = useMemo(() => {
     const api = source.calendars;
-    if (!api) return undefined;
+    if (!api) {
+      return undefined;
+    }
     const zone = savedZone() ?? deviceZone();
     return {
       zone,
@@ -496,7 +526,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     );
   };
   const contacts = useMemo(() => {
-    if (!searchFocused && !composing && !calendarOpen) return [];
+    if (!searchFocused && !composing && !calendarOpen) {
+      return [];
+    }
     // Whoever they come from, the people written with most (and lately) come first.
     const collected = collectContacts(emails, me);
     return byUse(suggestable(cards, directory, collected, me), collected);
@@ -516,7 +548,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const timer = window.setTimeout(
       () => {
         const baseline = new Map(emailsNow.current.map((e) => [e.id, e]));
-        for (const email of paged.current) if (!baseline.has(email.id)) baseline.set(email.id, email);
+        for (const email of paged.current) {
+          if (!baseline.has(email.id)) {
+            baseline.set(email.id, email);
+          }
+        }
         baselines.current.add(baseline);
         // Edits on their way may or may not be counted: the answer is kept only when there were none.
         // Their acknowledgement brings a new server state, counted again.
@@ -531,8 +567,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             setCounted((previous) => {
               const kept =
                 unsettled && previous?.query === listQuery ? previous : { query: listQuery, counts: loaded, baseline };
-              if (kept !== previous && previous) baselines.current.delete(previous.baseline);
-              if (kept.baseline !== baseline) baselines.current.delete(baseline);
+              if (kept !== previous && previous) {
+                baselines.current.delete(previous.baseline);
+              }
+              if (kept.baseline !== baseline) {
+                baselines.current.delete(baseline);
+              }
               return kept;
             });
           })
@@ -570,7 +610,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   // Said once per search: the results shown are still those found in the list.
   useEffect(() => {
-    if (searchFailed) setToast({ id: Date.now(), text: t.searchFailed });
+    if (searchFailed) {
+      setToast({ id: Date.now(), text: t.searchFailed });
+    }
   }, [searchFailed, t]);
   const dismissToast = useCallback(() => setToast(null), []);
 
@@ -593,7 +635,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     setEmails((list) =>
       list.flatMap((email) => {
         const apply = changes.get(row(email));
-        if (!apply) return [email];
+        if (!apply) {
+          return [email];
+        }
         const next = apply(email);
         return next ? [next] : [];
       }),
@@ -611,8 +655,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const index = conversations.findIndex((c) => c.id === selectedId);
     const keep = (c: Conversation) => !removed.has(c.id);
     const next = conversations.slice(index + 1).find(keep) ?? conversations.slice(0, index).findLast(keep);
-    if (next) open(next.id);
-    else setSelectedId(null);
+    if (next) {
+      open(next.id);
+    } else {
+      setSelectedId(null);
+    }
   };
 
   /** Toast whose "Undo" runs `restore` and puts selection back as it was. */
@@ -632,10 +679,14 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     text: Forms,
     change: (conversation: Conversation) => (email: Email) => Email | null,
   ): Edit[] => {
-    if (targets.length === 0) return [];
+    if (targets.length === 0) {
+      return [];
+    }
     setEveryIn(null);
     const ids = new Set(targets.map((c) => c.id));
-    if (selectedId && ids.has(selectedId)) openNeighbour(ids);
+    if (selectedId && ids.has(selectedId)) {
+      openNeighbour(ids);
+    }
     setChecked(new Set());
     const edits = updateConversations(targets, change);
     // Only what this change did is taken back: mail received since, and what another client
@@ -665,8 +716,12 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   };
 
   const move = (targets: Conversation[], folder: StorageFolder): Edit[] => {
-    if (folder === 'trash') return trash(targets);
-    if (folder === 'drafts' || folder === 'sent') return [];
+    if (folder === 'trash') {
+      return trash(targets);
+    }
+    if (folder === 'drafts' || folder === 'sent') {
+      return [];
+    }
     return withUndo(targets, moved[folder], (c) => {
       const shown = messageIds(c);
       return (e) => (shown.has(e.id) ? relocate(e, folder, isMine(e.from)) : e);
@@ -691,7 +746,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       );
     }
     // Leaving it open would make it read again as soon as it's opened.
-    if (selectedId && targets.some((c) => c.id === selectedId)) setSelectedId(null);
+    if (selectedId && targets.some((c) => c.id === selectedId)) {
+      setSelectedId(null);
+    }
     return undoable(
       targets,
       t.markedUnread,
@@ -719,7 +776,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       const shown = messageIds(c);
       return (e) => {
         const has = e.labels.includes(labelId);
-        if (add) return shown.has(e.id) && !has ? { ...e, labels: [...e.labels, labelId] } : e;
+        if (add) {
+          return shown.has(e.id) && !has ? { ...e, labels: [...e.labels, labelId] } : e;
+        }
         return has ? { ...e, labels: e.labels.filter((l) => l !== labelId) } : e;
       };
     });
@@ -736,7 +795,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     setDialog(null);
     try {
       const created = await saveLabel(name, hue);
-      if (targets.length > 0) toggleLabel(targets, created.id);
+      if (targets.length > 0) {
+        toggleLabel(targets, created.id);
+      }
       notify(t.labelCreated(name));
     } catch (error) {
       console.error(error);
@@ -785,20 +846,27 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     setEveryIn(null);
     let cancelled = false;
     const failed = (error: unknown) => {
-      if (error instanceof AuthError) return onSignOut(true);
+      if (error instanceof AuthError) {
+        return onSignOut(true);
+      }
       console.error(error);
       notify(t.syncError);
     };
     const changed = new Promise<string[]>((resolve, reject) => {
       // Some the server kept refusing: the person is told, and the undo takes back the others.
       const partly = (error: unknown) => {
-        if (!(error instanceof PartlyRefusedError)) return reject(error);
+        if (!(error instanceof PartlyRefusedError)) {
+          return reject(error);
+        }
         notify(t.syncError);
         resolve(error.changed);
       };
       const run = () => (cancelled ? resolve([]) : source.bulk(query, patch).then(resolve, partly));
-      if (patch === null) window.setTimeout(run, DESTROY_DELAY);
-      else run();
+      if (patch === null) {
+        window.setTimeout(run, DESTROY_DELAY);
+      } else {
+        run();
+      }
     });
     changed.catch(failed);
     notifyUndo(plural(count, text), () => {
@@ -814,14 +882,23 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   const everyHandlers: ConversationHandlers = {
     ...handlers,
     onMove: (targets, folder) => {
-      if (folder === 'trash') return everyHandlers.onTrash(targets);
-      if (!folderScope || folder === 'drafts' || folder === 'sent') return;
+      if (folder === 'trash') {
+        return everyHandlers.onTrash(targets);
+      }
+      if (!folderScope || folder === 'drafts' || folder === 'sent') {
+        return;
+      }
       forEvery({ folder: { from: folderScope, to: folder } }, moved[folder], () => move(targets, folder));
     },
     onTrash: (targets) => {
-      if (!folderScope) return;
-      if (folderScope === 'trash') forEvery(null, t.deletedForever, () => trash(targets));
-      else forEvery({ folder: { from: folderScope, to: 'trash' } }, t.trashed, () => trash(targets));
+      if (!folderScope) {
+        return;
+      }
+      if (folderScope === 'trash') {
+        forEvery(null, t.deletedForever, () => trash(targets));
+      } else {
+        forEvery({ folder: { from: folderScope, to: 'trash' } }, t.trashed, () => trash(targets));
+      }
     },
     onMarkRead: (targets, read) =>
       forEvery({ read }, read ? t.markedRead : t.markedUnread, () => markRead(targets, read)),
@@ -837,8 +914,11 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     setChecked((previous) => {
       const next = new Set(everySearch ? visibleChecked : previous);
       for (const id of ids) {
-        if (value) next.add(id);
-        else next.delete(id);
+        if (value) {
+          next.add(id);
+        } else {
+          next.delete(id);
+        }
       }
       return next;
     });
@@ -851,7 +931,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     source.exportPersonal().then(
       (blob) => saveFile(blob, `courrier-personnel-${new Date().toISOString().slice(0, 10)}.mbox`),
       (error) => {
-        if (error instanceof AuthError) return onSignOut(true);
+        if (error instanceof AuthError) {
+          return onSignOut(true);
+        }
         console.error(error);
         notify(t.exportPersonalFailed);
       },
@@ -872,7 +954,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     texts([email])
       .then((loaded) => then(loaded[email.id]))
       .catch((error) => {
-        if (error instanceof AuthError) return onSignOut(true);
+        if (error instanceof AuthError) {
+          return onSignOut(true);
+        }
         console.error(error);
         notify(t.messageUnavailable);
       });
@@ -930,9 +1014,13 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   /** A formatted draft's HTML, as it was saved; undefined for plain text. */
   const draftHtml = async (email: Email) => {
-    if (!email.hasHtml) return undefined;
+    if (!email.hasHtml) {
+      return undefined;
+    }
     const { html, inline } = await source.html(email);
-    for (const url of Object.values(inline)) URL.revokeObjectURL(url);
+    for (const url of Object.values(inline)) {
+      URL.revokeObjectURL(url);
+    }
     return cleanHtml(html);
   };
 
@@ -968,7 +1056,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
         );
       },
       (error) => {
-        if (error instanceof AuthError) return onSignOut(true);
+        if (error instanceof AuthError) {
+          return onSignOut(true);
+        }
         console.error(error);
         notify(t.syncError);
       },
@@ -1018,7 +1108,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     goApp('mail');
     goAdmin(null);
     changeView('inbox');
-    if (settings.categories) setCategory(categoryOf(email, senderRules));
+    if (settings.categories) {
+      setCategory(categoryOf(email, senderRules));
+    }
     open(row(email));
   };
   const openNotice = useRef(openFromNotice);
@@ -1095,7 +1187,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
 
   const changeSettings = (patch: Partial<Settings>) => {
     updateSettings(patch);
-    if (patch.categories !== undefined) setCategory('primary');
+    if (patch.categories !== undefined) {
+      setCategory('primary');
+    }
     // Rows change what they are: the lists load again as such (their query says so), nothing stays
     // open or checked of the rows before.
     if (patch.conversations !== undefined && patch.conversations !== settings.conversations) {
@@ -1106,7 +1200,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
   };
 
   const step = (delta: number) => {
-    if (conversations.length === 0) return;
+    if (conversations.length === 0) {
+      return;
+    }
     const index = conversations.findIndex((c) => c.id === selectedId);
     const target = index === -1 ? 0 : Math.min(Math.max(index + delta, 0), conversations.length - 1);
     open(conversations[target].id);
@@ -1130,17 +1226,22 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       case 'z':
         return toast?.undo;
       case 'Escape':
-        if (checked.size > 0)
+        if (checked.size > 0) {
           return () => {
             setEveryIn(null);
             setChecked(new Set());
           };
-        if (sidebarOpen) return () => setSidebarOpen(false);
+        }
+        if (sidebarOpen) {
+          return () => setSidebarOpen(false);
+        }
         return () => setSelectedId(null);
     }
     // 1 to 4 switch inbox tabs.
     const tab = CATEGORIES[Number(key) - 1];
-    if (tabsActive && tab) return () => changeCategory(tab.id);
+    if (tabsActive && tab) {
+      return () => changeCategory(tab.id);
+    }
 
     // These act on the checked conversations, or the open one.
     if (targets.length > 0 && !resolvingSearch) {
@@ -1159,7 +1260,9 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
       }
     }
 
-    if (!selected) return undefined;
+    if (!selected) {
+      return undefined;
+    }
     switch (key) {
       case 'x':
         return () => check([selected.id], !checked.has(selected.id));
@@ -1178,21 +1281,29 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     const onKeyDown = (e: KeyboardEvent) => {
       // The administration has keys of its own; the mail's wait until it closes, and while the
       // calendar is shown.
-      if (adminOpen || app !== 'mail') return;
+      if (adminOpen || app !== 'mail') {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setDialog((d) => (d === 'palette' ? null : 'palette'));
         return;
       }
       // Dialogs handle their own keys (Escape closes them natively).
-      if (dialog || document.querySelector('dialog[open]')) return;
+      if (dialog || document.querySelector('dialog[open]')) {
+        return;
+      }
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('input, textarea, [contenteditable="true"]')) {
-        if (e.key === 'Escape' && target === searchRef.current) searchRef.current.blur();
+        if (e.key === 'Escape' && target === searchRef.current) {
+          searchRef.current.blur();
+        }
         return;
       }
       // The composer has keys of its own; out of it, the mail's still apply.
-      if (e.ctrlKey || e.metaKey || e.altKey || target?.closest('[data-composer]')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || target?.closest('[data-composer]')) {
+        return;
+      }
 
       const action = shortcut(e.key);
       if (action) {

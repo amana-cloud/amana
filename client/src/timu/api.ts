@@ -198,7 +198,9 @@ function eventStream(
     try {
       watch();
       const res = await authFetch('/timu/events', { headers: { accept: 'text/event-stream' }, signal });
-      if (!res.ok || !res.body) throw new Error(`Timu events: ${res.status}`);
+      if (!res.ok || !res.body) {
+        throw new Error(`Timu events: ${res.status}`);
+      }
       failures = 0;
       // Catch changes committed between the initial HTTP read and the first subscription.
       emit({ kind: 'resync' });
@@ -206,7 +208,9 @@ function eventStream(
       let buffer = '';
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done) {
+          break;
+        }
         // Anything, a ping included, shows the stream is alive.
         watch();
         buffer += value.replaceAll('\r', '');
@@ -216,7 +220,9 @@ function eventStream(
           buffer = buffer.slice(end + 2);
           end = buffer.indexOf('\n\n');
           const kind = /^event:\s*(.*)$/m.exec(frame)?.[1];
-          if (!kind || !EVENT_KINDS.has(kind)) continue;
+          if (!kind || !EVENT_KINDS.has(kind)) {
+            continue;
+          }
           const data = frame
             .split('\n')
             .filter((line) => line.startsWith('data:'))
@@ -234,8 +240,12 @@ function eventStream(
       // Network error, silence or abort: tried again below unless unsubscribed.
     }
     window.clearTimeout(watchdog);
-    if (stopped) return;
-    if (!ended) failures++;
+    if (stopped) {
+      return;
+    }
+    if (!ended) {
+      failures++;
+    }
     // A second, doubling up to a minute, with some jitter: tabs cut off together don't come back together.
     const delay = (failures ? Math.min(1000 * 2 ** (failures - 1), 60_000) : 0) + Math.random() * 1000;
     retry = window.setTimeout(connect, delay);
@@ -244,7 +254,9 @@ function eventStream(
 
   // Back online: no need to wait for the next try.
   const reconnect = () => {
-    if (retry !== undefined) connect();
+    if (retry !== undefined) {
+      connect();
+    }
   };
   window.addEventListener('online', reconnect);
 
@@ -269,12 +281,16 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
         body: JSON.stringify(data),
       },
     );
-    if (!response.ok) throw new Error(`Timu ${response.status}`);
+    if (!response.ok) {
+      throw new Error(`Timu ${response.status}`);
+    }
     return response.status === 204 ? (undefined as T) : response.json();
   }
   async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     const response = await authFetch(url, { signal });
-    if (!response.ok) throw new Error(`Timu ${response.status}`);
+    if (!response.ok) {
+      throw new Error(`Timu ${response.status}`);
+    }
     return response.json();
   }
   const cursor = (before?: string) => (before ? `?before=${encodeURIComponent(before)}` : '');
@@ -286,7 +302,9 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     incomingCalls: () => fetchJson('/timu/calls/incoming'),
     dismissCall: async (id) => {
       const response = await authFetch(`/timu/calls/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
-      if (!response.ok) throw new Error(`Timu ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`Timu ${response.status}`);
+      }
     },
     currentCall: (id) => request(`/${encodeURIComponent(id)}/call`),
     startCall: (id) => request(`/${encodeURIComponent(id)}/call`, {}),
@@ -308,7 +326,9 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
         ...(parentId ? { parent_id: parentId } : {}),
       }),
     upload: async (id, file) => {
-      if (file.size > MAX_ATTACHMENT_SIZE) throw new UploadError('tooBig');
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        throw new UploadError('tooBig');
+      }
       const response = await authFetch(
         `/timu/conversations/${encodeURIComponent(id)}/attachments?name=${encodeURIComponent(file.name)}`,
         {
@@ -318,16 +338,24 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
           signal: AbortSignal.timeout(180_000),
         },
       );
-      if (response.status === 413) throw new UploadError('tooBig');
-      if (response.status === 422) throw new UploadError('infected');
-      if (!response.ok) throw new UploadError('failed');
+      if (response.status === 413) {
+        throw new UploadError('tooBig');
+      }
+      if (response.status === 422) {
+        throw new UploadError('infected');
+      }
+      if (!response.ok) {
+        throw new UploadError('failed');
+      }
       return response.json();
     },
     download: async (id, attachmentId) => {
       const response = await authFetch(
         `/timu/conversations/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
       );
-      if (!response.ok) throw new Error(`Timu ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`Timu ${response.status}`);
+      }
       return response.blob();
     },
     replies: (id, root, from) =>
@@ -344,12 +372,16 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ids ? { ids } : {}),
       });
-      if (!response.ok) throw new Error(`Timu ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`Timu ${response.status}`);
+      }
     },
     subscribe: (listener) => {
       listeners.add(listener);
       close ??= eventStream(authFetch, (event) => {
-        for (const each of listeners) each(event);
+        for (const each of listeners) {
+          each(event);
+        }
       });
       return () => {
         listeners.delete(listener);

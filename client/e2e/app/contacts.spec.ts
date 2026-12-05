@@ -23,21 +23,27 @@ async function openContacts(mailbox: Mailbox) {
 /** On small screens, from a card back to the list: the menu is only there. */
 async function backToList(page: Page) {
   const back = page.getByRole('button', { name: 'Retour à la liste' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
 }
 
 /** Closes the side panel on small screens, from its backdrop's right edge (the panel lies over the rest). */
 async function closeMenu(page: Page) {
   const backdrop = page.getByRole('button', { name: 'Fermer le menu' });
   const box = (await backdrop.isVisible()) ? await backdrop.boundingBox() : null;
-  if (box) await backdrop.click({ position: { x: box.width - 8, y: box.height / 2 } });
+  if (box) {
+    await backdrop.click({ position: { x: box.width - 8, y: box.height / 2 } });
+  }
 }
 
 /** A section of the side panel; on small screens, the panel opens from the menu first. */
 async function goTo(page: Page, name: string) {
   await backToList(page);
   const menu = page.getByRole('button', { name: 'Menu' });
-  if (await menu.isVisible()) await menu.click();
+  if (await menu.isVisible()) {
+    await menu.click();
+  }
   await page
     .getByRole('navigation', { name: 'Contacts' })
     .getByRole('button', { name: new RegExp(`^${name}`) })
@@ -123,8 +129,9 @@ test('the organization’s colleagues and shared mailboxes are listed; one is ad
   await openContacts(mailbox);
   await goTo(page, 'Collègues');
   // Everyone of the directory, the person too; the test accounts of other runs as well.
-  for (const name of [/^Camille Laurent/, /^Hugo Bernard/, /moi@amana\.test/, new RegExp(mailbox.person.email)])
+  for (const name of [/^Camille Laurent/, /^Hugo Bernard/, /moi@amana\.test/, new RegExp(mailbox.person.email)]) {
     await expect(list(page).getByRole('button', { name })).toBeVisible();
+  }
 
   await list(page)
     .getByRole('button', { name: /Hugo Bernard/ })
@@ -140,7 +147,9 @@ test('the organization’s colleagues and shared mailboxes are listed; one is ad
   // Now one of the person's own cards: open in their contacts.
   await expect(page.getByRole('article', { name: 'Hugo Bernard' })).toBeVisible();
   const back = page.getByRole('button', { name: 'Retour à la liste' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await expect(page.getByRole('heading', { level: 1, name: 'Mes contacts' })).toBeVisible();
   await expect(list(page).getByRole('button', { name: /Hugo Bernard/ })).toBeVisible();
 
@@ -205,7 +214,9 @@ test('a photo the server keeps itself, sent inline by another client, is shown t
 /** Imports a file from the side panel (on small screens, opened from the menu first). */
 async function importFile(page: Page, name: string, mimeType: string, text: string) {
   const menu = page.getByRole('button', { name: 'Menu' });
-  if (await menu.isVisible()) await menu.click();
+  if (await menu.isVisible()) {
+    await menu.click();
+  }
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Importer (vCard, CSV)' }).click();
   await (await chooser).setFiles({ name, mimeType, buffer: Buffer.from(text) });
@@ -337,7 +348,9 @@ test('a group is made from the person’s contacts, then changed', async ({ mail
 test('the address book is exported as a vCard file', async ({ mailbox, page }) => {
   await openContacts(mailbox);
   const menu = page.getByRole('button', { name: 'Menu' });
-  if (await menu.isVisible()) await menu.click();
+  if (await menu.isVisible()) {
+    await menu.click();
+  }
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exporter en vCard' }).click();
   const file = await download;
@@ -366,7 +379,9 @@ test.describe('from the mail', () => {
 
     // A sender already in the address book is offered nothing. (On small screens, back to the list first.)
     const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-    if (await back.isVisible()) await back.click();
+    if (await back.isVisible()) {
+      await back.click();
+    }
     await mailbox.search.fill('optionnelle');
     await mailbox.openConversation('Proposition de devis');
     await expect(mailbox.reader.getByRole('button', { name: /^Ajouter Léa Martin/ })).toHaveCount(0);

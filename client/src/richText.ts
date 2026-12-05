@@ -27,36 +27,50 @@ export function htmlToPlain(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   let out = '';
   const newLine = () => {
-    if (out && !out.endsWith('\n')) out += '\n';
+    if (out && !out.endsWith('\n')) {
+      out += '\n';
+    }
   };
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       out += (node.textContent ?? '').replace(/\s*\n\s*/g, ' ');
       return;
     }
-    if (!(node instanceof Element)) return;
+    if (!(node instanceof Element)) {
+      return;
+    }
     if (node.tagName === 'BR') {
       out += '\n';
       return;
     }
     const block = BLOCKS.has(node.tagName);
-    if (block) newLine();
+    if (block) {
+      newLine();
+    }
     if (node.tagName === 'LI') {
       const list = node.parentElement;
       const number = list?.tagName === 'OL' ? [...list.children].indexOf(node) + 1 : 0;
       out += number ? `${number}. ` : '- ';
     }
     const start = out.length;
-    for (const child of node.childNodes) walk(child);
+    for (const child of node.childNodes) {
+      walk(child);
+    }
     if (node.tagName === 'A') {
       const label = out.slice(start).trim();
       const href = node.getAttribute('href') ?? '';
-      if (href && href !== label && href !== `mailto:${label}`) out += ` (${href.replace(/^mailto:/, '')})`;
+      if (href && href !== label && href !== `mailto:${label}`) {
+        out += ` (${href.replace(/^mailto:/, '')})`;
+      }
     }
     // An empty line of the editor (<div><br></div>) is a line all the same.
-    if (block && !(node.childNodes.length === 1 && node.firstChild?.nodeName === 'BR')) newLine();
+    if (block && !(node.childNodes.length === 1 && node.firstChild?.nodeName === 'BR')) {
+      newLine();
+    }
   };
-  for (const child of doc.body.childNodes) walk(child);
+  for (const child of doc.body.childNodes) {
+    walk(child);
+  }
   return out.replace(/\n{3,}/g, '\n\n').trimEnd();
 }
 

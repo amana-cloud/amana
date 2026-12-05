@@ -41,13 +41,25 @@ export function labelOf(view: Scope): string | null {
 }
 
 export function inView(email: Email, view: Scope): boolean {
-  if (view === 'anywhere') return true;
-  if (view === 'allExceptSpam') return email.folder !== 'spam';
-  if (view === 'allExceptTrash') return email.folder !== 'trash';
-  if (view === 'all') return !isHidden(email);
-  if (view === 'starred') return email.starred && !isHidden(email);
+  if (view === 'anywhere') {
+    return true;
+  }
+  if (view === 'allExceptSpam') {
+    return email.folder !== 'spam';
+  }
+  if (view === 'allExceptTrash') {
+    return email.folder !== 'trash';
+  }
+  if (view === 'all') {
+    return !isHidden(email);
+  }
+  if (view === 'starred') {
+    return email.starred && !isHidden(email);
+  }
   const label = labelOf(view);
-  if (label) return email.labels.includes(label) && !isHidden(email);
+  if (label) {
+    return email.labels.includes(label) && !isHidden(email);
+  }
   return email.folder === view;
 }
 
@@ -59,18 +71,29 @@ export function groupThreads(emails: Email[], row: RowOf = threadOf): Map<string
   for (const email of emails) {
     const id = row(email);
     const list = threads.get(id);
-    if (list) list.push(email);
-    else threads.set(id, [email]);
+    if (list) {
+      list.push(email);
+    } else {
+      threads.set(id, [email]);
+    }
   }
-  for (const list of threads.values()) list.sort(byDate);
+  for (const list of threads.values()) {
+    list.sort(byDate);
+  }
   return threads;
 }
 
 /** Trash and spam are shown on their own; everywhere else they are left out. */
 function displayable(messages: Email[], view: Scope): Email[] {
-  if (view === 'anywhere') return messages;
-  if (view === 'allExceptSpam' || view === 'allExceptTrash') return messages.filter((email) => inView(email, view));
-  if (view === 'trash' || view === 'spam') return messages.filter((m) => m.folder === view);
+  if (view === 'anywhere') {
+    return messages;
+  }
+  if (view === 'allExceptSpam' || view === 'allExceptTrash') {
+    return messages.filter((email) => inView(email, view));
+  }
+  if (view === 'trash' || view === 'spam') {
+    return messages.filter((m) => m.folder === view);
+  }
   return messages.filter((m) => !isHidden(m));
 }
 
@@ -91,7 +114,9 @@ function summarize(id: string, messages: Email[], latest: Email): Conversation {
   const labels = new Set<string>();
   for (const m of messages) {
     participants.set(m.from.email.toLowerCase(), m.from);
-    for (const label of m.labels) labels.add(label);
+    for (const label of m.labels) {
+      labels.add(label);
+    }
   }
   return {
     id,
@@ -114,13 +139,17 @@ export function buildConversations(
   const result: Conversation[] = [];
   for (const [id, all] of threads) {
     const matching = all.filter((m) => inView(m, view) && (!match || match(m)));
-    if (matching.length === 0) continue;
+    if (matching.length === 0) {
+      continue;
+    }
 
     const messages = displayable(all, view);
     const shown = messages.length > 0 ? messages : matching;
 
     const latest = matching[matching.length - 1];
-    if (category && categoryOf(latest, rules) !== category) continue;
+    if (category && categoryOf(latest, rules) !== category) {
+      continue;
+    }
 
     result.push(summarize(id, shown, latest));
   }
@@ -136,15 +165,25 @@ export function splitQuote(body: string): { main: string; quote: string | null }
   let start = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim();
-    if (line === '') continue;
-    if (!line.startsWith('>')) break;
+    if (line === '') {
+      continue;
+    }
+    if (!line.startsWith('>')) {
+      break;
+    }
     start = i;
   }
-  if (start === -1) return { main: body, quote: null };
+  if (start === -1) {
+    return { main: body, quote: null };
+  }
 
   let above = start - 1;
-  while (above >= 0 && lines[above].trim() === '') above--;
-  if (above >= 0 && /(a écrit|wrote)\s*:\s*$/.test(lines[above])) start = above;
+  while (above >= 0 && lines[above].trim() === '') {
+    above--;
+  }
+  if (above >= 0 && /(a écrit|wrote)\s*:\s*$/.test(lines[above])) {
+    start = above;
+  }
 
   return { main: lines.slice(0, start).join('\n').trimEnd(), quote: lines.slice(start).join('\n') };
 }
@@ -187,21 +226,31 @@ export function countUnread(threads: Map<string, Email[]>, rules: SenderRules, t
 
   for (const messages of threads.values()) {
     const drafts = messages.filter((m) => m.folder === 'drafts').length;
-    if (drafts) bump('drafts', drafts);
+    if (drafts) {
+      bump('drafts', drafts);
+    }
 
     const unread = messages.filter((m) => !m.read);
-    if (unread.length === 0) continue;
+    if (unread.length === 0) {
+      continue;
+    }
 
     const inbox = messages.filter((m) => m.folder === 'inbox');
     if (unread.some((m) => m.folder === 'inbox')) {
       const tab = categoryOf(inbox[inbox.length - 1], rules);
       categories[tab]++;
-      if (!tabs || tab === 'primary') bump('inbox');
+      if (!tabs || tab === 'primary') {
+        bump('inbox');
+      }
     }
-    if (unread.some((m) => m.folder === 'spam')) bump('spam');
+    if (unread.some((m) => m.folder === 'spam')) {
+      bump('spam');
+    }
 
     const labelled = new Set(unread.filter((m) => !isHidden(m)).flatMap((m) => m.labels));
-    for (const label of labelled) bump(`label:${label}`);
+    for (const label of labelled) {
+      bump(`label:${label}`);
+    }
   }
   return { views, categories, list: null };
 }

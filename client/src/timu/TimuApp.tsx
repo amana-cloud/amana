@@ -69,8 +69,9 @@ function refresh(client: QueryClient, event: TimuEvent) {
     case 'message':
       void client.invalidateQueries({ queryKey: ['messages', event.conversation_id] });
       // A reply changes its thread, and the count shown on the message it answers.
-      if (event.parent_id)
+      if (event.parent_id) {
         void client.invalidateQueries({ queryKey: ['replies', event.conversation_id, event.parent_id] });
+      }
       void client.invalidateQueries({ queryKey: ['unread'] });
       break;
     case 'reaction':
@@ -153,7 +154,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       ? undefined
       : rows[0];
   const setThread = (next: string | null) => {
-    if (active) navigate(chatPath(active.id, next));
+    if (active) {
+      navigate(chatPath(active.id, next));
+    }
   };
   const directId = active && !active.name ? active.id : null;
   const call = useQuery({
@@ -209,7 +212,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       .join(', ');
   const answered = useRef<number | null>(null);
   useEffect(() => {
-    if (!focus?.callId || active?.id !== focus.id || answered.current === focus.at) return;
+    if (!focus?.callId || active?.id !== focus.id || answered.current === focus.at) {
+      return;
+    }
     answered.current = focus.at;
     onAnswerConsumed?.();
     connect.mutate({ id: active.id, existing: focus.callId, title: title(active) });
@@ -219,7 +224,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     setTarget(null);
     remember(row);
     navigate(chatPath(row.id, nextThread));
-    if (!window.matchMedia('(min-width: 1200px)').matches) setMembersOpen(false);
+    if (!window.matchMedia('(min-width: 1200px)').matches) {
+      setMembersOpen(false);
+    }
   };
   const open = useMutation({
     mutationFn: (ids: string[]) => source.timu.openDirect(ids),
@@ -285,7 +292,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       <span>{title(row)}</span>
       {(() => {
         const counts = row.id === active?.id ? undefined : unreadOf(row);
-        if (!counts) return null;
+        if (!counts) {
+          return null;
+        }
         return (
           <b
             className={cx('timu-unread', counts.mentions > 0 && 'timu-unread-mention')}
@@ -569,7 +578,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 className="timu-recipient-row"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (recipients.length && !open.isPending) open.mutate(recipients);
+                  if (recipients.length && !open.isPending) {
+                    open.mutate(recipients);
+                  }
                 }}
               >
                 <label className="timu-recipient">
@@ -602,7 +613,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                           // Enter picks the first match; with the field empty, it opens the conversation.
                           e.preventDefault();
                           const first = choices[0].id;
-                          if (!recipients.includes(first)) setRecipients([...recipients, first]);
+                          if (!recipients.includes(first)) {
+                            setRecipients([...recipients, first]);
+                          }
                           setSearch('');
                         }
                       }}

@@ -43,7 +43,9 @@ export function MailSearch({
   const root = useRef<HTMLElement>(null);
   const pointerOutside = useRef(false);
   useEffect(() => {
-    if (!show) return;
+    if (!show) {
+      return;
+    }
     function outside(e: Event) {
       return e.target instanceof Node && !root.current?.contains(e.target);
     }
@@ -52,7 +54,9 @@ export function MailSearch({
     }
     function click(e: MouseEvent) {
       pointerOutside.current = false;
-      if (outside(e)) finish(query);
+      if (outside(e)) {
+        finish(query);
+      }
     }
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('click', click, true);
@@ -87,24 +91,34 @@ export function MailSearch({
         inputRef.current?.focus();
         if (!value.endsWith(':')) {
           finish(prefix + negative + value);
-        } else setShow(true);
+        } else {
+          setShow(true);
+        }
       },
     });
   if (show && !query.trim()) {
-    for (const q of recent) options.push({ text: q, recent: true, run: () => submit(q) });
+    for (const q of recent) {
+      options.push({ text: q, recent: true, run: () => submit(q) });
+    }
   } else if (show) {
-    if (typed && !op)
-      for (const name of OPERATORS.filter((name) => name.startsWith(typed)).slice(0, 4)) completion(`${name}:`);
-    if (typed && (!op || op === 'from' || op === 'to')) {
-      for (const c of contacts.filter((c) => normalize(`${c.name} ${c.email}`).includes(needle)).slice(0, 2)) {
-        for (const field of op ? [op] : ['from', 'to'])
-          completion(`${field}:${quoteValue(c.email)}`, `${field}:${c.email} · ${c.name}`);
+    if (typed && !op) {
+      for (const name of OPERATORS.filter((name) => name.startsWith(typed)).slice(0, 4)) {
+        completion(`${name}:`);
       }
     }
-    if (typed && (!op || op === 'label'))
-      for (const l of labels.filter((l) => normalize(l.name).includes(needle)).slice(0, 3))
+    if (typed && (!op || op === 'from' || op === 'to')) {
+      for (const c of contacts.filter((c) => normalize(`${c.name} ${c.email}`).includes(needle)).slice(0, 2)) {
+        for (const field of op ? [op] : ['from', 'to']) {
+          completion(`${field}:${quoteValue(c.email)}`, `${field}:${c.email} · ${c.name}`);
+        }
+      }
+    }
+    if (typed && (!op || op === 'label')) {
+      for (const l of labels.filter((l) => normalize(l.name).includes(needle)).slice(0, 3)) {
         completion(`label:${quoteValue(l.name)}`);
-    for (const c of matches.slice(0, 3))
+      }
+    }
+    for (const c of matches.slice(0, 3)) {
       options.push({
         text: c.subject || t.noSubject,
         id: c.id,
@@ -114,6 +128,7 @@ export function MailSearch({
           onOpen(c.id);
         },
       });
+    }
   }
   const quickLabels = {
     'is:unread': t.filterUnread,
@@ -129,7 +144,9 @@ export function MailSearch({
       onBlur={(e) => {
         if (!pointerOutside.current && !e.currentTarget.contains(e.relatedTarget)) {
           setShow(false);
-          if (show) finish(query);
+          if (show) {
+            finish(query);
+          }
         }
       }}
     >

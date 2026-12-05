@@ -26,9 +26,14 @@ export function usePathname(): string {
  * kept with the entry (see the administration's back handling).
  */
 export function navigate(path: string, { replace = false, state }: { replace?: boolean; state?: unknown } = {}) {
-  if (path === location.pathname + location.search + location.hash) return;
-  if (replace) history.replaceState(state ?? history.state, '', path);
-  else history.pushState(state ?? null, '', path);
+  if (path === location.pathname + location.search + location.hash) {
+    return;
+  }
+  if (replace) {
+    history.replaceState(state ?? history.state, '', path);
+  } else {
+    history.pushState(state ?? null, '', path);
+  }
   window.dispatchEvent(new Event(NAVIGATED));
 }
 
@@ -38,8 +43,11 @@ export function useSearchQuery(): string {
 }
 export function writeSearchQuery(query: string, replace: boolean) {
   const url = new URL(location.href);
-  if (query) url.searchParams.set('q', query);
-  else url.searchParams.delete('q');
+  if (query) {
+    url.searchParams.set('q', query);
+  } else {
+    url.searchParams.delete('q');
+  }
   navigate(url.pathname + url.search + url.hash, { replace });
 }
 

@@ -20,9 +20,13 @@ export function searchFilter(
     const { op, raw, value } = term;
     const asText = { text: op ? `${op}:${raw}` : raw };
     const date = searchDate(term, now);
-    if (date) return { [date.key]: date.iso };
+    if (date) {
+      return { [date.key]: date.iso };
+    }
     const size = sizeLimit(term);
-    if (size) return { [size.key]: size.bytes };
+    if (size) {
+      return { [size.key]: size.bytes };
+    }
     switch (op) {
       case null:
         return asText;
@@ -50,18 +54,30 @@ export function searchFilter(
       case 'has':
         if (value === 'userlabels' || value === 'nouserlabels') {
           const conditions = context.labels.map(({ id }) => ({ inMailbox: id }));
-          if (!conditions.length) return value === 'userlabels' ? null : {};
+          if (!conditions.length) {
+            return value === 'userlabels' ? null : {};
+          }
           return { operator: value === 'userlabels' ? 'OR' : 'NOT', conditions };
         }
         return value === 'attachment' ? { hasAttachment: true } : asText;
       case 'is':
       case 'in': {
-        if (op === 'in' && value === 'anywhere') return {};
-        if (value === 'unread' && op === 'is') return { notKeyword: '$seen' };
-        if (value === 'read' && op === 'is') return { hasKeyword: '$seen' };
-        if (value === 'starred') return { hasKeyword: '$flagged' };
+        if (op === 'in' && value === 'anywhere') {
+          return {};
+        }
+        if (value === 'unread' && op === 'is') {
+          return { notKeyword: '$seen' };
+        }
+        if (value === 'read' && op === 'is') {
+          return { hasKeyword: '$seen' };
+        }
+        if (value === 'starred') {
+          return { hasKeyword: '$flagged' };
+        }
         const folder = op === 'in' && FOLDERS.filter((id) => id !== 'starred').find((f) => f === value);
-        if (!folder) return asText;
+        if (!folder) {
+          return asText;
+        }
         const id = context.folder(folder);
         return id ? { inMailbox: id } : null;
       }
@@ -75,13 +91,17 @@ export function searchFilter(
   }
 
   function compile(node: Expression): Args | null {
-    if (node.kind === 'term') return condition(node.term);
+    if (node.kind === 'term') {
+      return condition(node.term);
+    }
     if (node.kind === 'not') {
       const child = compile(node.child);
       return child ? { operator: 'NOT', conditions: [child] } : {};
     }
     const parts = node.children.map(compile);
-    if (node.kind === 'and' && parts.includes(null)) return null;
+    if (node.kind === 'and' && parts.includes(null)) {
+      return null;
+    }
     const conditions = parts.filter((part) => part !== null);
     return conditions.length ? { operator: node.kind.toUpperCase(), conditions } : null;
   }

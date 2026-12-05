@@ -38,7 +38,9 @@ async function readAction(mailbox: Mailbox, subject: string, name: string, isMob
   // The sidebar, opened to read a badge, covers the list: closed from its backdrop's edge, beside it.
   const close = mailbox.page.getByRole('button', { name: 'Fermer le menu' });
   const backdrop = (await close.isVisible()) && (await close.boundingBox());
-  if (backdrop) await close.click({ position: { x: backdrop.width - 5, y: backdrop.height / 2 } });
+  if (backdrop) {
+    await close.click({ position: { x: backdrop.width - 5, y: backdrop.height / 2 } });
+  }
   const box = row.getByRole('checkbox');
   await box.check();
   return { button: mailbox.list.getByTitle(new RegExp(`^${name} \\(`)), done: () => box.uncheck() };
@@ -47,7 +49,9 @@ async function readAction(mailbox: Mailbox, subject: string, name: string, isMob
 async function markRead(mailbox: Mailbox, subject: string, name: string, isMobile: boolean) {
   const { button, done } = await readAction(mailbox, subject, name, isMobile);
   await button.click();
-  if (await mailbox.row(subject).getByRole('checkbox').isChecked()) await done();
+  if (await mailbox.row(subject).getByRole('checkbox').isChecked()) {
+    await done();
+  }
 }
 
 /** The push down: the app is never told of changes, until it reads the server state again on its own. */

@@ -67,8 +67,11 @@ function read<T>(storage: Storage, key: string): T | null {
 
 function write(storage: Storage, key: string, value: unknown) {
   try {
-    if (value === null) storage.removeItem(key);
-    else storage.setItem(key, JSON.stringify(value));
+    if (value === null) {
+      storage.removeItem(key);
+    } else {
+      storage.setItem(key, JSON.stringify(value));
+    }
   } catch {
     // Storage unavailable: the user signs in again next time.
   }
@@ -95,7 +98,9 @@ function discover(): Promise<Metadata> {
   }
   metadata ??= fetch(`${ISSUER.replace(/\/$/, '')}/.well-known/openid-configuration`)
     .then((res) => {
-      if (!res.ok) throw new Error(`OIDC discovery: ${res.status}`);
+      if (!res.ok) {
+        throw new Error(`OIDC discovery: ${res.status}`);
+      }
       return res.json();
     })
     .catch((error) => {
@@ -113,8 +118,12 @@ async function token(params: Record<string, string>): Promise<TokenResponse> {
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: CLIENT_ID ?? '', ...params }),
   });
-  if (res.status === 400 || res.status === 401) throw new AuthError();
-  if (!res.ok) throw new Error(`OIDC token: ${res.status}`);
+  if (res.status === 400 || res.status === 401) {
+    throw new AuthError();
+  }
+  if (!res.ok) {
+    throw new Error(`OIDC token: ${res.status}`);
+  }
   return res.json();
 }
 
@@ -179,8 +188,12 @@ function createSession(issuer: string, initial: TokenResponse): Session {
     renewing ??= alone(async () => {
       // Another tab may have renewed meanwhile: the one it kept replaced ours, no longer valid.
       const stored = read<Stored>(localStorage, STORAGE_KEY);
-      if (stored?.issuer === issuer && stored.refreshToken) refreshToken = stored.refreshToken;
-      if (!refreshToken) throw new AuthError();
+      if (stored?.issuer === issuer && stored.refreshToken) {
+        refreshToken = stored.refreshToken;
+      }
+      if (!refreshToken) {
+        throw new AuthError();
+      }
       const next = await token({ grant_type: 'refresh_token', refresh_token: refreshToken });
       access = next.access_token;
       refreshToken = next.refresh_token ?? refreshToken;
@@ -195,7 +208,9 @@ function createSession(issuer: string, initial: TokenResponse): Session {
 
   const authorization = async () => {
     // Some margin: a token about to expire is renewed first.
-    if (Date.now() > expiresAt - 30_000) await renew();
+    if (Date.now() > expiresAt - 30_000) {
+      await renew();
+    }
     return `Bearer ${access}`;
   };
 
@@ -204,14 +219,18 @@ function createSession(issuer: string, initial: TokenResponse): Session {
     renew,
     async userInfo() {
       const { userinfo_endpoint } = await discover();
-      if (!userinfo_endpoint) throw new Error('OIDC discovery: no userinfo endpoint');
+      if (!userinfo_endpoint) {
+        throw new Error('OIDC discovery: no userinfo endpoint');
+      }
       const get = async () => fetch(userinfo_endpoint, { headers: { authorization: await authorization() } });
       let res = await get();
       if (res.status === 401) {
         await renew();
         res = await get();
       }
-      if (!res.ok) throw new Error(`OIDC userinfo: ${res.status}`);
+      if (!res.ok) {
+        throw new Error(`OIDC userinfo: ${res.status}`);
+      }
       const claims = (await res.json()) as { realm_access?: { roles?: string[] } };
       return { admin: claims.realm_access?.roles?.includes(ADMIN_ROLE) ?? false };
     },
@@ -235,7 +254,9 @@ function createSession(issuer: string, initial: TokenResponse): Session {
       } catch {
         // Signed out locally anyway; the token expires on its own.
       }
-      if (!endSession || !endSessionEndpoint) return;
+      if (!endSession || !endSessionEndpoint) {
+        return;
+      }
       const url = new URL(endSessionEndpoint);
       url.search = new URLSearchParams({
         client_id: CLIENT_ID ?? '',
@@ -250,7 +271,9 @@ function createSession(issuer: string, initial: TokenResponse): Session {
 /** Back from the sign-in page (`?code=…&state=…`): exchanges the code. Null when not a callback. */
 export async function completeSignIn(): Promise<Session | null> {
   const params = new URLSearchParams(location.search);
-  if (!params.has('code') && !params.has('error')) return null;
+  if (!params.has('code') && !params.has('error')) {
+    return null;
+  }
 
   const pending = read<{ verifier: string; state: string; returnTo?: string }>(sessionStorage, PENDING_KEY);
   write(sessionStorage, PENDING_KEY, null);
@@ -279,7 +302,9 @@ export async function completeSignIn(): Promise<Session | null> {
 /** Session from a refresh token kept by a previous sign-in, if still valid. */
 export async function resumeSession(): Promise<Session | null> {
   const stored = read<Stored>(localStorage, STORAGE_KEY);
-  if (!stored) return null;
+  if (!stored) {
+    return null;
+  }
   const { issuer } = await discover();
   // Issued by another provider (configuration changed): sign in again.
   if (stored.issuer !== issuer) {
@@ -289,7 +314,9 @@ export async function resumeSession(): Promise<Session | null> {
   return alone(async () => {
     // Read again once alone: another tab opening at the same time may have renewed it.
     const current = read<Stored>(localStorage, STORAGE_KEY);
-    if (!current || current.issuer !== issuer) return null;
+    if (!current || current.issuer !== issuer) {
+      return null;
+    }
     try {
       const tokens = await token({ grant_type: 'refresh_token', refresh_token: current.refreshToken });
       return createSession(issuer, { ...tokens, refresh_token: tokens.refresh_token ?? current.refreshToken });

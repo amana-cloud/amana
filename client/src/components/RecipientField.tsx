@@ -58,7 +58,9 @@ export function RecipientField({
   };
 
   const commit = () => {
-    if (text.trim()) add(parseAddresses(text, contacts));
+    if (text.trim()) {
+      add(parseAddresses(text, contacts));
+    }
   };
 
   // Typing or pasting a separator turns everything before it into chips.
@@ -66,9 +68,11 @@ export function RecipientField({
     setDismissed(false);
     setActive(0);
     const parts = next.split(/[,;]/);
-    if (parts.length > 1)
+    if (parts.length > 1) {
       add(parseAddresses(parts.slice(0, -1).join(','), contacts), parts[parts.length - 1].trimStart());
-    else onText(next);
+    } else {
+      onText(next);
+    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -154,7 +158,9 @@ export function RecipientField({
               .getData('text')
               .split(/[\s,;]+/)
               .filter(Boolean);
-            if (parts.length < 2 || !parts.every(isValidEmail)) return;
+            if (parts.length < 2 || !parts.every(isValidEmail)) {
+              return;
+            }
             e.preventDefault();
             add(parseAddresses(parts.join(','), contacts), text);
           }}
@@ -164,7 +170,9 @@ export function RecipientField({
             setFocused(false);
             // In a form, the text typed counts as it is: made a chip on leaving, it would move the
             // button being pressed.
-            if (!boxed) commit();
+            if (!boxed) {
+              commit();
+            }
           }}
         />
       </span>

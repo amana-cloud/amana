@@ -54,7 +54,9 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter,
     const answered = answers.current;
     load(latest.current).then(
       (found) => {
-        if (!current || answers.current !== answered) return;
+        if (!current || answers.current !== answered) {
+          return;
+        }
         setInvitation(found);
         setEvent(found?.event ?? null);
       },
@@ -65,7 +67,9 @@ export function InvitationCard({ email, zone, load, respond, add, acceptCounter,
     };
   }, [email.id, load, version]);
 
-  if (!event || !invitation) return null;
+  if (!event || !invitation) {
+    return null;
+  }
   const scope: EventScope = invitation.occurrence ? 'occurrence' : 'series';
   const mine = event.participants.find((p) => p.key === event.me);
   const timeOf = (times: { allDay: boolean; start: string; end: string }) =>

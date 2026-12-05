@@ -41,7 +41,9 @@ const setSignature = async (mailbox: Mailbox, address: string, text: string) => 
   const backdrop = mailbox.page.getByRole('button', { name: 'Fermer le menu' });
   // Clicked at its right edge: the panel lies over its left part.
   const box = (await backdrop.isVisible()) ? await backdrop.boundingBox() : null;
-  if (box) await backdrop.click({ position: { x: box.width - 8, y: box.height / 2 } });
+  if (box) {
+    await backdrop.click({ position: { x: box.width - 8, y: box.height / 2 } });
+  }
 };
 
 const body = (page: Page) =>

@@ -62,7 +62,9 @@ test('a message over the hour’s sending limit comes back to the editor, saying
   await page.route('**/jmap/', async (route) => {
     const body = route.request().postDataJSON() as { methodCalls: [string, unknown, string][] };
     const submission = body.methodCalls.find(([name]) => name === 'EmailSubmission/set');
-    if (!submission) return route.continue();
+    if (!submission) {
+      return route.continue();
+    }
     const calls = body.methodCalls.filter((call) => call !== submission);
     const response = await route.fetch({ postData: JSON.stringify({ ...body, methodCalls: calls }) });
     const json = await response.json();
@@ -453,7 +455,9 @@ Ne correspond pas à la recherche.
     }
     const [name, args] = body.methodCalls[0];
     const searchPage = name === 'Email/query' && !args.calculateTotal && JSON.stringify(args.filter).includes(word);
-    if (!searchPage) return route.continue();
+    if (!searchPage) {
+      return route.continue();
+    }
     const first = held.length === 0;
     const response = await route.fetch(
       first ? { postData: (route.request().postData() ?? '').replaceAll(word, staleWord) } : undefined,
@@ -710,7 +714,9 @@ test('an alias an admin gives a shared mailbox receives mail, and stops when rem
       groups: { id: string; name: string; aliases: string[] }[];
     };
     const group = groups.find((g) => g.name === 'support');
-    if (!group) throw new Error('No support group');
+    if (!group) {
+      throw new Error('No support group');
+    }
     return group;
   };
   const before = await support();
@@ -743,11 +749,15 @@ test('an admin adds a domain, whose records are listed and checked, and gives a 
   const domainsNow = async () =>
     ((await api('moi', '/api/admin/domains')).body as { domains: { id: string; name: string }[] }).domains;
   const support = (await listing()).groups.find((g) => g.name === 'support');
-  if (!support) throw new Error('No support group');
+  if (!support) {
+    throw new Error('No support group');
+  }
   const cleanUp = async () => {
     await api('moi', `/api/admin/aliases/${support.id}`, { method: 'PUT', body: { aliases: support.aliases } });
     const domain = (await domainsNow()).find((d) => d.name === name);
-    if (domain) await api('moi', `/api/admin/domains/${domain.id}`, { method: 'DELETE' });
+    if (domain) {
+      await api('moi', `/api/admin/domains/${domain.id}`, { method: 'DELETE' });
+    }
   };
   await cleanUp();
   try {
@@ -787,7 +797,9 @@ test('a disabled person loses their mail at once, signed-in session included, an
 }) => {
   const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
   const hugo = users.find((u) => u.username === 'hugo');
-  if (!hugo) throw new Error('No hugo');
+  if (!hugo) {
+    throw new Error('No hugo');
+  }
   const setEnabled = (enabled: boolean) =>
     api('moi', `/api/admin/users/${hugo.id}`, { method: 'PATCH', body: { enabled } });
   const page = await signedIn(browser, 'hugo');
@@ -814,7 +826,9 @@ test('a person hands their mailbox to a colleague, who opens it from theirs unti
   test.setTimeout(90_000);
   const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
   const hugo = users.find((u) => u.username === 'hugo');
-  if (!hugo) throw new Error('No hugo');
+  if (!hugo) {
+    throw new Error('No hugo');
+  }
   const clear = () => api('moi', `/api/admin/users/${hugo.id}/delegates`, { method: 'PUT', body: { delegates: [] } });
   await clear();
   try {
@@ -878,7 +892,9 @@ test('mail filed as personal stays out of reach of a delegate', async ({ browser
   const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
   const hugo = users.find((u) => u.username === 'hugo');
   const camille = users.find((u) => u.username === 'camille');
-  if (!hugo || !camille) throw new Error('No hugo or camille');
+  if (!hugo || !camille) {
+    throw new Error('No hugo or camille');
+  }
   const delegate = (delegates: { id: string }[]) =>
     api('moi', `/api/admin/users/${hugo.id}/delegates`, { method: 'PUT', body: { delegates } });
   try {
@@ -911,7 +927,9 @@ test('mail filed as personal stays out of reach of a delegate', async ({ browser
       const account = Object.entries(session.accounts as Record<string, { name: string }>).find(
         ([, a]) => a.name === 'hugo@amana.test',
       )?.[0];
-      if (!account) return null;
+      if (!account) {
+        return null;
+      }
       const response = await fetch('http://127.0.0.1:8580/jmap/', {
         method: 'POST',
         headers: { authorization, 'content-type': 'application/json' },
@@ -1073,7 +1091,9 @@ test('with "Group by conversation" off, the inbox badge counts unread messages, 
   const inbox = page.getByRole('complementary').getByRole('button', { name: /^Boîte de réception/ });
   const badge = async () => Number(/(\d+)\s*$/.exec((await inbox.textContent()) ?? '')?.[1] ?? 0);
   // Counted once the counts are read: there is unread mail already (earlier tests leave some).
-  if ((await inboxUnread('moi')).emails > 0) await expect.poll(badge, { timeout: 15_000 }).toBeGreaterThan(0);
+  if ((await inboxUnread('moi')).emails > 0) {
+    await expect.poll(badge, { timeout: 15_000 }).toBeGreaterThan(0);
+  }
   const before = await badge();
 
   // Two unread messages of one conversation: two more, not one.

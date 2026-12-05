@@ -6,7 +6,9 @@ import { expect, test } from './calendar';
 
 /** The side panel, where the calendars are listed: opened from the menu on small screens. */
 async function openPanel(page: Page, isMobile: boolean) {
-  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  if (isMobile) {
+    await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  }
   await expect(page.getByRole('region', { name: 'Mes calendriers' })).toBeVisible();
 }
 
@@ -72,7 +74,9 @@ test('a calendar shared alone, without any mail, is listed with the others', asy
   await page.getByRole('button', { name: 'Applications' }).filter({ visible: true }).click();
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
   const menu = page.getByRole('main').getByRole('button', { name: 'Menu' });
-  if (await menu.isVisible()) await menu.click();
+  if (await menu.isVisible()) {
+    await menu.click();
+  }
   await expect(
     page.getByRole('region', { name: 'Autres calendriers' }).getByRole('checkbox', { name: /^Équipe/ }),
   ).toBeChecked();

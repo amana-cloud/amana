@@ -44,12 +44,19 @@ export function UnsubscribeButton({ email, sender, options: load, oneClick }: Pr
     };
   }, [id]);
 
-  if (!options) return null;
-  if (state === 'done') return <span className="text-fg-muted flex-none text-xs">{t.unsubscribed}</span>;
+  if (!options) {
+    return null;
+  }
+  if (state === 'done') {
+    return <span className="text-fg-muted flex-none text-xs">{t.unsubscribed}</span>;
+  }
 
   const start = () => {
-    if (options.oneClick || options.mail) setAsking(true);
-    else if (options.web) openLink?.(options.web, '');
+    if (options.oneClick || options.mail) {
+      setAsking(true);
+    } else if (options.web) {
+      openLink?.(options.web, '');
+    }
   };
 
   const confirm = async () => {
@@ -71,7 +78,9 @@ export function UnsubscribeButton({ email, sender, options: load, oneClick }: Pr
 
   const close = () => {
     setAsking(false);
-    if (state === 'failed') setState('idle');
+    if (state === 'failed') {
+      setState('idle');
+    }
   };
 
   return (

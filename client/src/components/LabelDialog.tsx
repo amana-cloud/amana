@@ -27,7 +27,9 @@ export function LabelDialog({ labels, onCreate, onClose }: Props) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (valid) onCreate(name.trim(), hue);
+    if (valid) {
+      onCreate(name.trim(), hue);
+    }
   };
 
   return (

@@ -12,11 +12,21 @@ import { failureText, useChange, useDnsCheck } from './queries';
 import { Alert, Field, INPUT } from './UserDialogs';
 
 const domainFailure = (t: Messages, error: unknown) => {
-  if (!(error instanceof AdminError)) return failureText(t, error);
-  if (error.refusal === 'taken') return t.adminDomainTaken;
-  if (error.refusal === 'invalid') return t.adminDomainInvalid;
-  if (error.refusal === 'in-use') return t.adminDomainInUse;
-  if (error.refusal === 'primary') return t.adminDomainPrimaryHint;
+  if (!(error instanceof AdminError)) {
+    return failureText(t, error);
+  }
+  if (error.refusal === 'taken') {
+    return t.adminDomainTaken;
+  }
+  if (error.refusal === 'invalid') {
+    return t.adminDomainInvalid;
+  }
+  if (error.refusal === 'in-use') {
+    return t.adminDomainInUse;
+  }
+  if (error.refusal === 'primary') {
+    return t.adminDomainPrimaryHint;
+  }
   return failureText(t, error);
 };
 
@@ -55,8 +65,12 @@ function DnsSummary({ admin, domain }: { admin: AdminApi; domain: AdminDomain })
   const { t } = useI18n();
   const check = useDnsCheck(admin, domain.id);
   const essential = domain.records.flatMap((record, i) => (record.essential ? [i] : []));
-  if (check.isPending) return <span className="text-fg-muted">{t.adminDnsChecking}</span>;
-  if (!check.data) return <span className="text-fg-muted">{t.adminDnsLoadFailed}</span>;
+  if (check.isPending) {
+    return <span className="text-fg-muted">{t.adminDnsChecking}</span>;
+  }
+  if (!check.data) {
+    return <span className="text-fg-muted">{t.adminDnsLoadFailed}</span>;
+  }
   const published = essential.filter((i) => check.data[i]?.status === 'published').length;
   return (
     <span className="flex items-center gap-2">
@@ -68,11 +82,19 @@ function DnsSummary({ admin, domain }: { admin: AdminApi; domain: AdminDomain })
 
 /** The order a mail domain is usually set up in: where mail goes, who may send, signatures, policy. */
 function rank(record: AdminDnsRecord, domain: string): number {
-  if (record.type === 'MX') return 0;
+  if (record.type === 'MX') {
+    return 0;
+  }
   // The domain's own SPF; the mail server's name has one too, for its greeting.
-  if (record.value.startsWith('v=spf1')) return record.name === domain ? 1 : 4;
-  if (record.value.startsWith('v=DKIM1')) return 2;
-  if (record.value.startsWith('v=DMARC1')) return 3;
+  if (record.value.startsWith('v=spf1')) {
+    return record.name === domain ? 1 : 4;
+  }
+  if (record.value.startsWith('v=DKIM1')) {
+    return 2;
+  }
+  if (record.value.startsWith('v=DMARC1')) {
+    return 3;
+  }
   return 5;
 }
 
@@ -315,8 +337,12 @@ export function CreateDomainDialog({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!name || nameError) return;
-    if (await run(() => admin.createDomain(name))) onCreated(name);
+    if (!name || nameError) {
+      return;
+    }
+    if (await run(() => admin.createDomain(name))) {
+      onCreated(name);
+    }
   };
 
   return (
@@ -380,7 +406,9 @@ export function DeleteDomainDialog({
             className="btn bg-danger-emphasis text-canvas hover:opacity-90"
             disabled={busy}
             onClick={async () => {
-              if (await run(() => admin.deleteDomain(domain.id))) onClose();
+              if (await run(() => admin.deleteDomain(domain.id))) {
+                onClose();
+              }
             }}
           >
             {t.adminDelete}

@@ -80,13 +80,17 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   const dismiss = useCallback(() => setNotice(null), []);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api) {
+      return;
+    }
     let current = true;
     api.list().then(
       (list) => current && setCalendars(list),
       (error) => {
         console.error(error);
-        if (current) setFailed(true);
+        if (current) {
+          setFailed(true);
+        }
       },
     );
     return () => {
@@ -98,7 +102,9 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
 
   /** Shown at once, then saved; put back as it was if the server refuses. */
   const change = (calendar: Calendar, patch: CalendarPatch) => {
-    if (!api) return;
+    if (!api) {
+      return;
+    }
     const replace = (next: Calendar) =>
       setCalendars((list) => list?.map((c) => (same(c, calendar) ? next : c)) ?? null);
     replace({ ...calendar, ...patch });
@@ -137,13 +143,17 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   const reload = () => setVersion((v) => v + 1);
   // biome-ignore lint/correctness/useExhaustiveDependencies: fetched again when the calendars ticked change (shownKey), not on every rename.
   useEffect(() => {
-    if (!api || !calendars) return;
+    if (!api || !calendars) {
+      return;
+    }
     let current = true;
     api.events(shown, new Date(from), new Date(to), zone).then(
       (list) => current && setEvents(list),
       (error) => {
         console.error(error);
-        if (current) setNotice(t.eventsUnavailable);
+        if (current) {
+          setNotice(t.eventsUnavailable);
+        }
       },
     );
     return () => {
@@ -152,15 +162,21 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   }, [api, shownKey, from, to, zone, version]);
   useEffect(() => {
     void version; // Refresh matching events after an edit.
-    if (!term || !api) return;
+    if (!term || !api) {
+      return;
+    }
     let active = true;
     const timer = window.setTimeout(() => {
       api.searchEvents(shown, term, zone).then(
         (events) => {
-          if (active) setFound({ term, events });
+          if (active) {
+            setFound({ term, events });
+          }
         },
         () => {
-          if (active) setFound({ term, events: [], failed: true });
+          if (active) {
+            setFound({ term, events: [], failed: true });
+          }
         },
       );
     }, 250);
@@ -201,7 +217,9 @@ export default function CalendarApp({ onSwitchApp, loadAccount, onOpenAdmin, cal
   };
 
   const save = (next: NewCalendarEvent) => {
-    if (!api || !editor) return;
+    if (!api || !editor) {
+      return;
+    }
     const { event, scope } = editor;
     setEditor(null);
     (event ? api.updateEvent(event, next, scope) : api.createEvent(next)).then(
@@ -594,7 +612,9 @@ function DayEvents({
   /** The day shown whole, where those counted are. */
   onMore: () => void;
 }) {
-  if (events.length === 0) return null;
+  if (events.length === 0) {
+    return null;
+  }
   const hidden = events.length > MONTH_CELL_EVENTS ? events.length - (MONTH_CELL_EVENTS - 1) : 0;
   return (
     <ul className="mt-1 flex flex-col gap-0.5">

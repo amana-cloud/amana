@@ -104,11 +104,15 @@ export function DepartureDialog({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!confirmed) return;
+    if (!confirmed) {
+      return;
+    }
     const done = await run(() =>
       admin.planDeparture(user.id, { purgeOn, successor: successor || null, autoReply: reply.trim() || null }),
     );
-    if (done) onClose();
+    if (done) {
+      onClose();
+    }
   };
 
   return (

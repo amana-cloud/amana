@@ -96,8 +96,9 @@ export function ChatHistory({
     queryKey: repliesKey,
     queryFn: async () => {
       const rows = await api.replies(id, thread ?? '');
-      if (from && rows.length === 500 && !rows.some((row) => row.id === from))
+      if (from && rows.length === 500 && !rows.some((row) => row.id === from)) {
         return api.replies(id, thread ?? '', from);
+      }
       return rows;
     },
     enabled: !!thread,
@@ -106,18 +107,25 @@ export function ChatHistory({
   const messages = thread ? (replies.data ?? []) : (history.data?.pages.flat().reverse() ?? []);
   const latest = messages.at(-1)?.id;
   useLayoutEffect(() => {
-    if (latest && nearEnd.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    if (latest && nearEnd.current && scroll.current) {
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+    }
   }, [latest]);
   const visibleTarget = messages.some((m) => m.id === target?.id);
   useLayoutEffect(() => {
-    if (visibleTarget && target)
+    if (visibleTarget && target) {
       scroll.current?.querySelector('[data-search-match]')?.scrollIntoView({ block: 'center' });
+    }
   }, [target, visibleTarget]);
   // What is on screen is read: up to the latest message, once the page is in sight.
   useEffect(() => {
-    if (!latest) return;
+    if (!latest) {
+      return;
+    }
     const read = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible') {
+        return;
+      }
       (thread ? api.readThread(id, thread) : api.markRead(id, latest))
         .then(() => {
           void client.invalidateQueries({ queryKey: ['unread'] });
@@ -134,7 +142,9 @@ export function ChatHistory({
     : [];
   const choose = (person: Mentionable) => {
     const field = input.current;
-    if (!field || !suggest) return;
+    if (!field || !suggest) {
+      return;
+    }
     const caret = field.selectionStart;
     const inserted = `@${person.username} `;
     setBody(body.slice(0, suggest.start) + inserted + body.slice(caret));
@@ -148,7 +158,9 @@ export function ChatHistory({
   const follow = (field: HTMLTextAreaElement) => {
     const next = mentionAt(field.value, field.selectionStart);
     setSuggest(next);
-    if (next?.query !== suggest?.query) setPicked(0);
+    if (next?.query !== suggest?.query) {
+      setPicked(0);
+    }
   };
   const people = me ? [...members, me] : members;
   /** The message whose reactions are offered, from its actions. */
@@ -180,7 +192,9 @@ export function ChatHistory({
   const picker = useRef<HTMLInputElement>(null);
   const attach = (list: Iterable<File>) => {
     const added = [...list];
-    if (!added.length) return;
+    if (!added.length) {
+      return;
+    }
     const room = MAX_ATTACHMENTS - files.length;
     setTooMany(added.length > room);
     for (const file of added.slice(0, Math.max(room, 0))) {
@@ -207,13 +221,17 @@ export function ChatHistory({
     scope: { id: JSON.stringify(mutationKey) },
     mutationFn: async ({ text, files, voice, quote }: Outgoing) => {
       const ids = files.flatMap((f) => (f.attachment ? [f.attachment.id] : []));
-      if (voice) ids.push((await api.upload(id, voice)).id);
+      if (voice) {
+        ids.push((await api.upload(id, voice)).id);
+      }
       return api.send(id, text, mentionsIn(text, members), thread, ids, quote?.id);
     },
     onSuccess: async (message) => {
       const key = thread ? repliesKey : ['messages', id];
       const fetching = client.isFetching({ queryKey: key, exact: true });
-      if (fetching) await client.cancelQueries({ queryKey: key, exact: true });
+      if (fetching) {
+        await client.cancelQueries({ queryKey: key, exact: true });
+      }
       if (thread) {
         client.setQueryData<ChatMessage[]>(key, (rows) =>
           rows && !rows.some((row) => row.id === message.id) ? [...rows, message] : rows,
@@ -221,11 +239,15 @@ export function ChatHistory({
         void client.invalidateQueries({ queryKey: ['messages', id] });
       } else {
         client.setQueryData<InfiniteData<ChatMessage[]>>(key, (data) => {
-          if (!data || data.pages.some((page) => page.some((row) => row.id === message.id))) return data;
+          if (!data || data.pages.some((page) => page.some((row) => row.id === message.id))) {
+            return data;
+          }
           return { ...data, pages: [[message, ...data.pages[0]], ...data.pages.slice(1)] };
         });
       }
-      if (fetching || !client.getQueryData(key)) void client.invalidateQueries({ queryKey: key });
+      if (fetching || !client.getQueryData(key)) {
+        void client.invalidateQueries({ queryKey: key });
+      }
     },
   });
   const outgoing = useMutationState({
@@ -239,7 +261,9 @@ export function ChatHistory({
   const pending = outgoing;
   const tail = pending.at(-1)?.draft.key;
   useLayoutEffect(() => {
-    if (tail && nearEnd.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    if (tail && nearEnd.current && scroll.current) {
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+    }
   }, [tail]);
   const tooLong = new TextEncoder().encode(body).length > 16 * 1024;
   const sendable =
@@ -520,10 +544,14 @@ export function ChatHistory({
                       setBody(draft.text);
                       setQuote(draft.quote);
                       setFiles(draft.files);
-                      if (draft.voice) attach([draft.voice]);
+                      if (draft.voice) {
+                        attach([draft.voice]);
+                      }
                       const cache = client.getMutationCache();
                       const failed = cache.getAll().find((item) => item.mutationId === mutationId);
-                      if (failed) cache.remove(failed);
+                      if (failed) {
+                        cache.remove(failed);
+                      }
                       input.current?.focus();
                     }}
                   >
@@ -543,20 +571,31 @@ export function ChatHistory({
         className={cx('timu-compose', dropping && 'timu-dropping')}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!sendable) return;
-          if (voiceActive) sendRecording.current?.();
-          else submitDraft();
+          if (!sendable) {
+            return;
+          }
+          if (voiceActive) {
+            sendRecording.current?.();
+          } else {
+            submitDraft();
+          }
         }}
         onDragOver={(e) => {
-          if (!e.dataTransfer.types.includes('Files')) return;
+          if (!e.dataTransfer.types.includes('Files')) {
+            return;
+          }
           e.preventDefault();
           setDropping(true);
         }}
         onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDropping(false);
+          }
         }}
         onDrop={(e) => {
-          if (!e.dataTransfer.files.length) return;
+          if (!e.dataTransfer.files.length) {
+            return;
+          }
           e.preventDefault();
           setDropping(false);
           attach(e.dataTransfer.files);
@@ -639,7 +678,9 @@ export function ChatHistory({
               typing.stop();
             }}
             onPaste={(e) => {
-              if (!e.clipboardData.files.length) return;
+              if (!e.clipboardData.files.length) {
+                return;
+              }
               e.preventDefault();
               attach(e.clipboardData.files);
             }}
@@ -723,7 +764,9 @@ export function ChatHistory({
                     type="button"
                     onClick={() => {
                       const field = input.current;
-                      if (!field) return;
+                      if (!field) {
+                        return;
+                      }
                       const start = field.selectionStart;
                       setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
                       emojiMenu.current?.hidePopover();

@@ -18,7 +18,9 @@ const PNG = Buffer.from(
 export async function serveRemoteImages(page: Page) {
   await page.route(/\/api\/image\?/, (route) => {
     const url = new URL(route.request().url()).searchParams.get('url') ?? '';
-    if (!url.startsWith('https://cdn.banque-horizon.example/')) return route.fallback();
+    if (!url.startsWith('https://cdn.banque-horizon.example/')) {
+      return route.fallback();
+    }
     return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
   });
 }
@@ -110,8 +112,9 @@ export async function fillFolder(person: Person, role: string, count: number, { 
     ]),
   );
   const [[, made]] = await jmap([['Email/set', { accountId, create }, 's']]);
-  if (made.notCreated && Object.keys(made.notCreated).length)
+  if (made.notCreated && Object.keys(made.notCreated).length) {
     throw new Error(`Filler refused: ${JSON.stringify(made.notCreated)}`);
+  }
 }
 
 /** A colleague of the worker's own (Sofia Moreau), who hands their mailbox to the worker's account. */
@@ -121,12 +124,16 @@ export async function delegatedColleague(person: Person): Promise<Person> {
     colleagues: { id: string; username: string }[];
   };
   const me = colleagues.find((c) => c.username === person.username);
-  if (!me) throw new Error(`${person.username} is not among ${colleague.username}'s colleagues`);
+  if (!me) {
+    throw new Error(`${person.username} is not among ${colleague.username}'s colleagues`);
+  }
   const set = await api(colleague.username, '/api/me/delegates', {
     method: 'PUT',
     body: { delegates: [{ id: me.id, until: null }] },
   });
-  if (set.status >= 300) throw new Error(`Delegation to ${person.username}: ${set.status}`);
+  if (set.status >= 300) {
+    throw new Error(`Delegation to ${person.username}: ${set.status}`);
+  }
   return colleague;
 }
 
@@ -186,5 +193,7 @@ export async function makeEvent(person: Person, title: string, start: Date) {
       's',
     ],
   ]);
-  if (!made.created?.e) throw new Error(`Event ${title}: ${JSON.stringify(made.notCreated)}`);
+  if (!made.created?.e) {
+    throw new Error(`Event ${title}: ${JSON.stringify(made.notCreated)}`);
+  }
 }

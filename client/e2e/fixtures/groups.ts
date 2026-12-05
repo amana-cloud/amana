@@ -19,7 +19,9 @@ async function membership(person: Person, group: string) {
     name: string;
   }[];
   const found = groups.find((g) => g.name === group);
-  if (!user || !found) throw new Error(`No user ${person.username} or no group ${group}`);
+  if (!user || !found) {
+    throw new Error(`No user ${person.username} or no group ${group}`);
+  }
   return { headers, url: `${USERS}/${user.id}/groups/${found.id}` };
 }
 
@@ -32,7 +34,9 @@ async function accountNames(person: Person): Promise<string[]> {
       const session = (await response.json()) as { accounts: Record<string, { name: string }> };
       return Object.values(session.accounts).map((a) => a.name);
     }
-    if (response.status !== 429) throw new Error(`JMAP session of ${person.username}: ${response.status}`);
+    if (response.status !== 429) {
+      throw new Error(`JMAP session of ${person.username}: ${response.status}`);
+    }
     await new Promise((r) => setTimeout(r, 2_000));
   }
 }
@@ -41,10 +45,14 @@ async function accountNames(person: Person): Promise<string[]> {
 export async function joinGroup(person: Person, group: string) {
   const { headers, url } = await membership(person, group);
   const response = await fetch(url, { method: 'PUT', headers });
-  if (!response.ok) throw new Error(`${person.username} into ${group}: ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`${person.username} into ${group}: ${response.status}`);
+  }
   const address = `${group}@amana.test`;
   for (let tries = 0; tries < 60; tries++) {
-    if ((await accountNames(person)).some((name) => name === group || name === address)) return;
+    if ((await accountNames(person)).some((name) => name === group || name === address)) {
+      return;
+    }
     await new Promise((r) => setTimeout(r, 1_000));
   }
   throw new Error(`No ${group} mailbox for ${person.username}: is the sync service running?`);

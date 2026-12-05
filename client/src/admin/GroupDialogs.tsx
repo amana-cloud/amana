@@ -46,7 +46,9 @@ export function CreateGroupDialog({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!name || nameError) return;
+    if (!name || nameError) {
+      return;
+    }
     if (await run(() => admin.createGroup(name))) {
       onClose();
     }

@@ -9,7 +9,9 @@ import { test as base, Mailbox } from './test';
 export const test = base.extend<{ mail: boolean }>({
   mail: [false, { option: true }],
   mailbox: async ({ page, person, mail }, use) => {
-    if (mail) await refillMail(person);
+    if (mail) {
+      await refillMail(person);
+    }
     const mailbox = new Mailbox(page, person);
     await mailbox.open();
     await use(mailbox);

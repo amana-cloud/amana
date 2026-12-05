@@ -27,10 +27,18 @@ export function reminderLabel(t: Messages, minutes: number, allDay: boolean): st
     const { daysBefore, time } = dayAndTime(minutes);
     return t.reminderOnDay(daysBefore, time);
   }
-  if (minutes <= 0) return t.reminderAtStart;
-  if (minutes % 10080 === 0) return t.reminderBefore(minutes / 10080, 'week');
-  if (minutes % 1440 === 0) return t.reminderBefore(minutes / 1440, 'day');
-  if (minutes % 60 === 0) return t.reminderBefore(minutes / 60, 'hour');
+  if (minutes <= 0) {
+    return t.reminderAtStart;
+  }
+  if (minutes % 10080 === 0) {
+    return t.reminderBefore(minutes / 10080, 'week');
+  }
+  if (minutes % 1440 === 0) {
+    return t.reminderBefore(minutes / 1440, 'day');
+  }
+  if (minutes % 60 === 0) {
+    return t.reminderBefore(minutes / 60, 'hour');
+  }
   return t.reminderBefore(minutes, 'minute');
 }
 
@@ -53,7 +61,9 @@ export interface Due {
  * at 09:00" stays at 09:00 when the clocks change in between.
  */
 function dueAt(event: CalendarEvent, minutes: number, zone: string): number {
-  if (!event.allDay) return startOf(event, zone) - minutes * 60_000;
+  if (!event.allDay) {
+    return startOf(event, zone) - minutes * 60_000;
+  }
   const { daysBefore, time } = dayAndTime(minutes);
   const [y, m, d] = event.start.slice(0, 10).split('-').map(Number);
   const day = new Date(Date.UTC(y, m - 1, d - daysBefore)).toISOString().slice(0, 10);

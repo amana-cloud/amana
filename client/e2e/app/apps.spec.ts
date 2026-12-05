@@ -14,7 +14,9 @@ const test = base.extend<{ product: { id: string; name: string }; madePublic: { 
     for (const { owner, name } of made) {
       const mine = (await timu(owner, '/conversations')) as { id: string; name: string | null }[];
       const found = mine.find((c) => c.name === name);
-      if (found) await setVisibility(owner, found.id, 'private');
+      if (found) {
+        await setVisibility(owner, found.id, 'private');
+      }
     }
   },
 });
@@ -146,7 +148,9 @@ test('the sidebar month picks a day, its weeks numbered', async ({ mailbox, page
   const year = new Date().getFullYear() + 1;
   await page.getByRole('main').getByRole('button', { name: 'Mois', exact: true }).click();
   // On small screens, the side panel opens from the menu, and closes on the day picked.
-  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  if (isMobile) {
+    await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  }
   for (let i = 0; i < 13 && !(await picker.getByRole('heading', { name: `janvier ${year}` }).isVisible()); i++) {
     await picker.getByRole('button', { name: 'Mois suivant' }).click();
   }
@@ -160,7 +164,9 @@ test('the sidebar month picks a day, its weeks numbered', async ({ mailbox, page
 
   await picker.getByRole('button', { name: fourth }).click();
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^janvier ${year}$`, 'i') })).toBeVisible();
-  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  if (isMobile) {
+    await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  }
   await expect(picker.getByRole('button', { name: fourth })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -256,7 +262,9 @@ test('open a Timu discussion with a colleague and find the sent message again', 
   const history = page.getByRole('list', { name: 'Historique de la discussion' });
   await expect(history.getByText(hello)).toBeVisible();
   await expect(input).toHaveValue('');
-  if (isMobile) await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  }
   await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
   await page
     .getByRole('group', { name: 'Collègues' })
@@ -292,7 +300,9 @@ test('a Timu conversation brings several colleagues together, and opens again fo
   const input = page.getByRole('textbox', { name: 'Écrire un message…' });
   await input.fill(hello);
   await input.press('Enter');
-  if (isMobile) await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  }
   await page.getByRole('button', { name: 'Nouvelle discussion' }).click();
   await colleagues.getByRole('button', { name: /Hugo Bernard/ }).click();
   await colleagues.getByRole('button', { name: /Camille Laurent/ }).click();
@@ -324,7 +334,9 @@ test('Timu creates a private channel, changes its visibility and joins a public 
   await dialog.getByRole('radio', { name: /Canal public/ }).check();
   await dialog.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(page.getByText('Canal public', { exact: true })).toBeVisible();
-  if (isMobile) await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Retour', exact: true }).click();
+  }
   await page.getByRole('button', { name: 'Parcourir les canaux' }).click();
   dialog = page.getByRole('dialog', { name: 'Parcourir les canaux' });
   // Hugo's channel among those of everyone, found by its name.
@@ -432,7 +444,9 @@ test('what colleagues say and do in Timu shows at once, without waiting for a re
   await expect(message.getByRole('button', { name: 'Hugo Bernard : 👀' })).toBeVisible(soon);
   await timu('hugo', `/conversations/${product.id}/messages`, { body: 'Je regarde.', parent_id: said.id });
   await expect(message.getByRole('button', { name: '1 réponse' })).toBeVisible(soon);
-  if (isMobile) return;
+  if (isMobile) {
+    return;
+  }
   // A channel the person was just added to shows in the list too.
   const name = unique('lancement');
   await timu('hugo', '/conversations', {

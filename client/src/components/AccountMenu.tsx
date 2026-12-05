@@ -44,7 +44,9 @@ export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     let current = true;
     loadDetails()
       .then((loaded) => current && setDetails(loaded))
@@ -52,7 +54,9 @@ export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }
     panelRef.current?.focus();
     // Clicking or tabbing anywhere else closes it.
     const onOutside = (e: Event) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onOutside);
     document.addEventListener('focusin', onOutside);
@@ -69,7 +73,9 @@ export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || !open) return;
+    if (e.key !== 'Escape' || !open) {
+      return;
+    }
     // Keep the global Escape shortcut (close the conversation) out of it.
     e.preventDefault();
     e.stopPropagation();

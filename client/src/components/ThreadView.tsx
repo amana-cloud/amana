@@ -176,14 +176,18 @@ function Thread({
   request.current = { messages, loadTexts };
   const ids = messages.map((m) => m.id).join(' ');
   useEffect(() => {
-    if (!ids) return;
+    if (!ids) {
+      return;
+    }
     let current = true;
     request.current
       .loadTexts(request.current.messages)
       .then((loaded) => current && setTexts(loaded))
       .catch((error) => {
         console.warn('Message texts unavailable', error);
-        if (current) setTexts('failed');
+        if (current) {
+          setTexts('failed');
+        }
       });
     return () => {
       current = false;

@@ -25,7 +25,9 @@ export function VoiceRecorder({
   useImperativeHandle(
     sendRef,
     () => () => {
-      if (recorder.current?.state !== 'recording') return;
+      if (recorder.current?.state !== 'recording') {
+        return;
+      }
       sendOnStop.current = true;
       recorder.current.stop();
     },
@@ -34,14 +36,20 @@ export function VoiceRecorder({
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState(false);
   const finish = useEffectEvent((file?: File) => {
-    if (file && sendOnStop.current) send(file);
-    else if (file) attach([file]);
-    else setError(true);
+    if (file && sendOnStop.current) {
+      send(file);
+    } else if (file) {
+      attach([file]);
+    } else {
+      setError(true);
+    }
     setActive(false);
   });
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      return;
+    }
     sendOnStop.current = false;
     let cancelled = false;
     let stream: MediaStream | undefined;
@@ -49,18 +57,24 @@ export function VoiceRecorder({
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         if (cancelled) {
-          for (const track of stream.getTracks()) track.stop();
+          for (const track of stream.getTracks()) {
+            track.stop();
+          }
           return;
         }
         const mimeType = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((type) =>
           MediaRecorder.isTypeSupported(type),
         );
-        if (!mimeType) throw new Error('Unsupported audio format');
+        if (!mimeType) {
+          throw new Error('Unsupported audio format');
+        }
         const media = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 24_000 });
         recorder.current = media;
         const chunks: Blob[] = [];
         media.ondataavailable = (event) => {
-          if (event.data.size) chunks.push(event.data);
+          if (event.data.size) {
+            chunks.push(event.data);
+          }
         };
         media.onerror = () => {
           if (!cancelled) {
@@ -69,7 +83,9 @@ export function VoiceRecorder({
           }
         };
         media.onstop = () => {
-          if (cancelled) return;
+          if (cancelled) {
+            return;
+          }
           const type = mimeType.split(';')[0];
           const extension = type === 'audio/mp4' ? 'm4a' : type.split('/')[1];
           finish(chunks.length ? new File(chunks, `${t.timuVoiceName}.${extension}`, { type }) : undefined);
@@ -78,16 +94,22 @@ export function VoiceRecorder({
         setRecording(true);
         onRecording(true);
       } catch {
-        if (!cancelled) finish();
+        if (!cancelled) {
+          finish();
+        }
       }
     };
     void start();
     return () => {
       cancelled = true;
       const media = recorder.current;
-      if (media?.state === 'recording') media.stop();
+      if (media?.state === 'recording') {
+        media.stop();
+      }
       recorder.current = null;
-      for (const track of stream?.getTracks() ?? []) track.stop();
+      for (const track of stream?.getTracks() ?? []) {
+        track.stop();
+      }
       setRecording(false);
       onRecording(false);
     };
@@ -104,7 +126,9 @@ export function VoiceRecorder({
             aria-label={t.timuVoiceStop}
             title={t.timuVoiceStop}
             onClick={() => {
-              if (recorder.current?.state === 'recording') recorder.current.stop();
+              if (recorder.current?.state === 'recording') {
+                recorder.current.stop();
+              }
             }}
           >
             <Square size={18} />
@@ -129,8 +153,11 @@ export function VoiceRecorder({
           title={t.timuVoiceStart}
           onClick={() => {
             setError(false);
-            if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') setError(true);
-            else setActive(true);
+            if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+              setError(true);
+            } else {
+              setActive(true);
+            }
           }}
         >
           <Mic size={18} />

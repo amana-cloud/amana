@@ -50,11 +50,15 @@ export type Sortable = Pick<Email, 'from' | 'subject' | 'headers'>;
 export function sortOnArrival(email: Sortable): Category {
   const sender = email.from.email.toLowerCase();
   const domain = sender.split('@')[1] ?? '';
-  if (SOCIAL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return 'social';
+  if (SOCIAL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) {
+    return 'social';
+  }
 
   const bulk =
     email.headers?.listUnsubscribe || email.headers?.precedence === 'bulk' || email.headers?.precedence === 'list';
-  if (!bulk) return 'primary';
+  if (!bulk) {
+    return 'primary';
+  }
 
   return PROMOTIONAL_SUBJECT.test(email.subject) ? 'promotions' : 'newsletters';
 }

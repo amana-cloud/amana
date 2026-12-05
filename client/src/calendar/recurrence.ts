@@ -106,7 +106,9 @@ const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, mon
 /** Minutes and days of an ISO 8601 duration (weeks as 7 days). */
 export function parseDuration(duration: string): { days: number; minutes: number } {
   const match = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(duration);
-  if (!match) return { days: 0, minutes: 0 };
+  if (!match) {
+    return { days: 0, minutes: 0 };
+  }
   const [, w, d, h, m] = match.map((n) => Number(n ?? 0));
   return { days: w * 7 + d, minutes: h * 60 + m };
 }
@@ -114,16 +116,21 @@ export function parseDuration(duration: string): { days: number; minutes: number
 /** Minutes of a signed ISO 8601 duration, "-PT15M" is -15; null when it is not one. */
 function signedMinutes(duration: string): number | null {
   const match = /^([+-]?)(P.*)$/.exec(duration);
-  if (!match || !/^P(?:\d+W)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$/.test(match[2])) return null;
+  if (!match || !/^P(?:\d+W)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$/.test(match[2])) {
+    return null;
+  }
   const { days, minutes } = parseDuration(match[2]);
   return (match[1] === '-' ? -1 : 1) * (days * 1440 + minutes);
 }
 
 /** Of an alert, the reminder it is in minutes before the start: one shown, offset from the start; null for others. */
 function reminderOf({ trigger, action }: Alert): number | null {
-  if ((action ?? 'display') !== 'display') return null;
-  if (trigger['@type'] !== 'OffsetTrigger' || (trigger.relativeTo ?? 'start') !== 'start' || !trigger.offset)
+  if ((action ?? 'display') !== 'display') {
     return null;
+  }
+  if (trigger['@type'] !== 'OffsetTrigger' || (trigger.relativeTo ?? 'start') !== 'start' || !trigger.offset) {
+    return null;
+  }
   const offset = signedMinutes(trigger.offset);
   return offset === null ? null : -offset;
 }
@@ -152,22 +159,31 @@ export function patched<T extends Record<string, unknown>>(
   let value: Record<string, unknown> | null = (property in override ? override[property] : base) as T | null;
   value = value ? structuredClone(value) : null;
   for (const [path, change] of Object.entries(override)) {
-    if (!path.startsWith(`${property}/`)) continue;
+    if (!path.startsWith(`${property}/`)) {
+      continue;
+    }
     const keys = path
       .slice(property.length + 1)
       .split('/')
       .map((k) => k.replaceAll('~1', '/').replaceAll('~0', '~'));
     // A path from someone else's server: never one that reaches the objects' shared prototype.
-    if (keys.some((key) => key === '__proto__' || key === 'constructor' || key === 'prototype')) continue;
+    if (keys.some((key) => key === '__proto__' || key === 'constructor' || key === 'prototype')) {
+      continue;
+    }
     value ??= {};
     let target = value;
     for (const key of keys.slice(0, -1)) {
-      if (typeof target[key] !== 'object' || target[key] === null) target[key] = {};
+      if (typeof target[key] !== 'object' || target[key] === null) {
+        target[key] = {};
+      }
       target = target[key] as Record<string, unknown>;
     }
     const last = keys[keys.length - 1];
-    if (change === null) delete target[last];
-    else target[last] = change;
+    if (change === null) {
+      delete target[last];
+    } else {
+      target[last] = change;
+    }
   }
   return value as T | null;
 }
@@ -194,8 +210,11 @@ function firstWeek(year: number, weekStart: number): Date {
 /** A day's week number, and how many weeks its year has. */
 function weekOfYear(day: Date, weekStart: number): { week: number; weeks: number } {
   let year = day.getUTCFullYear();
-  if (day < firstWeek(year, weekStart)) year--;
-  else if (day >= firstWeek(year + 1, weekStart)) year++;
+  if (day < firstWeek(year, weekStart)) {
+    year--;
+  } else if (day >= firstWeek(year + 1, weekStart)) {
+    year++;
+  }
   const start = firstWeek(year, weekStart);
   const weeks = Math.round((firstWeek(year + 1, weekStart).getTime() - start.getTime()) / (7 * 864e5));
   return { week: Math.floor((day.getTime() - start.getTime()) / (7 * 864e5)) + 1, weeks };
@@ -222,10 +241,14 @@ const SPAN: Record<RecurrenceRule['frequency'], number> = {
  * days for a rule of hours or minutes, whose occurrences are short).
  */
 function firstPeriod(rule: RecurrenceRule, base: Date, from: Date | undefined, interval: number): number {
-  if (!from || rule.count !== undefined) return 0;
+  if (!from || rule.count !== undefined) {
+    return 0;
+  }
   const finer = SPAN[rule.frequency] < 864e5;
   const since = addDays(from, finer ? -2 : -400);
-  if (since <= base) return 0;
+  if (since <= base) {
+    return 0;
+  }
   const elapsed = since.getTime() - base.getTime();
   const days = Math.floor(elapsed / 864e5);
   const months = (since.getUTCFullYear() - base.getUTCFullYear()) * 12 + since.getUTCMonth() - base.getUTCMonth() - 1;
@@ -269,8 +292,11 @@ function* starts(rule: RecurrenceRule, base: Date, end: Date, from?: Date): Gene
     if (frequency === 'yearly') {
       months ??= [base.getUTCMonth() + 1];
       monthDays = [base.getUTCDate()];
-    } else if (frequency === 'monthly') monthDays = [base.getUTCDate()];
-    else if (frequency === 'weekly') weekdays = [WEEKDAYS[base.getUTCDay()]];
+    } else if (frequency === 'monthly') {
+      monthDays = [base.getUTCDate()];
+    } else if (frequency === 'weekly') {
+      weekdays = [WEEKDAYS[base.getUTCDay()]];
+    }
   }
   // The nth weekday of the month when months are named, of the year otherwise.
   const ofMonth = frequency === 'monthly' || !!months;
@@ -279,16 +305,26 @@ function* starts(rule: RecurrenceRule, base: Date, end: Date, from?: Date): Gene
     const date = d.getUTCDate();
     const month = d.getUTCMonth();
     const year = d.getUTCFullYear();
-    if (months && !months.includes(month + 1)) return false;
+    if (months && !months.includes(month + 1)) {
+      return false;
+    }
     if (byWeekNo) {
       const { week, weeks } = weekOfYear(d, weekStart);
-      if (!byWeekNo.some((n) => names(n, week, weeks))) return false;
+      if (!byWeekNo.some((n) => names(n, week, weeks))) {
+        return false;
+      }
     }
-    if (byYearDay && !byYearDay.some((n) => names(n, dayOfYear(d), daysInYear(year)))) return false;
-    if (monthDays && !monthDays.some((n) => names(n, date, daysInMonth(year, month)))) return false;
+    if (byYearDay && !byYearDay.some((n) => names(n, dayOfYear(d), daysInYear(year)))) {
+      return false;
+    }
+    if (monthDays && !monthDays.some((n) => names(n, date, daysInMonth(year, month)))) {
+      return false;
+    }
     if (weekdays.length || nthDays.length) {
       const weekday = WEEKDAYS[d.getUTCDay()];
-      if (weekdays.includes(weekday)) return true;
+      if (weekdays.includes(weekday)) {
+        return true;
+      }
       const [index, size] = ofMonth ? [date - 1, daysInMonth(year, month)] : [dayOfYear(d) - 1, daysInYear(year)];
       const first = Math.floor(index / 7) + 1;
       const last = -(Math.floor((size - 1 - index) / 7) + 1);
@@ -330,26 +366,36 @@ function* starts(rule: RecurrenceRule, base: Date, end: Date, from?: Date): Gene
   /** A period's candidates, in order. */
   const candidates = (start: Date): Date[] => {
     if (SPAN[frequency] < 864e5) {
-      if (!dayPicked(dayOf(start))) return [];
+      if (!dayPicked(dayOf(start))) {
+        return [];
+      }
       const hour = start.getUTCHours();
       const minute = start.getUTCMinutes();
-      if (hours && !hours.includes(hour)) return [];
-      if (frequency === 'hourly')
+      if (hours && !hours.includes(hour)) {
+        return [];
+      }
+      if (frequency === 'hourly') {
         return product([0], minutes ?? [bm], seconds ?? [bs])
           .sort((a, b) => a - b)
           .map((t) => new Date(start.getTime() + t));
-      if (minutes && !minutes.includes(minute)) return [];
-      if (frequency === 'minutely')
+      }
+      if (minutes && !minutes.includes(minute)) {
+        return [];
+      }
+      if (frequency === 'minutely') {
         return (seconds ?? [bs])
           .slice()
           .sort((a, b) => a - b)
           .map((s) => new Date(start.getTime() + s * 1000));
+      }
       return seconds && !seconds.includes(start.getUTCSeconds()) ? [] : [start];
     }
     let days: Date[];
-    if (frequency === 'daily') days = [start];
-    else if (frequency === 'weekly') days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
-    else {
+    if (frequency === 'daily') {
+      days = [start];
+    } else if (frequency === 'weekly') {
+      days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+    } else {
       const year = start.getUTCFullYear();
       // The months a year is limited to, unless days are numbered in the year or by week.
       const spanned =
@@ -374,17 +420,27 @@ function* starts(rule: RecurrenceRule, base: Date, end: Date, from?: Date): Gene
         )
       : all;
 
-  if (base >= end) return;
+  if (base >= end) {
+    return;
+  }
   yield base;
   let count = 1;
   for (let period = firstPeriod(rule, base, from, interval); count < MAX_OCCURRENCES; period += interval) {
     const start = periodStart(period);
     // A rule that gives nothing for a while (30 February…) still ends with the periods.
-    if (start >= end || (until && start > until)) return;
+    if (start >= end || (until && start > until)) {
+      return;
+    }
     for (const occurrence of picked(candidates(start))) {
-      if (occurrence <= base) continue;
-      if ((until && occurrence > until) || (rule.count !== undefined && count >= rule.count)) return;
-      if (occurrence >= end) return;
+      if (occurrence <= base) {
+        continue;
+      }
+      if ((until && occurrence > until) || (rule.count !== undefined && count >= rule.count)) {
+        return;
+      }
+      if (occurrence >= end) {
+        return;
+      }
       count++;
       yield occurrence;
     }
@@ -401,10 +457,16 @@ const added = (override: Override) =>
 /** Whether one of the rules gives this wall-clock start (the series' own start always counts). */
 function isRuleDate(rules: RecurrenceRule[], base: Date, id: string): boolean {
   const at = wall(id);
-  if (at.getTime() === base.getTime()) return true;
+  if (at.getTime() === base.getTime()) {
+    return true;
+  }
   const end = new Date(at.getTime() + 1000);
   return rules.some((rule) => {
-    for (const start of starts(rule, base, end, at)) if (start.getTime() === at.getTime()) return true;
+    for (const start of starts(rule, base, end, at)) {
+      if (start.getTime() === at.getTime()) {
+        return true;
+      }
+    }
     return false;
   });
 }
@@ -421,15 +483,25 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
   const end = addDays(new Date(to.getTime() + 14 * 3600_000), 1);
 
   const ids = new Set<string>();
-  if (series.rules.length === 0) ids.add(local(base));
+  if (series.rules.length === 0) {
+    ids.add(local(base));
+  }
   const since = new Date(wallMinutesAt(from, zone) * 60_000);
-  for (const rule of series.rules) for (const start of starts(rule, base, end, since)) ids.add(local(start));
+  for (const rule of series.rules) {
+    for (const start of starts(rule, base, end, since)) {
+      ids.add(local(start));
+    }
+  }
   const ruleDates = new Set(ids);
   // Those moved, by where they are now; and those added (RFC 8984 §4.3.5: an override of no rule's
   // date). An override left behind by a change of the series is neither: it is not shown twice.
   for (const [id, override] of Object.entries(series.overrides)) {
-    if (ruleDates.has(id) || !(wall(id) < end || (override.start && wall(override.start) < end))) continue;
-    if (added(override) || isRuleDate(series.rules, base, id)) ids.add(id);
+    if (ruleDates.has(id) || !(wall(id) < end || (override.start && wall(override.start) < end))) {
+      continue;
+    }
+    if (added(override) || isRuleDate(series.rules, base, id)) {
+      ids.add(id);
+    }
   }
 
   const repeat = repeatOf(series.rules, base);
@@ -458,7 +530,9 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
   const list: CalendarEvent[] = [];
   for (const id of ids) {
     const override = series.rules.length > 0 ? series.overrides[id] : undefined;
-    if (override?.excluded) continue;
+    if (override?.excluded) {
+      continue;
+    }
     const common = {
       id: series.id,
       accountId: series.accountId,
@@ -484,26 +558,39 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
     const event: CalendarEvent = series.allDay ? { ...common, allDay: true } : { ...common, allDay: false };
     const startAt = event.allDay ? new Date(`${event.start}T00:00:00Z`).getTime() - 864e5 : Date.parse(event.start);
     const endAt = event.allDay ? new Date(`${event.end}T00:00:00Z`).getTime() + 864e5 : Date.parse(event.end);
-    if (startAt < to.getTime() && endAt > from.getTime()) list.push(event);
+    if (startAt < to.getTime() && endAt > from.getTime()) {
+      list.push(event);
+    }
   }
   return list;
 }
 
 /** Which of the app's choices rules are, "custom" when none (kept as they are when the event changes). */
 export function repeatOf(rules: RecurrenceRule[], base: Date): Repeat {
-  if (rules.length === 0) return 'none';
-  if (rules.length > 1) return 'custom';
+  if (rules.length === 0) {
+    return 'none';
+  }
+  if (rules.length > 1) {
+    return 'custom';
+  }
   const [{ frequency, byDay, ...rest }] = rules;
   delete rest['@type'];
-  if (Object.keys(rest).some((k) => k !== 'interval' && k !== 'firstDayOfWeek' && k !== 'rscale' && k !== 'skip'))
+  if (Object.keys(rest).some((k) => k !== 'interval' && k !== 'firstDayOfWeek' && k !== 'rscale' && k !== 'skip')) {
     return 'custom';
-  if ((rest.interval ?? 1) !== 1) return 'custom';
+  }
+  if ((rest.interval ?? 1) !== 1) {
+    return 'custom';
+  }
   const days = byDay
     ?.map((d) => (d.nthOfPeriod ? '' : d.day))
     .sort()
     .join(',');
-  if (frequency === 'weekly' && days === 'fr,mo,th,tu,we') return 'weekdays';
-  if (byDay?.length && !(frequency === 'weekly' && days === WEEKDAYS[base.getUTCDay()])) return 'custom';
+  if (frequency === 'weekly' && days === 'fr,mo,th,tu,we') {
+    return 'weekdays';
+  }
+  if (byDay?.length && !(frequency === 'weekly' && days === WEEKDAYS[base.getUTCDay()])) {
+    return 'custom';
+  }
   return (['daily', 'weekly', 'monthly', 'yearly'] as const).find((f) => f === frequency) ?? 'custom';
 }
 
@@ -561,28 +648,50 @@ const CUSTOM_KEYS = new Set([
 
 /** Rules as the form edits them; null when the form cannot say them (kept as they are). */
 export function customOf(rules: RecurrenceRule[], base: Date): CustomRule | null {
-  if (rules.length !== 1) return null;
+  if (rules.length !== 1) {
+    return null;
+  }
   const [rule] = rules;
-  if (Object.keys(rule).some((k) => !CUSTOM_KEYS.has(k))) return null;
-  if ((rule.rscale && rule.rscale !== 'gregorian') || (rule.skip && rule.skip !== 'omit')) return null;
+  if (Object.keys(rule).some((k) => !CUSTOM_KEYS.has(k))) {
+    return null;
+  }
+  if ((rule.rscale && rule.rscale !== 'gregorian') || (rule.skip && rule.skip !== 'omit')) {
+    return null;
+  }
   const { frequency, byDay, byMonthDay } = rule;
-  if (frequency !== 'daily' && frequency !== 'weekly' && frequency !== 'monthly' && frequency !== 'yearly') return null;
+  if (frequency !== 'daily' && frequency !== 'weekly' && frequency !== 'monthly' && frequency !== 'yearly') {
+    return null;
+  }
   const weekday = WEEKDAYS[base.getUTCDay()];
   let weekdays: Weekday[] = [weekday];
   let monthly: CustomRule['monthly'] = 'date';
   if (frequency === 'weekly') {
-    if (byMonthDay?.length || byDay?.some((d) => d.nthOfPeriod)) return null;
-    if (byDay?.length) weekdays = WEEK.filter((d) => byDay.some((b) => b.day === d));
-  } else if (frequency === 'monthly') {
-    if (byMonthDay?.length && !(byMonthDay.length === 1 && byMonthDay[0] === base.getUTCDate())) return null;
-    if (byDay?.length) {
-      if (byMonthDay?.length || byDay.length !== 1 || byDay[0].day !== weekday) return null;
-      const { nth, last } = nthOf(base);
-      if (byDay[0].nthOfPeriod === nth) monthly = 'nth';
-      else if (byDay[0].nthOfPeriod === -1 && last) monthly = 'last';
-      else return null;
+    if (byMonthDay?.length || byDay?.some((d) => d.nthOfPeriod)) {
+      return null;
     }
-  } else if (byDay?.length || byMonthDay?.length) return null;
+    if (byDay?.length) {
+      weekdays = WEEK.filter((d) => byDay.some((b) => b.day === d));
+    }
+  } else if (frequency === 'monthly') {
+    if (byMonthDay?.length && !(byMonthDay.length === 1 && byMonthDay[0] === base.getUTCDate())) {
+      return null;
+    }
+    if (byDay?.length) {
+      if (byMonthDay?.length || byDay.length !== 1 || byDay[0].day !== weekday) {
+        return null;
+      }
+      const { nth, last } = nthOf(base);
+      if (byDay[0].nthOfPeriod === nth) {
+        monthly = 'nth';
+      } else if (byDay[0].nthOfPeriod === -1 && last) {
+        monthly = 'last';
+      } else {
+        return null;
+      }
+    }
+  } else if (byDay?.length || byMonthDay?.length) {
+    return null;
+  }
   const end: CustomRule['end'] =
     rule.count !== undefined
       ? { kind: 'count', count: rule.count }
@@ -626,7 +735,9 @@ export function meOf(
   organizer: string | null,
   mine: string[],
 ): string | null {
-  if (!organizer || mine.includes(organizer)) return null;
+  if (!organizer || mine.includes(organizer)) {
+    return null;
+  }
   return Object.entries(participants ?? {}).find(([, p]) => mine.includes(emailOf(p)))?.[0] ?? null;
 }
 
@@ -639,6 +750,8 @@ export function organizedElsewhere(
   organizer: string | null,
   mine: string[],
 ): boolean {
-  if (organizer) return !mine.includes(organizer);
+  if (organizer) {
+    return !mine.includes(organizer);
+  }
   return Object.values(participants ?? {}).some((p) => p.roles?.owner && !mine.includes(emailOf(p)));
 }

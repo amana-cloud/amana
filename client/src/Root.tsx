@@ -38,13 +38,18 @@ export function Root() {
   // Back from the sign-in page, or a session kept from last time. Once, even under StrictMode.
   const started = useRef(false);
   useEffect(() => {
-    if (started.current) return;
+    if (started.current) {
+      return;
+    }
     started.current = true;
     (async () => {
       try {
         const session = (await completeSignIn()) ?? (await resumeSession());
-        if (session) openSession(session);
-        else setState({ phase: 'signIn' });
+        if (session) {
+          openSession(session);
+        } else {
+          setState({ phase: 'signIn' });
+        }
       } catch (error) {
         console.error(error);
         setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
@@ -55,7 +60,9 @@ export function Root() {
   const signOut = useCallback(
     (expired = false) => {
       // Expired: the provider's session is gone or about to; only an explicit sign-out ends it.
-      if (state.phase === 'ready') state.source.signOut?.({ endSession: !expired });
+      if (state.phase === 'ready') {
+        state.source.signOut?.({ endSession: !expired });
+      }
       setState({ phase: 'signIn', problem: expired ? 'sessionExpired' : undefined });
     },
     [state],
@@ -64,7 +71,9 @@ export function Root() {
   /** Opens another of the person's mailboxes; on failure, the one open stays. */
   const openAccount = useCallback(
     async (id: string, draft?: Draft) => {
-      if (state.phase !== 'ready') return;
+      if (state.phase !== 'ready') {
+        return;
+      }
       const previous = state;
       setState({ phase: 'loading' });
       try {
@@ -74,7 +83,9 @@ export function Root() {
         setState({ phase: 'ready', source, mailbox, key: Date.now(), draft });
       } catch (error) {
         console.error(error);
-        if (error instanceof AuthError) return signOut(true);
+        if (error instanceof AuthError) {
+          return signOut(true);
+        }
         setState(previous);
       }
     },

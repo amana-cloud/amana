@@ -88,7 +88,9 @@ test('an HTML message shows in a frame without scripts, its images hidden until 
   await serveRemoteImages(page);
   const imageRequests: string[] = [];
   page.on('request', (request) => {
-    if (request.url().includes('/api/image')) imageRequests.push(request.url());
+    if (request.url().includes('/api/image')) {
+      imageRequests.push(request.url());
+    }
   });
 
   await mailbox.openConversation(STATEMENT);
@@ -182,7 +184,9 @@ test('the open conversation follows its draft when the draft’s subject changes
   await subject.press('Escape');
   // On small screens, the conversation covers the list.
   await expect(mailbox.reader.getByRole('heading', { level: 1, name: 'Brouillon modifié' })).toBeVisible();
-  if (isMobile) await mailbox.reader.getByRole('button', { name: 'Retour' }).click();
+  if (isMobile) {
+    await mailbox.reader.getByRole('button', { name: 'Retour' }).click();
+  }
   await expect(mailbox.row('Brouillon modifié')).toBeVisible();
 });
 
@@ -253,12 +257,15 @@ test.describe('on touch screens', () => {
   test('swiping a row to the left archives it, on touch screens', async ({ mailbox }) => {
     const row = mailbox.row(TEAM_MEETING).getByRole('button').first();
     const box = await row.boundingBox();
-    if (!box) throw new Error('row not visible');
+    if (!box) {
+      throw new Error('row not visible');
+    }
     const y = box.y + box.height / 2;
     const at = (x: number) => ({ pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y });
     await row.dispatchEvent('pointerdown', at(box.x + box.width - 20));
-    for (const x of [box.width - 40, box.width - 100, box.width - 180])
+    for (const x of [box.width - 40, box.width - 100, box.width - 180]) {
       await row.dispatchEvent('pointermove', at(box.x + x));
+    }
     await row.dispatchEvent('pointerup', at(box.x + box.width - 180));
 
     await expect(mailbox.row(TEAM_MEETING)).toHaveCount(0);
@@ -415,7 +422,9 @@ test('a conversation filed as personal leaves every shared folder, labels includ
   // On small screens, the next conversation opens over the list: back to it first.
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
   const backToList = async () => {
-    if (await back.isVisible()) await back.click();
+    if (await back.isVisible()) {
+      await back.click();
+    }
   };
   await backToList();
   await mailbox.goTo('Personnel');
@@ -442,7 +451,9 @@ test('a reply being written goes to Personnel with its conversation, out of the 
   await expect(mailbox.toast).toContainText('Conversation rangée dans Personnel');
 
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await mailbox.goTo('Brouillons');
   await expect(mailbox.list.getByText(TEAM_MEETING)).toHaveCount(0);
 });
@@ -452,7 +463,9 @@ test('a search with in:personal finds what was filed as personal', async ({ mail
   await mailbox.reader.getByRole('button', { name: 'Déplacer vers' }).click();
   await page.getByRole('menuitem', { name: 'Personnel' }).click();
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await mailbox.search.fill('in:personal');
   await expect(mailbox.row(TEAM_MEETING)).toBeVisible();
 });
@@ -462,7 +475,9 @@ test('the Personnel folder exports as an mbox file', async ({ mailbox, page }) =
   await mailbox.reader.getByRole('button', { name: 'Déplacer vers' }).click();
   await page.getByRole('menuitem', { name: 'Personnel' }).click();
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await mailbox.goTo('Personnel');
   const download = page.waitForEvent('download');
   await mailbox.list.getByRole('button', { name: 'Exporter (.mbox)' }).click();

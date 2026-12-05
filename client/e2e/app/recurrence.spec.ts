@@ -23,7 +23,9 @@ test('a repeating event shows every week, before and after its first', async ({ 
   await expect(grid(page).getByRole('button', { name: /^Point d’équipe/ })).toContainText('09:30');
   await expect(grid(page).getByText('Point d’équipe')).toBeVisible();
   await expect(runs(page)).toHaveCount(3);
-  for (let i = 0; i < 3; i++) await grid(page).getByRole('button', { name: 'Semaine précédente' }).click();
+  for (let i = 0; i < 3; i++) {
+    await grid(page).getByRole('button', { name: 'Semaine précédente' }).click();
+  }
   await expect(grid(page).getByText('Point d’équipe')).toBeVisible();
   await expect(runs(page)).toHaveCount(0);
 });
@@ -108,8 +110,9 @@ test('the series is renamed, its custom rule kept', async ({ page }) => {
   await page.getByRole('button', { name: 'Toute la série' }).click();
   const edit = page.getByRole('dialog', { name: 'Modifier' });
   await expect(edit.getByLabel('Répétition', { exact: true })).toHaveValue('custom');
-  for (const day of ['lundi', 'mercredi', 'vendredi'])
+  for (const day of ['lundi', 'mercredi', 'vendredi']) {
     await expect(edit.getByRole('button', { name: day, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
   await expect(edit.getByRole('button', { name: 'mardi', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await edit.getByLabel('Titre').fill('Footing');
   await edit.getByRole('button', { name: 'Enregistrer' }).click();

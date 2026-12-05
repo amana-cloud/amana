@@ -166,7 +166,9 @@ export function ChannelSettings({
         className="flex min-h-0 flex-col"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid && !unchanged && !save.isPending) save.mutate();
+          if (valid && !unchanged && !save.isPending) {
+            save.mutate();
+          }
         }}
       >
         <div className="space-y-6 overflow-y-auto px-6 pt-3 pb-5">

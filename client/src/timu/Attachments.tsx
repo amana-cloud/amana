@@ -61,14 +61,20 @@ function AudioFile({ api, id, file }: { api: TimuApi; id: string; file: Attachme
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!requested || !blob.data) return;
+    if (!requested || !blob.data) {
+      return;
+    }
     const next = URL.createObjectURL(blob.data.slice(0, blob.data.size, file.content_type));
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [requested, blob.data, file.content_type]);
-  if (failed || blob.isError) return <FileCard api={api} id={id} file={file} />;
-  // biome-ignore lint/a11y/useMediaCaption: user-recorded audio has no caption track.
-  if (url) return <audio controls autoPlay src={url} aria-label={file.name} onError={() => setFailed(true)} />;
+  if (failed || blob.isError) {
+    return <FileCard api={api} id={id} file={file} />;
+  }
+  if (url) {
+    // biome-ignore lint/a11y/useMediaCaption: user-recorded audio has no caption track.
+    return <audio controls autoPlay src={url} aria-label={file.name} onError={() => setFailed(true)} />;
+  }
   return (
     <button type="button" className="timu-file-card" disabled={requested} onClick={() => setRequested(true)}>
       {requested ? <LoaderCircle size={18} className="animate-spin" /> : <Play size={18} />}
@@ -82,12 +88,16 @@ function ImageFile({ api, id, file }: { api: TimuApi; id: string; file: Attachme
   const blob = useFile(api, id, file);
   const [url, setUrl] = useState<string>();
   useEffect(() => {
-    if (!blob.data) return;
+    if (!blob.data) {
+      return;
+    }
     const next = URL.createObjectURL(blob.data);
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [blob.data]);
-  if (blob.isError) return <FileCard api={api} id={id} file={file} />;
+  if (blob.isError) {
+    return <FileCard api={api} id={id} file={file} />;
+  }
   return (
     <button
       type="button"
@@ -147,7 +157,9 @@ export interface Pending {
 /** The files attached to the message being written, each removable. */
 export function PendingFiles({ files, onRemove }: { files: Pending[]; onRemove: (key: string) => void }) {
   const { t, lang } = useI18n();
-  if (!files.length) return null;
+  if (!files.length) {
+    return null;
+  }
   return (
     <ul className="timu-pending-files" aria-label={t.timuAttachments}>
       {files.map((file) => (

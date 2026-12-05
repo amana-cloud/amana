@@ -17,7 +17,9 @@ function wednesday(): string {
 
 test('an .ics file’s events are imported into the calendar chosen', async ({ page, isMobile }) => {
   // On small screens, in the side panel, opened from the menu.
-  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  if (isMobile) {
+    await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  }
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Importer un fichier .ics' }).click();
   await (await chooser).setFiles({
@@ -53,7 +55,9 @@ test('an .ics file’s events are imported into the calendar chosen', async ({ p
   await expect(page.getByRole('status').last()).toContainText('1 événement importé');
 
   const yoga = page.getByRole('main').getByRole('button', { name: /^Yoga/ });
-  if (isMobile) await page.getByRole('button', { name: 'Fermer le menu' }).click({ position: { x: 340, y: 400 } });
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Fermer le menu' }).click({ position: { x: 340, y: 400 } });
+  }
   await expect(yoga).toContainText('18:30');
   await page.getByRole('main').getByRole('button', { name: 'Semaine suivante' }).click();
   await yoga.click();
@@ -62,7 +66,9 @@ test('an .ics file’s events are imported into the calendar chosen', async ({ p
 
 test('a calendar is exported as an .ics file other apps read', async ({ page, isMobile }) => {
   // On small screens, in the side panel, opened from the menu.
-  if (isMobile) await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  if (isMobile) {
+    await page.getByRole('main').getByRole('button', { name: 'Menu' }).click();
+  }
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exporter « Personnel » (.ics)' }).click();
   const file = await download;

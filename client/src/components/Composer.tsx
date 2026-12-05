@@ -142,7 +142,9 @@ export function Composer({
     (from ? identities.find((i) => sameAddress(i, from)) : identities[0])?.signature ?? '';
   // A new message, reply or forward gets the sender's signature; a draft has it already.
   const [draft, setDraft] = useState<Draft>(() => {
-    if (!fresh) return initial;
+    if (!fresh) {
+      return initial;
+    }
     const body = signed(initial.body, signatureOf(initial.from));
     return { ...initial, body, ...(rich && { html: plainToHtml(body) }) };
   });
@@ -193,7 +195,9 @@ export function Composer({
   // Covering the page, the composer is the only thing within reach (and read): the rest is inert.
   useEffect(() => {
     const section = sectionRef.current;
-    if (!covering || !section?.parentElement) return;
+    if (!covering || !section?.parentElement) {
+      return;
+    }
     const others = [...section.parentElement.children].filter(
       (element): element is HTMLElement =>
         element instanceof HTMLElement &&
@@ -202,9 +206,13 @@ export function Composer({
         element.getAttribute('role') !== 'status' &&
         element.tagName !== 'DIALOG',
     );
-    for (const element of others) element.inert = true;
+    for (const element of others) {
+      element.inert = true;
+    }
     return () => {
-      for (const element of others) element.inert = false;
+      for (const element of others) {
+        element.inert = false;
+      }
     };
   }, [covering]);
 
@@ -214,7 +222,9 @@ export function Composer({
       // Once the page is within reach again (cleanups run in order). Its button gone (a list moved
       // on), the focus stays where the page puts it.
       const active = document.activeElement;
-      if (opener?.isConnected && (!active || active === document.body)) opener.focus();
+      if (opener?.isConnected && (!active || active === document.body)) {
+        opener.focus();
+      }
     },
     [],
   );
@@ -253,14 +263,18 @@ export function Composer({
   useEffect(() => {
     const running = aborts.current;
     return () => {
-      for (const controller of running.values()) controller.abort();
+      for (const controller of running.values()) {
+        controller.abort();
+      }
     };
   }, []);
 
   const close = () => (uploading ? setClosing(true) : onClose(complete));
   // biome-ignore lint/correctness/useExhaustiveDependencies: closes once, when the last upload ends.
   useEffect(() => {
-    if (closing && !uploading) onClose(complete);
+    if (closing && !uploading) {
+      onClose(complete);
+    }
   }, [closing, uploading]);
 
   const set = <K extends keyof Draft>(field: K, value: Draft[K]) => setDraft((d) => ({ ...d, [field]: value }));
@@ -279,7 +293,9 @@ export function Composer({
             attachments: d.attachments.map((a) => (a.file === file ? { ...a, blobId, type: type || a.type } : a)),
           })),
         (error) => {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) {
+            return;
+          }
           console.error(error);
           setNotice(t.uploadFailed(file.name));
           setDraft((d) => ({ ...d, attachments: d.attachments.filter((a) => a.file !== file) }));
@@ -298,7 +314,9 @@ export function Composer({
   /** Attaches files within the server's limits, said at once for those past them. */
   const attach = (list: FileList | File[] | null) => {
     const files = [...(list ?? [])];
-    if (files.length === 0) return;
+    if (files.length === 0) {
+      return;
+    }
     setNotice(null);
     let total = draft.attachments.reduce((sum, a) => sum + a.size, 0);
     const accepted: File[] = [];
@@ -312,15 +330,23 @@ export function Composer({
         accepted.push(file);
       }
     }
-    if (accepted.length === 0) return;
+    if (accepted.length === 0) {
+      return;
+    }
     const added = accepted.map((file) => ({ name: file.name, size: file.size, type: file.type, file }));
     setDraft((d) => ({ ...d, attachments: [...d.attachments, ...added] }));
-    if (upload) for (const file of accepted) start(upload, file);
+    if (upload) {
+      for (const file of accepted) {
+        start(upload, file);
+      }
+    }
   };
 
   const removeAttachment = (index: number) => {
     const file = draft.attachments[index].file;
-    if (file) aborts.current.get(file)?.abort();
+    if (file) {
+      aborts.current.get(file)?.abort();
+    }
     set('attachments', draft.attachments.toSpliced(index, 1));
   };
 
@@ -330,14 +356,19 @@ export function Composer({
       ...(complete.subject.trim() ? [] : [t.noSubjectWarning]),
       ...(complete.attachments.length === 0 && mentionsAttachment(complete.body) ? [t.noAttachmentWarning] : []),
     ];
-    if (issues.length === 0) go(complete);
-    else setConfirm({ issues, go: () => go(complete) });
+    if (issues.length === 0) {
+      go(complete);
+    } else {
+      setConfirm({ issues, go: () => go(complete) });
+    }
   };
   const send = checked(onSend);
 
   const onKeyDown = (e: KeyboardEvent) => {
     // The question asked before sending handles its own keys.
-    if (e.target instanceof Element && e.target.closest('dialog')) return;
+    if (e.target instanceof Element && e.target.closest('dialog')) {
+      return;
+    }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSend) {
       e.preventDefault();
       send();
@@ -398,16 +429,24 @@ export function Composer({
       aria-modal={covering || undefined}
       onKeyDown={onKeyDown}
       onDragOver={(e) => {
-        if (!hasFiles(e)) return;
+        if (!hasFiles(e)) {
+          return;
+        }
         // Minimized too: a file let go here is attached, not opened by the browser in place of the app.
         e.preventDefault();
-        if (!minimized) setDragging(true);
+        if (!minimized) {
+          setDragging(true);
+        }
       }}
       onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragging(false);
+        }
       }}
       onDrop={(e) => {
-        if (!hasFiles(e)) return;
+        if (!hasFiles(e)) {
+          return;
+        }
         e.preventDefault();
         setDragging(false);
         setMinimized(false);
@@ -450,7 +489,9 @@ export function Composer({
                     const html = d.html !== undefined && body !== d.body ? plainToHtml(body) : d.html;
                     return { ...d, from, body, html };
                   });
-                  if (draft.html !== undefined) setEditorKey((key) => key + 1);
+                  if (draft.html !== undefined) {
+                    setEditorKey((key) => key + 1);
+                  }
                 }}
               >
                 {identities.map((identity) => (
@@ -496,7 +537,9 @@ export function Composer({
               onPaste={(e) => {
                 // A picture pasted in the text comes along as an attachment.
                 const images = [...e.clipboardData.files].filter((file) => file.type.startsWith('image/'));
-                if (images.length === 0) return;
+                if (images.length === 0) {
+                  return;
+                }
                 e.preventDefault();
                 attach(images);
               }}

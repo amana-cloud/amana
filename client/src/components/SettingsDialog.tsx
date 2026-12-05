@@ -50,7 +50,9 @@ export function SettingsDialog({
     if (on && 'Notification' in window && Notification.permission === 'default') {
       const answer = await Notification.requestPermission();
       setBlocked(answer === 'denied');
-      if (answer !== 'granted') return;
+      if (answer !== 'granted') {
+        return;
+      }
     }
     onChange({ [key]: on });
   };
@@ -217,8 +219,12 @@ function SelfDelegation({ personal }: { personal: PersonalApi }) {
       setState('failed');
     });
   }, [personal]);
-  if (state === 'loading') return <p className="text-fg-muted m-0 text-sm">{t.adminLoading}</p>;
-  if (state === 'failed') return <p className="text-fg-danger m-0 text-sm">{t.delegationLoadFailed}</p>;
+  if (state === 'loading') {
+    return <p className="text-fg-muted m-0 text-sm">{t.adminLoading}</p>;
+  }
+  if (state === 'failed') {
+    return <p className="text-fg-danger m-0 text-sm">{t.delegationLoadFailed}</p>;
+  }
   const change = async (next: Delegate[]) => {
     setBusy(true);
     setError(null);

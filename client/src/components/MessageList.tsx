@@ -67,7 +67,9 @@ const SWIPE_DISTANCE = 96;
 function excerptAround(body: string, terms: string[]): string {
   const text = excerpt(body, 10_000);
   const first = findTerms(text, terms)[0];
-  if (!first || first[0] < 60) return text.slice(0, 140);
+  if (!first || first[0] < 60) {
+    return text.slice(0, 140);
+  }
   const start = text.lastIndexOf(' ', first[0] - 30) + 1;
   return `…${text.slice(start, start + 140)}`;
 }
@@ -114,17 +116,21 @@ export function MessageList({
   const swipeHandlers = (conversation: Conversation) =>
     swipe && {
       onPointerDown: (e: PointerEvent) => {
-        if (e.pointerType === 'touch')
+        if (e.pointerType === 'touch') {
           gesture.current = { id: conversation.id, x: e.clientX, y: e.clientY, active: false };
+        }
       },
       onPointerMove: (e: PointerEvent) => {
         const g = gesture.current;
-        if (!g || g.id !== conversation.id) return;
+        if (!g || g.id !== conversation.id) {
+          return;
+        }
         const dx = e.clientX - g.x;
         if (!g.active) {
           // Mostly vertical: the list scrolls, this is not a swipe.
-          if (Math.abs(e.clientY - g.y) > 10) gesture.current = null;
-          else if (dx < -10) {
+          if (Math.abs(e.clientY - g.y) > 10) {
+            gesture.current = null;
+          } else if (dx < -10) {
             g.active = true;
             try {
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -139,7 +145,9 @@ export function MessageList({
       onPointerUp: () => {
         const g = gesture.current;
         gesture.current = null;
-        if (g?.active && swiping && swiping.dx <= -SWIPE_DISTANCE) swipe.run(conversation);
+        if (g?.active && swiping && swiping.dx <= -SWIPE_DISTANCE) {
+          swipe.run(conversation);
+        }
         setSwiping(null);
       },
       onPointerCancel: () => {
@@ -148,7 +156,9 @@ export function MessageList({
       },
       // A swipe ends with a click on the row: not an opening.
       onClickCapture: (e: MouseEvent) => {
-        if (swiping) e.stopPropagation();
+        if (swiping) {
+          e.stopPropagation();
+        }
       },
     };
   const selecting = checked.size > 0;
@@ -167,7 +177,9 @@ export function MessageList({
   // Near the end of what is loaded (or nothing shown yet), the next page loads.
   const lastShown = virtualizer.getVirtualItems().at(-1)?.index ?? -1;
   useEffect(() => {
-    if (lastShown >= conversations.length - END_MARGIN) onEndReached();
+    if (lastShown >= conversations.length - END_MARGIN) {
+      onEndReached();
+    }
   }, [lastShown, conversations.length, onEndReached]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: resetKey is the trigger, not an input.
@@ -180,9 +192,13 @@ export function MessageList({
   // updates (starring, reading…) must not pull the scroll back to it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above.
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId) {
+      return;
+    }
     const index = conversations.findIndex((c) => c.id === selectedId);
-    if (index !== -1) virtualizer.scrollToIndex(index, { align: 'auto' });
+    if (index !== -1) {
+      virtualizer.scrollToIndex(index, { align: 'auto' });
+    }
   }, [selectedId]);
 
   const toggleCheck = (index: number, range: boolean) => {
@@ -202,7 +218,9 @@ export function MessageList({
 
   const sendersLabel = (conversation: Conversation) => {
     const { participants } = conversation;
-    if (participants.length === 1) return displayName(participants[0], me);
+    if (participants.length === 1) {
+      return displayName(participants[0], me);
+    }
     // Several people: first names keep the line short ("Sofia, Moi, Hugo").
     return summarizeContacts(
       participants.map((c) => ({ name: displayName(c, me).split(' ')[0] })),

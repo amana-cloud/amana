@@ -18,7 +18,9 @@ const limitFailure = (t: Messages, error: unknown) =>
 /** Used space, out of the limit when there is one, with a bar. */
 export function StorageUsage({ storage, className }: { storage: AdminStorage | null; className?: string }) {
   const { t, formatSize } = useI18n();
-  if (!storage) return <span className={cx('text-fg-muted', className)}>{t.adminNoMailbox}</span>;
+  if (!storage) {
+    return <span className={cx('text-fg-muted', className)}>{t.adminNoMailbox}</span>;
+  }
   const { used, limit } = storage;
   if (limit === null) {
     return <span className={cx('text-fg-muted tabular-nums', className)}>{t.adminUsedNoLimit(formatSize(used))}</span>;

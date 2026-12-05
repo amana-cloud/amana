@@ -41,7 +41,9 @@ export function readForm(query: string): SearchForm {
     }
   }
   for (const node of nodes) {
-    if (form.date && (node === after || node === before)) continue;
+    if (form.date && (node === after || node === before)) {
+      continue;
+    }
     if (node.kind === 'not' && node.child.kind === 'term' && !node.child.term.op) {
       without.push(query.slice(node.child.start, node.child.end));
       continue;
@@ -80,15 +82,21 @@ export function readForm(query: string): SearchForm {
 export function formQuery(form: SearchForm): string {
   const parts: string[] = [];
   for (const op of ['from', 'to', 'subject'] as const) {
-    if (form[op].trim()) parts.push(`${op}:${quoteValue(form[op].trim())}`);
+    if (form[op].trim()) {
+      parts.push(`${op}:${quoteValue(form[op].trim())}`);
+    }
   }
   const words = form.words.trim();
-  if (words) parts.push(conjunctText(words));
+  if (words) {
+    parts.push(conjunctText(words));
+  }
   for (const n of conjuncts(form.without)) {
     const raw = form.without.slice(n.start, n.end);
     parts.push(n.kind === 'term' ? `-${raw}` : `-(${raw})`);
   }
-  if (form.size.trim()) parts.push(`${form.comparison}:${form.size.trim()}`);
+  if (form.size.trim()) {
+    parts.push(`${form.comparison}:${form.size.trim()}`);
+  }
   if (isRelativePeriod(form.within)) {
     parts.push(`newer_than:${form.within}`);
   } else if (form.within && form.date) {
@@ -100,7 +108,9 @@ export function formQuery(form: SearchForm): string {
     const i = form.scope.indexOf(':');
     parts.push(form.scope.slice(0, i + 1) + quoteValue(form.scope.slice(i + 1)));
   }
-  if (form.attachment) parts.push('has:attachment');
+  if (form.attachment) {
+    parts.push('has:attachment');
+  }
   return parts.join(' ');
 }
 
@@ -110,11 +120,14 @@ export function filterFromSearch(query: string): Pick<FilterRule, 'conditions' |
   const match = tree?.kind === 'or' ? 'any' : 'all';
   let partial = false;
   function fields(node: Expression): FilterCondition[] {
-    if ((node.kind === 'or' && match === 'any') || (node.kind === 'and' && match === 'all'))
+    if ((node.kind === 'or' && match === 'any') || (node.kind === 'and' && match === 'all')) {
       return node.children.flatMap(fields);
+    }
     if (node.kind === 'term') {
       const { op, raw } = node.term;
-      if (op === 'from' || op === 'to' || op === 'subject') return [{ field: op, value: raw }];
+      if (op === 'from' || op === 'to' || op === 'subject') {
+        return [{ field: op, value: raw }];
+      }
     }
     partial = true;
     return [];

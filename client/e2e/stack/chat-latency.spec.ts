@@ -26,7 +26,9 @@ test('a slow send appears immediately, preserves the next draft and reaches the 
       .first()
       .click();
     await caller.route(`**/conversations/${dm.id}/messages`, async (route) => {
-      if (route.request().method() === 'POST') await gate;
+      if (route.request().method() === 'POST') {
+        await gate;
+      }
       await route.continue();
     });
     const text = `Test de latence ${Date.now()}`;

@@ -32,7 +32,9 @@ export function ZonePicker({ zone, onChange, label, className }: Props) {
 
   // West to east, then by name; offsets as they are today.
   const zones = useMemo(() => {
-    if (!open) return [];
+    if (!open) {
+      return [];
+    }
     const now = new Date();
     return allZones()
       .map((id) => ({ id, offset: offsetMinutes(id, now), label: offsetOf(id, lang, now) }))
@@ -48,9 +50,13 @@ export function ZonePicker({ zone, onChange, label, className }: Props) {
   }, [zones, search]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     const onOutside = (e: Event) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onOutside);
     document.addEventListener('focusin', onOutside);
@@ -62,7 +68,9 @@ export function ZonePicker({ zone, onChange, label, className }: Props) {
 
   // Opens on the zone shown; a search starts at its first match.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     const index = search
       ? 0
       : Math.max(
@@ -99,7 +107,9 @@ export function ZonePicker({ zone, onChange, label, className }: Props) {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const chosen = shown[active];
-      if (chosen) pick(chosen.id);
+      if (chosen) {
+        pick(chosen.id);
+      }
     }
   };
 

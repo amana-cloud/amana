@@ -47,7 +47,9 @@ function indexFields(email: Email) {
 const index = new WeakMap<Email, ReturnType<typeof indexFields>>();
 function indexed(email: Email) {
   const cached = index.get(email);
-  if (cached) return cached;
+  if (cached) {
+    return cached;
+  }
   const fields = indexFields(email);
   index.set(email, fields);
   return fields;
@@ -65,8 +67,12 @@ export type Expression = { start: number; end: number } & (
 );
 
 function group(kind: 'and' | 'or', children: Expression[]): Expression | null {
-  if (!children.length) return null;
-  if (children.length === 1) return children[0];
+  if (!children.length) {
+    return null;
+  }
+  if (children.length === 1) {
+    return children[0];
+  }
   return { kind, children, start: children[0].start, end: children[children.length - 1].end };
 }
 
@@ -79,14 +85,20 @@ export function expression(query: string): Expression | null {
     let terms: Expression[] = [];
     function endClause() {
       const clause = group('and', terms);
-      if (clause) alternatives.push(clause);
+      if (clause) {
+        alternatives.push(clause);
+      }
       terms = [];
     }
     while (pos < tokens.length) {
       const token = tokens[pos++];
       const word = token[0];
-      if (word === close) break;
-      if (word === ')' || word === '}') continue;
+      if (word === close) {
+        break;
+      }
+      if (word === ')' || word === '}') {
+        continue;
+      }
       if (word === 'OR') {
         endClause();
         continue;
@@ -101,7 +113,9 @@ export function expression(query: string): Expression | null {
       let node: Expression | null;
       if ((atom === '(' || atom === '{') && depth < 64) {
         node = sequence(atom === '(' ? ')' : '}', depth + 1);
-        if (!node) continue;
+        if (!node) {
+          continue;
+        }
         node = { ...node, start, end: tokens[pos - 1].index + tokens[pos - 1][0].length };
       } else {
         const parts = /^([a-z_]+):(.+)$/is.exec(atom);
@@ -109,7 +123,9 @@ export function expression(query: string): Expression | null {
         const raw = (op && parts ? parts[2] : atom).replace(/"((?:\\.|[^"\\])*)"?/g, (_, s: string) =>
           s.replace(/\\(["\\])/g, '$1'),
         );
-        if (!raw) continue;
+        if (!raw) {
+          continue;
+        }
         node = {
           kind: 'term',
           start: tokens[pos - 1].index,
@@ -117,9 +133,13 @@ export function expression(query: string): Expression | null {
           term: { op, raw, value: normalize(raw) },
         };
       }
-      if (negate) node = { kind: 'not', child: node, start, end: node.end };
+      if (negate) {
+        node = { kind: 'not', child: node, start, end: node.end };
+      }
       terms.push(node);
-      if (close === '}') endClause();
+      if (close === '}') {
+        endClause();
+      }
     }
     endClause();
     return group('or', alternatives);
@@ -130,11 +150,15 @@ export function expression(query: string): Expression | null {
 export function searchDate({ op, raw }: Term, now: number): { key: 'before' | 'after'; iso: string } | null {
   const relative = op === 'older_than' || op === 'newer_than';
   const key = op === 'before' || op === 'older' || op === 'older_than' ? 'before' : 'after';
-  if (!relative && !['after', 'newer', 'before', 'older'].includes(op ?? '')) return null;
+  if (!relative && !['after', 'newer', 'before', 'older'].includes(op ?? '')) {
+    return null;
+  }
   let time: number;
   if (relative) {
     const match = /^(\d+)([dmy])$/i.exec(raw);
-    if (!match) return null;
+    if (!match) {
+      return null;
+    }
     const days = { d: 1, m: 30, y: 365 }[match[2].toLowerCase()] ?? 0;
     time = new Date(now - Number(match[1]) * days * 86_400_000).getTime();
   } else {
@@ -146,15 +170,23 @@ export function searchDate({ op, raw }: Term, now: number): { key: 'before' | 'a
   return Number.isFinite(time) ? { key, iso: new Date(time).toISOString() } : null;
 }
 export function sizeLimit({ op, raw }: Term) {
-  if (!['larger', 'smaller', 'size'].includes(op ?? '')) return null;
+  if (!['larger', 'smaller', 'size'].includes(op ?? '')) {
+    return null;
+  }
   const match = /^(\d+(?:\.\d+)?)([kmg]?)b?$/i.exec(raw);
-  if (!match) return null;
+  if (!match) {
+    return null;
+  }
   const bytes = Number(match[1]) * 1024 ** (match[2] ? 'kmg'.indexOf(match[2].toLowerCase()) + 1 : 0);
-  if (!Number.isSafeInteger(bytes) || bytes >= Number.MAX_SAFE_INTEGER) return null;
+  if (!Number.isSafeInteger(bytes) || bytes >= Number.MAX_SAFE_INTEGER) {
+    return null;
+  }
   return { key: op === 'smaller' ? 'maxSize' : 'minSize', bytes: bytes + (op === 'smaller' ? 0 : 1) };
 }
 export function searchCategory(value: string): Category | null {
-  if (value === 'updates' || value === 'newsletters') return 'newsletters';
+  if (value === 'updates' || value === 'newsletters') {
+    return 'newsletters';
+  }
   return value === 'primary' || value === 'social' || value === 'promotions' ? value : null;
 }
 export interface SearchContext {
@@ -172,9 +204,10 @@ function termTest(term: Term, { rules = {}, labels = [], now = Date.now() }: Sea
     return date.key === 'before' ? (e) => Date.parse(e.date) < cutoff : (e) => Date.parse(e.date) >= cutoff;
   }
   const limit = sizeLimit(term);
-  if (limit)
+  if (limit) {
     return (e) =>
       e.size === undefined ? undefined : limit.key === 'minSize' ? e.size >= limit.bytes : e.size < limit.bytes;
+  }
   switch (op) {
     case 'from':
     case 'to':
@@ -184,18 +217,31 @@ function termTest(term: Term, { rules = {}, labels = [], now = Date.now() }: Sea
     case 'filename':
       return (e) => indexed(e)[op].includes(value);
     case 'has':
-      if (value === 'attachment') return (e) => Boolean(e.attachments?.length);
-      if (value === 'userlabels' || value === 'nouserlabels')
+      if (value === 'attachment') {
+        return (e) => Boolean(e.attachments?.length);
+      }
+      if (value === 'userlabels' || value === 'nouserlabels') {
         return (e) => Boolean(e.labels.length) === (value === 'userlabels');
+      }
       break;
     case 'is':
-      if (value === 'unread' || value === 'read') return (e) => e.read === (value === 'read');
-      if (value === 'starred') return (e) => e.starred;
+      if (value === 'unread' || value === 'read') {
+        return (e) => e.read === (value === 'read');
+      }
+      if (value === 'starred') {
+        return (e) => e.starred;
+      }
       break;
     case 'in':
-      if (value === 'anywhere') return () => true;
-      if (value === 'starred') return (e) => e.starred;
-      if (FOLDERS.some((folder) => folder === value)) return (e) => e.folder === value;
+      if (value === 'anywhere') {
+        return () => true;
+      }
+      if (value === 'starred') {
+        return (e) => e.starred;
+      }
+      if (FOLDERS.some((folder) => folder === value)) {
+        return (e) => e.folder === value;
+      }
       break;
     case 'label': {
       const id = labels.find((l) => l.id === raw || normalize(l.name) === value)?.id ?? raw;
@@ -203,7 +249,9 @@ function termTest(term: Term, { rules = {}, labels = [], now = Date.now() }: Sea
     }
     case 'category': {
       const category = searchCategory(value);
-      if (category) return (e) => categoryOf(e, rules) === category;
+      if (category) {
+        return (e) => categoryOf(e, rules) === category;
+      }
       break;
     }
     case 'deliveredto':
@@ -221,7 +269,9 @@ export function parseSearch(
 ): ((email: Email, serverHit?: boolean) => boolean) | null {
   const tree = expression(query);
   function compile(node: Expression): Test {
-    if (node.kind === 'term') return termTest(node.term, context);
+    if (node.kind === 'term') {
+      return termTest(node.term, context);
+    }
     if (node.kind === 'not') {
       const test = compile(node.child);
       return (email) => {
@@ -235,13 +285,19 @@ export function parseSearch(
       let unknown = false;
       for (const test of tests) {
         const result = test(email);
-        if (result === decisive) return decisive;
-        if (result === undefined) unknown = true;
+        if (result === decisive) {
+          return decisive;
+        }
+        if (result === undefined) {
+          unknown = true;
+        }
       }
       return unknown ? undefined : !decisive;
     };
   }
-  if (!tree) return null;
+  if (!tree) {
+    return null;
+  }
   const test = compile(tree);
   // The server can settle an unknown (a word beyond the preview). Known fields such as
   // a filename or read flag still apply, including after a local edit to an old server hit.
@@ -249,9 +305,15 @@ export function parseSearch(
 }
 
 function positiveTerms(node: Expression | null, negated = false): Term[] {
-  if (!node) return [];
-  if (node.kind === 'term') return negated ? [] : [node.term];
-  if (node.kind === 'not') return positiveTerms(node.child, !negated);
+  if (!node) {
+    return [];
+  }
+  if (node.kind === 'term') {
+    return negated ? [] : [node.term];
+  }
+  if (node.kind === 'not') {
+    return positiveTerms(node.child, !negated);
+  }
   return node.children.flatMap((child) => positiveTerms(child, negated));
 }
 
@@ -259,15 +321,22 @@ export function searchScope(query: string): SearchScope {
   const tree = expression(query);
   const required = tree?.kind === 'and' ? tree.children : [tree];
   for (const n of required) {
-    if (n?.kind === 'term' && n.term.op === 'in' && (n.term.value === 'spam' || n.term.value === 'trash'))
+    if (n?.kind === 'term' && n.term.op === 'in' && (n.term.value === 'spam' || n.term.value === 'trash')) {
       return n.term.value;
+    }
   }
   const folders = positiveTerms(tree)
     .filter((term) => term.op === 'in')
     .map((term) => term.value);
-  if (folders.includes('anywhere') || (folders.includes('spam') && folders.includes('trash'))) return 'anywhere';
-  if (folders.includes('spam')) return 'allExceptTrash';
-  if (folders.includes('trash')) return 'allExceptSpam';
+  if (folders.includes('anywhere') || (folders.includes('spam') && folders.includes('trash'))) {
+    return 'anywhere';
+  }
+  if (folders.includes('spam')) {
+    return 'allExceptTrash';
+  }
+  if (folders.includes('trash')) {
+    return 'allExceptSpam';
+  }
   return 'all';
 }
 
@@ -277,7 +346,9 @@ export function conjuncts(query: string) {
 }
 /** Render a clause beside another AND term, preserving existing parentheses and braces. */
 export function conjunctText(query: string, node = expression(query)): string {
-  if (!node) return query.trim();
+  if (!node) {
+    return query.trim();
+  }
   const raw = query.slice(node.start, node.end);
   return node.kind === 'or' && node.start === node.children[0].start ? `(${raw})` : raw;
 }
@@ -286,11 +357,12 @@ export function hasToken(query: string, token: string): boolean {
   return conjuncts(query).some((n) => n.kind === 'term' && `${n.term.op}:${n.term.value}` === token);
 }
 export function toggleToken(query: string, token: string): string {
-  if (hasToken(query, token))
+  if (hasToken(query, token)) {
     return conjuncts(query)
       .filter((n) => !(n.kind === 'term' && `${n.term.op}:${n.term.value}` === token))
       .map((n) => query.slice(n.start, n.end))
       .join(' ');
+  }
   return [conjunctText(query), token].filter(Boolean).join(' ');
 }
 export function highlightTerms(query: string): string[] {
@@ -304,18 +376,24 @@ export function highlightTerms(query: string): string[] {
  * sorted and merged. Accents and case are ignored, as in the search itself.
  */
 export function findTerms(text: string, terms: string[]): [number, number][] {
-  if (terms.length === 0) return [];
+  if (terms.length === 0) {
+    return [];
+  }
   // Normalized text, with the original index of each normalized character.
   let flat = '';
   const origin: number[] = [];
   for (let i = 0; i < text.length; i++) {
     const n = normalize(text[i]);
     flat += n;
-    for (let k = 0; k < n.length; k++) origin.push(i);
+    for (let k = 0; k < n.length; k++) {
+      origin.push(i);
+    }
   }
   const ranges: [number, number][] = [];
   for (const term of terms) {
-    if (!term) continue;
+    if (!term) {
+      continue;
+    }
     for (let at = flat.indexOf(term); at !== -1; at = flat.indexOf(term, at + term.length)) {
       ranges.push([origin[at], origin[at + term.length - 1] + 1]);
     }
@@ -324,8 +402,11 @@ export function findTerms(text: string, terms: string[]): [number, number][] {
   const merged: [number, number][] = [];
   for (const range of ranges) {
     const last = merged[merged.length - 1];
-    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
-    else merged.push(range);
+    if (last && range[0] <= last[1]) {
+      last[1] = Math.max(last[1], range[1]);
+    } else {
+      merged.push(range);
+    }
   }
   return merged;
 }

@@ -88,7 +88,9 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   // Leaving the page while what is written is not on the server yet asks first.
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (busy.current === 0 && waiting.current === 0 && !(open.current && changed(open.current))) return;
+      if (busy.current === 0 && waiting.current === 0 && !(open.current && changed(open.current))) {
+        return;
+      }
       event.preventDefault();
       // Older browsers ask only when a value is set.
       event.returnValue = '';
@@ -126,8 +128,12 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   const putAway = async (entry: Open): Promise<boolean> => {
     const empty = isEmptyDraft(entry.value);
     try {
-      if (empty ? entry.id : !entry.id || changed(entry)) await store(entry);
-      if (!empty) current.current.notify(current.current.texts.draftSaved);
+      if (empty ? entry.id : !entry.id || changed(entry)) {
+        await store(entry);
+      }
+      if (!empty) {
+        current.current.notify(current.current.texts.draftSaved);
+      }
       return true;
     } catch (error) {
       current.current.onError(error, 'drafts');
@@ -139,7 +145,9 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   const autosave = (entry: Open) =>
     enqueue(async () => {
       // Closed, sent or saved meanwhile; a message not begun is not kept.
-      if (open.current !== entry || !changed(entry) || (!entry.id && isEmptyDraft(entry.value))) return;
+      if (open.current !== entry || !changed(entry) || (!entry.id && isEmptyDraft(entry.value))) {
+        return;
+      }
       try {
         await store(entry);
       } catch (error) {
@@ -150,11 +158,17 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   /** What the composer holds now: called on every change. A pause in writing saves it. */
   const report = (draft: Draft) => {
     const entry = open.current;
-    if (!entry) return;
+    if (!entry) {
+      return;
+    }
     entry.value = draft;
-    if (entry.saved === null) entry.saved = signature(draft);
+    if (entry.saved === null) {
+      entry.saved = signature(draft);
+    }
     window.clearTimeout(timer.current);
-    if (changed(entry)) timer.current = window.setTimeout(() => void autosave(entry), AUTOSAVE_DELAY);
+    if (changed(entry)) {
+      timer.current = window.setTimeout(() => void autosave(entry), AUTOSAVE_DELAY);
+    }
   };
 
   /**
@@ -167,16 +181,23 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   ) =>
     enqueue(async () => {
       const entry = take();
-      if (entry && !(await putAway(entry))) return show(entry.value, { id: entry.id, dirty: true });
-      if (elsewhere) elsewhere(draft);
-      else show(draft, { fresh, dirty: !fresh && !draft.id });
+      if (entry && !(await putAway(entry))) {
+        return show(entry.value, { id: entry.id, dirty: true });
+      }
+      if (elsewhere) {
+        elsewhere(draft);
+      } else {
+        show(draft, { fresh, dirty: !fresh && !draft.id });
+      }
     });
 
   /** Runs `then` once the draft being written is kept in Drafts; not if that fails. */
   const leave = (then: () => void) =>
     enqueue(async () => {
       const entry = take();
-      if (entry && !(await putAway(entry))) return show(entry.value, { id: entry.id, dirty: true });
+      if (entry && !(await putAway(entry))) {
+        return show(entry.value, { id: entry.id, dirty: true });
+      }
       then();
     });
 
@@ -190,11 +211,15 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     report(draft);
     return enqueue(async () => {
       const entry = open.current;
-      if (!entry) return;
+      if (!entry) {
+        return;
+      }
       window.clearTimeout(timer.current);
       const { notify, onError, texts } = current.current;
       try {
-        if (!entry.id || changed(entry)) await store(entry);
+        if (!entry.id || changed(entry)) {
+          await store(entry);
+        }
         notify(texts.draftSaved);
       } catch (error) {
         onError(error, 'drafts');
@@ -205,7 +230,9 @@ export function useComposer(initial: Draft | undefined, options: Options) {
   /** Shows a draft again (undone, or refused), the one being written kept in Drafts first. */
   const bringBack = async (entry: Open) => {
     const other = take();
-    if (other && !(await putAway(other))) return show(other.value, { id: other.id, dirty: true });
+    if (other && !(await putAway(other))) {
+      return show(other.value, { id: other.id, dirty: true });
+    }
     show(entry.value, { id: entry.id, dirty: changed(entry) });
   };
 
@@ -215,7 +242,9 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     try {
       const { complete } = await persist(entry.id, storeAs(entry.value, 'sent', scheduled));
       onSent(entry.value);
-      if (complete && announce) notify(scheduled ? texts.scheduledFor(scheduled) : texts.sent);
+      if (complete && announce) {
+        notify(scheduled ? texts.scheduledFor(scheduled) : texts.sent);
+      }
     } catch (error) {
       onError(error, 'sent');
       entry.saved = '';
@@ -231,8 +260,12 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     report(draft);
     return enqueue(async () => {
       const entry = take();
-      if (!entry) return;
-      if (delay <= 0) return submit(entry, true);
+      if (!entry) {
+        return;
+      }
+      if (delay <= 0) {
+        return submit(entry, true);
+      }
       if (!entry.id || changed(entry)) {
         try {
           await store(entry);
@@ -244,7 +277,9 @@ export function useComposer(initial: Draft | undefined, options: Options) {
       waiting.current++;
       let undone = false;
       const toast = current.current.notify(current.current.texts.sent, () => {
-        if (undone) return;
+        if (undone) {
+          return;
+        }
         undone = true;
         window.clearTimeout(timeout);
         waiting.current--;
@@ -265,7 +300,9 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     report(draft);
     return enqueue(async () => {
       const entry = take();
-      if (entry) await submit(entry, true, at);
+      if (entry) {
+        await submit(entry, true, at);
+      }
     });
   };
 
@@ -273,7 +310,9 @@ export function useComposer(initial: Draft | undefined, options: Options) {
     report(draft);
     return enqueue(async () => {
       const entry = take();
-      if (!entry) return;
+      if (!entry) {
+        return;
+      }
       const { persist, notify, onError, texts } = current.current;
       try {
         await persist(entry.id, null);

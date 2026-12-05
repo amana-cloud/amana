@@ -12,7 +12,9 @@ function contentSecurityPolicy(issuer: string | undefined): Plugin {
   // The provider's discovery, token, user info and revocation endpoints are fetched from the app.
   let provider = '';
   try {
-    if (issuer) provider = ` ${new URL(issuer).origin}`;
+    if (issuer) {
+      provider = ` ${new URL(issuer).origin}`;
+    }
   } catch {
     // An invalid issuer fails at sign-in, with its own message.
   }

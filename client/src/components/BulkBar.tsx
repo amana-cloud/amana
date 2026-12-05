@@ -31,7 +31,9 @@ export function BulkBar({ count, total, loadingPage, onToggleAll, every, childre
 
   // "Mixed" state only exists as a DOM property.
   useEffect(() => {
-    if (boxRef.current) boxRef.current.indeterminate = !all;
+    if (boxRef.current) {
+      boxRef.current.indeterminate = !all;
+    }
   }, [all]);
 
   return (

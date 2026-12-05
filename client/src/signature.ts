@@ -7,7 +7,9 @@ const block = (signature: string) => `-- \n${signature}`;
 
 /** A new message's body with the signature added: an empty one first gets room to write above it. */
 export function signed(body: string, signature: string): string {
-  if (!signature.trim()) return body;
+  if (!signature.trim()) {
+    return body;
+  }
   return `\n\n${block(signature)}${body}`;
 }
 
@@ -16,7 +18,9 @@ export function signed(body: string, signature: string): string {
  * One the person edited is theirs: left as it is, and no other is added.
  */
 export function resigned(body: string, before: string, after: string): string {
-  if (before === after) return body;
+  if (before === after) {
+    return body;
+  }
   const next = after.trim() ? `\n\n${block(after)}` : '';
   if (!before.trim()) {
     // None yet: after what is written, before a quoted message (set apart by two blank lines).
@@ -28,7 +32,9 @@ export function resigned(body: string, before: string, after: string): string {
   // The whole signature: one that goes on (the person added to it) is not the one added.
   for (let at = body.indexOf(old); at !== -1; at = body.indexOf(old, at + 1)) {
     const end = at + old.length;
-    if (end === body.length || body[end] === '\n') return body.slice(0, at) + next + body.slice(end);
+    if (end === body.length || body[end] === '\n') {
+      return body.slice(0, at) + next + body.slice(end);
+    }
   }
   return body;
 }

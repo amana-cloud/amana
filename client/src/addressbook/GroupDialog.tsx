@@ -31,14 +31,18 @@ export function GroupDialog({ initial, editing, cards, onSave, onClose }: Props)
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return setError(t.groupNeedsName);
+    if (!name.trim()) {
+      return setError(t.groupNeedsName);
+    }
     onSave({ name: name.trim(), members: cards.filter((c) => members.has(c.id)).map((c) => c.id) });
   };
 
   const toggle = (id: string) =>
     setMembers((set) => {
       const next = new Set(set);
-      if (!next.delete(id)) next.add(id);
+      if (!next.delete(id)) {
+        next.add(id);
+      }
       return next;
     });
 

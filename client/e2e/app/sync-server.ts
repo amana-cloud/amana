@@ -21,10 +21,16 @@ const REFUSED = { mailboxIds: {} };
 
 function kindOf(calls: Invocation[], body: string): Kind | null {
   const names = calls.map(([name]) => name);
-  if (names.includes('Email/changes')) return 'load';
-  if (names[0] === 'Email/query' && names.includes('Thread/get')) return 'page';
+  if (names.includes('Email/changes')) {
+    return 'load';
+  }
+  if (names[0] === 'Email/query' && names.includes('Thread/get')) {
+    return 'page';
+  }
   // The app sorting the inbox writes keywords too: not a change the person made.
-  if (names.length > 0 && names.every((name) => name === 'Email/set') && !body.includes('$amana-sorted')) return 'push';
+  if (names.length > 0 && names.every((name) => name === 'Email/set') && !body.includes('$amana-sorted')) {
+    return 'push';
+  }
   return null;
 }
 
@@ -80,17 +86,25 @@ export class MailServer {
   async release(kind: Kind, count?: number) {
     const held = this.held[kind] ?? [];
     const given = held.splice(0, count ?? held.length);
-    if (count === undefined) this.held[kind] = null;
-    for (const give of given) await give();
+    if (count === undefined) {
+      this.held[kind] = null;
+    }
+    for (const give of given) {
+      await give();
+    }
   }
 
   private async handle(route: Route) {
     const request = route.request();
     let body = request.postData() ?? '';
-    if (request.method() !== 'POST' || !body) return route.fallback();
+    if (request.method() !== 'POST' || !body) {
+      return route.fallback();
+    }
     const { methodCalls } = JSON.parse(body) as { methodCalls: Invocation[] };
     const kind = kindOf(methodCalls, body);
-    if (!kind) return route.fallback();
+    if (!kind) {
+      return route.fallback();
+    }
     this.asked[kind]++;
     if (this.failing[kind] > 0) {
       this.failing[kind]--;
@@ -101,7 +115,9 @@ export class MailServer {
       body = this.refused(body, this.refusing.ids);
     }
     const held = this.held[kind];
-    if (!held) return route.fallback({ postData: body });
+    if (!held) {
+      return route.fallback({ postData: body });
+    }
     const response = await route.fetch({ postData: body });
     // The page may be gone by the time it is released.
     held.push(() => route.fulfill({ response }).catch(() => {}));
@@ -112,7 +128,11 @@ export class MailServer {
     const request = JSON.parse(body) as { methodCalls: Invocation[] };
     for (const [, args] of request.methodCalls) {
       const update = (args.update ?? {}) as Record<string, unknown>;
-      for (const id of Object.keys(update)) if (!ids || ids.has(id)) update[id] = REFUSED;
+      for (const id of Object.keys(update)) {
+        if (!ids || ids.has(id)) {
+          update[id] = REFUSED;
+        }
+      }
     }
     return JSON.stringify(request);
   }
@@ -134,7 +154,9 @@ export async function otherClient(username: string) {
   const mailboxes = boxes.list as { id: string; name: string; role: string | null }[];
   const roleId = (role: string) => {
     const found = mailboxes.find((m) => m.role === role);
-    if (!found) throw new Error(`No ${role} mailbox for ${username}`);
+    if (!found) {
+      throw new Error(`No ${role} mailbox for ${username}`);
+    }
     return found.id;
   };
 
@@ -183,7 +205,9 @@ export async function otherClient(username: string) {
     };
     const update = Object.fromEntries((await find(subject)).map((e) => [e.id, keywords]));
     const [[, result]] = await jmap([['Email/set', { accountId, update }, 's']]);
-    if (result.notUpdated) throw new Error(`Change of "${subject}": ${JSON.stringify(result.notUpdated)}`);
+    if (result.notUpdated) {
+      throw new Error(`Change of "${subject}": ${JSON.stringify(result.notUpdated)}`);
+    }
   }
 
   /** Whether these messages are still on the server. */
@@ -227,7 +251,9 @@ export async function otherClient(username: string) {
       ]),
     );
     const [[, result]] = await jmap([['Email/set', { accountId, create }, 'c']]);
-    if (result.notCreated) throw new Error(`Messages refused: ${JSON.stringify(result.notCreated)}`);
+    if (result.notCreated) {
+      throw new Error(`Messages refused: ${JSON.stringify(result.notCreated)}`);
+    }
   }
 
   /** The inbox's messages the app has not sorted into tabs yet. */

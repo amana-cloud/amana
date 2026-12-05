@@ -3,7 +3,9 @@
 const retryKey = 'amana-module-retry';
 let recovering = false;
 function recover() {
-  if (recovering) return;
+  if (recovering) {
+    return;
+  }
   recovering = true;
   const key = retryKey + location.pathname;
   try {
@@ -17,7 +19,9 @@ function recover() {
     // When storage is unavailable, leave the retry to the person.
   }
   const fallback = document.querySelector<HTMLTemplateElement>('#load-failed');
-  if (fallback) document.body.replaceChildren(fallback.content.cloneNode(true));
+  if (fallback) {
+    document.body.replaceChildren(fallback.content.cloneNode(true));
+  }
 }
 
 window.addEventListener('vite:preloadError', (event) => {

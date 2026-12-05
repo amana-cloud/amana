@@ -40,8 +40,12 @@ export function useDnsCheck(admin: AdminApi, id: string) {
 
 /** What to tell the admin when the directory turned a change down. */
 export function failureText(t: Messages, error: unknown): string {
-  if (error instanceof ForbiddenError) return t.adminForbidden;
-  if (!(error instanceof AdminError)) return t.adminSaveFailed;
+  if (error instanceof ForbiddenError) {
+    return t.adminForbidden;
+  }
+  if (!(error instanceof AdminError)) {
+    return t.adminSaveFailed;
+  }
   switch (error.refusal) {
     case 'taken':
       return t.adminUsernameTaken;

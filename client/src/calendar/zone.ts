@@ -20,8 +20,11 @@ export function savedZone(): string | null {
 /** null follows the device again. */
 export function saveZone(zone: string | null) {
   try {
-    if (zone) localStorage.setItem(ZONE_KEY, zone);
-    else localStorage.removeItem(ZONE_KEY);
+    if (zone) {
+      localStorage.setItem(ZONE_KEY, zone);
+    } else {
+      localStorage.removeItem(ZONE_KEY);
+    }
   } catch {
     // Private browsing: the choice lasts for the visit.
   }
@@ -129,10 +132,13 @@ const resolved = new Map<string, string | null>();
  */
 export function ianaZone(name: string): string | null {
   const known = resolved.get(name);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    return known;
+  }
   let zone: string | null = null;
-  if (isZone(name)) zone = name;
-  else {
+  if (isZone(name)) {
+    zone = name;
+  } else {
     // "(UTC+01:00) Amsterdam, Berlin" and "Romance Standard Time (UTC+01:00)": the name without its offset.
     const match = /^\((?:UTC|GMT)[^)]*\)\s*(.*)$|^(.*?)\s*\((?:UTC|GMT)[^)]*\)$/i.exec(name.trim());
     const stripped = (match ? (match[1] ?? match[2]) : name).trim().toLowerCase();
@@ -165,12 +171,18 @@ export interface CustomZone {
  */
 export function zoneOfDefinition(custom: CustomZone): string | null {
   const named = custom.tzId ? ianaZone(custom.tzId) : null;
-  if (named) return named;
+  if (named) {
+    return named;
+  }
   const offset = /^([+-])(\d{2}):?(\d{2})/.exec(custom.standard?.[0]?.offsetTo ?? '');
-  if (!offset) return null;
+  if (!offset) {
+    return null;
+  }
   const [, sign, hours, minutes] = offset;
   // Etc/GMT zones count the other way: Etc/GMT-1 is an hour ahead of UTC.
-  if (minutes === '00') return Number(hours) === 0 ? 'Etc/UTC' : `Etc/GMT${sign === '+' ? '-' : '+'}${Number(hours)}`;
+  if (minutes === '00') {
+    return Number(hours) === 0 ? 'Etc/UTC' : `Etc/GMT${sign === '+' ? '-' : '+'}${Number(hours)}`;
+  }
   const fixed = `${sign}${hours}:${minutes}`;
   return isZone(fixed) ? fixed : null;
 }

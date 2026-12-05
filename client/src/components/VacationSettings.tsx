@@ -20,13 +20,17 @@ export function VacationSettings({ api }: { api: VacationApi }) {
     let current = true;
     api.get().then(
       (vacation) => {
-        if (!current) return;
+        if (!current) {
+          return;
+        }
         setSaved(vacation);
         setForm(vacation);
       },
       (error) => {
         console.error(error);
-        if (current) setSaved('failed');
+        if (current) {
+          setSaved('failed');
+        }
       },
     );
     return () => {
@@ -34,8 +38,12 @@ export function VacationSettings({ api }: { api: VacationApi }) {
     };
   }, [api]);
 
-  if (saved === 'failed') return <p className="text-fg-danger m-0 text-sm">{t.vacationLoadFailed}</p>;
-  if (saved === 'loading' || !form) return null;
+  if (saved === 'failed') {
+    return <p className="text-fg-danger m-0 text-sm">{t.vacationLoadFailed}</p>;
+  }
+  if (saved === 'loading' || !form) {
+    return null;
+  }
 
   const set = <K extends keyof Vacation>(key: K, value: Vacation[K]) => {
     setForm((f) => f && { ...f, [key]: value });
@@ -46,8 +54,12 @@ export function VacationSettings({ api }: { api: VacationApi }) {
   const day = (iso: string) => new Intl.DateTimeFormat(lang, { dateStyle: 'long' }).format(new Date(`${iso}T00:00`));
 
   const save = async () => {
-    if (form.enabled && !form.text.trim()) return setProblem(t.vacationNeedsText);
-    if (form.from && form.until && form.until < form.from) return setProblem(t.vacationEndsBeforeStart);
+    if (form.enabled && !form.text.trim()) {
+      return setProblem(t.vacationNeedsText);
+    }
+    if (form.from && form.until && form.until < form.from) {
+      return setProblem(t.vacationEndsBeforeStart);
+    }
     setState('saving');
     try {
       await api.set(form);

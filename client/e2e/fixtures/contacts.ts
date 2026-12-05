@@ -59,7 +59,9 @@ export async function loadContacts(person: Person) {
     ['AddressBook/get', { accountId }, 'b'],
   ]);
   const ids = (cards.list as { id: string }[]).map((c) => c.id);
-  if (ids.length) await call([['ContactCard/set', { accountId, destroy: ids }, 'd']]);
+  if (ids.length) {
+    await call([['ContactCard/set', { accountId, destroy: ids }, 'd']]);
+  }
   const list = books.list as { id: string; isDefault?: boolean }[];
   let book = (list.find((b) => b.isDefault) ?? list[0])?.id;
   if (!book) {
@@ -80,6 +82,7 @@ export async function loadContacts(person: Person) {
     members: { [uids.nora]: true, [uids.librairie]: true },
   };
   const [[, made]] = await call([['ContactCard/set', { accountId, create }, 's']]);
-  if (made.notCreated && Object.keys(made.notCreated).length)
+  if (made.notCreated && Object.keys(made.notCreated).length) {
     throw new Error(`Contact fixtures refused: ${JSON.stringify(made.notCreated)}`);
+  }
 }

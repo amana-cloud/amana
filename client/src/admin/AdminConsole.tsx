@@ -55,7 +55,9 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
   const [added, setAdded] = useState<string | null>(null);
   useEffect(() => {
     const domain = added && domains?.find((d) => d.name === added);
-    if (!domain) return;
+    if (!domain) {
+      return;
+    }
     setAdded(null);
     onNavigate({ section: 'domains', dialog: { kind: 'domain', id: domain.id } }, true);
   }, [added, domains, onNavigate]);
@@ -71,7 +73,9 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
 
   const onKeyDown = (e: KeyboardEvent) => {
     // A dialog's Escape closes the dialog only.
-    if (e.key !== 'Escape' || (e.target as Element).closest('dialog')) return;
+    if (e.key !== 'Escape' || (e.target as Element).closest('dialog')) {
+      return;
+    }
     // Keep the mail's own Escape shortcut out of it.
     e.preventDefault();
     e.stopPropagation();
@@ -387,7 +391,9 @@ function UserTable({
         normalize(`${fullName(u)} ${u.username} ${u.groups.map(groupName).join(' ')}`).includes(wanted),
       )
     : users;
-  if (shown.length === 0) return <p className="text-fg-muted p-6">{t.adminNoMatch(query.trim())}</p>;
+  if (shown.length === 0) {
+    return <p className="text-fg-muted p-6">{t.adminNoMatch(query.trim())}</p>;
+  }
   return (
     <table className={TABLE}>
       <thead>

@@ -5,12 +5,16 @@ import type { IncomingCall, TimuApi } from '../timu/api';
 function useRingtone(call?: IncomingCall) {
   const audio = useRef<AudioContext | null>(null);
   useEffect(() => {
-    if (!window.AudioContext) return;
+    if (!window.AudioContext) {
+      return;
+    }
     // Browsers allow a tab to play audio after a user gesture.
     const unlock = () => {
       audio.current ??= new AudioContext();
       const ctx = audio.current;
-      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
     };
     window.addEventListener('pointerdown', unlock, true);
     window.addEventListener('keydown', unlock, true);
@@ -24,13 +28,17 @@ function useRingtone(call?: IncomingCall) {
   const id = call?.id;
   const expires = call?.expires_at_ms;
   useEffect(() => {
-    if (!id || !expires || !window.AudioContext) return;
+    if (!id || !expires || !window.AudioContext) {
+      return;
+    }
     audio.current ??= new AudioContext();
     const ctx = audio.current;
     const gain = ctx.createGain();
     gain.connect(ctx.destination);
     const ring = () => {
-      if (ctx.state !== 'running' || Date.now() >= expires) return;
+      if (ctx.state !== 'running' || Date.now() >= expires) {
+        return;
+      }
       const start = ctx.currentTime;
       gain.gain.setValueAtTime(0, start);
       for (const [offset, hz] of [
@@ -78,7 +86,9 @@ export function IncomingCallAlert({
     setHidden((previous) => previous.filter((key) => calls.some((c) => c.id === key)));
   }, [calls]);
   useEffect(() => {
-    if (!id || !expires) return;
+    if (!id || !expires) {
+      return;
+    }
     const timer = window.setTimeout(
       () => setHidden((previous) => [...previous, id]),
       Math.max(0, expires - Date.now()),
@@ -88,16 +98,22 @@ export function IncomingCallAlert({
   const caller = call && names.get(call.caller);
   const title = caller ? `${t.timuCallFrom} ${caller}` : t.timuIncoming;
   const respond = (view: boolean) => {
-    if (!call) return;
+    if (!call) {
+      return;
+    }
     setHidden((previous) => [...previous, call.id]);
-    if (view) open(call.conversation_id, undefined, call.id);
-    else void api.dismissCall(call.id).catch(() => {});
+    if (view) {
+      open(call.conversation_id, undefined, call.id);
+    } else {
+      void api.dismissCall(call.id).catch(() => {});
+    }
   };
   const latest = useRef(respond);
   latest.current = respond;
   useEffect(() => {
-    if (!id || !notify || document.hasFocus() || !('Notification' in window) || Notification.permission !== 'granted')
+    if (!id || !notify || document.hasFocus() || !('Notification' in window) || Notification.permission !== 'granted') {
       return;
+    }
     let notice: Notification;
     try {
       notice = new Notification(title, { tag: `amana:call:${id}` });
@@ -110,7 +126,9 @@ export function IncomingCallAlert({
     };
     return () => notice.close();
   }, [id, notify, title]);
-  if (!call) return null;
+  if (!call) {
+    return null;
+  }
   return (
     <aside
       aria-label={t.timuIncoming}

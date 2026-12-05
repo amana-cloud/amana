@@ -172,9 +172,13 @@ export function CreateUserDialog({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!username || usernameError || password.length < MIN_PASSWORD) return;
+    if (!username || usernameError || password.length < MIN_PASSWORD) {
+      return;
+    }
     const done = await run(() => admin.createUser({ username, firstName, lastName, password }));
-    if (!done) return;
+    if (!done) {
+      return;
+    }
     setCreated({ address: `${username}@${directory.domain}`, password });
   };
 
@@ -314,8 +318,12 @@ export function UserDialog({
   const submitPassword = async (e: FormEvent) => {
     e.preventDefault();
     setPasswordSet(false);
-    if (password.length < MIN_PASSWORD) return;
-    if (await reset.run(() => admin.resetPassword(user.id, password))) setPasswordSet(true);
+    if (password.length < MIN_PASSWORD) {
+      return;
+    }
+    if (await reset.run(() => admin.resetPassword(user.id, password))) {
+      setPasswordSet(true);
+    }
   };
 
   return (

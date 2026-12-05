@@ -60,15 +60,20 @@ export function nameAfter(
   const components = before?.components ?? [];
   // A name of another app with a full name only is shown, and changed, as the given name.
   const shown = components.length ? namePart(before, 'given') : (before?.full ?? '');
-  if (before && shown === given && namePart(before, 'surname') === family) return before;
+  if (before && shown === given && namePart(before, 'surname') === family) {
+    return before;
+  }
   const out: NonNullable<CardNameField['components']> = [];
   const placed = new Set<string>();
   for (const component of components) {
     const value = component.kind === 'given' ? given : component.kind === 'surname' ? family : null;
-    if (value === null) out.push(component);
-    else if (!placed.has(component.kind)) {
+    if (value === null) {
+      out.push(component);
+    } else if (!placed.has(component.kind)) {
       placed.add(component.kind);
-      if (value) out.push({ ...component, value });
+      if (value) {
+        out.push({ ...component, value });
+      }
     }
   }
   // New parts: the given name after a title, the surname before a generation or a credential.
@@ -80,7 +85,9 @@ export function nameAfter(
     const at = out.findIndex((c) => c.kind === 'generation' || c.kind === 'credential');
     out.splice(at < 0 ? out.length : at, 0, { kind: 'surname', value: family });
   }
-  if (!out.some((c) => c.kind !== 'separator')) return null;
+  if (!out.some((c) => c.kind !== 'separator')) {
+    return null;
+  }
   const full = out
     .filter((c) => c.kind !== 'separator')
     .map((c) => c.value)
@@ -107,7 +114,9 @@ export function sortCards(cards: ContactCard[]): ContactCard[] {
 /** Cards whose name, organization, title, addresses or phone numbers contain every word typed. */
 export function searchCards(cards: ContactCard[], query: string): ContactCard[] {
   const words = normalize(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return cards;
+  if (words.length === 0) {
+    return cards;
+  }
   return cards.filter((card) => {
     const text = normalize(
       [card.name, card.organization, card.title, ...card.emails, ...card.phones, ...card.phones.map(digits)].join(' '),
@@ -132,12 +141,22 @@ export function suggestable(
   const out: Contact[] = [];
   const add = (contact: Contact) => {
     const key = contact.email.toLowerCase();
-    if (!key || seen.has(key)) return;
+    if (!key || seen.has(key)) {
+      return;
+    }
     seen.add(key);
     out.push(contact);
   };
-  for (const card of cards) for (const email of card.emails) add({ name: card.name, email });
-  for (const entry of [...(directory?.people ?? []), ...(directory?.groups ?? [])]) add(entry);
-  for (const contact of collected) add(contact);
+  for (const card of cards) {
+    for (const email of card.emails) {
+      add({ name: card.name, email });
+    }
+  }
+  for (const entry of [...(directory?.people ?? []), ...(directory?.groups ?? [])]) {
+    add(entry);
+  }
+  for (const contact of collected) {
+    add(contact);
+  }
   return out;
 }

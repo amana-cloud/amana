@@ -12,7 +12,9 @@ if (import.meta.env.DEV && location.hostname === 'localhost') {
 }
 
 const root = document.getElementById('root');
-if (!root) throw new Error('Missing #root element');
+if (!root) {
+  throw new Error('Missing #root element');
+}
 
 // The theme from the start: sign-in and loading screens too, not only once the app is open.
 document.documentElement.dataset.theme = loadSettings().theme;

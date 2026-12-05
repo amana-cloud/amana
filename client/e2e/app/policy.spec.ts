@@ -15,7 +15,9 @@ test('the app sets a policy that allows its own scripts only, no plugins and no 
 test('the app runs under the policy, an HTML message and its images included', async ({ mailbox, page }) => {
   const violations: string[] = [];
   page.on('console', (message) => {
-    if (/Content Security Policy/i.test(message.text())) violations.push(message.text());
+    if (/Content Security Policy/i.test(message.text())) {
+      violations.push(message.text());
+    }
   });
   await page.exposeFunction('reportViolation', (text: string) => violations.push(text));
   await page.evaluate(() => {

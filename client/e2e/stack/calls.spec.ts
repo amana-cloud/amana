@@ -27,7 +27,9 @@ test('members of a direct conversation share audio and video until the last memb
     await peer.evaluate(() => {
       const start = OscillatorNode.prototype.start;
       OscillatorNode.prototype.start = function (when) {
-        if (this.context.state === 'running') document.documentElement.dataset.callTone = 'true';
+        if (this.context.state === 'running') {
+          document.documentElement.dataset.callTone = 'true';
+        }
         return start.call(this, when);
       };
     });
@@ -37,7 +39,9 @@ test('members of a direct conversation share audio and video until the last memb
     const participants = caller.getByRole('button', { name: 'Participants', exact: true });
     const callBounds = await callButton.boundingBox();
     const memberBounds = await participants.boundingBox();
-    if (!callBounds || !memberBounds) throw new Error('Missing conversation controls');
+    if (!callBounds || !memberBounds) {
+      throw new Error('Missing conversation controls');
+    }
     const gap = memberBounds.x - callBounds.x - callBounds.width;
     expect(gap).toBeGreaterThanOrEqual(0);
     expect(gap).toBeLessThan(24);
@@ -70,7 +74,9 @@ test('members of a direct conversation share audio and video until the last memb
       const devices = navigator.mediaDevices;
       const capture = devices.getUserMedia.bind(devices);
       devices.getUserMedia = (constraints) => {
-        if (!constraints?.video) return capture(constraints);
+        if (!constraints?.video) {
+          return capture(constraints);
+        }
         devices.getUserMedia = capture;
         return Promise.reject(new DOMException('Camera permission denied', 'NotAllowedError'));
       };

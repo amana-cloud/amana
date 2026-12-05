@@ -17,7 +17,9 @@ export function Toast({ text, onUndo, onDismiss }: Props) {
   const remaining = useRef(onUndo ? DURATION.undoable : DURATION.plain);
 
   useEffect(() => {
-    if (paused) return;
+    if (paused) {
+      return;
+    }
     const start = Date.now();
     const timer = window.setTimeout(onDismiss, remaining.current);
     return () => {

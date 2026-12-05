@@ -27,7 +27,9 @@ test('an invitation is answered from its message, and the calendar has the answe
 
   // The calendar's event has the same answer.
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await (await mailbox.sidebarButton('Applications')).click();
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
   await page
@@ -42,7 +44,9 @@ test('an invitation is answered from its message, and the calendar has the answe
 /** The calendar, from the mail, within the app. */
 async function openCalendar(mailbox: Mailbox, page: Page) {
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await (await mailbox.sidebarButton('Applications')).click();
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
 }

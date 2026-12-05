@@ -50,7 +50,9 @@ export function MessageMenu({ email, loadOriginal, loadHtml, text }: Props) {
       printFrame(printDocument(prepared.document, header), email.subject);
       // Inline images stay while the print dialog may still read them.
       window.setTimeout(() => {
-        for (const url of Object.values(content.inline)) URL.revokeObjectURL(url);
+        for (const url of Object.values(content.inline)) {
+          URL.revokeObjectURL(url);
+        }
       }, 60_000);
     } catch (error) {
       console.warn(`HTML of message ${email.id} unavailable for printing`, error);

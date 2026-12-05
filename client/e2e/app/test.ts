@@ -50,7 +50,9 @@ export class Mailbox {
     // panel still shows for a moment while it slides away.
     const menu = this.list.getByRole('button', { name: 'Menu' });
     const open = this.page.getByRole('button', { name: 'Fermer le menu' });
-    if ((await menu.isVisible()) && !(await open.isVisible())) await menu.click();
+    if ((await menu.isVisible()) && !(await open.isVisible())) {
+      await menu.click();
+    }
     return sidebar.getByRole('button', { name });
   }
 

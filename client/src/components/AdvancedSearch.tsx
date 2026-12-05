@@ -29,7 +29,9 @@ export function AdvancedSearch({
     ['in:anywhere', t.anywhere],
     ...labels.map((l) => [`label:${l.id}`, l.name]),
   ];
-  if (form.scope && !scopes.some(([id]) => id === form.scope)) scopes.push([form.scope, form.scope]);
+  if (form.scope && !scopes.some(([id]) => id === form.scope)) {
+    scopes.push([form.scope, form.scope]);
+  }
   return (
     <Modal label={t.advancedSearch} onClose={onClose}>
       <ModalHeader title={t.advancedSearch} onClose={onClose} />
@@ -86,7 +88,9 @@ export function AdvancedSearch({
             value={form.within}
             onChange={(e) => {
               set('within', e.target.value);
-              if (!form.date) set('date', new Date().toISOString().slice(0, 10));
+              if (!form.date) {
+                set('date', new Date().toISOString().slice(0, 10));
+              }
             }}
           >
             <option value="">{t.anyTime}</option>

@@ -17,6 +17,7 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "style": { "useBlockStatements": "error" },
       "nursery": { "useTailwindSortedClasses": { "level": "error", "fix": "safe" } }
     }
   },

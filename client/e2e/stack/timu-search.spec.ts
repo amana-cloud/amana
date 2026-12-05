@@ -61,7 +61,9 @@ test('older results remain reachable across pages and punctuation is literal', a
   });
   const messages = `/conversations/${room.id}/messages`;
   const oldest = await timu(author.username, messages, { body: `${term} %_` });
-  for (let n = 0; n < 25; n++) await timu(author.username, messages, { body: `${term} ${n}` });
+  for (let n = 0; n < 25; n++) {
+    await timu(author.username, messages, { body: `${term} ${n}` });
+  }
   const search = `/search?q=${encodeURIComponent(term)}`;
   const first = await timu(author.username, search);
   expect(first).toHaveLength(25);

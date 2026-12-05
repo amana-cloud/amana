@@ -25,10 +25,14 @@ const sessions = new Map<string, { authorization: string; accountId: string; unt
 
 async function sessionOf(username: string) {
   const kept = sessions.get(username);
-  if (kept && kept.until > Date.now()) return kept;
+  if (kept && kept.until > Date.now()) {
+    return kept;
+  }
   const authorization = `Bearer ${await token(username)}`;
   const response = await fetch(`${JMAP_URL}/session`, { headers: { authorization } });
-  if (!response.ok) throw new Error(`JMAP session for ${username}: ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`JMAP session for ${username}: ${response.status}`);
+  }
   const session = await response.json();
   const fresh = {
     authorization,
@@ -51,13 +55,19 @@ async function calendarsOf(username: string) {
         methodCalls: calls.map(([name, args, id]) => [name, { accountId, ...args }, id]),
       }),
     });
-    if (!response.ok) throw new Error(`JMAP for ${username}: ${response.status} ${await response.text()}`);
+    if (!response.ok) {
+      throw new Error(`JMAP for ${username}: ${response.status} ${await response.text()}`);
+    }
     const results = (await response.json()).methodResponses as [string, Record<string, unknown>, string][];
     for (const [name, args] of results) {
-      if (name === 'error') throw new Error(`JMAP for ${username}: ${JSON.stringify(args)}`);
-      for (const refused of ['notCreated', 'notUpdated', 'notDestroyed'])
-        if (args[refused] && Object.keys(args[refused] as object).length)
+      if (name === 'error') {
+        throw new Error(`JMAP for ${username}: ${JSON.stringify(args)}`);
+      }
+      for (const refused of ['notCreated', 'notUpdated', 'notDestroyed']) {
+        if (args[refused] && Object.keys(args[refused] as object).length) {
           throw new Error(`${name} for ${username}: ${JSON.stringify(args[refused])}`);
+        }
+      }
     }
     return results.map(([, args]) => args);
   };
@@ -68,7 +78,9 @@ async function calendarsOf(username: string) {
       headers: { authorization, 'content-type': 'text/calendar' },
       body: ics,
     });
-    if (!upload.ok) throw new Error(`Upload for ${username}: ${upload.status}`);
+    if (!upload.ok) {
+      throw new Error(`Upload for ${username}: ${upload.status}`);
+    }
     const { blobId } = (await upload.json()) as { blobId: string };
     const response = await fetch(`${JMAP_URL}/`, {
       method: 'POST',
@@ -147,14 +159,18 @@ async function emptied(jmap: Awaited<ReturnType<typeof calendarsOf>>['jmap']) {
   for (;;) {
     const [query] = await jmap([['CalendarEvent/query', { limit: 500 }, 'q']]);
     const ids = query.ids as string[];
-    if (!ids.length) break;
+    if (!ids.length) {
+      break;
+    }
     await jmap([['CalendarEvent/set', { destroy: ids, sendSchedulingMessages: false }, 'd']]);
   }
   const [got] = await jmap([['Calendar/get', { properties: ['isDefault', 'sortOrder'] }, 'c']]);
   const list = got.list as { id: string; isDefault?: boolean }[];
   const kept = list.find((c) => c.isDefault) ?? list[0];
   const others = list.filter((c) => c !== kept).map((c) => c.id);
-  if (others.length) await jmap([['Calendar/set', { destroy: others, onDestroyRemoveEvents: true }, 'd']]);
+  if (others.length) {
+    await jmap([['Calendar/set', { destroy: others, onDestroyRemoveEvents: true }, 'd']]);
+  }
   return kept?.id;
 }
 
@@ -192,7 +208,9 @@ async function delegateMail(owner: Person, delegate: Person) {
     const account = Object.entries(session.accounts as Record<string, { name: string }>).find(
       ([, a]) => a.name === owner.email,
     )?.[0];
-    if (!account) return false;
+    if (!account) {
+      return false;
+    }
     const response = await fetch(`${JMAP_URL}/`, {
       method: 'POST',
       headers: { authorization, 'content-type': 'application/json' },
@@ -203,19 +221,27 @@ async function delegateMail(owner: Person, delegate: Person) {
     });
     return (await response.json()).methodResponses[0][0] === 'Mailbox/get';
   };
-  if (await reads()) return;
+  if (await reads()) {
+    return;
+  }
   const { colleagues } = (await api(owner.username, '/api/me')).body as {
     colleagues: { id: string; username: string }[];
   };
   const id = colleagues.find((c) => c.username === delegate.username)?.id;
-  if (!id) throw new Error(`${delegate.username} is not among ${owner.username}'s colleagues`);
+  if (!id) {
+    throw new Error(`${delegate.username} is not among ${owner.username}'s colleagues`);
+  }
   const set = await api(owner.username, '/api/me/delegates', {
     method: 'PUT',
     body: { delegates: [{ id, until: null }] },
   });
-  if (set.status >= 300) throw new Error(`Delegation of ${owner.username} to ${delegate.username}: ${set.status}`);
+  if (set.status >= 300) {
+    throw new Error(`Delegation of ${owner.username} to ${delegate.username}: ${set.status}`);
+  }
   for (let tries = 0; tries < 60; tries++) {
-    if (await reads()) return;
+    if (await reads()) {
+      return;
+    }
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`The sync service did not share ${owner.username}'s mailbox with ${delegate.username}`);
@@ -388,7 +414,9 @@ export async function loadCalendars(person: Person) {
   // reads them from the iCalendar Outlook writes. Read once a run, by the team: the mail server
   // holds few uploads of an account, and the person's go to the mail fixtures.
   const ics = OUTLOOK.replaceAll('{{day}}', day(0).replaceAll('-', ''));
-  if (!outlookEvents.has(ics)) outlookEvents.set(ics, await shared.parse(ics));
+  if (!outlookEvents.has(ics)) {
+    outlookEvents.set(ics, await shared.parse(ics));
+  }
   const outlook = outlookEvents.get(ics) ?? [];
   const calendarOf: Record<string, string> = { montreal: work, import: personal };
   await own.jmap([

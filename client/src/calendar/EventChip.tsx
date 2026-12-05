@@ -7,14 +7,16 @@ import type { CalendarEvent } from '../types';
  */
 export function eventStyle(color: string, event: CalendarEvent): CSSProperties {
   const status = event.participants.find((p) => p.key === event.me)?.status;
-  if (event.cancelled || status === 'declined')
+  if (event.cancelled || status === 'declined') {
     return {
       backgroundColor: `color-mix(in srgb, ${color} 14%, var(--color-canvas))`,
       textDecoration: 'line-through',
       opacity: 0.75,
     };
-  if (status === 'needs-action')
+  }
+  if (status === 'needs-action') {
     return { backgroundColor: 'var(--color-canvas)', boxShadow: `inset 0 0 0 1.5px ${color}` };
+  }
   return { backgroundColor: `color-mix(in srgb, ${color} 32%, var(--color-canvas))` };
 }
 

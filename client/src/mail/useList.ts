@@ -84,21 +84,27 @@ export function useList(
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the generation changes, on purpose.
   useEffect(() => {
     running.current.clear();
-    for (const timer of retries.current.values()) clearTimeout(timer);
+    for (const timer of retries.current.values()) {
+      clearTimeout(timer);
+    }
     retries.current.clear();
     setWindows(new Map());
   }, [generation]);
 
   useEffect(
     () => () => {
-      for (const timer of retries.current.values()) clearTimeout(timer);
+      for (const timer of retries.current.values()) {
+        clearTimeout(timer);
+      }
     },
     [],
   );
 
   const load = useCallback(
     async (key: string, query: ListQuery, start: PageStart | null, tries = 1) => {
-      if (running.current.has(key)) return;
+      if (running.current.has(key)) {
+        return;
+      }
       const token = Symbol(key);
       running.current.set(key, token);
       const ours = () => running.current.get(key) === token;
@@ -117,15 +123,21 @@ export function useList(
       update({ loading: true, failed: false });
       try {
         const page = await source.page(query, start, PAGE_SIZE);
-        if (!ours()) return; // Started over meanwhile.
+        if (!ours()) {
+          return; // Started over meanwhile.
+        }
         merge(page.emails);
         const last = page.hits[page.hits.length - 1];
         setWindows((map) => {
           const current = map.get(key);
           const hits = new Set(start ? current?.hits : []);
-          for (const hit of page.hits) hits.add(hit.id);
+          for (const hit of page.hits) {
+            hits.add(hit.id);
+          }
           const threads = new Set(start ? current?.threads : []);
-          for (const email of page.emails) threads.add(email.threadId ?? email.id);
+          for (const email of page.emails) {
+            threads.add(email.threadId ?? email.id);
+          }
           const position = (start?.position ?? 0) + page.hits.length;
           return new Map(map).set(key, {
             hits,
@@ -138,7 +150,9 @@ export function useList(
         });
       } catch (error) {
         console.warn('List page unavailable', error);
-        if (!ours()) return;
+        if (!ours()) {
+          return;
+        }
         running.current.delete(key);
         if (tries >= PAGE_TRIES) {
           update({ loading: false, failed: true });
@@ -151,7 +165,9 @@ export function useList(
         }, pageRetryDelay(tries));
         retries.current.set(key, timer);
       } finally {
-        if (ours()) running.current.delete(key);
+        if (ours()) {
+          running.current.delete(key);
+        }
       }
     },
     [source, merge],
@@ -165,12 +181,16 @@ export function useList(
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the list shown changes, on purpose.
   useEffect(() => {
     shown.current = [...shown.current.filter((k) => k !== key), key];
-    if (shown.current.length <= KEPT_LISTS) return;
+    if (shown.current.length <= KEPT_LISTS) {
+      return;
+    }
     const dropped = shown.current.slice(0, shown.current.length - KEPT_LISTS);
     shown.current = shown.current.slice(-KEPT_LISTS);
     const threads = new Set<string>();
     for (const k of dropped) {
-      for (const thread of windows.get(k)?.threads ?? []) threads.add(thread);
+      for (const thread of windows.get(k)?.threads ?? []) {
+        threads.add(thread);
+      }
       // A page on its way for it is dropped too.
       running.current.delete(k);
       clearTimeout(retries.current.get(k));
@@ -182,15 +202,21 @@ export function useList(
     });
     setWindows((map) => {
       const next = new Map(map);
-      for (const k of dropped) next.delete(k);
+      for (const k of dropped) {
+        next.delete(k);
+      }
       return next;
     });
-    if (threads.size > 0) forget(threads, kept);
+    if (threads.size > 0) {
+      forget(threads, kept);
+    }
   }, [key]);
 
   // A list shown for the first time loads its first page.
   useEffect(() => {
-    if (window_) return;
+    if (window_) {
+      return;
+    }
     const timer = globalThis.setTimeout(() => load(key, latest.current.query, null), delay);
     return () => globalThis.clearTimeout(timer);
   }, [key, window_, load, delay]);
@@ -199,14 +225,18 @@ export function useList(
   const loadMore = useCallback(() => {
     const { query, key } = latest.current;
     const current = windows.get(key);
-    if (current && !current.loading && !current.failed && current.next) load(key, query, current.next);
+    if (current && !current.loading && !current.failed && current.next) {
+      load(key, query, current.next);
+    }
   }, [windows, load]);
 
   /** The page of the list shown that failed, asked again. */
   const retry = useCallback(() => {
     const { query, key } = latest.current;
     const current = windows.get(key);
-    if (current?.failed && !current.loading) load(key, query, current.next);
+    if (current?.failed && !current.loading) {
+      load(key, query, current.next);
+    }
   }, [windows, load]);
 
   // A failed list is asked again when the connection comes back, or the server state changes.

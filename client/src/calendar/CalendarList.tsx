@@ -124,7 +124,9 @@ export function CalendarList({ calendars, failed, onCreate, onChange, onImport, 
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = '';
-                    if (file) setEditing({ kind: 'import', file });
+                    if (file) {
+                      setEditing({ kind: 'import', file });
+                    }
                   }}
                 />
                 <button
@@ -156,8 +158,11 @@ export function CalendarList({ calendars, failed, onCreate, onChange, onImport, 
           calendar={editing.kind === 'edit' ? editing.calendar : null}
           taken={calendars?.map((c) => c.color).filter((c): c is string => c !== null) ?? []}
           onSave={(name, color) => {
-            if (editing.kind === 'edit') onChange(editing.calendar, { name, color });
-            else onCreate?.(name, color);
+            if (editing.kind === 'edit') {
+              onChange(editing.calendar, { name, color });
+            } else {
+              onCreate?.(name, color);
+            }
             setEditing(null);
           }}
           onClose={() => setEditing(null)}
@@ -189,7 +194,9 @@ function ImportDialog({
         className="flex flex-col gap-4 p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (calendar) onImport(calendar);
+          if (calendar) {
+            onImport(calendar);
+          }
         }}
       >
         <p className="text-fg-muted m-0 text-sm wrap-anywhere">{file.name}</p>

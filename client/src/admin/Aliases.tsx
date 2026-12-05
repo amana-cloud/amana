@@ -61,8 +61,12 @@ export function AliasEditor({
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    if (!local || typedError) return;
-    if (await save([...aliases, wanted])) setTyped('');
+    if (!local || typedError) {
+      return;
+    }
+    if (await save([...aliases, wanted])) {
+      setTyped('');
+    }
   };
 
   return (

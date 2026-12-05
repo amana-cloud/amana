@@ -56,17 +56,24 @@ function findQuote(body: HTMLElement): Range | null {
   const range = body.ownerDocument.createRange();
   for (const element of body.querySelectorAll(`${QUOTES}, ${OUTLOOK_QUOTES}`)) {
     range.setStartBefore(element);
-    if (element.matches(OUTLOOK_QUOTES)) range.setEndAfter(body.lastChild ?? element);
-    else range.setEndAfter(element);
+    if (element.matches(OUTLOOK_QUOTES)) {
+      range.setEndAfter(body.lastChild ?? element);
+    } else {
+      range.setEndAfter(element);
+    }
     const after = body.ownerDocument.createRange();
     after.setStartAfter(element);
     after.setEndAfter(body.lastChild ?? element);
-    if (!element.matches(OUTLOOK_QUOTES) && after.toString().trim()) continue;
+    if (!element.matches(OUTLOOK_QUOTES) && after.toString().trim()) {
+      continue;
+    }
     const before = body.ownerDocument.createRange();
     before.setStartBefore(body.firstChild ?? element);
     before.setEndBefore(element);
     const fragment = before.cloneContents();
-    if (!fragment.textContent?.trim() && !fragment.querySelector('img')) return null;
+    if (!fragment.textContent?.trim() && !fragment.querySelector('img')) {
+      return null;
+    }
     return range;
   }
   return null;
@@ -154,39 +161,57 @@ let current: { options: PrepareOptions; blocked: number; urls: Set<string> } | n
  * stays out (not asked for, not fetched, relative). Its URL is noted for fetching either way.
  */
 function swapImage(source: string): string | null {
-  if (!current) return null;
+  if (!current) {
+    return null;
+  }
   const url = remoteUrl(source);
-  if (url && current.urls.size < MAX_IMAGES) current.urls.add(url);
+  if (url && current.urls.size < MAX_IMAGES) {
+    current.urls.add(url);
+  }
   return (current.options.remoteImages && url && current.options.images?.[url]) || null;
 }
 
 /** An attribute holding one image source, swapped (see swapImage); true when one was taken out. */
 function swapAttribute(node: Element, name: string): boolean {
   const value = node.getAttribute(name);
-  if (!value || LOCAL.test(value)) return false;
+  if (!value || LOCAL.test(value)) {
+    return false;
+  }
   const swapped = swapImage(value);
-  if (swapped) node.setAttribute(name, swapped);
-  else node.removeAttribute(name);
+  if (swapped) {
+    node.setAttribute(name, swapped);
+  } else {
+    node.removeAttribute(name);
+  }
   return !swapped;
 }
 
 /** A srcset: each candidate swapped, the ones left out dropped; true when one was taken out. */
 function swapSrcset(node: Element): boolean {
   const value = node.getAttribute('srcset');
-  if (!value) return false;
+  if (!value) {
+    return false;
+  }
   let dropped = false;
   const candidates = value
     .split(/,\s+/)
     .map((candidate) => {
       const [source, ...descriptor] = candidate.trim().split(/\s+/);
-      if (LOCAL.test(source)) return candidate.trim();
+      if (LOCAL.test(source)) {
+        return candidate.trim();
+      }
       const swapped = swapImage(source);
-      if (!swapped) dropped = true;
+      if (!swapped) {
+        dropped = true;
+      }
       return swapped && [swapped, ...descriptor].join(' ');
     })
     .filter(Boolean);
-  if (candidates.length > 0) node.setAttribute('srcset', candidates.join(', '));
-  else node.removeAttribute('srcset');
+  if (candidates.length > 0) {
+    node.setAttribute('srcset', candidates.join(', '));
+  } else {
+    node.removeAttribute('srcset');
+  }
   return dropped;
 }
 
@@ -194,9 +219,13 @@ function swapSrcset(node: Element): boolean {
 function swapCss(css: string): { css: string; dropped: boolean } {
   let dropped = false;
   const swapped = css.replace(CSS_URL, (whole, _quote: string, source: string) => {
-    if (LOCAL.test(source.trim())) return whole;
+    if (LOCAL.test(source.trim())) {
+      return whole;
+    }
     const url = swapImage(source);
-    if (url) return `url("${url}")`;
+    if (url) {
+      return `url("${url}")`;
+    }
     dropped = true;
     return 'none';
   });
@@ -204,7 +233,9 @@ function swapCss(css: string): { css: string; dropped: boolean } {
 }
 
 purify.addHook('afterSanitizeAttributes', (node) => {
-  if (!current || !(node instanceof Element)) return;
+  if (!current || !(node instanceof Element)) {
+    return;
+  }
   const { options } = current;
 
   // Links and image map areas (SVG, and its own links, are gone: HTML only).
@@ -212,9 +243,14 @@ purify.addHook('afterSanitizeAttributes', (node) => {
   if (LINKS.has(node.nodeName.toLowerCase()) && href) {
     // A relative link would lead into Amana itself; a tracking parameter tells who clicked.
     href = absoluteHref(href);
-    if (href !== null) href = stripTracking(href);
-    if (href === null) node.removeAttribute('href');
-    else node.setAttribute('href', href);
+    if (href !== null) {
+      href = stripTracking(href);
+    }
+    if (href === null) {
+      node.removeAttribute('href');
+    } else {
+      node.setAttribute('href', href);
+    }
   }
   if (LINKS.has(node.nodeName.toLowerCase()) && href && !href.startsWith('#')) {
     // Links open outside the app, without telling the target where they came from.
@@ -230,24 +266,41 @@ purify.addHook('afterSanitizeAttributes', (node) => {
     const src = node.getAttribute('src') ?? '';
     if (src.toLowerCase().startsWith('cid:')) {
       const url = options.inline?.[src.slice(4)];
-      if (url) node.setAttribute('src', url);
-      else node.removeAttribute('src');
-    } else if (swapAttribute(node, 'src')) dropped++;
+      if (url) {
+        node.setAttribute('src', url);
+      } else {
+        node.removeAttribute('src');
+      }
+    } else if (swapAttribute(node, 'src')) {
+      dropped++;
+    }
     // Its other candidates: the src above is counted already.
     swapSrcset(node);
   }
   // A video's still, the candidates of a <picture>, old-school table backgrounds.
-  if (name === 'video' && swapAttribute(node, 'poster')) dropped++;
-  if (name === 'source' && swapSrcset(node)) dropped++;
-  if (swapAttribute(node, 'background')) dropped++;
+  if (name === 'video' && swapAttribute(node, 'poster')) {
+    dropped++;
+  }
+  if (name === 'source' && swapSrcset(node)) {
+    dropped++;
+  }
+  if (swapAttribute(node, 'background')) {
+    dropped++;
+  }
 
   const original = node.getAttribute('style');
   if (original !== null) {
     const style = swapCss(neutralizeCss(original));
-    if (style.dropped) dropped++;
-    if (style.css !== original) node.setAttribute('style', style.css);
+    if (style.dropped) {
+      dropped++;
+    }
+    if (style.css !== original) {
+      node.setAttribute('style', style.css);
+    }
   }
-  if (!options.remoteImages) current.blocked += dropped;
+  if (!options.remoteImages) {
+    current.blocked += dropped;
+  }
 });
 
 export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml {
@@ -266,12 +319,16 @@ export function prepareHtml(html: string, options: PrepareOptions): PreparedHtml
     const styles = [...root.querySelectorAll('style')].map((style) => {
       style.remove();
       const swapped = swapCss(neutralizeCss(style.textContent ?? ''));
-      if (swapped.dropped && current && !options.remoteImages) current.blocked++;
+      if (swapped.dropped && current && !options.remoteImages) {
+        current.blocked++;
+      }
       return swapped.css;
     });
     const element = root.querySelector('body') ?? root;
     const quote = findQuote(element);
-    if (quote && !options.showQuote) quote.deleteContents();
+    if (quote && !options.showQuote) {
+      quote.deleteContents();
+    }
     // The whole body element: senders often set the background and spacing on it.
     const body = element === root ? `<body>${root.innerHTML}</body>` : element.outerHTML;
 

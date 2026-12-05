@@ -23,7 +23,9 @@ interface Common {
 function useApps(current: AppId) {
   const [timu, setTimu] = useState(current === 'timu');
   useEffect(() => {
-    if (current === 'timu') return;
+    if (current === 'timu') {
+      return;
+    }
     const controller = new AbortController();
     fetch('/timu/health', { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => setTimu(response.status === 200 && (await response.text()) === ''))
@@ -36,7 +38,9 @@ function useApps(current: AppId) {
 /** A plain click switches in place; a middle or modified click opens the link as the browser would. */
 function follow(app: AppId, onSwitch: (app: AppId) => void) {
   return (event: MouseEvent) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+      return;
+    }
     event.preventDefault();
     onSwitch(app);
   };

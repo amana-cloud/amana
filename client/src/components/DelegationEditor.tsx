@@ -40,7 +40,9 @@ export function DelegationEditor({
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    if (!chosen) return;
+    if (!chosen) {
+      return;
+    }
     if (await onChange([...delegates, { id: chosen, until: until || null }])) {
       setChosen('');
       setUntil('');

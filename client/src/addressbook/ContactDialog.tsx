@@ -41,7 +41,9 @@ export function ContactDialog({ initial, editing, onSave, onClose }: Props) {
     const emails = card.emails.map((v) => v.trim()).filter(Boolean);
     const phones = card.phones.map((v) => v.trim()).filter(Boolean);
     const invalid = emails.find((address) => !isValidEmail(address));
-    if (invalid) return setError(t.contactInvalidEmail(invalid));
+    if (invalid) {
+      return setError(t.contactInvalidEmail(invalid));
+    }
     if (!card.givenName.trim() && !card.surname.trim() && !card.organization.trim() && emails.length === 0) {
       return setError(t.contactEmpty);
     }

@@ -38,7 +38,9 @@ export function useNewMailNotifications({ emails, enabled, isMine, textOf, many,
     }
     const known = seen.current;
     const fresh = emails.filter((e) => !known.has(e.id));
-    for (const e of fresh) known.add(e.id);
+    for (const e of fresh) {
+      known.add(e.id);
+    }
     const { enabled, isMine, textOf, many, onOpen } = latest.current;
     const arrived = fresh.filter(
       (e) => e.folder === 'inbox' && !e.read && !isMine(e) && Date.parse(e.date) >= openedAt.current - SKEW,
@@ -57,7 +59,9 @@ export function useNewMailNotifications({ emails, enabled, isMine, textOf, many,
       const notification = new Notification(title, { body, tag });
       notification.onclick = () => {
         window.focus();
-        if (email) onOpen(email);
+        if (email) {
+          onOpen(email);
+        }
         notification.close();
       };
     };

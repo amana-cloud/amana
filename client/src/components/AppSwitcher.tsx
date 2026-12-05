@@ -28,7 +28,9 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     let current = true;
     const controller = new AbortController();
     fetch('/timu/health', { signal: controller.signal, cache: 'no-store' })
@@ -41,7 +43,9 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
     gridRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
     // Clicking or tabbing anywhere else closes it.
     const onOutside = (e: Event) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onOutside);
     document.addEventListener('focusin', onOutside);
@@ -67,7 +71,9 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
       return;
     }
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (!step) return;
+    if (!step) {
+      return;
+    }
     e.preventDefault();
     const tiles = [...(gridRef.current?.querySelectorAll<HTMLElement>('a, button') ?? [])];
     const index = tiles.indexOf(document.activeElement as HTMLElement);
@@ -76,7 +82,9 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
 
   /** A plain click switches in place; a middle or modified click opens the link as the browser would. */
   const follow = (app: AppId) => (e: MouseEvent) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
     e.preventDefault();
     setOpen(false);
     onSwitch(app);

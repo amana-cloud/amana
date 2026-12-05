@@ -63,14 +63,19 @@ export function SearchDialog({
           maxLength={200}
           value={text}
           onKeyDown={(e) => {
-            if (e.key !== 'ArrowDown' && (e.key !== 'Enter' || e.nativeEvent.isComposing || !term)) return;
+            if (e.key !== 'ArrowDown' && (e.key !== 'Enter' || e.nativeEvent.isComposing || !term)) {
+              return;
+            }
             const first = e.currentTarget
               .closest('dialog')
               ?.querySelector<HTMLButtonElement>('[data-result]:not(:disabled)');
             if (first) {
               e.preventDefault();
-              if (e.key === 'Enter') first.click();
-              else first.focus();
+              if (e.key === 'Enter') {
+                first.click();
+              } else {
+                first.focus();
+              }
             }
           }}
           onChange={(e) => {

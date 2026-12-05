@@ -22,7 +22,9 @@ interface Props {
 }
 
 const revoke = (content: MessageHtml) => {
-  for (const url of Object.values(content.inline)) URL.revokeObjectURL(url);
+  for (const url of Object.values(content.inline)) {
+    URL.revokeObjectURL(url);
+  }
 };
 
 /** Remote images fetched at once: enough to be quick, few enough to spare the server. */
@@ -37,7 +39,9 @@ async function fetchImages(urls: string[], load: (url: string) => Promise<Blob>)
       try {
         const blob = await load(url);
         const image = rasterImage(blob, blob.type);
-        if (image) loaded[url] = URL.createObjectURL(image);
+        if (image) {
+          loaded[url] = URL.createObjectURL(image);
+        }
       } catch (error) {
         console.warn(`Image ${url} unavailable`, error);
       }
@@ -64,10 +68,14 @@ function follow(root: HTMLElement, setHeight: (height: number) => void): () => v
   let resizedAt = 0;
   return () => {
     const next = Math.min(root.scrollHeight, MAX_HEIGHT);
-    if (next === height) return;
+    if (next === height) {
+      return;
+    }
     const grown = next - height;
     const now = performance.now();
-    if (grown > 0 && grown === growth && now - resizedAt < ECHO_MS) return;
+    if (grown > 0 && grown === growth && now - resizedAt < ECHO_MS) {
+      return;
+    }
     growth = height > 0 ? grown : 0;
     height = next;
     resizedAt = now;
@@ -84,9 +92,13 @@ function guardLinks(doc: Document, open: { current: OpenLink | null }, blocked: 
     const target = event.target as Element | null;
     const link = target && 'closest' in target ? target.closest('a, area') : null;
     const href = link?.getAttribute('href') ?? link?.getAttribute('xlink:href');
-    if (!link || !href || href.startsWith('#') || !open.current) return;
+    if (!link || !href || href.startsWith('#') || !open.current) {
+      return;
+    }
     // A middle click opens a tab without a click event: handled the same way.
-    if (event.type === 'auxclick' && event.button !== 1) return;
+    if (event.type === 'auxclick' && event.button !== 1) {
+      return;
+    }
     event.preventDefault();
     open.current(href, link.textContent ?? '', blocked);
   };
@@ -127,16 +139,23 @@ export function MessageHtmlView({ email, load, loadImage, fallback, className, u
       .load(request.current.email)
       .then((result) => {
         loaded = result;
-        if (current) setContent(result);
-        else revoke(result);
+        if (current) {
+          setContent(result);
+        } else {
+          revoke(result);
+        }
       })
       .catch((error) => {
         console.warn(`HTML of message ${id} unavailable`, error);
-        if (current) setFailed(true);
+        if (current) {
+          setFailed(true);
+        }
       });
     return () => {
       current = false;
-      if (loaded) revoke(loaded);
+      if (loaded) {
+        revoke(loaded);
+      }
     };
   }, [id]);
 
@@ -149,7 +168,9 @@ export function MessageHtmlView({ email, load, loadImage, fallback, className, u
   }, []);
   useEffect(
     () => () => {
-      for (const url of Object.values(images ?? {})) URL.revokeObjectURL(url);
+      for (const url of Object.values(images ?? {})) {
+        URL.revokeObjectURL(url);
+      }
     },
     [images],
   );
@@ -162,11 +183,18 @@ export function MessageHtmlView({ email, load, loadImage, fallback, className, u
   );
 
   const showImages = async () => {
-    if (!prepared) return;
+    if (!prepared) {
+      return;
+    }
     setFetching(true);
     const loaded = await fetchImages(prepared.remoteImages, loadImage);
-    if (mounted.current) setImages(loaded);
-    else for (const url of Object.values(loaded)) URL.revokeObjectURL(url);
+    if (mounted.current) {
+      setImages(loaded);
+    } else {
+      for (const url of Object.values(loaded)) {
+        URL.revokeObjectURL(url);
+      }
+    }
   };
 
   // A sender that failed authentication is as untrustworthy as spam.
@@ -205,7 +233,9 @@ export function MessageHtmlView({ email, load, loadImage, fallback, className, u
             // The frame takes its content's height, and follows it as images load.
             const doc = e.currentTarget.contentDocument;
             const root = doc?.documentElement;
-            if (!doc || !root) return;
+            if (!doc || !root) {
+              return;
+            }
             guardLinks(doc, openLink, distrusted);
             observer.current?.disconnect();
             const fit = follow(root, setHeight);

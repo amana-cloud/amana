@@ -68,13 +68,19 @@ export function placeDay(
   const close = () => {
     const lanes = Math.max(...group.map((p) => p.lane)) + 1;
     if (lanes <= maxLanes) {
-      for (const p of group) p.lanes = lanes;
+      for (const p of group) {
+        p.lanes = lanes;
+      }
     } else {
       // Too narrow side by side: the last lane counts those that would not fit.
       const shown = Math.max(1, maxLanes - 1);
       const over = group.filter((p) => p.lane >= shown);
-      for (const p of group) p.lanes = maxLanes;
-      for (const p of over) hidden.add(p);
+      for (const p of group) {
+        p.lanes = maxLanes;
+      }
+      for (const p of over) {
+        hidden.add(p);
+      }
       overflows.push({
         events: over.map((p) => p.event),
         top: Math.min(...over.map((p) => p.top)),
@@ -86,15 +92,21 @@ export function placeDay(
     group = [];
   };
   for (const piece of pieces) {
-    if (piece.top >= groupEnd && group.length > 0) close();
+    if (piece.top >= groupEnd && group.length > 0) {
+      close();
+    }
     const taken = group.filter((p) => p.bottom > piece.top).map((p) => p.lane);
     let lane = 0;
-    while (taken.includes(lane)) lane++;
+    while (taken.includes(lane)) {
+      lane++;
+    }
     piece.lane = lane;
     group.push(piece);
     groupEnd = Math.max(groupEnd, piece.bottom);
   }
-  if (group.length > 0) close();
+  if (group.length > 0) {
+    close();
+  }
   return { placed: pieces.filter((p) => !hidden.has(p)), overflows };
 }
 
@@ -122,9 +134,13 @@ export function placeWeek(
       const last = dates.findLastIndex((d) => d < event.end);
       const to = last === -1 ? dates.length - 1 : last;
       let row = 0;
-      while (rows[row]?.slice(from, to + 1).some(Boolean)) row++;
+      while (rows[row]?.slice(from, to + 1).some(Boolean)) {
+        row++;
+      }
       rows[row] ??= [];
-      for (let i = from; i <= to; i++) rows[row][i] = true;
+      for (let i = from; i <= to; i++) {
+        rows[row][i] = true;
+      }
       return { event, from, to, row };
     });
 }

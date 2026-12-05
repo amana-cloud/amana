@@ -101,7 +101,9 @@ const list = (page: Page) => page.getByRole('region', { name: 'Conversations' })
 /** A sidebar button; on a phone, the sidebar opens from the menu first. */
 async function sidebarButton(page: Page, t: typeof fr, name: string | RegExp) {
   const sidebar = page.getByRole('complementary');
-  if (!(await sidebar.isVisible())) await list(page).getByRole('button', { name: t.menu }).click();
+  if (!(await sidebar.isVisible())) {
+    await list(page).getByRole('button', { name: t.menu }).click();
+  }
   return sidebar.getByRole('button', { name });
 }
 

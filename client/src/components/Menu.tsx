@@ -33,10 +33,14 @@ export function Menu({ icon, label, items, align = 'start', keepOpen = false }: 
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     listRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
     const onPointerDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     return () => document.removeEventListener('pointerdown', onPointerDown);
@@ -48,7 +52,9 @@ export function Menu({ icon, label, items, align = 'start', keepOpen = false }: 
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     const entries = [...(listRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
     const index = entries.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -101,7 +107,9 @@ export function Menu({ icon, label, items, align = 'start', keepOpen = false }: 
               )}
               onClick={() => {
                 onSelect();
-                if (!keepOpen || checked === undefined) close();
+                if (!keepOpen || checked === undefined) {
+                  close();
+                }
               }}
             >
               {checked !== undefined && (

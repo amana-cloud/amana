@@ -71,20 +71,26 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   const [directoryFailed, setDirectoryFailed] = useState(false);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api) {
+      return;
+    }
     let current = true;
     api.list().then(
       (list) => current && setCards(list),
       (error) => {
         console.error(error);
-        if (current) setCardsFailed(true);
+        if (current) {
+          setCardsFailed(true);
+        }
       },
     );
     api.directory().then(
       (found) => current && setDirectory(found),
       (error) => {
         console.error(error);
-        if (current) setDirectoryFailed(true);
+        if (current) {
+          setDirectoryFailed(true);
+        }
       },
     );
     return () => {
@@ -100,7 +106,9 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   const groups = useMemo(() => (cards ?? []).filter((c) => c.kind === 'group'), [cards]);
 
   const saveGroup = ({ name, members }: { name: string; members: string[] }) => {
-    if (!api || !groupEditor) return;
+    if (!api || !groupEditor) {
+      return;
+    }
     const { card } = groupEditor;
     setGroupEditor(null);
     const next: NewContactCard = { ...emptyCard, ...card, givenName: name, surname: '', kind: 'group', members };
@@ -118,7 +126,9 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   };
 
   const save = (next: NewContactCard) => {
-    if (!api || !editor) return;
+    if (!api || !editor) {
+      return;
+    }
     const { card } = editor;
     setEditor(null);
     (card ? api.update(card, next) : api.create(next)).then(
@@ -139,7 +149,9 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
 
   /** Gone from the list at once; back if the server refuses. */
   const remove = (card: ContactCard) => {
-    if (!api) return;
+    if (!api) {
+      return;
+    }
     setSelected(null);
     setCards((list) => list?.filter((c) => c.id !== card.id) ?? null);
     api.remove(card).then(addressBookChanged, (error) => {
@@ -153,7 +165,9 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   const fileInput = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const importFile = async (file: File) => {
-    if (!api || !cards) return;
+    if (!api || !cards) {
+      return;
+    }
     const incoming = parseContacts(await file.text());
     if (incoming.length === 0) {
       setNotice(t.nothingToImport);
@@ -162,8 +176,12 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
     const { create, update } = importPlan(incoming, cards);
     setImporting(true);
     try {
-      if (create.length > 0) await api.createMany(create);
-      for (const { card, next } of update) await api.update(card, next);
+      if (create.length > 0) {
+        await api.createMany(create);
+      }
+      for (const { card, next } of update) {
+        await api.update(card, next);
+      }
       setNotice(t.contactsImported(create.length, update.length));
     } catch (error) {
       console.error(error);
@@ -178,12 +196,16 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   /** Cards of one person (sharing an address): one card each, the first keeping what the others add. */
   const doubles = useMemo(() => duplicates(cards ?? []), [cards]);
   const mergeDuplicates = async () => {
-    if (!api) return;
+    if (!api) {
+      return;
+    }
     setImporting(true);
     try {
       for (const [kept, ...others] of doubles) {
         await api.update(kept, others.reduce<NewContactCard>(mergeCards, kept));
-        for (const other of others) await api.remove(other);
+        for (const other of others) {
+          await api.remove(other);
+        }
       }
       setNotice(t.duplicatesMerged(doubles.length));
     } catch (error) {
@@ -208,8 +230,12 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
   };
 
   const entries: (ContactCard | DirectoryEntry)[] = useMemo(() => {
-    if (section === 'mine') return searchCards(people, query);
-    if (section === 'lists') return searchCards(groups, query);
+    if (section === 'mine') {
+      return searchCards(people, query);
+    }
+    if (section === 'lists') {
+      return searchCards(groups, query);
+    }
     const list = (section === 'people' ? directory?.people : directory?.groups) ?? [];
     const found = new Set(searchCards(list.map(entryCard), query).map((c) => c.id));
     return list.filter((e) => found.has(e.id));
@@ -313,7 +339,9 @@ export default function ContactsApp({ onSwitchApp, loadAccount, onOpenAdmin, con
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
-                if (file) void importFile(file);
+                if (file) {
+                  void importFile(file);
+                }
               }}
             />
             <button
@@ -550,7 +578,9 @@ function lineOf(entry: ContactCard | DirectoryEntry): { name: string; email: str
 
 /** A card's photo when it has one, its initials otherwise. */
 function Portrait({ contact, photo, size }: { contact: Contact; photo?: string; size: number }) {
-  if (!photo) return <Avatar contact={contact} size={size} />;
+  if (!photo) {
+    return <Avatar contact={contact} size={size} />;
+  }
   return (
     <img
       src={photo}

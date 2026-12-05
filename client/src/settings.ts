@@ -134,7 +134,9 @@ export function useRecentSearches(account: string) {
   }, [key, recent]);
   const remember = (query: string) => {
     const q = query.trim();
-    if (q) setRecent((items) => (items[0] === q ? items : [q, ...items.filter((item) => item !== q)].slice(0, 10)));
+    if (q) {
+      setRecent((items) => (items[0] === q ? items : [q, ...items.filter((item) => item !== q)].slice(0, 10)));
+    }
   };
   return { recent, remember, remove: (q: string) => setRecent((items) => items.filter((item) => item !== q)) };
 }

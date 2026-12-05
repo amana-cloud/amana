@@ -40,7 +40,9 @@ const ROLES = { inbox: 'inbox', archive: 'archive', sent: 'sent', drafts: 'draft
  */
 export async function ensurePerson(username: string, name = 'Moi'): Promise<Person> {
   const person = { username, email: `${username}@amana.test`, name };
-  if ((await mailAccounts()).some((a) => a.name === username)) return person;
+  if ((await mailAccounts()).some((a) => a.name === username)) {
+    return person;
+  }
   const headers = { ...(await providerAdmin()), 'content-type': 'application/json' };
   const response = await fetch(`${PROVIDER_URL}/admin/realms/amana/users`, {
     method: 'POST',
@@ -54,9 +56,13 @@ export async function ensurePerson(username: string, name = 'Moi'): Promise<Pers
       credentials: [{ type: 'password', value: PASSWORD, temporary: false }],
     }),
   });
-  if (!response.ok && response.status !== 409) throw new Error(`Test account ${username}: ${response.status}`);
+  if (!response.ok && response.status !== 409) {
+    throw new Error(`Test account ${username}: ${response.status}`);
+  }
   for (let tries = 0; tries < 120; tries++) {
-    if ((await mailAccounts()).some((a) => a.name === username)) return person;
+    if ((await mailAccounts()).some((a) => a.name === username)) {
+      return person;
+    }
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`No mailbox for ${username}: is the sync service running?`);
@@ -84,7 +90,9 @@ function fill(text: string, person: Person): string {
 const sessions = new Map<string, { until: number; user: ReturnType<typeof asUser> }>();
 function session(person: Person): ReturnType<typeof asUser> {
   const kept = sessions.get(person.username);
-  if (kept && kept.until > Date.now()) return kept.user;
+  if (kept && kept.until > Date.now()) {
+    return kept.user;
+  }
   const user = asUser(person.username);
   sessions.set(person.username, { until: Date.now() + 4 * 60_000, user });
   user.catch(() => sessions.delete(person.username));
@@ -126,9 +134,13 @@ async function current(person: Person): Promise<string[]> {
     for (const e of got.list as { id: string; blobId: string; messageId: string[] | null }[]) {
       ids.push(e.id);
       const file = files.get(e.messageId?.[0]);
-      if (file) blobs.set(`${person.username}\0${file}`, e.blobId);
+      if (file) {
+        blobs.set(`${person.username}\0${file}`, e.blobId);
+      }
     }
-    if (query.ids.length < 500) return ids;
+    if (query.ids.length < 500) {
+      return ids;
+    }
   }
 }
 
@@ -140,15 +152,18 @@ export async function refillMail(person: Person) {
   const before = await current(person);
   await loadMail(person);
   const { accountId, jmap } = await session(person);
-  for (let i = 0; i < before.length; i += 500)
+  for (let i = 0; i < before.length; i += 500) {
     await jmap([['Email/set', { accountId, destroy: before.slice(i, i + 500) }, 'd']]);
+  }
   const index = JSON.parse(readFileSync(join(MAIL, 'index.json'), 'utf8')) as Index;
   const [[, boxes]] = await jmap([['Mailbox/get', { accountId, properties: ['name', 'role'] }, 'm']]);
   const list = boxes.list as { id: string; name: string; role: string | null }[];
   const added = list
     .filter((m) => !m.role && m.name !== 'Personnel' && !index.labels.some((l) => l.name === m.name))
     .map((m) => m.id);
-  if (added.length) await jmap([['Mailbox/set', { accountId, destroy: added, onDestroyRemoveEmails: true }, 's']]);
+  if (added.length) {
+    await jmap([['Mailbox/set', { accountId, destroy: added, onDestroyRemoveEmails: true }, 's']]);
+  }
 }
 
 /**
@@ -159,7 +174,9 @@ export async function resetMail(person: Person) {
   const { accountId, jmap } = await session(person);
   for (;;) {
     const [[, query]] = await jmap([['Email/query', { accountId, limit: 500 }, 'q']]);
-    if (!query.ids.length) break;
+    if (!query.ids.length) {
+      break;
+    }
     await jmap([['Email/set', { accountId, destroy: query.ids }, 'd']]);
   }
   const [[, boxes]] = await jmap([['Mailbox/get', { accountId, properties: ['name', 'role'] }, 'm']]);
@@ -183,11 +200,16 @@ export async function loadMail(person: Person, only?: string[]) {
     const create = { ...Object.fromEntries(missing.map((l) => [l.id, { name: l.name }])), ...archive };
     const [[, made]] = await jmap([['Mailbox/set', { accountId, create }, 'l']]);
     for (const [id, created] of Object.entries(made.created as Record<string, { id: string }>)) {
-      if (id === 'archive') mailboxes.push({ id: created.id, name: 'Archive', role: 'archive' });
-      else labelIds[id] = created.id;
+      if (id === 'archive') {
+        mailboxes.push({ id: created.id, name: 'Archive', role: 'archive' });
+      } else {
+        labelIds[id] = created.id;
+      }
     }
   }
-  for (const l of index.labels) labelIds[l.id] ??= mailboxes.find((m) => m.name === l.name)?.id ?? '';
+  for (const l of index.labels) {
+    labelIds[l.id] ??= mailboxes.find((m) => m.name === l.name)?.id ?? '';
+  }
   const roleId = (role: string) => mailboxes.find((m) => m.role === role)?.id;
   const messages = index.messages.filter((m) => !only || only.includes(m.file));
   const key = (m: Index['messages'][number]) => `${person.username}\0${m.file}`;
@@ -204,7 +226,9 @@ export async function loadMail(person: Person, only?: string[]) {
             headers: { authorization, 'content-type': 'message/rfc822' },
             body: raw,
           });
-          if (!sent.ok) throw new Error(`Upload of ${m.file}: ${sent.status} ${await sent.text()}`);
+          if (!sent.ok) {
+            throw new Error(`Upload of ${m.file}: ${sent.status} ${await sent.text()}`);
+          }
           blobs.set(key(m), ((await sent.json()) as { blobId: string }).blobId);
         }
       }),
@@ -216,7 +240,9 @@ export async function loadMail(person: Person, only?: string[]) {
       which.map((i) => {
         const m = messages[i];
         const folder = roleId(ROLES[m.mailbox]);
-        if (!folder) throw new Error(`No ${m.mailbox} folder for ${person.username}`);
+        if (!folder) {
+          throw new Error(`No ${m.mailbox} folder for ${person.username}`);
+        }
         const ids = [folder, ...(m.labels ?? []).map((l) => labelIds[l])];
         return [
           `e${i}`,
@@ -238,9 +264,13 @@ export async function loadMail(person: Person, only?: string[]) {
   // A blob the server let go of since (its uploads expire): sent again, once.
   const gone = Object.entries(refused).filter(([, e]) => e.type === 'blobNotFound');
   if (gone.length) {
-    for (const [id] of gone) blobs.delete(key(messages[Number(id.slice(1))]));
+    for (const [id] of gone) {
+      blobs.delete(key(messages[Number(id.slice(1))]));
+    }
     await uploadMissing();
     refused = await importAll(gone.map(([id]) => Number(id.slice(1))));
   }
-  if (Object.keys(refused).length) throw new Error(`Fixtures refused: ${JSON.stringify(refused)}`);
+  if (Object.keys(refused).length) {
+    throw new Error(`Fixtures refused: ${JSON.stringify(refused)}`);
+  }
 }

@@ -33,7 +33,9 @@ test('opening another message keeps the one being written in Drafts', async ({ m
   await expect(composer.getByLabel('Objet')).toHaveValue(`Re: ${TEAM_MEETING}`);
 
   await composer.getByRole('button', { name: 'Fermer et enregistrer' }).click();
-  if (isMobile) await mailbox.reader.getByRole('button', { name: 'Retour' }).click();
+  if (isMobile) {
+    await mailbox.reader.getByRole('button', { name: 'Retour' }).click();
+  }
   await mailbox.goTo('Brouillons');
   await mailbox.openConversation('Premier jet');
   await expect(mailbox.reader).toContainText('À ne pas perdre.');
@@ -169,7 +171,9 @@ test('a reply quotes its sender by name and address, one’s own message too', a
 
   // One's own message: the person's name and address, as the others read it.
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await mailbox.goTo('Envoyés');
   await mailbox.openConversation('Maquettes v2');
   await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
@@ -204,7 +208,9 @@ test('replies and forwards recognize the prefixes of other languages, and never 
   await composer.getByRole('button', { name: 'Supprimer le brouillon' }).click();
 
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await mailbox.openConversation('Planning des congés');
   await mailbox.reader.getByRole('button', { name: 'Transférer' }).first().click();
   await expect(composer.getByLabel('Objet')).toHaveValue('TR : Planning des congés');
@@ -276,7 +282,9 @@ test('a message replied to or forwarded says so in the list, once the reply has 
   await expect(composer).toBeHidden();
   await expect(row.getByRole('img', { name: 'Répondu' })).toHaveCount(0);
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   // Once the few seconds of "Undo" are over.
   await expect(row.getByRole('img', { name: 'Répondu' })).toBeVisible({ timeout: 15_000 });
 
@@ -285,7 +293,9 @@ test('a message replied to or forwarded says so in the list, once the reply has 
   await mailbox.reader.getByRole('button', { name: 'Transférer' }).first().click();
   await composer.getByRole('combobox', { name: 'À' }).fill(mailbox.person.email);
   await composer.getByRole('button', { name: 'Envoyer', exact: true }).click();
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await expect(mailbox.row(TICKET).getByRole('img', { name: 'Transféré' })).toBeVisible({
     timeout: 15_000,
   });
@@ -330,7 +340,9 @@ test('a file uploads as soon as it is attached, closing waits for it, and a past
   await mailbox.goTo('Brouillons');
   await mailbox.openConversation('Avec le compte rendu');
   await expect(mailbox.reader).toContainText('compte-rendu.txt');
-  if (isMobile) return;
+  if (isMobile) {
+    return;
+  }
   // A picture pasted in the text is attached.
   await mailbox.reader.getByRole('button', { name: 'Reprendre le brouillon' }).click();
   await composer.getByPlaceholder('Votre message…').evaluate((body) => {
@@ -395,14 +407,18 @@ test('the composer is named after its subject, and closing it gives the focus ba
   // Thrown away, the conversation is as it was: its button gets the focus back.
   await renamed.getByRole('button', { name: 'Supprimer le brouillon' }).click();
   await expect(reply).toBeFocused();
-  if (isMobile) await expect(page.locator('main')).not.toHaveAttribute('inert');
+  if (isMobile) {
+    await expect(page.locator('main')).not.toHaveAttribute('inert');
+  }
 });
 
 test('an unread conversation says so to screen readers', async ({ mailbox }) => {
   await expect(mailbox.row(TEAM_MEETING).getByRole('button').first()).toHaveAccessibleName(/^Non lu/);
   await mailbox.openConversation(TEAM_MEETING);
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
-  if (await back.isVisible()) await back.click();
+  if (await back.isVisible()) {
+    await back.click();
+  }
   await expect(mailbox.row(TEAM_MEETING).getByRole('button').first()).not.toHaveAccessibleName(/Non lu/);
 });
 
@@ -436,7 +452,9 @@ test('a reply to mail that came through one of one’s addresses, not named in i
   const alias = `${mailbox.person.username}.bureau@amana.test`;
   const { users } = (await api('moi', '/api/admin/directory')).body as { users: { id: string; username: string }[] };
   const me = users.find((u) => u.username === mailbox.person.username);
-  if (!me) throw new Error(`No ${mailbox.person.username} in the directory`);
+  if (!me) {
+    throw new Error(`No ${mailbox.person.username} in the directory`);
+  }
   await api('moi', `/api/admin/aliases/${me.id}`, { method: 'PUT', body: { aliases: [alias] } });
   await deliver(
     mailbox.person.username,

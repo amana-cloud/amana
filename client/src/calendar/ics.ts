@@ -19,18 +19,30 @@ const compact = (local: string, date: boolean) =>
 
 /** A date-time property: a date, a time in a zone, or a floating time. */
 function when(name: string, local: string, allDay: boolean, zone: string | null | undefined): string {
-  if (allDay) return `${name};VALUE=DATE:${compact(local, true)}`;
-  if (zone === 'Etc/UTC' || zone === 'UTC') return `${name}:${compact(local, false)}Z`;
+  if (allDay) {
+    return `${name};VALUE=DATE:${compact(local, true)}`;
+  }
+  if (zone === 'Etc/UTC' || zone === 'UTC') {
+    return `${name}:${compact(local, false)}Z`;
+  }
   return zone ? `${name};TZID=${zone}:${compact(local, false)}` : `${name}:${compact(local, false)}`;
 }
 
 function rrule(rule: RecurrenceRule, allDay: boolean): string {
   const parts = [`FREQ=${rule.frequency.toUpperCase()}`];
-  if (rule.interval && rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
-  if (rule.count !== undefined) parts.push(`COUNT=${rule.count}`);
-  if (rule.until) parts.push(`UNTIL=${compact(rule.until, allDay)}`);
+  if (rule.interval && rule.interval > 1) {
+    parts.push(`INTERVAL=${rule.interval}`);
+  }
+  if (rule.count !== undefined) {
+    parts.push(`COUNT=${rule.count}`);
+  }
+  if (rule.until) {
+    parts.push(`UNTIL=${compact(rule.until, allDay)}`);
+  }
   const list = (name: string, values: (string | number)[] | undefined) => {
-    if (values?.length) parts.push(`${name}=${values.join(',')}`);
+    if (values?.length) {
+      parts.push(`${name}=${values.join(',')}`);
+    }
   };
   list(
     'BYDAY',
@@ -44,7 +56,9 @@ function rrule(rule: RecurrenceRule, allDay: boolean): string {
   list('BYMINUTE', rule.byMinute);
   list('BYSECOND', rule.bySecond);
   list('BYSETPOS', rule.bySetPosition);
-  if (rule.firstDayOfWeek && rule.firstDayOfWeek !== 'mo') parts.push(`WKST=${rule.firstDayOfWeek.toUpperCase()}`);
+  if (rule.firstDayOfWeek && rule.firstDayOfWeek !== 'mo') {
+    parts.push(`WKST=${rule.firstDayOfWeek.toUpperCase()}`);
+  }
   return `RRULE:${parts.join(';')}`;
 }
 
@@ -53,9 +67,13 @@ const address = (p: Participant) => p.calendarAddress ?? p.sendTo?.imip ?? (p.em
 function people(participants: Record<string, Participant> | null | undefined): string[] {
   return Object.values(participants ?? {}).flatMap((p) => {
     const uri = address(p);
-    if (!uri) return [];
+    if (!uri) {
+      return [];
+    }
     const name = p.name ? `;CN="${p.name.replaceAll('"', '')}"` : '';
-    if (p.roles?.owner) return [`ORGANIZER${name}:${uri}`];
+    if (p.roles?.owner) {
+      return [`ORGANIZER${name}:${uri}`];
+    }
     const status = (p.participationStatus ?? 'needs-action').toUpperCase();
     return [`ATTENDEE${name};PARTSTAT=${status}${p.expectReply ? ';RSVP=TRUE' : ''}:${uri}`];
   });
@@ -120,8 +138,11 @@ export function serializeIcs(events: JsEvent[], name: string): string {
   for (const e of events) {
     const uid = e.uid ?? e.id;
     lines.push(...vevent(e, uid));
-    for (const [id, override] of Object.entries(e.recurrenceOverrides ?? {}))
-      if (!override.excluded) lines.push(...vevent(e, uid, { id, override }));
+    for (const [id, override] of Object.entries(e.recurrenceOverrides ?? {})) {
+      if (!override.excluded) {
+        lines.push(...vevent(e, uid, { id, override }));
+      }
+    }
   }
   lines.push('END:VCALENDAR');
   return `${lines.map(fold).join('\r\n')}\r\n`;

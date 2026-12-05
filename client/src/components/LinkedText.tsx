@@ -22,12 +22,16 @@ export function LinkedText({ text, blocked = false }: Props) {
         rel="noopener noreferrer"
         className="text-fg-accent underline"
         onClick={(e) => {
-          if (!openLink) return;
+          if (!openLink) {
+            return;
+          }
           e.preventDefault();
           openLink(part.href, part.text, blocked);
         }}
         onAuxClick={(e) => {
-          if (!openLink || e.button !== 1) return;
+          if (!openLink || e.button !== 1) {
+            return;
+          }
           e.preventDefault();
           openLink(part.href, part.text, blocked);
         }}

@@ -21,7 +21,9 @@ export function diff(server: Map<string, Email>, local: Email[]): Change[] {
   for (const email of local) {
     seen.add(email.id);
     const before = server.get(email.id);
-    if (before === email) continue;
+    if (before === email) {
+      continue;
+    }
     if (!before) {
       changes.push({ type: 'create', email });
     } else if (!sameState(before, email)) {
@@ -29,7 +31,9 @@ export function diff(server: Map<string, Email>, local: Email[]): Change[] {
     }
   }
   for (const id of server.keys()) {
-    if (!seen.has(id)) changes.push({ type: 'destroy', id });
+    if (!seen.has(id)) {
+      changes.push({ type: 'destroy', id });
+    }
   }
   return changes;
 }
@@ -52,25 +56,47 @@ export interface EmailPatch {
 /** The patch that turns `before` into `after`. */
 export function patchOf(before: Email, after: Email): EmailPatch {
   const patch: EmailPatch = {};
-  if (before.read !== after.read) patch.read = after.read;
-  if (before.starred !== after.starred) patch.starred = after.starred;
-  if (Boolean(before.answered) !== Boolean(after.answered)) patch.answered = Boolean(after.answered);
-  if (Boolean(before.forwarded) !== Boolean(after.forwarded)) patch.forwarded = Boolean(after.forwarded);
-  if (before.folder !== after.folder) patch.folder = { from: before.folder, to: after.folder };
+  if (before.read !== after.read) {
+    patch.read = after.read;
+  }
+  if (before.starred !== after.starred) {
+    patch.starred = after.starred;
+  }
+  if (Boolean(before.answered) !== Boolean(after.answered)) {
+    patch.answered = Boolean(after.answered);
+  }
+  if (Boolean(before.forwarded) !== Boolean(after.forwarded)) {
+    patch.forwarded = Boolean(after.forwarded);
+  }
+  if (before.folder !== after.folder) {
+    patch.folder = { from: before.folder, to: after.folder };
+  }
   const add = after.labels.filter((l) => !before.labels.includes(l));
   const remove = before.labels.filter((l) => !after.labels.includes(l));
-  if (add.length > 0 || remove.length > 0) patch.labels = { add, remove };
+  if (add.length > 0 || remove.length > 0) {
+    patch.labels = { add, remove };
+  }
   return patch;
 }
 
 /** A message with a patch applied: the fields it names, nothing else. */
 export function applyPatch(email: Email, patch: EmailPatch): Email {
   const next = { ...email };
-  if (patch.read !== undefined) next.read = patch.read;
-  if (patch.starred !== undefined) next.starred = patch.starred;
-  if (patch.answered !== undefined) next.answered = patch.answered;
-  if (patch.forwarded !== undefined) next.forwarded = patch.forwarded;
-  if (patch.folder) next.folder = patch.folder.to;
+  if (patch.read !== undefined) {
+    next.read = patch.read;
+  }
+  if (patch.starred !== undefined) {
+    next.starred = patch.starred;
+  }
+  if (patch.answered !== undefined) {
+    next.answered = patch.answered;
+  }
+  if (patch.forwarded !== undefined) {
+    next.forwarded = patch.forwarded;
+  }
+  if (patch.folder) {
+    next.folder = patch.folder.to;
+  }
   if (patch.labels) {
     const { add, remove } = patch.labels;
     next.labels = [...email.labels.filter((l) => !remove.includes(l)), ...add.filter((l) => !email.labels.includes(l))];

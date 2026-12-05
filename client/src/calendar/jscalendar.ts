@@ -103,10 +103,14 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 /** The occurrence an iTIP message is about, as its series keys it: its RECURRENCE-ID, in the series' zone. */
 export function occurrenceOf(parsed: JsEvent, series: EventSeries): string | null {
-  if (!parsed.recurrenceId) return null;
+  if (!parsed.recurrenceId) {
+    return null;
+  }
   const id = parsed.recurrenceId.length === 10 ? `${parsed.recurrenceId}T00:00:00` : parsed.recurrenceId;
   const zone = parsed.recurrenceIdTimeZone ?? parsed.timeZone ?? null;
-  if (series.allDay || !zone || !series.timeZone || zone === series.timeZone) return id.slice(0, 19);
+  if (series.allDay || !zone || !series.timeZone || zone === series.timeZone) {
+    return id.slice(0, 19);
+  }
   const there = wallClock(instantOf(id.slice(0, 16), zone), series.timeZone);
   return `${there.getFullYear()}-${pad(there.getMonth() + 1)}-${pad(there.getDate())}T${pad(there.getHours())}:${pad(there.getMinutes())}:${id.slice(17, 19) || '00'}`;
 }
@@ -120,7 +124,9 @@ export function occurrenceAt(series: EventSeries, id: string | null, floatingZon
   const from = addDays(new Date(Math.min(...days)), -2);
   const to = addDays(new Date(Math.max(...days)), 3);
   const list = occurrences(series, from, to, floatingZone);
-  if (!id) return list.find((e) => e.occurrence === null || e.occurrence === series.start) ?? list[0] ?? null;
+  if (!id) {
+    return list.find((e) => e.occurrence === null || e.occurrence === series.start) ?? list[0] ?? null;
+  }
   return list.find((e) => e.occurrence === id) ?? null;
 }
 
@@ -143,7 +149,9 @@ export function invitationOf(
   // Still the occurrence it is about: an answer from it goes to that occurrence, never the series.
   const event =
     occurrenceAt(series, occurrence, floatingZone) ?? (fallback && occurrence ? { ...fallback, occurrence } : fallback);
-  if (!event) return null;
+  if (!event) {
+    return null;
+  }
   // Sent to the organizer: who answered what (a reply), or which time they would rather have (a counter).
   const answers =
     method === 'reply' || method === 'counter'
@@ -173,9 +181,11 @@ export function counterAccepted(parsed: JsEvent, stored: JsEvent, mine: string[]
   const occurrence = occurrenceOf(parsed, series);
   const proposer = addressOf(Object.values(parsed.participants ?? {}).find((p) => !p.roles?.owner)?.calendarAddress);
   const participants = structuredClone(stored.participants ?? {});
-  for (const p of Object.values(participants))
-    if (!p.roles?.owner && addressOf(p.calendarAddress ?? p.sendTo?.imip ?? p.email) !== proposer)
+  for (const p of Object.values(participants)) {
+    if (!p.roles?.owner && addressOf(p.calendarAddress ?? p.sendTo?.imip ?? p.email) !== proposer) {
       p.participationStatus = 'needs-action';
+    }
+  }
   const timing = { start: parsed.start, duration: parsed.duration ?? stored.duration ?? 'PT0S' };
   const sequence = (stored.sequence ?? 0) + 1;
   if (occurrence) {

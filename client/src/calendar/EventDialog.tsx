@@ -190,7 +190,9 @@ export function EventDialog({
   const ruleInvalid = repeat === 'custom' && rule?.end.kind === 'until' && rule.end.date < startDate;
   const chooseRepeat = (next: Repeat) => {
     setRepeat(next);
-    if (next === 'custom' && !rule && !keptAsIs) setRule(customFor(base));
+    if (next === 'custom' && !rule && !keptAsIs) {
+      setRule(customFor(base));
+    }
   };
   const [zone, setZone] = useState(initial.timeZone);
   const [floating, setFloating] = useState(initial.floating ?? false);
@@ -232,10 +234,13 @@ export function EventDialog({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || backwards || ruleInvalid || badAddress || !calendar) return;
+    if (!title.trim() || backwards || ruleInvalid || badAddress || !calendar) {
+      return;
+    }
     // Asked while the person acts: browsers refuse the question otherwise.
-    if (reminders.length > 0 && 'Notification' in window && Notification.permission === 'default')
+    if (reminders.length > 0 && 'Notification' in window && Notification.permission === 'default') {
       void Notification.requestPermission();
+    }
     onSave({
       calendar,
       title: title.trim(),
@@ -267,7 +272,9 @@ export function EventDialog({
   const addReminder = () => {
     const free = choices.filter((m) => !reminders.includes(m));
     const next = free.find((m) => m >= (allDay ? 900 : 30)) ?? free[0];
-    if (next !== undefined) setReminders([...reminders, next]);
+    if (next !== undefined) {
+      setReminders([...reminders, next]);
+    }
   };
   const blocked = reminders.length > 0 && 'Notification' in window && Notification.permission === 'denied';
 

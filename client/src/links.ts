@@ -32,17 +32,24 @@ export function parseMailto(href: string): Partial<Draft> {
   for (const pair of query.split('&')) {
     const [key, value = ''] = pair.split('=', 2);
     const name = key.toLowerCase();
-    if (name === 'to') draft.to = [...(draft.to ?? []), ...addresses(value)];
-    else if (name === 'cc') draft.cc = [...(draft.cc ?? []), ...addresses(value)];
-    else if (name === 'subject') draft.subject = safeDecode(value);
-    else if (name === 'body') draft.body = safeDecode(value);
+    if (name === 'to') {
+      draft.to = [...(draft.to ?? []), ...addresses(value)];
+    } else if (name === 'cc') {
+      draft.cc = [...(draft.cc ?? []), ...addresses(value)];
+    } else if (name === 'subject') {
+      draft.subject = safeDecode(value);
+    } else if (name === 'body') {
+      draft.body = safeDecode(value);
+    }
   }
   return draft;
 }
 
 /** Where a link of a message leads. The host comes out of the URL parser, in punycode (xn--) when not ASCII. */
 export function linkTarget(href: string): LinkTarget {
-  if (/^mailto:/i.test(href)) return { kind: 'mail', draft: parseMailto(href) };
+  if (/^mailto:/i.test(href)) {
+    return { kind: 'mail', draft: parseMailto(href) };
+  }
   try {
     const url = new URL(href);
     if (url.protocol === 'https:' || url.protocol === 'http:') {
@@ -61,7 +68,9 @@ const DOMAIN = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+\p{L}{2,
 /** The host a link's text names, when it reads like an address ("www.bank.example", "https://…"); null otherwise. */
 export function hostInText(text: string): string | null {
   const word = text.trim().replace(/[.,;:!?)]+$/, '');
-  if (!word || /\s/.test(word)) return null;
+  if (!word || /\s/.test(word)) {
+    return null;
+  }
   const candidate = /^[a-z][a-z\d+.-]*:\/\//i.test(word) ? word : `https://${word}`;
   try {
     const { hostname } = new URL(candidate);
@@ -92,8 +101,12 @@ const SCHEME = /^[a-z][a-z\d+.-]*:/i;
  */
 export function absoluteHref(href: string): string | null {
   const value = href.trim();
-  if (value.startsWith('#') || SCHEME.test(value)) return value;
-  if (value.startsWith('//')) return `https:${value}`;
+  if (value.startsWith('#') || SCHEME.test(value)) {
+    return value;
+  }
+  if (value.startsWith('//')) {
+    return `https:${value}`;
+  }
   const host = value.split(/[/?#]/)[0];
   return DOMAIN.test(host) ? `https://${value}` : null;
 }
@@ -114,7 +127,9 @@ export function findLinks(text: string): (string | { text: string; href: string 
     const keep = trailing.startsWith(')') && found.includes('(') ? 1 : 0;
     found = found.slice(0, found.length - trailing.length + keep);
     const start = match.index;
-    if (start > last) parts.push(text.slice(last, start));
+    if (start > last) {
+      parts.push(text.slice(last, start));
+    }
     const href = /^https?:/i.test(found)
       ? found
       : found.includes('@') && !found.startsWith('www.')
@@ -123,7 +138,9 @@ export function findLinks(text: string): (string | { text: string; href: string 
     parts.push({ text: found, href });
     last = start + found.length;
   }
-  if (last < text.length) parts.push(text.slice(last));
+  if (last < text.length) {
+    parts.push(text.slice(last));
+  }
   return parts;
 }
 
@@ -169,7 +186,9 @@ const TRACKING = new Set([
 
 /** A web link without its tracking parameters (TRACKING, utm_*); any other link as it is. */
 export function stripTracking(href: string): string {
-  if (!/^https?:/i.test(href)) return href;
+  if (!/^https?:/i.test(href)) {
+    return href;
+  }
   try {
     const url = new URL(href);
     const names = [...url.searchParams.keys()];
@@ -177,8 +196,12 @@ export function stripTracking(href: string): string {
       const lower = name.toLowerCase();
       return lower.startsWith('utm_') || TRACKING.has(lower);
     });
-    if (tracking.length === 0) return href;
-    for (const name of tracking) url.searchParams.delete(name);
+    if (tracking.length === 0) {
+      return href;
+    }
+    for (const name of tracking) {
+      url.searchParams.delete(name);
+    }
     return url.href;
   } catch {
     return href;

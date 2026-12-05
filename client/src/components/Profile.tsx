@@ -57,13 +57,17 @@ export function ProfileProvider({ api, children }: { api: PersonalApi; children:
 }
 
 async function thumbnail(file: File) {
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw Error();
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw Error();
+  }
   const bitmap = await createImageBitmap(file);
   try {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 160;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw Error();
+    if (!ctx) {
+      throw Error();
+    }
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, 160, 160);
     const side = Math.min(bitmap.width, bitmap.height);
@@ -106,7 +110,9 @@ function ProfileForm({ initial, save }: { initial: Profile; save: (profile: Prof
             onChange={async (e) => {
               const file = e.target.files?.[0];
               e.target.value = '';
-              if (!file) return;
+              if (!file) {
+                return;
+              }
               setBusy(true);
               setError('');
               try {

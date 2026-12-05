@@ -51,32 +51,50 @@ function test(condition: FilterRule['conditions'][number]): string {
 
 function rule(r: FilterRule, build: Build): string | null {
   const conditions = r.conditions.filter((c) => c.value.trim());
-  if (conditions.length === 0) return null;
+  if (conditions.length === 0) {
+    return null;
+  }
   const tests = conditions.map(test);
   const when = tests.length === 1 ? tests[0] : `${r.match === 'all' ? 'allof' : 'anyof'}(${tests.join(', ')})`;
   const actions: string[] = [];
-  if (r.markRead) actions.push('addflag "\\\\Seen";');
-  if (r.star) actions.push('addflag "\\\\Flagged";');
+  if (r.markRead) {
+    actions.push('addflag "\\\\Seen";');
+  }
+  if (r.star) {
+    actions.push('addflag "\\\\Flagged";');
+  }
   const label = r.label ? build.target(r.label) : null;
   // A copy: the message stays where it goes, with the label too.
-  if (label) actions.push(`fileinto :copy :mailboxid ${quote(label.id)} ${quote(label.name)};`);
+  if (label) {
+    actions.push(`fileinto :copy :mailboxid ${quote(label.id)} ${quote(label.name)};`);
+  }
   const folder = r.moveTo ? build.target(r.moveTo) : null;
-  if (folder) actions.push(`fileinto :mailboxid ${quote(folder.id)} ${quote(folder.name)};`);
-  if (actions.length === 0) return null;
+  if (folder) {
+    actions.push(`fileinto :mailboxid ${quote(folder.id)} ${quote(folder.name)};`);
+  }
+  if (actions.length === 0) {
+    return null;
+  }
   // Flags stay for what follows: the inbox keeps the message read, or starred, as the label does.
-  if (r.stop) actions.push('stop;');
+  if (r.stop) {
+    actions.push('stop;');
+  }
   return `if ${when} {\n${actions.map((a) => `  ${a}`).join('\n')}\n}`;
 }
 
 function vacation(v: Vacation, zone: string): string | null {
-  if (!v.enabled || !v.text.trim()) return null;
+  if (!v.enabled || !v.text.trim()) {
+    return null;
+  }
   const subject = v.subject.trim() ? `:subject ${quote(v.subject.trim())} ` : '';
   const reply = `vacation :days 1 ${subject}${quote(v.text)};`;
   const days = [
     ...(v.from ? [`currentdate :zone ${quote(zone)} :value "ge" "date" ${quote(v.from)}`] : []),
     ...(v.until ? [`currentdate :zone ${quote(zone)} :value "le" "date" ${quote(v.until)}`] : []),
   ];
-  if (days.length === 0) return reply;
+  if (days.length === 0) {
+    return reply;
+  }
   return `if ${days.length === 1 ? days[0] : `allof(${days.join(', ')})`} {\n  ${reply}\n}`;
 }
 
@@ -85,7 +103,9 @@ export function buildScript(state: SieveState, build: Build): string | null {
   const parts = [vacation(state.vacation, build.zone), ...state.rules.map((r) => rule(r, build))].filter(
     (part): part is string => part !== null,
   );
-  if (parts.length === 0) return null;
+  if (parts.length === 0) {
+    return null;
+  }
   const require = ['fileinto', 'mailboxid', 'copy', 'imap4flags', 'vacation', 'date', 'relational'];
   return [
     `${HEADER}${JSON.stringify(state)}`,
@@ -100,7 +120,9 @@ export function buildScript(state: SieveState, build: Build): string | null {
 /** What a script Amana wrote holds; null for another's. */
 export function readScript(text: string): SieveState | null {
   const first = text.split('\n', 1)[0];
-  if (!first.startsWith(HEADER)) return null;
+  if (!first.startsWith(HEADER)) {
+    return null;
+  }
   try {
     const state = JSON.parse(first.slice(HEADER.length)) as Partial<SieveState>;
     return {

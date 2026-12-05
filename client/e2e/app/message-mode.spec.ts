@@ -46,7 +46,9 @@ test('turning "Group by conversation" off lists each message on a row of its own
     await settings.getByRole('button', { name: 'Fermer' }).click();
     const backdrop = page.getByRole('button', { name: 'Fermer le menu' });
     const box = (await backdrop.isVisible()) ? await backdrop.boundingBox() : null;
-    if (box) await backdrop.click({ position: { x: box.width - 8, y: box.height / 2 } });
+    if (box) {
+      await backdrop.click({ position: { x: box.width - 8, y: box.height / 2 } });
+    }
   };
 
   await toggle(false);
@@ -84,7 +86,9 @@ test('archiving one message of a conversation leaves the others where they are, 
   // On small screens, a message opened takes the list's place: back to it.
   const back = mailbox.reader.getByRole('button', { name: 'Retour' });
   const toList = async () => {
-    if (await back.isVisible()) await back.click();
+    if (await back.isVisible()) {
+      await back.click();
+    }
   };
   await toList();
   await expect(mailbox.row(REPORT)).toHaveCount(1);

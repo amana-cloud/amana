@@ -27,10 +27,18 @@ export function adjustCounts(
   const present = new Set<string>();
   for (const email of current) {
     present.add(email.id);
-    if (baseline.get(email.id) !== email) changed.add(row(email));
+    if (baseline.get(email.id) !== email) {
+      changed.add(row(email));
+    }
   }
-  for (const [id, email] of baseline) if (!present.has(id)) changed.add(row(email));
-  if (changed.size === 0) return counts;
+  for (const [id, email] of baseline) {
+    if (!present.has(id)) {
+      changed.add(row(email));
+    }
+  }
+  if (changed.size === 0) {
+    return counts;
+  }
 
   const before = groupThreads(
     [...baseline.values()].filter((e) => changed.has(row(e))),

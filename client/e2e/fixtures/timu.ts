@@ -28,7 +28,9 @@ export async function timu(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`Timu ${path} as ${username}: ${response.status} ${await response.text()}`);
+  if (!response.ok) {
+    throw new Error(`Timu ${path} as ${username}: ${response.status} ${await response.text()}`);
+  }
   const text = await response.text();
   return text ? JSON.parse(text) : null;
 }

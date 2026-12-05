@@ -24,7 +24,9 @@ export function Modal({ label, onClose, children, placement = 'center', classNam
   // and a programmatic close() would fire "close" (and onClose) once more.
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
     // showModal() focuses the first focusable element (often the close button):
     // a field marked data-autofocus takes precedence.
     dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
@@ -44,7 +46,9 @@ export function Modal({ label, onClose, children, placement = 'center', classNam
       )}
       onClose={onClose}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
       }}
     >
       <div className="flex max-h-[inherit] flex-col">{children}</div>

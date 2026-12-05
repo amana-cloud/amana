@@ -31,7 +31,9 @@ export function useAddressBook(
   }, []);
 
   useEffect(() => {
-    if (!api || !active || read === version) return;
+    if (!api || !active || read === version) {
+      return;
+    }
     setRead(version);
     api.list().then(setCards, (error) => console.warn('Contacts unavailable', error));
     api.directory().then(setDirectory, (error) => console.warn('Directory unavailable', error));

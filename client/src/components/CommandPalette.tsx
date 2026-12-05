@@ -35,7 +35,9 @@ export function CommandPalette({ commands, onSearch, onClose }: Props) {
       return words.every((w) => haystack.includes(w));
     });
     const query = text.trim();
-    if (!query) return matches;
+    if (!query) {
+      return matches;
+    }
     const search: Command = {
       id: 'search',
       group: t.searchGroup,

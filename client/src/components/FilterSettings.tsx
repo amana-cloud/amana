@@ -35,7 +35,9 @@ export function FilterSettings({ api, labels, query }: Props) {
   const [rules, setRules] = useState<FilterRule[] | 'loading' | 'failed'>('loading');
   const [error, setError] = useState(false);
   const [seed] = useState(() => {
-    if (query === undefined) return null;
+    if (query === undefined) {
+      return null;
+    }
     const rule = newRule();
     const { conditions, match, partial } = filterFromSearch(query);
     return { rule: { ...rule, match, conditions: conditions.length ? conditions : rule.conditions }, partial };
@@ -48,7 +50,9 @@ export function FilterSettings({ api, labels, query }: Props) {
       (list) => current && setRules(list),
       (failure) => {
         console.error(failure);
-        if (current) setRules('failed');
+        if (current) {
+          setRules('failed');
+        }
       },
     );
     return () => {
@@ -56,8 +60,12 @@ export function FilterSettings({ api, labels, query }: Props) {
     };
   }, [api]);
 
-  if (rules === 'loading') return null;
-  if (rules === 'failed') return <p className="text-fg-danger m-0 text-sm">{t.filtersLoadFailed}</p>;
+  if (rules === 'loading') {
+    return null;
+  }
+  if (rules === 'failed') {
+    return <p className="text-fg-danger m-0 text-sm">{t.filtersLoadFailed}</p>;
+  }
 
   const save = (next: FilterRule[]) => {
     const before = rules;
@@ -182,8 +190,12 @@ function FilterDialog({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const conditions = rule.conditions.filter((c) => c.value.trim());
-    if (conditions.length === 0) return setProblem(t.filterNeedsCondition);
-    if (!rule.markRead && !rule.star && !rule.label && !rule.moveTo) return setProblem(t.filterNeedsAction);
+    if (conditions.length === 0) {
+      return setProblem(t.filterNeedsCondition);
+    }
+    if (!rule.markRead && !rule.star && !rule.label && !rule.moveTo) {
+      return setProblem(t.filterNeedsAction);
+    }
     onSave({ ...rule, conditions: conditions.map((c) => ({ ...c, value: c.value.trim() })) });
   };
 

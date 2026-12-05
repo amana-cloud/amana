@@ -19,8 +19,11 @@ export function collectContacts(emails: Email[], me: Contact, now = Date.now()):
     for (const contact of [email.from, ...email.to, ...(email.cc ?? []), ...(email.bcc ?? [])]) {
       const key = contact.email.toLowerCase();
       const entry = seen.get(key);
-      if (entry) entry.weight += weight;
-      else seen.set(key, { contact, weight });
+      if (entry) {
+        entry.weight += weight;
+      } else {
+        seen.set(key, { contact, weight });
+      }
     }
   }
   seen.delete(me.email.toLowerCase());
@@ -52,14 +55,20 @@ const words = (value: string) => normalize(value).split(/[\s.@_+'’-]+/);
  */
 export function suggestContacts(contacts: Contact[], text: string, exclude: Contact[], limit = 6): Contact[] {
   const query = normalize(text.trim());
-  if (!query) return [];
+  if (!query) {
+    return [];
+  }
   const starts: Contact[] = [];
   const contains: Contact[] = [];
   for (const contact of contacts) {
-    if (exclude.some((c) => sameAddress(c, contact))) continue;
+    if (exclude.some((c) => sameAddress(c, contact))) {
+      continue;
+    }
     if ([...words(contact.name), ...words(contact.email)].some((word) => word.startsWith(query))) {
       starts.push(contact);
-      if (starts.length === limit) break;
+      if (starts.length === limit) {
+        break;
+      }
     } else if (normalize(contact.name).includes(query) || contact.email.toLowerCase().includes(query)) {
       contains.push(contact);
     }

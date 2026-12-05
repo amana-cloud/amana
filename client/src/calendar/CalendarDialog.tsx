@@ -19,7 +19,9 @@ export function CalendarDialog({ calendar, taken, onSave, onClose }: Props) {
   const title = calendar ? t.editCalendar(calendar.name) : t.newCalendar;
   const [name, setName] = useState(calendar?.name ?? '');
   const [color, setColor] = useState(() => {
-    if (calendar) return colorOf(calendar);
+    if (calendar) {
+      return colorOf(calendar);
+    }
     const used = new Set(taken.map((c) => c.toLowerCase()));
     return CALENDAR_COLORS.find((c) => !used.has(c)) ?? CALENDAR_COLORS[0];
   });
@@ -28,7 +30,9 @@ export function CalendarDialog({ calendar, taken, onSave, onClose }: Props) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (name.trim()) onSave(name.trim(), color);
+    if (name.trim()) {
+      onSave(name.trim(), color);
+    }
   };
 
   return (

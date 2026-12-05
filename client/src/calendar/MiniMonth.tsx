@@ -23,7 +23,9 @@ export function MiniMonth({ today, selected, week, onPick }: Props) {
   const [followed, setFollowed] = useState(selected);
   if (!sameDay(followed, selected)) {
     setFollowed(selected);
-    if (!sameMonth(month, selected)) setMonth(monthOf(selected));
+    if (!sameMonth(month, selected)) {
+      setMonth(monthOf(selected));
+    }
   }
 
   const title = new Intl.DateTimeFormat(lang, { month: 'long', year: 'numeric' }).format(month);

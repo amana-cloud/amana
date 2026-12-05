@@ -45,8 +45,11 @@ function storedDestroys(accountId: string): string[] {
 
 function storeDestroys(accountId: string, ids: Set<string>) {
   try {
-    if (ids.size === 0) localStorage.removeItem(destroysKey(accountId));
-    else localStorage.setItem(destroysKey(accountId), JSON.stringify([...ids]));
+    if (ids.size === 0) {
+      localStorage.removeItem(destroysKey(accountId));
+    } else {
+      localStorage.setItem(destroysKey(accountId), JSON.stringify([...ids]));
+    }
   } catch {
     // Not kept: sent as the page closes, as best it can.
   }
@@ -117,26 +120,38 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     try {
       const box = await source.load();
       // Another refresh started meanwhile: its result is the newer one.
-      if (started !== lastRefresh.current) return;
+      if (started !== lastRefresh.current) {
+        return;
+      }
       // Messages about to be deleted stay hidden.
       const loaded = box.emails.filter((e) => !pendingDestroy.current.has(e.id));
       // Messages with a change on its way keep it (the server doesn't have it yet), as do those
       // whose change was acknowledged after this refresh started (it may have read them before).
       const waiting = new Set(queue.current.flatMap((p) => p.changes.map(idOf)));
       for (const [id, at] of written.current) {
-        if (at > started) waiting.add(id);
-        else written.current.delete(id);
+        if (at > started) {
+          waiting.add(id);
+        } else {
+          written.current.delete(id);
+        }
       }
       const next = byId(loaded);
-      if ([...waiting].some((id) => next.has(id))) setAside.current = true;
+      if ([...waiting].some((id) => next.has(id))) {
+        setAside.current = true;
+      }
       for (const id of waiting) {
         const sent = server.current.get(id);
-        if (sent) next.set(id, sent);
-        else next.delete(id);
+        if (sent) {
+          next.set(id, sent);
+        } else {
+          next.delete(id);
+        }
       }
       server.current = next;
       setEmails((local) => {
-        if (waiting.size === 0) return loaded;
+        if (waiting.size === 0) {
+          return loaded;
+        }
         const mine = byId(local.filter((e) => waiting.has(e.id)));
         const kept = loaded.filter((e) => !waiting.has(e.id) || mine.has(e.id)).map((e) => mine.get(e.id) ?? e);
         const present = new Set(kept.map((e) => e.id));
@@ -163,16 +178,22 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     (changes: Change[]) => {
       let settled = false;
       for (const change of changes) {
-        if (change.type === 'destroy') settled = unsentDestroys.current.delete(change.id) || settled;
+        if (change.type === 'destroy') {
+          settled = unsentDestroys.current.delete(change.id) || settled;
+        }
       }
-      if (settled) keepDestroys();
+      if (settled) {
+        keepDestroys();
+      }
     },
     [keepDestroys],
   );
 
   /** Sends the queue, in order, until it is empty or the server can't take its first change for now. */
   const send = useCallback(async () => {
-    if (sending.current) return;
+    if (sending.current) {
+      return;
+    }
     sending.current = true;
     window.clearTimeout(retryTimer.current);
     try {
@@ -201,7 +222,11 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
           const refused = error instanceof PartlyRefusedError ? new Set(error.ids) : null;
           const failed = refused ? pending.changes.filter((c) => refused.has(idOf(c))) : pending.changes;
           const at = ++clock.current;
-          for (const change of pending.changes) if (!failed.includes(change)) written.current.set(idOf(change), at);
+          for (const change of pending.changes) {
+            if (!failed.includes(change)) {
+              written.current.set(idOf(change), at);
+            }
+          }
           errorRef.current(error, failed);
           refresh();
           continue;
@@ -209,9 +234,13 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
         queue.current.shift();
         settleDestroys(pending.changes);
         const at = ++clock.current;
-        for (const change of pending.changes) written.current.set(idOf(change), at);
+        for (const change of pending.changes) {
+          written.current.set(idOf(change), at);
+        }
         // Created messages get their server id (and sent ones their place in "Sent") on reload.
-        if (pending.changes.some((c) => c.type === 'create')) refresh();
+        if (pending.changes.some((c) => c.type === 'create')) {
+          refresh();
+        }
       }
       // Everything acknowledged: what a refresh set aside meanwhile is read again.
       if (setAside.current) {
@@ -241,7 +270,9 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
   // The deletions the last visit could not send: sent now.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, on opening.
   useEffect(() => {
-    if (leftover.size === 0) return;
+    if (leftover.size === 0) {
+      return;
+    }
     enqueue([...leftover].map((id): Change => ({ type: 'destroy', id })));
   }, []);
 
@@ -251,7 +282,9 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
   useEffect(() => {
     const flush = () => {
       const ids = [...pendingDestroy.current.keys()];
-      for (const timer of pendingDestroy.current.values()) window.clearTimeout(timer);
+      for (const timer of pendingDestroy.current.values()) {
+        window.clearTimeout(timer);
+      }
       pendingDestroy.current.clear();
       // Created messages are left out: sent twice, they would be there twice.
       const waiting = queue.current.flatMap((p) => p.changes).filter((c) => c.type !== 'create');
@@ -259,15 +292,21 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       let budget = KEEPALIVE_BUDGET;
       let part: Change[] = [];
       const send = () => {
-        if (part.length > 0) source.push(part, { keepalive: true }).catch(() => {});
+        if (part.length > 0) {
+          source.push(part, { keepalive: true }).catch(() => {});
+        }
         part = [];
       };
       for (const change of changes) {
         const size = sizeOf(change);
-        if (size > budget) break;
+        if (size > budget) {
+          break;
+        }
         budget -= size;
         part.push(change);
-        if (part.length === KEEPALIVE_PART) send();
+        if (part.length === KEEPALIVE_PART) {
+          send();
+        }
       }
       send();
     };
@@ -282,7 +321,9 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
   // down, or the browser held it back), so the server state is read again.
   useEffect(() => {
     const catchUp = () => {
-      if (document.visibilityState === 'visible') refresh();
+      if (document.visibilityState === 'visible') {
+        refresh();
+      }
     };
     window.addEventListener('online', catchUp);
     document.addEventListener('visibilitychange', catchUp);
@@ -311,7 +352,9 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       if (change.type === 'destroy') {
         const email = server.current.get(change.id);
         // Drafts are replaced or discarded without undo: delete them right away.
-        if (email?.folder === 'drafts') return true;
+        if (email?.folder === 'drafts') {
+          return true;
+        }
         const timer = window.setTimeout(() => {
           pendingDestroy.current.delete(change.id);
           enqueue([change]);
@@ -332,7 +375,9 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       return true;
     });
     server.current = byId(emails);
-    if (changes.length > 0) enqueue(changes);
+    if (changes.length > 0) {
+      enqueue(changes);
+    }
   }, [emails, enqueue, keepDestroys]);
 
   /**
@@ -343,13 +388,19 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
     previousId: string | undefined,
     message: Email | null,
   ): Promise<{ id: string | null; complete: boolean }> => {
-    if (!message && !previousId) return { id: null, complete: true };
+    if (!message && !previousId) {
+      return { id: null, complete: true };
+    }
     const id = message ? ((await source.push([{ type: 'create', email: message }]))[message.id] ?? message.id) : null;
     try {
-      if (previousId) await source.push([{ type: 'destroy', id: previousId }]);
+      if (previousId) {
+        await source.push([{ type: 'destroy', id: previousId }]);
+      }
       return { id, complete: true };
     } catch (error) {
-      if (!message) throw error;
+      if (!message) {
+        throw error;
+      }
       // The new message already exists. Report the cleanup failure without retrying submission.
       errorRef.current(error, []);
       return { id, complete: false };
@@ -365,9 +416,13 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
    */
   const merge = useCallback((loaded: Email[]) => {
     const kept = loaded.filter((e) => !pendingDestroy.current.has(e.id) && !server.current.has(e.id));
-    if (kept.length === 0) return;
+    if (kept.length === 0) {
+      return;
+    }
     // Known to the server: not local edits to push.
-    for (const email of kept) server.current.set(email.id, email);
+    for (const email of kept) {
+      server.current.set(email.id, email);
+    }
     setEmails((list) => {
       const present = new Set(list.map((e) => e.id));
       const added = kept.filter((e) => !present.has(e.id));
@@ -391,8 +446,12 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       const waiting = new Set(queue.current.flatMap((p) => p.changes.map(idOf)));
       const wanted = new Set(list.filter((e) => !threads.has(thread(e)) || keep(e) || waiting.has(e.id)).map(thread));
       const gone = new Set(list.filter((e) => !wanted.has(thread(e))).map((e) => e.id));
-      if (gone.size === 0) return gone;
-      for (const id of gone) server.current.delete(id);
+      if (gone.size === 0) {
+        return gone;
+      }
+      for (const id of gone) {
+        server.current.delete(id);
+      }
       source.forget?.([...gone]);
       setEmails((current) => current.filter((e) => !gone.has(e.id)));
       return gone;
@@ -409,13 +468,17 @@ export function useMailbox(source: MailSource, initial: Mailbox, onError: Mailbo
       const cache = textCache.current;
       const missing = messages.filter((m) => m.body === undefined && !cache.has(m.id)).map((m) => m.id);
       if (missing.length > 0) {
-        for (const [id, text] of Object.entries(await source.texts(missing))) cache.set(id, text);
+        for (const [id, text] of Object.entries(await source.texts(missing))) {
+          cache.set(id, text);
+        }
       }
       return Object.fromEntries(
         messages.map((m) => {
           const text = m.body ?? cache.get(m.id);
           // Gone from the server meanwhile: said, rather than shown empty.
-          if (text === undefined) throw new Error(`No text for message ${m.id}`);
+          if (text === undefined) {
+            throw new Error(`No text for message ${m.id}`);
+          }
           return [m.id, text];
         }),
       );

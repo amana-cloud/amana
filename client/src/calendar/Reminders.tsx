@@ -91,7 +91,9 @@ export function Reminders({ api }: { api: CalendarApi }) {
     const due = pending.current.filter(
       (d) => d.at <= now && d.at > now - GRACE && shown[d.key] !== d.at && endOf(d.event, zone) > now,
     );
-    if (due.length === 0) return;
+    if (due.length === 0) {
+      return;
+    }
     reminderShown(
       due.map((d) => ({
         key: `${d.key}:${d.at}`,
@@ -117,7 +119,9 @@ export function Reminders({ api }: { api: CalendarApi }) {
     ]);
   }, [now, t, lang]);
 
-  if (active.length === 0) return null;
+  if (active.length === 0) {
+    return null;
+  }
   const zone = savedZone() ?? deviceZone();
   return (
     <section

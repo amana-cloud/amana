@@ -71,7 +71,9 @@ const ALL = new RegExp(`^(?:\\s*${prefixOf([...REPLY_PREFIXES, ...FORWARD_PREFIX
  * the same kind already, in whatever language ("AW: ", "TR : "), so they never pile up.
  */
 export function formatSubject(subject: string, kind: 'reply' | 'forward'): string {
-  if (STARTS[kind].test(subject)) return subject;
+  if (STARTS[kind].test(subject)) {
+    return subject;
+  }
   return `${kind === 'reply' ? 'Re' : 'Fwd'}: ${subject.trim()}`;
 }
 

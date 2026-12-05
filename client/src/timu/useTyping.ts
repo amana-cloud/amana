@@ -11,8 +11,9 @@ export function useTyping(api: TimuApi, id: string, thread?: string, me?: string
       setTyping([...expiry.keys()]);
     };
     const unsubscribe = api.subscribe((event) => {
-      if (event.kind !== 'typing' || event.conversation_id !== id || event.parent_id !== thread || event.typer === me)
+      if (event.kind !== 'typing' || event.conversation_id !== id || event.parent_id !== thread || event.typer === me) {
         return;
+      }
       if (!event.active) {
         forget(event.typer);
         return;
@@ -26,7 +27,9 @@ export function useTyping(api: TimuApi, id: string, thread?: string, me?: string
     });
     return () => {
       unsubscribe();
-      for (const timer of expiry.values()) clearTimeout(timer);
+      for (const timer of expiry.values()) {
+        clearTimeout(timer);
+      }
     };
   }, [api, id, thread, me]);
 
@@ -38,7 +41,9 @@ export function useTyping(api: TimuApi, id: string, thread?: string, me?: string
   };
   const stop = () => {
     clearTimeout(idle.current);
-    if (!last.current) return;
+    if (!last.current) {
+      return;
+    }
     last.current = 0;
     signal(false);
   };

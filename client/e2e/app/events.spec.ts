@@ -18,11 +18,15 @@ test('the week shows the events of the calendars ticked', async ({ page, isMobil
   await expect(page.getByTestId('all-day').getByText('Salon du numérique')).toBeVisible();
 
   // On small screens, the calendars are in the side panel, opened from the menu.
-  if (isMobile) await grid.getByRole('button', { name: 'Menu' }).click();
+  if (isMobile) {
+    await grid.getByRole('button', { name: 'Menu' }).click();
+  }
   // Its name, a label: the box itself is drawn over a hidden input.
   await page.getByRole('complementary').getByText('Équipe', { exact: true }).click();
   await expect(page.getByRole('checkbox', { name: /^Équipe/ })).not.toBeChecked();
-  if (isMobile) await page.getByRole('button', { name: 'Fermer le menu' }).click({ position: { x: 340, y: 400 } });
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Fermer le menu' }).click({ position: { x: 340, y: 400 } });
+  }
   await expect(grid.getByText('Point d’équipe')).toBeHidden();
   await expect(grid.getByText('Revue de la maquette avec Léa')).toBeVisible();
 });

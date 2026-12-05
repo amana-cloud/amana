@@ -32,19 +32,29 @@ const PUSHED = 'amanaPushed';
 
 export function parseAdminPath(path: string): AdminRoute | null {
   const parts = path.replace(/\/+$/, '').split('/').slice(1);
-  if (parts[0] !== 'admin') return null;
+  if (parts[0] !== 'admin') {
+    return null;
+  }
   const section: AdminSection = parts[1] === 'groups' || parts[1] === 'domains' ? parts[1] : 'users';
   const target = parts[2] ? decodeURIComponent(parts[2]) : null;
-  if (!target) return { section, dialog: null };
+  if (!target) {
+    return { section, dialog: null };
+  }
   const kind = ({ users: 'user', groups: 'group', domains: 'domain' } as const)[section];
-  if (target === 'new') return { section, dialog: { kind: `create-${kind}` } };
+  if (target === 'new') {
+    return { section, dialog: { kind: `create-${kind}` } };
+  }
   return { section, dialog: { kind, id: target } };
 }
 
 export function adminPath({ section, dialog }: AdminRoute): string {
   const base = `${BASE}/${section}`;
-  if (!dialog) return base;
-  if ('id' in dialog) return `${base}/${encodeURIComponent(dialog.id)}`;
+  if (!dialog) {
+    return base;
+  }
+  if ('id' in dialog) {
+    return `${base}/${encodeURIComponent(dialog.id)}`;
+  }
   return `${base}/new`;
 }
 

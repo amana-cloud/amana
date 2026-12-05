@@ -28,7 +28,9 @@ export default function CallRoom({ session, name, leave }: Props) {
   }, []);
   const deviceFailed = useCallback(() => setError('device'), []);
   const deviceChanged = useCallback((_enabled: boolean, userInitiated: boolean) => {
-    if (userInitiated) setError(null);
+    if (userInitiated) {
+      setError(null);
+    }
   }, []);
   return (
     <section className="timu-call" aria-label={session.title}>
@@ -39,8 +41,11 @@ export default function CallRoom({ session, name, leave }: Props) {
         video={false}
         onConnected={() => setError((current) => (current === 'connection' ? null : current))}
         onDisconnected={(reason) => {
-          if (reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.DUPLICATE_IDENTITY) leave();
-          else setError('connection');
+          if (reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.DUPLICATE_IDENTITY) {
+            leave();
+          } else {
+            setError('connection');
+          }
         }}
         onMediaDeviceFailure={deviceFailed}
         onError={handleError}
