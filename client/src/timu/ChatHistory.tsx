@@ -6,17 +6,25 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus } from 'lucide-react';
+import { MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
 import { MessageFiles, type Pending, PendingFiles } from './Attachments';
-import { type ChatMessage, MAX_ATTACHMENTS, nextPage, type Reaction, type TimuApi, UploadError } from './api';
+import {
+  type ChatMessage,
+  MAX_ATTACHMENTS,
+  nextPage,
+  type QuotedMessage,
+  type Reaction,
+  type TimuApi,
+  UploadError,
+} from './api';
 import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
 import { PersonAvatar as Avatar } from './PersonAvatar';
-
 import { useTyping } from './useTyping';
+import { VoiceRecorder } from './VoiceRecorder';
 
 /** The reactions offered on a message. */
 const REACTIONS = ['👍', '❤️', '😂', '🎉', '👀', '🙏', '✅', '🔥'];
@@ -31,6 +39,8 @@ interface Props {
   placeholder: string;
   badge: ReactNode;
   body: string;
+  quote?: QuotedMessage;
+  setQuote: (quote?: QuotedMessage) => void;
   setBody: (text: string) => void;
   person: (id: string) => Contact;
   /** The other members, who can be named with @. */
@@ -41,7 +51,7 @@ interface Props {
   thread?: string;
   target?: { id: string } | null;
   /** Opens a message's thread (the conversation only). */
-  onReply?: (message: ChatMessage) => void;
+  onOpenThread?: (message: ChatMessage) => void;
 }
 
 export function ChatHistory({
@@ -52,12 +62,14 @@ export function ChatHistory({
   badge,
   person,
   body,
+  quote,
+  setQuote,
   setBody,
   members,
   me,
   thread,
   target,
-  onReply,
+  onOpenThread,
 }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
@@ -159,6 +171,9 @@ export function ChatHistory({
       reaction.emoji,
     );
   /** The files attached to the message being written, and whether some are being dragged over it. */
+  const sendRecording = useRef<() => void>(null);
+  const [recording, setRecording] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [files, setFiles] = useState<Pending[]>([]);
   const [dropping, setDropping] = useState(false);
   const [tooMany, setTooMany] = useState(false);
@@ -185,19 +200,16 @@ export function ChatHistory({
   };
   const ready = files.flatMap((f) => (f.attachment ? [f.attachment.id] : []));
   const uploading = files.some((f) => !f.attachment && !f.error);
-  type Outgoing = { text: string; files: Pending[]; key: string };
+  type Outgoing = { text: string; files: Pending[]; voice?: File; quote?: QuotedMessage; key: string };
   const mutationKey = ['send-message', id, thread ?? null];
   const send = useMutation({
     mutationKey,
     scope: { id: JSON.stringify(mutationKey) },
-    mutationFn: ({ text, files }: Outgoing) =>
-      api.send(
-        id,
-        text,
-        mentionsIn(text, members),
-        thread,
-        files.flatMap((f) => (f.attachment ? [f.attachment.id] : [])),
-      ),
+    mutationFn: async ({ text, files, voice, quote }: Outgoing) => {
+      const ids = files.flatMap((f) => (f.attachment ? [f.attachment.id] : []));
+      if (voice) ids.push((await api.upload(id, voice)).id);
+      return api.send(id, text, mentionsIn(text, members), thread, ids, quote?.id);
+    },
     onSuccess: async (message) => {
       const key = thread ? repliesKey : ['messages', id];
       const fetching = client.isFetching({ queryKey: key, exact: true });
@@ -230,7 +242,26 @@ export function ChatHistory({
     if (tail && nearEnd.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [tail]);
   const tooLong = new TextEncoder().encode(body).length > 16 * 1024;
-  const sendable = (!!body.trim() || ready.length > 0) && !uploading && !tooLong;
+  const sendable =
+    (voiceActive ? recording && files.length < MAX_ATTACHMENTS : !!body.trim() || ready.length > 0) &&
+    !uploading &&
+    !tooLong;
+  const submitDraft = (voice?: File) => {
+    nearEnd.current = true;
+    typing.stop();
+    send.mutate({ text: body, files, voice, quote, key: crypto.randomUUID() });
+    setBody('');
+    setQuote(undefined);
+    setFiles([]);
+    setTooMany(false);
+    setSuggest(null);
+  };
+  const citation = (source: QuotedMessage) => (
+    <blockquote className="timu-quote">
+      <strong>{t.timuInReplyTo(person(source.author_subject).name)}</strong>
+      <span className="timu-quote-excerpt">{source.excerpt || t.timuAttachments}</span>
+    </blockquote>
+  );
   const today = new Date().toDateString();
   return (
     <>
@@ -343,14 +374,33 @@ export function ChatHistory({
                       >
                         <SmilePlus size={15} aria-hidden="true" />
                       </button>
-                      {onReply && (
+                      <button
+                        type="button"
+                        className="timu-labelled-action"
+                        aria-label={t.timuReplyTo(author.name)}
+                        title={t.timuReply}
+                        onClick={() => {
+                          setQuote({
+                            id: m.id,
+                            author_subject: m.author_subject,
+                            excerpt: m.body.slice(0, 160) || m.attachments?.[0]?.name || '',
+                          });
+                          input.current?.focus();
+                        }}
+                      >
+                        <Reply size={15} aria-hidden="true" />
+                        <span>{t.timuReply}</span>
+                      </button>
+                      {onOpenThread && (
                         <button
                           type="button"
-                          aria-label={t.timuReplyTo(author.name)}
-                          title={t.timuReply}
-                          onClick={() => onReply(m)}
+                          className="timu-labelled-action"
+                          aria-label={m.reply_count ? t.timuOpenThread : t.timuStartThread}
+                          title={m.reply_count ? t.timuOpenThread : t.timuStartThread}
+                          onClick={() => onOpenThread(m)}
                         >
-                          <Reply size={15} aria-hidden="true" />
+                          <MessageSquareText size={15} aria-hidden="true" />
+                          <span>{m.reply_count ? t.timuOpenThread : t.timuStartThread}</span>
                         </button>
                       )}
                     </div>
@@ -372,6 +422,7 @@ export function ChatHistory({
                           </time>
                         </div>
                       )}
+                      {m.quote && citation(m.quote)}
                       {!!m.body && (
                         <p className="timu-body wrap-anywhere whitespace-pre-wrap">
                           {parts.map((part, i) =>
@@ -421,8 +472,8 @@ export function ChatHistory({
                           </button>
                         </div>
                       )}
-                      {!thread && !!m.reply_count && onReply && (
-                        <button type="button" className="timu-thread-link" onClick={() => onReply(m)}>
+                      {!thread && !!m.reply_count && onOpenThread && (
+                        <button type="button" className="timu-thread-link" onClick={() => onOpenThread(m)}>
                           <MessageSquareText size={14} aria-hidden="true" />
                           <strong>{t.timuReplyCount(m.reply_count)}</strong>
                           {m.last_reply_at_ms && (
@@ -451,7 +502,9 @@ export function ChatHistory({
             {pending.map(({ draft, status, mutationId }) => (
               <li key={draft.key} className="timu-outgoing">
                 <strong>{me?.name ?? t.timuYou}</strong>
+                {draft.quote && citation(draft.quote)}
                 <p className="timu-body wrap-anywhere whitespace-pre-wrap">{draft.text}</p>
+                {draft.voice && <span>{draft.voice.name} </span>}
                 {draft.files.map((file) => (
                   <span key={file.key}>{file.name} </span>
                 ))}
@@ -462,10 +515,12 @@ export function ChatHistory({
                   <button
                     type="button"
                     className="underline"
-                    disabled={!!body || !!files.length}
+                    disabled={voiceActive || !!body || !!quote || !!files.length}
                     onClick={() => {
                       setBody(draft.text);
+                      setQuote(draft.quote);
                       setFiles(draft.files);
+                      if (draft.voice) attach([draft.voice]);
                       const cache = client.getMutationCache();
                       const failed = cache.getAll().find((item) => item.mutationId === mutationId);
                       if (failed) cache.remove(failed);
@@ -489,13 +544,8 @@ export function ChatHistory({
         onSubmit={(e) => {
           e.preventDefault();
           if (!sendable) return;
-          nearEnd.current = true;
-          typing.stop();
-          send.mutate({ text: body, files, key: crypto.randomUUID() });
-          setBody('');
-          setFiles([]);
-          setTooMany(false);
-          setSuggest(null);
+          if (voiceActive) sendRecording.current?.();
+          else submitDraft();
         }}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes('Files')) return;
@@ -543,6 +593,23 @@ export function ChatHistory({
                   <small>@{p.username}</small>
                 </div>
               ))}
+            </div>
+          )}
+          {quote && (
+            <div className="timu-compose-quote">
+              {citation(quote)}
+              <button
+                type="button"
+                className="timu-emoji-trigger"
+                title={t.timuCancelReply}
+                aria-label={t.timuCancelReply}
+                onClick={() => {
+                  setQuote(undefined);
+                  input.current?.focus();
+                }}
+              >
+                <X size={16} />
+              </button>
             </div>
           )}
           <PendingFiles
@@ -634,6 +701,15 @@ export function ChatHistory({
               >
                 <Smile size={18} aria-hidden="true" />
               </button>
+              <VoiceRecorder
+                active={voiceActive}
+                setActive={setVoiceActive}
+                disabled={files.length >= MAX_ATTACHMENTS}
+                attach={attach}
+                sendRef={sendRecording}
+                send={submitDraft}
+                onRecording={setRecording}
+              />
               <fieldset
                 ref={emojiMenu}
                 id={emojiId}

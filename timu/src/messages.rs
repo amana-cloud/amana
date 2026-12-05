@@ -14,6 +14,7 @@ use crate::{App, Person};
 pub(crate) struct NewMessage {
     body: String,
     parent_id: Option<Uuid>,
+    reply_to_id: Option<Uuid>,
     /// The members the message names with @. Others, and the author, are ignored.
     #[serde(default)]
     mentions: Vec<String>,
@@ -29,6 +30,8 @@ pub(crate) struct Message {
     author_subject: String,
     body: String,
     parent_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quote: Option<serde_json::Value>,
     created_at_ms: i64,
     /// Of a message with a thread: how many replies, and when the last one came.
     reply_count: i64,
@@ -41,6 +44,10 @@ pub(crate) struct Message {
 
 /// The columns of a message as the API shows it, from `m`, its thread counted.
 const MESSAGE: &str = "m.id, m.conversation_id, m.author_subject, convert_from(m.body, 'UTF8') AS body, m.parent_id,
+    (SELECT json_build_object('id', q.id, 'author_subject', q.author_subject, 'excerpt',
+        coalesce(nullif(left(convert_from(q.body, 'UTF8'), 160), ''),
+            (SELECT name FROM attachment WHERE message_id=q.id ORDER BY id LIMIT 1), ''))
+        FROM message q WHERE q.id=m.reply_to_id AND q.conversation_id=m.conversation_id) AS quote,
     floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms,
     (SELECT count(*) FROM message r WHERE r.parent_id = m.id) AS reply_count,
     (SELECT floor(extract(epoch FROM max(r.created_at)) * 1000)::bigint FROM message r WHERE r.parent_id = m.id)
@@ -93,13 +100,18 @@ pub(crate) async fn send(
     // One statement: the message, a notification for each member it concerns (named with @, in
     // the thread it answers, or in a direct conversation), and the author's own read marker.
     let sent: Uuid = sqlx::query_scalar(
-        "WITH thread AS (
+        "WITH quoted AS (
+             SELECT author_subject FROM message WHERE conversation_id=$1 AND id=$7
+             AND (parent_id IS NOT DISTINCT FROM $4::uuid OR id=$4)
+         ), thread AS (
              -- Who wrote in the thread a reply goes to: its author and those who answered.
              SELECT author_subject AS subject FROM message
              WHERE $4::uuid IS NOT NULL AND conversation_id = $1 AND (id = $4 OR parent_id = $4)
+             UNION ALL SELECT author_subject FROM quoted
          ), sent AS (
-             INSERT INTO message (conversation_id, author_subject, body, parent_id)
-             SELECT conversation_id, subject, $3, $4 FROM conversation_member WHERE conversation_id=$1 AND subject=$2
+             INSERT INTO message (conversation_id, author_subject, body, parent_id, reply_to_id)
+             SELECT conversation_id, subject, $3, $4, $7 FROM conversation_member WHERE conversation_id=$1 AND subject=$2
+             AND ($7::uuid IS NULL OR EXISTS (SELECT FROM quoted))
              RETURNING id, conversation_id
          ), notified AS (
              INSERT INTO notification (recipient, kind, conversation_id, message_id)
@@ -128,6 +140,7 @@ pub(crate) async fn send(
     .bind(input.parent_id)
     .bind(&input.mentions)
     .bind(&input.attachments)
+    .bind(input.reply_to_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|error| {

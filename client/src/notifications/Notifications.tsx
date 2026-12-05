@@ -290,7 +290,8 @@ type Strings = ReturnType<typeof useI18n>['t'];
 function textOf(a: TimuNotification, who: Map<string, string>, t: Strings) {
   const author = who.get(a.author_subject) ?? a.author_subject;
   const where = a.name ? `#${a.name}` : t.notifConversation;
-  if (a.kind === 'reply') return { title: t.notifReply(author, where), body: a.body };
+  if (a.kind === 'reply')
+    return { title: a.thread_id ? t.notifReply(author, where) : t.notifQuotedReply(author, where), body: a.body };
   if (a.kind === 'mention') return { title: t.notifMention(author, where), body: a.body };
   return { title: author, body: a.body };
 }

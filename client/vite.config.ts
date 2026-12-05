@@ -32,6 +32,7 @@ function contentSecurityPolicy(issuer: string | undefined): Plugin {
           "style-src 'self' 'unsafe-inline'",
           // Remote images of a message come through the API, as object URLs (MessageHtml).
           "img-src 'self' data: blob:",
+          "media-src 'self' blob:",
           "font-src 'self' data:",
           `connect-src 'self'${provider}${dev ? ' ws: wss:' : ''}`,
           "object-src 'none'",

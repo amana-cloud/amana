@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { FileText, LoaderCircle, X } from 'lucide-react';
+import { FileText, LoaderCircle, Play, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { Attachment, TimuApi } from './api';
@@ -34,6 +34,8 @@ export function MessageFiles({ api, id, files }: { api: TimuApi; id: string; fil
         <li key={file.id}>
           {SHOWN.includes(file.content_type) ? (
             <ImageFile api={api} id={id} file={file} />
+          ) : file.content_type.startsWith('audio/') ? (
+            <AudioFile api={api} id={id} file={file} />
           ) : (
             <FileCard api={api} id={id} file={file} />
           )}
@@ -50,6 +52,29 @@ function useFile(api: TimuApi, id: string, file: Attachment, enabled = true) {
     staleTime: Number.POSITIVE_INFINITY,
     enabled,
   });
+}
+
+function AudioFile({ api, id, file }: { api: TimuApi; id: string; file: Attachment }) {
+  const { t } = useI18n();
+  const [requested, setRequested] = useState(false);
+  const blob = useFile(api, id, file, requested);
+  const [url, setUrl] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!requested || !blob.data) return;
+    const next = URL.createObjectURL(blob.data.slice(0, blob.data.size, file.content_type));
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [requested, blob.data, file.content_type]);
+  if (failed || blob.isError) return <FileCard api={api} id={id} file={file} />;
+  // biome-ignore lint/a11y/useMediaCaption: user-recorded audio has no caption track.
+  if (url) return <audio controls autoPlay src={url} aria-label={file.name} onError={() => setFailed(true)} />;
+  return (
+    <button type="button" className="timu-file-card" disabled={requested} onClick={() => setRequested(true)}>
+      {requested ? <LoaderCircle size={18} className="animate-spin" /> : <Play size={18} />}
+      {t.timuVoicePlay}
+    </button>
+  );
 }
 
 function ImageFile({ api, id, file }: { api: TimuApi; id: string; file: Attachment }) {

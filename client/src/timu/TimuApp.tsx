@@ -28,13 +28,15 @@ import { IconButton } from '../components/IconButton';
 import { useOwnProfile } from '../components/Profile';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
+import { navigate, usePathname } from '../location';
 import type { MailSource } from '../mail/source';
 import type { Colleague, Contact } from '../types';
-import { type Admission, type Conversation, nextPage, type TimuEvent } from './api';
+import { type Admission, type Conversation, nextPage, type QuotedMessage, type TimuEvent } from './api';
 import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import type { Mentionable } from './mentions';
 import { PersonAvatar as Avatar, type TimuContact } from './PersonAvatar';
+import { chatPath } from './route';
 import { SearchDialog } from './SearchDialog';
 import './timu.css';
 
@@ -104,8 +106,13 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   const { t } = useI18n();
   const client = useQueryClient();
   const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
-  const [selected, setActive] = useState<Conversation | null>();
-  const [showPane, setShowPane] = useState(false);
+  const path = usePathname();
+  const [, , routeId, , threadId] = path.split('/');
+  const composing = path === '/chat/new';
+  const roomId = composing ? undefined : routeId;
+  const showPane = !!routeId;
+  // A newly created room or a search hit may not be in the loaded sidebar pages yet.
+  const [selected, remember] = useState<Conversation>();
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
   const [finding, setFinding] = useState(false);
   const [target, setTarget] = useState<{ id: string; thread: string } | null>(null);
@@ -113,9 +120,15 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   const [search, setSearch] = useState('');
   /** The colleagues chosen for a new conversation: one for a direct message, more for a group. */
   const [recipients, setRecipients] = useState<string[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, { body?: string; quote?: QuotedMessage }>>({});
+  const composer = (key: string) => ({
+    body: drafts[key]?.body ?? '',
+    quote: drafts[key]?.quote,
+    setBody: (body: string) => setDrafts((old) => ({ ...old, [key]: { ...old[key], body } })),
+    setQuote: (quote?: QuotedMessage) => setDrafts((old) => ({ ...old, [key]: { ...old[key], quote } })),
+  });
   /** The thread open beside the conversation: the message it answers. */
-  const [thread, setThread] = useState<string | null>(null);
+  const thread = threadId ?? null;
   const people = useQuery({
     queryKey: ['people'],
     queryFn: () => source.personal.settings(),
@@ -134,8 +147,14 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   });
   useEffect(() => source.timu.subscribe((event) => refresh(client, event)), [source.timu, client]);
   const rows = list.data?.pages.flat() ?? [];
-  const active = rows.find((row) => row.id === selected?.id) ?? selected;
-  if (active === undefined && list.isSuccess) setActive(rows[0] ?? null);
+  const active = roomId
+    ? (rows.find((row) => row.id === roomId) ?? (selected?.id === roomId ? selected : undefined))
+    : composing
+      ? undefined
+      : rows[0];
+  const setThread = (next: string | null) => {
+    if (active) navigate(chatPath(active.id, next));
+  };
   const directId = active && !active.name ? active.id : null;
   const call = useQuery({
     queryKey: ['call', directId],
@@ -168,29 +187,17 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     const colleague = people.data?.colleagues.find((p) => p.id === id);
     return { id, name: person(id).name, username: colleague?.username ?? id };
   };
-  // A conversation asked from a notification: shown as soon as the list has it.
-  const focused = useRef<number | null>(null);
+  // A bookmarked room can be on a later sidebar page.
   useEffect(() => {
-    if (
-      focus &&
-      focused.current !== focus.at &&
-      list.hasNextPage &&
-      !list.isFetching &&
-      !list.isFetchNextPageError &&
-      !list.data?.pages.some((page) => page.some((row) => row.id === focus.id))
-    ) {
+    if (roomId && !active && list.hasNextPage && !list.isFetching && !list.isError) {
       void list.fetchNextPage();
     }
-  }, [focus, list]);
-  if (focus && focused.current !== focus.at && list.isSuccess) {
-    const row = rows.find((r) => r.id === focus.id);
-    if (row) {
-      focused.current = focus.at;
-      setActive(row);
-      setThread(focus.thread ?? null);
-      setShowPane(true);
+  }, [roomId, active, list]);
+  useEffect(() => {
+    if (!roomId && !composing && active && window.matchMedia('(min-width: 768px)').matches) {
+      navigate(chatPath(active.id), { replace: true });
     }
-  }
+  }, [roomId, composing, active]);
   const self = people.data
     ? { id: people.data.id, name: person(people.data.id).name, username: me.email.split('@')[0] }
     : undefined;
@@ -208,12 +215,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     connect.mutate({ id: active.id, existing: focus.callId, title: title(active) });
   });
 
-  const select = (row: Conversation) => {
+  const select = (row: Conversation, nextThread?: string | null) => {
     setTarget(null);
-    setActive(row);
-    if (row.id !== active?.id) setThread(null);
+    remember(row);
+    navigate(chatPath(row.id, nextThread));
     if (!window.matchMedia('(min-width: 1200px)').matches) setMembersOpen(false);
-    setShowPane(true);
   };
   const open = useMutation({
     mutationFn: (ids: string[]) => source.timu.openDirect(ids),
@@ -295,8 +301,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     </button>
   );
   function directory() {
-    setActive(null);
-    setShowPane(true);
+    navigate('/chat/new');
     setSearch('');
     setRecipients([]);
     open.reset();
@@ -431,7 +436,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       </div>
       <section className="timu-pane">
         <header className="timu-room-header">
-          <IconButton icon={ArrowLeft} label={t.back} className="md:hidden" onClick={() => setShowPane(false)} />
+          <IconButton icon={ArrowLeft} label={t.back} className="md:hidden" onClick={() => navigate('/chat')} />
           {active ? (
             badge(active, 32)
           ) : (
@@ -440,7 +445,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <h2>{active ? title(active) : t.timuNew}</h2>
+            <h2>{active ? title(active) : roomId ? t.appNames.timu : t.timuNew}</h2>
             {active && (
               <p>
                 {active.name
@@ -500,11 +505,10 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 placeholder={active.name ? t.timuWriteToChannel(active.name) : t.timuWriteTo(title(active))}
                 badge={badge(active, 52)}
                 person={person}
-                body={drafts[active.id] ?? ''}
-                setBody={(value) => setDrafts((previous) => ({ ...previous, [active.id]: value }))}
+                {...composer(active.id)}
                 members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                 me={self}
-                onReply={(message) => {
+                onOpenThread={(message) => {
                   setThread(message.id);
                   setMembersOpen(false);
                 }}
@@ -528,8 +532,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                   placeholder={t.timuReplyPlaceholder}
                   badge={null}
                   person={person}
-                  body={drafts[`${active.id}:${thread}`] ?? ''}
-                  setBody={(value) => setDrafts((previous) => ({ ...previous, [`${active.id}:${thread}`]: value }))}
+                  {...composer(`${active.id}:${thread}`)}
                   members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                   me={self}
                 />
@@ -554,6 +557,10 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
               </aside>
             )}
           </div>
+        ) : roomId ? (
+          <p className="timu-note" role="status">
+            {list.isError || (list.isSuccess && !list.hasNextPage) ? t.timuOpenFailed : t.timuLoadingRoom}
+          </p>
         ) : (
           <div className="timu-directory">
             <div className="timu-picker">
@@ -665,11 +672,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           onClose={() => setFinding(false)}
           onPerson={async (id) => {
             await open.mutateAsync([id]);
-            setThread(null);
           }}
           onMessage={(hit) => {
-            select(hit.conversation);
-            setThread(hit.parent_id ?? hit.id);
+            select(hit.conversation, hit.parent_id ?? hit.id);
             setTarget({ id: hit.id, thread: hit.parent_id ?? hit.id });
             setMembersOpen(false);
             setFinding(false);
