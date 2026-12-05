@@ -42,6 +42,9 @@ test('search finds a colleague and takes a member to a private matching reply', 
     await expect(modal).toBeHidden();
     await expect(page.locator('[data-search-match]')).toBeInViewport();
     await expect(page.locator('[data-search-match]')).toContainText(reply.body);
+    await expect(page).toHaveURL(new RegExp(`/chat/${room.id}/thread/${root.id}$`));
+    await page.reload();
+    await expect(page.locator('.timu-thread-panel').getByText(reply.body, { exact: true })).toBeVisible();
   } finally {
     await page.context().close();
   }
@@ -67,4 +70,37 @@ test('older results remain reachable across pages and punctuation is literal', a
   expect(await timu(author.username, `/search?q=${encodeURIComponent(`${term} %_`)}`)).toMatchObject([
     { id: oldest.id },
   ]);
+});
+
+test('room URLs survive reload and browser history, including on mobile', async ({ browser }) => {
+  const author = await ensurePerson('e2e-search-author', 'Recherche Auteur');
+  const rooms = await Promise.all(
+    ['first', 'second'].map(async (suffix) => {
+      const name = unique(`navigation-${suffix}`);
+      const { id } = await timu(author.username, '/conversations', {
+        kind: 'channel',
+        name,
+        visibility: 'private',
+        members: [],
+      });
+      return { id, name };
+    }),
+  );
+  const page = await signedIn(browser, author.username);
+  try {
+    await page.goto('/chat');
+    for (const room of rooms) {
+      await page.locator('.timu-room').filter({ hasText: room.name }).click();
+      await expect(page).toHaveURL(new RegExp(`/chat/${room.id}$`));
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(page.getByRole('heading', { name: rooms[1].name, level: 2 })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: rooms[0].name, level: 2 })).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole('heading', { name: rooms[1].name, level: 2 })).toBeVisible();
+  } finally {
+    await page.context().close();
+  }
 });

@@ -17,7 +17,14 @@ export interface SearchHit {
   conversation: Conversation;
 }
 
+export interface QuotedMessage {
+  id: string;
+  author_subject: string;
+  excerpt: string;
+}
+
 export interface ChatMessage {
+  quote?: QuotedMessage;
   id: string;
   author_subject: string;
   created_at_ms: number;
@@ -123,7 +130,14 @@ export interface TimuApi {
   openDirect(members: string[]): Promise<Conversation>;
   history(id: string, before?: string): Promise<ChatMessage[]>;
   /** `mentions`: the members the text names with @, who are notified; `attachments`: files sent with `upload`. */
-  send(id: string, body: string, mentions?: string[], parentId?: string, attachments?: string[]): Promise<ChatMessage>;
+  send(
+    id: string,
+    body: string,
+    mentions?: string[],
+    parentId?: string,
+    attachments?: string[],
+    replyToId?: string,
+  ): Promise<ChatMessage>;
   /** Sends a file to the conversation, for a message to carry; an `UploadError` when it is not taken. */
   upload(id: string, file: File): Promise<Attachment>;
   /** A file of the conversation's messages. */
@@ -285,13 +299,24 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
       request(`/${encodeURIComponent(id)}`, { visibility, add_members: members }, 'PATCH'),
     openDirect: (members) => request('', { kind: 'direct', members }),
     history: (id, before) => request(messages(id) + cursor(before)),
-    send: (id, body, mentions = [], parentId, attachments = []) =>
-      request(messages(id), { body, mentions, attachments, ...(parentId ? { parent_id: parentId } : {}) }),
+    send: (id, body, mentions = [], parentId, attachments = [], replyToId) =>
+      request(messages(id), {
+        body,
+        mentions,
+        attachments,
+        reply_to_id: replyToId,
+        ...(parentId ? { parent_id: parentId } : {}),
+      }),
     upload: async (id, file) => {
       if (file.size > MAX_ATTACHMENT_SIZE) throw new UploadError('tooBig');
       const response = await authFetch(
         `/timu/conversations/${encodeURIComponent(id)}/attachments?name=${encodeURIComponent(file.name)}`,
-        { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': file.type || 'application/octet-stream' },
+          body: file,
+          signal: AbortSignal.timeout(180_000),
+        },
       );
       if (response.status === 413) throw new UploadError('tooBig');
       if (response.status === 422) throw new UploadError('infected');

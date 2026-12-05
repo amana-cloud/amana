@@ -600,6 +600,17 @@
   border-radius: var(--borderRadius-small);
   color: var(--fgColor-muted);
 }
+.timu-message-actions .timu-labelled-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+:where(.timu-picking) .timu-labelled-action span {
+  display: none;
+}
 .timu-message-actions button:hover {
   background: var(--control-transparent-bgColor-hover);
   color: var(--fgColor-default);
@@ -1089,4 +1100,26 @@
 .timu-stream [data-search-match] {
   background: var(--bgColor-accent-muted);
   border-radius: var(--borderRadius-medium);
+}
+
+.timu-quote {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  margin: 4px 0;
+  padding: 3px 10px;
+  border-inline-start: 3px solid var(--fgColor-accent);
+  color: var(--fgColor-muted);
+  font-size: 0.85rem;
+}
+.timu-quote-excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timu-compose-quote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
 }

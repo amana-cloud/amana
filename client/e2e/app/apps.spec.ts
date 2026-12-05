@@ -229,7 +229,7 @@ test('Timu appears when its service is available and opens at its own address', 
   available = true;
   await switcher.click();
   await panel.getByRole('link', { name: 'Timu' }).click();
-  await expect(page).toHaveURL(/\/chat$/);
+  await expect(page).toHaveURL(/\/chat(?:\/[\da-f-]+)?$/);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Timu' })).toBeVisible();
   await page.getByRole('button', { name: 'Applications', exact: true }).click();
@@ -383,8 +383,8 @@ test('a Timu message is answered in its thread, the conversation counting the re
   await expect(thread.getByText('3 réponses')).toBeVisible();
   await thread.getByRole('button', { name: 'Fermer le fil' }).click();
   await expect(review.getByRole('button', { name: '3 réponses' })).toBeVisible();
-  // Replying from the message itself opens its thread too.
-  await review.getByRole('button', { name: 'Répondre à Camille Laurent' }).click();
+  // The thread action opens the existing discussion.
+  await review.getByRole('button', { name: 'Ouvrir le fil' }).click();
   await expect(thread.getByText('Je m’occupe des écrans de réglages.')).toBeVisible();
 });
 

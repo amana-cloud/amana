@@ -31,3 +31,10 @@ SELECT to_regclass('public.call_invitation') IS NULL AS needs_call_invitations \
 \if :needs_call_invitations
 \ir migrations/0007_call_invitations.sql
 \endif
+SELECT NOT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='message' AND column_name='reply_to_id'
+) AS needs_quoted_replies \gset
+\if :needs_quoted_replies
+\ir migrations/0008_quoted_replies.sql
+\endif

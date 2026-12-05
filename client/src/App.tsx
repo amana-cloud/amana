@@ -46,7 +46,7 @@ import { archiveTarget, FOLDER_ICONS, FOLDERS } from './folders';
 import { previewOf, sameAddress } from './format';
 import { I18nOverride, LANGUAGES, useI18n } from './i18n';
 import type { Forms } from './i18n/fr';
-import { useSearchQuery, writeSearchQuery } from './location';
+import { navigate, useSearchQuery, writeSearchQuery } from './location';
 import { adjustCounts } from './mail/counts';
 import { type Edit, type EmailPatch, invertPatch, revert } from './mail/diff';
 import { saveFile } from './mail/mbox';
@@ -79,6 +79,7 @@ import {
   type Scope,
   threadOf,
 } from './threads';
+import { chatPath } from './timu/route';
 import type {
   Attachment,
   CalendarEvent,
@@ -1062,14 +1063,10 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
     [emails, identities, t, me, displayName],
   );
   const [timuFocus, setTimuFocus] = useState<{ id: string; thread?: string; callId?: string; at: number }>();
-  const openTimu = useCallback(
-    (id: string, thread?: string, callId?: string) => {
-      goAdmin(null);
-      goApp('timu');
-      setTimuFocus({ id, thread, callId, at: Date.now() });
-    },
-    [goApp, goAdmin],
-  );
+  const openTimu = useCallback((id: string, thread?: string, callId?: string) => {
+    navigate(chatPath(id, thread));
+    setTimuFocus({ id, thread, callId, at: Date.now() });
+  }, []);
   const openCalendar = useCallback(() => goApp('calendar'), [goApp]);
   const colleagueNames = useCallback(
     () =>
