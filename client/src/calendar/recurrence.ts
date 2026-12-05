@@ -1,5 +1,5 @@
-import type { CalendarEvent, Contact, EventParticipant, NewCalendarEvent, ParticipationStatus, Repeat } from '../types';
-import { ianaZone, instantOf, wallClock, wallMinutes, wallMinutesAt } from './zone';
+import type { CalendarEvent, EventParticipant, ParticipationStatus, Repeat } from '../types';
+import { ianaZone, instantOf, wallMinutesAt } from './zone';
 
 /**
  * Events as JSCalendar (RFC 8984) keeps them: a start in wall-clock time, a zone, a duration,
@@ -138,57 +138,6 @@ export function remindersOf(alerts: Record<string, Alert> | null | undefined): n
     return before === null ? [] : [before];
   });
   return [...new Set(minutes)].sort((a, b) => a - b);
-}
-
-/**
- * The alerts of an event whose reminders the form set, over those it had: the alerts the form
- * cannot show (at a fixed time, by email…) are kept as they are, and so are those of a reminder
- * kept (their key, what another app put on them); new reminders are added.
- */
-export function alertsFor(
-  reminders: number[],
-  previous: Record<string, Alert> | null | undefined,
-): Record<string, Alert> | null {
-  const out: Record<string, Alert> = {};
-  const left = [...new Set(reminders)];
-  for (const [key, alert] of Object.entries(previous ?? {})) {
-    const before = reminderOf(alert);
-    if (before === null) out[key] = alert;
-    else if (left.includes(before)) {
-      out[key] = alert;
-      left.splice(left.indexOf(before), 1);
-    }
-  }
-  let n = 0;
-  for (const alert of Object.values(alertsOf(left) ?? {})) {
-    let key = `r${++n}`;
-    while (key in out || (previous && key in previous)) key = `r${++n}`;
-    out[key] = alert;
-  }
-  return Object.keys(out).length ? out : null;
-}
-
-/** JSCalendar alerts from reminders in minutes before the start; null for none. */
-export function alertsOf(reminders: number[]): Record<string, Alert> | null {
-  if (reminders.length === 0) return null;
-  // Whole days as days (RFC 8984: a day is a calendar day, 23 or 25 hours across a clock change), the rest in time.
-  const offset = (before: number) => {
-    const minutes = Math.abs(before);
-    const days = Math.floor(minutes / 1440);
-    const rest = minutes % 1440;
-    const time = rest || !days ? durationOf(rest, false).slice(1) : '';
-    return `${before > 0 ? '-' : ''}P${days ? `${days}D` : ''}${time}`;
-  };
-  return Object.fromEntries(
-    reminders.map((before, i) => [
-      `r${i + 1}`,
-      {
-        '@type': 'Alert',
-        trigger: { '@type': 'OffsetTrigger', offset: offset(before), relativeTo: 'start' },
-        action: 'display',
-      },
-    ]),
-  );
 }
 
 /**
@@ -460,79 +409,6 @@ function isRuleDate(rules: RecurrenceRule[], base: Date, id: string): boolean {
   });
 }
 
-/** When a series is and how it repeats: what its overrides are keyed by. */
-export interface SeriesTiming {
-  start: string;
-  duration: string;
-  rules: RecurrenceRule[];
-}
-
-/** A rule as compared: without the values a server may add or drop that change nothing (RFC 8984 defaults). */
-function ruleKey(rule: RecurrenceRule): string {
-  const defaults: Record<string, unknown> = { interval: 1, rscale: 'gregorian', skip: 'omit', firstDayOfWeek: 'mo' };
-  const kept = Object.entries(rule)
-    .filter(([key, value]) => key !== '@type' && value !== undefined && defaults[key] !== value)
-    .map(([key, value]) =>
-      key === 'byDay' && Array.isArray(value)
-        ? [key, value.map(({ day, nthOfPeriod }: { day: string; nthOfPeriod?: number }) => ({ day, nthOfPeriod }))]
-        : [key, value],
-    )
-    .sort(([a], [b]) => String(a).localeCompare(String(b)));
-  return JSON.stringify(kept);
-}
-
-const sameRules = (a: RecurrenceRule[], b: RecurrenceRule[]) =>
-  a.length === b.length && a.every((rule, i) => ruleKey(rule) === ruleKey(b[i]));
-
-const minutesOf = (duration: string) => {
-  const { days, minutes } = parseDuration(duration);
-  return days * 1440 + minutes;
-};
-
-/**
- * Whether a change moves an event (its start, length, zone or rules): those invited are asked
- * again, as a new time needs a new answer (RFC 5546 §2.1.4).
- */
-export function rescheduled(
-  before: SeriesTiming & { timeZone?: string | null },
-  after: SeriesTiming & { timeZone?: string | null },
-): boolean {
-  const zone = (name: string | null | undefined) => (name ? (ianaZone(name) ?? name) : null);
-  return (
-    wall(before.start).getTime() !== wall(after.start).getTime() ||
-    minutesOf(before.duration) !== minutesOf(after.duration) ||
-    zone(before.timeZone) !== zone(after.timeZone) ||
-    !sameRules(before.rules, after.rules)
-  );
-}
-
-/**
- * A series' overrides once its timing changed. Moved, they move along (the 10:00 meeting moved to
- * 11:00: an occurrence renamed or removed is the 11:00 one); those of dates the rules no longer give
- * are dropped, never left to show beside the occurrences that replace them.
- */
-export function overridesAfter(
-  overrides: Record<string, Override>,
-  before: SeriesTiming,
-  after: SeriesTiming,
-): Record<string, Override> {
-  if (after.rules.length === 0) return {};
-  const shift = wall(after.start).getTime() - wall(before.start).getTime();
-  if (shift === 0 && sameRules(before.rules, after.rules) && before.duration === after.duration) return overrides;
-  const base = wall(after.start);
-  const moved = (at: string) => local(new Date(wall(at).getTime() + shift));
-  const kept: Record<string, Override> = {};
-  for (const [id, override] of Object.entries(overrides)) {
-    const key = moved(id);
-    const next: Override = { ...override };
-    if (override.start) next.start = moved(override.start);
-    // The length the series had is the series' own: it follows the new one.
-    if (override.duration === before.duration) delete next.duration;
-    if (added(next) || isRuleDate(after.rules, base, key)) kept[key] = next;
-  }
-  return kept;
-}
-
 /**
  * The occurrences of an event overlapping [from, to) (instants). A floating event is placed in
  * `floatingZone`; whole days are kept as dates.
@@ -613,29 +489,6 @@ export function occurrences(series: EventSeries, from: Date, to: Date, floatingZ
   return list;
 }
 
-/** The app's repeat choices, as rules; null for none. */
-export function rulesOf(repeat: Repeat): RecurrenceRule[] {
-  const rule = (frequency: RecurrenceRule['frequency'], extra: Partial<RecurrenceRule> = {}): RecurrenceRule[] => [
-    { '@type': 'RecurrenceRule', frequency, ...extra },
-  ];
-  switch (repeat) {
-    case 'daily':
-      return rule('daily');
-    case 'weekdays':
-      return rule('weekly', {
-        byDay: (['mo', 'tu', 'we', 'th', 'fr'] as const).map((day) => ({ '@type': 'NDay', day })),
-      });
-    case 'weekly':
-      return rule('weekly');
-    case 'monthly':
-      return rule('monthly');
-    case 'yearly':
-      return rule('yearly');
-    default:
-      return [];
-  }
-}
-
 /** Which of the app's choices rules are, "custom" when none (kept as they are when the event changes). */
 export function repeatOf(rules: RecurrenceRule[], base: Date): Repeat {
   if (rules.length === 0) return 'none';
@@ -654,90 +507,12 @@ export function repeatOf(rules: RecurrenceRule[], base: Date): Repeat {
   return (['daily', 'weekly', 'monthly', 'yearly'] as const).find((f) => f === frequency) ?? 'custom';
 }
 
-/** "PT1H30M", "P3D": the JSCalendar duration of whole minutes, or of whole days. */
-export function durationOf(minutes: number, days: boolean): string {
-  if (days) return `P${Math.round(minutes / 1440)}D`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `PT${h ? `${h}H` : ''}${m || !h ? `${m}M` : ''}`;
-}
-
-/** An event's timing as JSCalendar keeps it, from the form (times typed in the zone shown). */
-export function timingOf({ allDay, start, end, timeZone, floating }: NewCalendarEvent) {
-  const minutes = wallMinutes(end) - wallMinutes(start);
-  return allDay
-    ? { allDay, start: `${start}T00:00:00`, duration: durationOf(minutes, true), timeZone: null }
-    : { allDay, start: `${start}:00`, duration: durationOf(minutes, false), timeZone: floating ? null : timeZone };
-}
-
-/** The rules an event made or changed gets; undefined keeps those it has (a custom rule the form cannot say). */
-export function rulesFor(next: NewCalendarEvent): RecurrenceRule[] | undefined {
-  if (next.repeat !== 'custom') return rulesOf(next.repeat);
-  return next.rule ? [ruleOf(next.rule, wall(timingOf(next).start))] : undefined;
-}
-
-/** JSCalendar locations from the one the form names. */
-export const locationsOf = (location: string) => (location ? { l: { '@type': 'Location', name: location } } : null);
-
 /** The names of JSCalendar locations, as one line. */
 export const locationOf = (locations: Record<string, { name?: string | null }> | null | undefined) =>
   Object.values(locations ?? {})
     .map((l) => l.name)
     .filter(Boolean)
     .join(', ');
-
-/**
- * One occurrence changed: an override of its series. Its start is the series' wall-clock time,
- * so a time typed in another zone is moved to the series' first.
- */
-export function overrideOf(next: NewCalendarEvent, seriesZone: string | null): Override {
-  const timing = timingOf(next);
-  let start = timing.start;
-  if (!next.allDay && seriesZone && seriesZone !== next.timeZone) {
-    const there = wallClock(instantOf(next.start, next.timeZone), seriesZone);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    start = `${there.getFullYear()}-${pad(there.getMonth() + 1)}-${pad(there.getDate())}T${pad(there.getHours())}:${pad(there.getMinutes())}:00`;
-  }
-  return {
-    start,
-    duration: timing.duration,
-    title: next.title,
-    description: next.description,
-    locations: locationsOf(next.location),
-    alerts: alertsOf(next.reminders),
-  };
-}
-
-/**
- * An occurrence's override once the person answered for it alone: their answer on top of what it
- * changes already (its own participants whole, or by paths).
- */
-export function answered(override: Override, me: string, status: ParticipationStatus): Override {
-  const next = structuredClone(override);
-  delete next.excluded;
-  const whole = next.participants as Record<string, Participant> | null | undefined;
-  if (whole?.[me]) whole[me] = { ...whole[me], participationStatus: status };
-  else next[`participants/${me}/participationStatus`] = status;
-  return next;
-}
-
-/**
- * An occurrence changed from the form, over what its override says already: what the form shows
- * is replaced (whole, its paths with it), the rest kept (answers given for it, its being called off).
- */
-export function occurrenceChanged(
-  existing: Override | undefined,
-  next: NewCalendarEvent,
-  seriesZone: string | null,
-  /** The series' alerts: those of the occurrence the form cannot show are kept. */
-  seriesAlerts: Record<string, Alert> | null | undefined,
-): Override {
-  const changed = overrideOf(next, seriesZone);
-  changed.alerts = alertsFor(next.reminders, patched(seriesAlerts, existing ?? {}, 'alerts'));
-  const replaced = (key: string) => key in changed || Object.keys(changed).some((p) => key.startsWith(`${p}/`));
-  const kept = Object.entries(existing ?? {}).filter(([key]) => key !== 'excluded' && !replaced(key));
-  return { ...Object.fromEntries(kept), ...changed };
-}
 
 /** A rule the form edits: every N days, weeks (on some days), months (on a date or a weekday), or years; until when. */
 export interface CustomRule {
@@ -817,26 +592,6 @@ export function customOf(rules: RecurrenceRule[], base: Date): CustomRule | null
   return { frequency, interval: Math.max(1, rule.interval ?? 1), weekdays, monthly, end };
 }
 
-/** The rule a custom one is, for the first occurrence's day. */
-export function ruleOf(custom: CustomRule, base: Date): RecurrenceRule {
-  const rule: RecurrenceRule = { '@type': 'RecurrenceRule', frequency: custom.frequency };
-  if (custom.interval > 1) rule.interval = custom.interval;
-  if (custom.frequency === 'weekly' && custom.weekdays.length > 0)
-    rule.byDay = WEEK.filter((d) => custom.weekdays.includes(d)).map((day) => ({ '@type': 'NDay', day }));
-  if (custom.frequency === 'monthly' && custom.monthly !== 'date')
-    rule.byDay = [
-      {
-        '@type': 'NDay',
-        day: WEEKDAYS[base.getUTCDay()],
-        nthOfPeriod: custom.monthly === 'last' ? -1 : nthOf(base).nth,
-      },
-    ];
-  if (custom.end.kind === 'count') rule.count = Math.max(1, custom.end.count);
-  // The last day included, to its end, in the event's wall-clock time.
-  if (custom.end.kind === 'until') rule.until = `${custom.end.date}T23:59:59`;
-  return rule;
-}
-
 /** An address without its "mailto:", lower-cased: how participants are told apart. */
 export const addressOf = (uri: string | null | undefined) =>
   (uri ?? '')
@@ -886,62 +641,4 @@ export function organizedElsewhere(
 ): boolean {
   if (organizer) return !mine.includes(organizer);
   return Object.values(participants ?? {}).some((p) => p.roles?.owner && !mine.includes(emailOf(p)));
-}
-
-/**
- * JSCalendar participants of an event the person organizes: them, then those invited. Those
- * already invited are kept as they were (their key, answer, roles, kind, comment, delegation…),
- * only their answer asked again when the event moved; new ones are asked for one. None: no participants.
- */
-export function participantsFor(
-  invited: Contact[],
-  organizer: Contact,
-  previous: Record<string, Participant> | null | undefined,
-  /** The event moved: their answers were for another time, they are asked again. */
-  moved = false,
-): { participants: Record<string, Participant> | null; replyTo: { imip: string } | null } {
-  if (invited.length === 0) return { participants: null, replyTo: null };
-  const address = (email: string) => `mailto:${email}`;
-  const kept = Object.entries(previous ?? {});
-  const find = (email: string) => kept.find(([, p]) => emailOf(p) === email);
-  const taken = new Set(kept.map(([key]) => key));
-  let n = 0;
-  const freshKey = () => {
-    while (taken.has(`p${++n}`));
-    return `p${n}`;
-  };
-  const own = addressOf(organizer.email);
-  const self = find(own);
-  const participants: Record<string, Participant> = {
-    [self?.[0] ?? 'organizer']: {
-      participationStatus: 'accepted',
-      ...self?.[1],
-      '@type': 'Participant',
-      name: self?.[1].name || organizer.name,
-      calendarAddress: self?.[1].calendarAddress ?? address(own),
-      sendTo: self?.[1].sendTo ?? { imip: address(own) },
-      roles: { attendee: true, ...self?.[1].roles, owner: true },
-    },
-  };
-  for (const contact of invited) {
-    const email = addressOf(contact.email);
-    if (email === own) continue;
-    const before = find(email);
-    participants[before?.[0] ?? freshKey()] = before
-      ? {
-          ...before[1],
-          name: before[1].name || contact.name || email,
-          ...(moved ? { participationStatus: 'needs-action', expectReply: true } : {}),
-        }
-      : {
-          '@type': 'Participant',
-          name: contact.name || email,
-          calendarAddress: address(email),
-          sendTo: { imip: address(email) },
-          roles: { attendee: true },
-          participationStatus: 'needs-action',
-          expectReply: true,
-        };
-  }
-  return { participants, replyTo: { imip: address(own) } };
 }

@@ -32,6 +32,8 @@
 //!   POST   /api/unsubscribe                          one-click unsubscribing (RFC 8058), made here { url }
 //!   GET    /api/calendar/occurrences?from&to&zone    the calendar's occurrences of a period, computed here (calendar.rs)
 //!   GET    /api/calendar/search?text&zone            the events matching, each at its first occurrence
+//!   POST   /api/calendar/events                      a new event; PATCH, DELETE /api/calendar/events/{account}/{id}
+//!   POST   /api/calendar/events/{account}/{id}/answer   the person's answer to an invitation (calendar.rs)
 //!
 //! The /api/me and /api/directory routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
@@ -913,9 +915,9 @@ async fn answer(
     if let Some(relay) = shared.relay.as_ref().filter(|_| relayed(request.uri().path())) {
         return relay.forward(request, peer).await;
     }
-    if let Some(which) = crate::calendar::route(request.uri().path()) {
+    if let Some(route) = crate::calendar::route(request.uri().path()) {
         return match &shared.calendar {
-            Some(calendar) => calendar.answer(which, request, peer).await,
+            Some(calendar) => calendar.answer(route, request, peer).await,
             None => response((503, json!({ "error": "no mail server to read calendars from" }))),
         };
     }

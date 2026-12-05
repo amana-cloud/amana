@@ -3,6 +3,13 @@
 //!
 //!   GET /api/calendar/occurrences?from=…&to=…&zone=…[&calendars=…]   the occurrences overlapping [from, to)
 //!   GET /api/calendar/search?text=…&zone=…[&calendars=…]               the events matching, each at its first occurrence
+//!   POST /api/calendar/events { calendar: "account/id", event }          a new event, the person its organizer
+//!   PATCH /api/calendar/events/{account}/{id} { event, occurrence?, scope?, calendar? }   changed: the series, or one occurrence
+//!   DELETE /api/calendar/events/{account}/{id}[?occurrence=…&scope=occurrence]          removed: the series, or one occurrence
+//!   POST /api/calendar/events/{account}/{id}/answer { status, occurrence?, scope? }     the person's answer to an invitation
+//!
+//! `event` is what the apps' forms send (event.rs). Changes go to the mail server with scheduling
+//! messages: those invited are told, and an answer reaches the organizer.
 //!
 //! `from` and `to` are instants (RFC 3339); `zone` the IANA zone the app shows, where floating
 //! times are placed; `calendars` the calendars to read, as `account/id` separated by commas (the
@@ -22,10 +29,15 @@ use axum::http::{HeaderMap, Method};
 use axum::response::Response;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use chrono_tz::Tz;
+use http_body_util::{BodyExt, Limited};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::api::response;
+use crate::event::{
+    Contact, Form, SeriesTiming, answered, event_of, occurrence_changed, overrides_after, rescheduled, rules_for,
+    timing_of,
+};
 use crate::recurrence::{DefaultAlerts, address_of, occurrence_at, occurrences, repeats, series_of};
 use crate::relay::Relay;
 
@@ -37,12 +49,40 @@ const PAGE: usize = 1000;
 const GET_CHUNK: usize = 500;
 /// The longest period asked for at once: a year and some, what a view shows at most.
 const MAX_PERIOD_DAYS: i64 = 400;
+/// What a form sends: an event, its notes and the people invited.
+const MAX_BODY: usize = 256 * 1024;
 
 /// What the apps ask for, by path.
-pub fn route(path: &str) -> Option<&'static str> {
-    match path.trim_end_matches('/') {
-        "/api/calendar/occurrences" => Some("occurrences"),
-        "/api/calendar/search" => Some("search"),
+pub enum Route {
+    Occurrences,
+    Search,
+    /// POST: a new event.
+    Events,
+    /// PATCH: the event (or one occurrence) changed; DELETE: removed.
+    Event {
+        account: String,
+        id: String,
+    },
+    /// POST: the person's answer to an invitation.
+    Answer {
+        account: String,
+        id: String,
+    },
+}
+
+pub fn route(path: &str) -> Option<Route> {
+    let segments: Vec<&str> = path.trim_end_matches('/').split('/').skip(1).collect();
+    let segment = |s: &str| decode(s).filter(|s| !s.is_empty() && !s.contains('/'));
+    match segments.as_slice() {
+        ["api", "calendar", "occurrences"] => Some(Route::Occurrences),
+        ["api", "calendar", "search"] => Some(Route::Search),
+        ["api", "calendar", "events"] => Some(Route::Events),
+        ["api", "calendar", "events", account, id] => {
+            Some(Route::Event { account: segment(account)?, id: segment(id)? })
+        }
+        ["api", "calendar", "events", account, id, "answer"] => {
+            Some(Route::Answer { account: segment(account)?, id: segment(id)? })
+        }
         _ => None,
     }
 }
@@ -84,11 +124,8 @@ impl Calendar {
         Self { relay, earlier: Arc::default() }
     }
 
-    pub async fn answer(&self, which: &str, request: Request, peer: SocketAddr) -> Response {
-        let (parts, _) = request.into_parts();
-        if parts.method != Method::GET {
-            return response((405, json!({ "error": "method not allowed" })));
-        }
+    pub async fn answer(&self, route: Route, request: Request, peer: SocketAddr) -> Response {
+        let (parts, body) = request.into_parts();
         let query: HashMap<String, String> = parts
             .uri
             .query()
@@ -101,9 +138,35 @@ impl Calendar {
                     .collect()
             })
             .unwrap_or_default();
-        let reply = match which {
-            "occurrences" => self.occurrences(&parts.headers, peer, &query).await,
-            _ => self.search(&parts.headers, peer, &query).await,
+        let allowed: &[Method] = match &route {
+            Route::Occurrences | Route::Search => &[Method::GET],
+            Route::Events | Route::Answer { .. } => &[Method::POST],
+            Route::Event { .. } => &[Method::PATCH, Method::DELETE],
+        };
+        if !allowed.contains(&parts.method) {
+            return response((405, json!({ "error": "method not allowed" })));
+        }
+        let body: Value = if parts.method == Method::POST || parts.method == Method::PATCH {
+            match Limited::new(body, MAX_BODY).collect().await {
+                Ok(bytes) => match serde_json::from_slice(&bytes.to_bytes()) {
+                    Ok(json) => json,
+                    Err(e) => return response(invalid(&format!("the request body is not valid JSON: {e}"))),
+                },
+                Err(_) => return response((413, json!({ "error": "the request body is too large" }))),
+            }
+        } else {
+            Value::Null
+        };
+        let headers = &parts.headers;
+        let reply = match route {
+            Route::Occurrences => self.occurrences(headers, peer, &query).await,
+            Route::Search => self.search(headers, peer, &query).await,
+            Route::Events => self.create(headers, peer, body).await,
+            Route::Event { account, id } if parts.method == Method::PATCH => {
+                self.change(headers, peer, &account, &id, body).await
+            }
+            Route::Event { account, id } => self.remove(headers, peer, &account, &id, &query).await,
+            Route::Answer { account, id } => self.respond(headers, peer, &account, &id, body).await,
         };
         response(reply.unwrap_or_else(|failure| failure))
     }
@@ -429,6 +492,276 @@ impl Calendar {
         }
         events.sort_by(|a, b| a["start"].as_str().cmp(&b["start"].as_str()));
         Ok((200, json!({ "events": events })))
+    }
+}
+
+impl Calendar {
+    /// The person's addresses as a participant, the default one first, in their own calendar account.
+    async fn identities(&self, headers: &HeaderMap, peer: SocketAddr) -> Result<Vec<Contact>, Failure> {
+        let (status, session) =
+            self.relay.call(Method::GET, "/jmap/session", headers, peer, None).await.map_err(|e| {
+                eprintln!("calendar: {e}");
+                failed("the mail server did not answer")
+            })?;
+        if status == 401 || status == 403 {
+            return Err((status, json!({ "error": "the session was refused" })));
+        }
+        let Some(own) = session.get("primaryAccounts").and_then(|p| p.get(CALENDARS)).and_then(Value::as_str) else {
+            return Ok(vec![]);
+        };
+        let answer =
+            self.jmap(headers, peer, vec![json!(["ParticipantIdentity/get", { "accountId": own }, "p"])]).await?;
+        let mut list: Vec<(bool, Contact)> = answer[0]["list"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                let email = address_of(p.get("calendarAddress").and_then(Value::as_str));
+                let name = p.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                (p.get("isDefault").and_then(Value::as_bool).unwrap_or(false), Contact { name, email })
+            })
+            .filter(|(_, c)| !c.email.is_empty())
+            .collect();
+        list.sort_by_key(|(default, _)| !*default);
+        Ok(list.into_iter().map(|(_, c)| c).collect())
+    }
+
+    /// An event as the server has it now, whole: a change keeps what the apps do not show.
+    async fn current(&self, headers: &HeaderMap, peer: SocketAddr, account: &str, id: &str) -> Result<Value, Failure> {
+        let answer = self
+            .jmap(headers, peer, vec![json!(["CalendarEvent/get", { "accountId": account, "ids": [id] }, "g"])])
+            .await?;
+        answer[0]["list"].get(0).cloned().ok_or_else(|| (404, json!({ "error": "no such event" })))
+    }
+
+    /// A change sent to the mail server; with scheduling messages, those invited (or the organizer) are told.
+    async fn set(
+        &self,
+        headers: &HeaderMap,
+        peer: SocketAddr,
+        account: &str,
+        change: Value,
+        scheduling: bool,
+    ) -> Result<Value, Failure> {
+        let mut args = json!({ "accountId": account });
+        if scheduling {
+            args["sendSchedulingMessages"] = json!(true);
+        }
+        for (k, v) in change.as_object().expect("a change") {
+            args[k] = v.clone();
+        }
+        let answer = self.jmap(headers, peer, vec![json!(["CalendarEvent/set", args, "s"])]).await?;
+        let result = answer.into_iter().next().unwrap_or(Value::Null);
+        for refused in ["notCreated", "notUpdated", "notDestroyed"] {
+            if let Some((_, why)) = result.get(refused).and_then(Value::as_object).and_then(|m| m.iter().next()) {
+                let kind = why.get("type").and_then(Value::as_str).unwrap_or("refused");
+                let description = why.get("description").and_then(Value::as_str).unwrap_or("");
+                let status = if kind == "notFound" {
+                    404
+                } else if kind == "forbidden" {
+                    403
+                } else {
+                    409
+                };
+                return Err((
+                    status,
+                    json!({ "error": "the mail server refused the change", "type": kind, "description": description }),
+                ));
+            }
+        }
+        Ok(result)
+    }
+
+    async fn create(&self, headers: &HeaderMap, peer: SocketAddr, body: Value) -> Result<(u16, Value), Failure> {
+        let (account, calendar) = calendar_of(&body).ok_or_else(|| invalid("calendar must be \"account/id\""))?;
+        let form = form_of(&body)?;
+        let timing = timing_of(&form).ok_or_else(|| invalid("the event must end after it starts"))?;
+        let organizer = self.identities(headers, peer).await?.into_iter().next();
+        if organizer.is_none() && !form.participants.is_empty() {
+            return Err((409, json!({ "error": "no address to invite from" })));
+        }
+        let organizer = organizer.unwrap_or(Contact { name: String::new(), email: String::new() });
+        let mut e = event_of(&form, &timing, &organizer, &Value::Null, false, &Value::Null);
+        e.insert("@type".into(), json!("Event"));
+        e.insert("calendarIds".into(), json!({ calendar: true }));
+        let result = self.set(headers, peer, &account, json!({ "create": { "e": e } }), true).await?;
+        let id = result["created"]["e"]["id"].clone();
+        Ok((201, json!({ "accountId": account, "id": id })))
+    }
+
+    async fn change(
+        &self,
+        headers: &HeaderMap,
+        peer: SocketAddr,
+        account: &str,
+        id: &str,
+        body: Value,
+    ) -> Result<(u16, Value), Failure> {
+        let form = form_of(&body)?;
+        let timing = timing_of(&form).ok_or_else(|| invalid("the event must end after it starts"))?;
+        let (current, identities) =
+            tokio::try_join!(self.current(headers, peer, account, id), self.identities(headers, peer))?;
+        let mine: Vec<String> = identities.iter().map(|c| c.email.clone()).collect();
+        let series = series_of(&current, account, "", &mine, &DefaultAlerts::default());
+        // Changed by its organizer only: anyone else's change would make the person its organizer.
+        if series.organized_elsewhere {
+            return Err((403, json!({ "error": "the event is organized by someone else" })));
+        }
+        let own_alerts = |e: &Value| {
+            if e.get("useDefaultAlerts").and_then(Value::as_bool).unwrap_or(false) {
+                Value::Null
+            } else {
+                e.get("alerts").cloned().unwrap_or(Value::Null)
+            }
+        };
+        if let Some(occurrence) = occurrence_of(&body)? {
+            let mut overrides =
+                current.get("recurrenceOverrides").and_then(Value::as_object).cloned().unwrap_or_default();
+            let changed = occurrence_changed(
+                overrides.get(&occurrence).and_then(Value::as_object),
+                &form,
+                &timing,
+                series.time_zone.as_deref(),
+                &own_alerts(&current),
+            );
+            overrides.insert(occurrence, Value::Object(changed));
+            let update = json!({ "update": { id: { "recurrenceOverrides": overrides } } });
+            self.set(headers, peer, account, update, true).await?;
+            return Ok((204, Value::Null));
+        }
+        let organizer = identities.into_iter().next().unwrap_or(Contact { name: String::new(), email: String::new() });
+        if organizer.email.is_empty() && !form.participants.is_empty() {
+            return Err((409, json!({ "error": "no address to invite from" })));
+        }
+        let before = SeriesTiming {
+            start: series.start.clone(),
+            duration: series.duration.clone(),
+            rules: series.rules.iter().cloned().map(Value::Object).collect(),
+            time_zone: current.get("timeZone").and_then(Value::as_str).map(str::to_owned),
+        };
+        let rules = rules_for(&form, &timing).unwrap_or_else(|| before.rules.clone());
+        let after = SeriesTiming {
+            start: timing.start.clone(),
+            duration: timing.duration.clone(),
+            rules,
+            time_zone: timing.time_zone.clone(),
+        };
+        let moved = rescheduled(&before, &after);
+        let previous = current.get("participants").cloned().unwrap_or(Value::Null);
+        let mut patch = event_of(&form, &timing, &organizer, &previous, moved, &own_alerts(&current));
+        if let Some(calendar) = body.get("calendar").and_then(Value::as_str) {
+            let (in_account, calendar) =
+                calendar.split_once('/').ok_or_else(|| invalid("calendar must be \"account/id\""))?;
+            if in_account != account {
+                return Err(invalid("an event moves only between calendars of the same account"));
+            }
+            patch.insert("calendarIds".into(), json!({ calendar: true }));
+        }
+        // Its rules under the name the apps write them: not both.
+        if current.get("recurrenceRule").is_some_and(|r| !r.is_null()) && patch.contains_key("recurrenceRules") {
+            patch.insert("recurrenceRule".into(), Value::Null);
+        }
+        // A new version for those invited (RFC 5546 §2.1.4), whether or not the server counts it itself.
+        if moved && !patch["participants"].is_null() {
+            patch.insert("sequence".into(), json!(current.get("sequence").and_then(Value::as_i64).unwrap_or(0) + 1));
+        }
+        if let Some(overrides) = current.get("recurrenceOverrides").and_then(Value::as_object) {
+            let kept = overrides_after(overrides, &before, &after);
+            patch.insert("recurrenceOverrides".into(), if kept.is_empty() { Value::Null } else { Value::Object(kept) });
+        }
+        self.set(headers, peer, account, json!({ "update": { id: patch } }), true).await?;
+        Ok((204, Value::Null))
+    }
+
+    async fn remove(
+        &self,
+        headers: &HeaderMap,
+        peer: SocketAddr,
+        account: &str,
+        id: &str,
+        query: &HashMap<String, String>,
+    ) -> Result<(u16, Value), Failure> {
+        let occurrence = match (query.get("occurrence"), query.get("scope").map(String::as_str)) {
+            (Some(o), Some("occurrence")) if crate::recurrence::wall(o).is_some() => Some(o.clone()),
+            (Some(_), Some("occurrence")) => return Err(invalid("occurrence must be a wall-clock time")),
+            _ => None,
+        };
+        if let Some(occurrence) = occurrence {
+            let current = self.current(headers, peer, account, id).await?;
+            let mut overrides =
+                current.get("recurrenceOverrides").and_then(Value::as_object).cloned().unwrap_or_default();
+            overrides.insert(occurrence, json!({ "excluded": true }));
+            self.set(headers, peer, account, json!({ "update": { id: { "recurrenceOverrides": overrides } } }), true)
+                .await?;
+        } else {
+            self.set(headers, peer, account, json!({ "destroy": [id] }), true).await?;
+        }
+        Ok((204, Value::Null))
+    }
+
+    async fn respond(
+        &self,
+        headers: &HeaderMap,
+        peer: SocketAddr,
+        account: &str,
+        id: &str,
+        body: Value,
+    ) -> Result<(u16, Value), Failure> {
+        let status = body.get("status").and_then(Value::as_str).unwrap_or("");
+        if !["accepted", "tentative", "declined", "needs-action"].contains(&status) {
+            return Err(invalid("status must be accepted, tentative, declined or needs-action"));
+        }
+        let (current, identities) =
+            tokio::try_join!(self.current(headers, peer, account, id), self.identities(headers, peer))?;
+        let mine: Vec<String> = identities.into_iter().map(|c| c.email).collect();
+        let series = series_of(&current, account, "", &mine, &DefaultAlerts::default());
+        let Some(me) = series.me else {
+            return Err((409, json!({ "error": "the person is not invited to this event" })));
+        };
+        let Some(occurrence) = occurrence_of(&body)? else {
+            let update = json!({ "update": { id: { format!("participants/{me}/participationStatus"): status } } });
+            self.set(headers, peer, account, update, true).await?;
+            return Ok((204, Value::Null));
+        };
+        let mut overrides = current.get("recurrenceOverrides").and_then(Value::as_object).cloned().unwrap_or_default();
+        let existing = overrides.get(&occurrence).and_then(Value::as_object).cloned();
+        if existing.is_none() {
+            // The mail server refuses an attendee adding an occurrence with scheduling messages (it reads
+            // it as changing the series' dates), not changing one: added as it stands, quietly, then answered.
+            let now = series.participants.get(&me).and_then(|p| p.get("participationStatus")).and_then(Value::as_str);
+            let mut added = overrides.clone();
+            added.insert(
+                occurrence.clone(),
+                Value::Object(answered(&Default::default(), &me, now.unwrap_or("needs-action"))),
+            );
+            self.set(headers, peer, account, json!({ "update": { id: { "recurrenceOverrides": added } } }), false)
+                .await?;
+        }
+        overrides.insert(occurrence, Value::Object(answered(&existing.unwrap_or_default(), &me, status)));
+        self.set(headers, peer, account, json!({ "update": { id: { "recurrenceOverrides": overrides } } }), true)
+            .await?;
+        Ok((204, Value::Null))
+    }
+}
+
+/// The calendar a body names, as "account/id".
+fn calendar_of(body: &Value) -> Option<(String, String)> {
+    let (account, id) = body.get("calendar")?.as_str()?.split_once('/')?;
+    (!account.is_empty() && !id.is_empty()).then(|| (account.to_owned(), id.to_owned()))
+}
+
+fn form_of(body: &Value) -> Result<Form, Failure> {
+    let event = body.get("event").cloned().ok_or_else(|| invalid("event is required"))?;
+    serde_json::from_value(event).map_err(|e| invalid(&format!("invalid event: {e}")))
+}
+
+/// The occurrence a change or an answer is for alone: given, with the scope "occurrence".
+fn occurrence_of(body: &Value) -> Result<Option<String>, Failure> {
+    let occurrence = body.get("occurrence").and_then(Value::as_str);
+    match (occurrence, body.get("scope").and_then(Value::as_str)) {
+        (Some(o), Some("occurrence")) if crate::recurrence::wall(o).is_some() => Ok(Some(o.to_owned())),
+        (Some(_), Some("occurrence")) => Err(invalid("occurrence must be a wall-clock time")),
+        _ => Ok(None),
     }
 }
 

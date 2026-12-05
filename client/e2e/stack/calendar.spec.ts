@@ -127,11 +127,10 @@ test('an invitation reaches who is invited, their answer the organizer; cancelle
 test('an event the mail server refuses comes back in its form, as it was filled in', async ({ page }) => {
   await signIn(page, 'moi');
   await openCalendar(page);
-  // The mail server refusing the new event, as it would one over a quota.
-  await page.route('**/jmap/', async (route) => {
-    const body = route.request().postData() ?? '';
-    if (!body.includes('"CalendarEvent/set"')) return route.continue();
-    await route.fulfill({ status: 503, body: 'unavailable' });
+  // The new event refused, as Amana's server says when the mail server refuses one over a quota.
+  await page.route('**/api/calendar/events', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"refused"}' });
   });
 
   const title = `${PREFIX} refusé ${Date.now()}`;

@@ -15,6 +15,7 @@ mod config;
 mod delegation;
 mod departure;
 mod dns;
+mod event;
 mod outbound;
 mod plan;
 mod recurrence;

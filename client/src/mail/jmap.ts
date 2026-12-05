@@ -7,23 +7,9 @@ import {
   invitationOf,
   isCalendarPart,
   type JsEvent,
-  rulesOfEvent,
   seriesOf,
 } from '../calendar/jscalendar';
-import {
-  type Alert,
-  addressOf,
-  alertsFor,
-  answered,
-  locationsOf,
-  occurrenceChanged,
-  overridesAfter,
-  type Participant,
-  participantsFor,
-  rescheduled,
-  rulesFor,
-  timingOf,
-} from '../calendar/recurrence';
+import { addressOf } from '../calendar/recurrence';
 import {
   CATEGORIES,
   CATEGORY_KEYWORDS,
@@ -49,7 +35,6 @@ import type {
   Identity,
   Label,
   MailAccount,
-  NewCalendarEvent,
   NewContactCard,
   StorageFolder,
   Vacation,
@@ -317,33 +302,6 @@ interface JmapCalendar {
  * recurrenceRules out when it is asked for by name.
  */
 type JmapEvent = JsEvent;
-
-/** What the app writes of an event: what it is, when, where, and how it repeats ("custom" rules kept). */
-function jmapEventOf(
-  next: NewCalendarEvent,
-  organizer: Contact,
-  previous: Record<string, Participant> | null = null,
-  moved = false,
-  /** The alerts it has: those the form cannot show are kept. */
-  previousAlerts: Record<string, Alert> | null = null,
-): Args {
-  const { allDay, start, duration, timeZone } = timingOf(next);
-  const rules = rulesFor(next);
-  return {
-    title: next.title,
-    description: next.description,
-    locations: locationsOf(next.location),
-    alerts: alertsFor(next.reminders, previousAlerts),
-    // The calendar's own default alerts would come on top of the person's choice.
-    useDefaultAlerts: false,
-    start,
-    duration,
-    timeZone,
-    showWithoutTime: allDay,
-    ...(rules ? { recurrenceRules: rules } : {}),
-    ...participantsFor(next.participants, organizer, previous, moved),
-  };
-}
 
 const CALENDAR_PROPERTIES = ['id', 'name', 'color', 'sortOrder', 'isVisible', 'myRights'];
 
@@ -2060,32 +2018,10 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     });
     return participantAddresses;
   };
-  /** Who organizes what the person invites to: their default participant address. */
-  const organizer = async (): Promise<Contact> => {
-    const [first] = await participantIdentities();
-    if (!first) throw new Error('No participant identity');
-    return first;
-  };
-
   const setEvent = async (accountId: string, change: Args) => {
     // Invitations, changes and cancellations reach the participants, when there are some.
     await request([CALENDARS], [['CalendarEvent/set', { accountId, sendSchedulingMessages: true, ...change }, 's']]);
   };
-
-  /**
-   * An event as the server has it now, whole: a change keeps what the app does not show, and its
-   * overrides are replaced whole (Stalwart patches none).
-   */
-  const currentEvent = async (event: CalendarEvent) => {
-    const [result] = await request(
-      [CALENDARS],
-      [['CalendarEvent/get', { accountId: event.accountId, ids: [event.id] }, 'g']],
-    );
-    const [found] = result.list as JmapEvent[];
-    if (!found) throw new Error('The event is gone');
-    return found;
-  };
-  const overridesOf = async (event: CalendarEvent) => (await currentEvent(event)).recurrenceOverrides ?? {};
 
   /** The event a message carries, as the mail server reads it from the message's own mailbox. */
   const parsedOf = async (email: Email): Promise<JmapEvent | null> => {
@@ -2114,6 +2050,23 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     );
     return (got.list as JmapEvent[])[0];
   };
+
+  /** An event's place in Amana's calendar routes: its account and id. */
+  const eventPath = (event: CalendarEvent) => `${encodeURIComponent(event.accountId)}/${encodeURIComponent(event.id)}`;
+
+  /** A change of the calendar made by Amana's server, which says why when it refuses. */
+  async function calendarWrite(method: string, route: string, body?: unknown): Promise<void> {
+    const res = await authFetch(`/api/calendar/${route}`, {
+      method,
+      ...(body !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+    if (!res.ok) {
+      const refusal = (await res.json().catch(() => null)) as { error?: string; description?: string } | null;
+      throw new Error(
+        `Calendar ${method} ${route}: ${res.status} ${refusal?.description || refusal?.error || ''}`.trim(),
+      );
+    }
+  }
 
   /** Events of these calendars from Amana's server: the occurrences of a period, or those a search finds. */
   async function calendarEvents(
@@ -2189,61 +2142,24 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         zone: floatingZone,
       });
     },
+    // Made, changed, removed and answered by Amana's server (sync/src/event.rs): it keeps what the
+    // form cannot show, moves a series' changed occurrences along, and tells those invited.
     async createEvent(next) {
-      const { calendar } = next;
-      await setEvent(calendar.accountId, {
-        create: {
-          e: { '@type': 'Event', calendarIds: { [calendar.id]: true }, ...jmapEventOf(next, await organizer()) },
-        },
-      });
+      const { calendar, ...event } = next;
+      await calendarWrite('POST', 'events', { calendar: `${calendar.accountId}/${calendar.id}`, event });
     },
     async updateEvent(event, next, scope) {
-      // Changed by its organizer only: anyone else's change would make the person its organizer.
-      if (event.organizedElsewhere) throw new Error('The event is organized by someone else');
-      if (event.occurrence && scope === 'occurrence') {
-        const current = await currentEvent(event);
-        const overrides = current.recurrenceOverrides ?? {};
-        overrides[event.occurrence] = occurrenceChanged(
-          overrides[event.occurrence],
-          next,
-          event.seriesZone,
-          current.useDefaultAlerts ? null : current.alerts,
-        );
-        await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
-        return;
-      }
-      const [current, own] = await Promise.all([currentEvent(event), organizer()]);
-      const before = {
-        start: current.start,
-        duration: current.duration ?? 'PT0S',
-        rules: rulesOfEvent(current),
-        timeZone: current.timeZone,
-      };
-      const timing = timingOf(next);
-      const rules = rulesFor(next) ?? before.rules;
-      const moved = rescheduled(before, { ...timing, rules });
-      const patch: Args = {
-        calendarIds: { [next.calendar.id]: true },
-        ...jmapEventOf(next, own, current.participants, moved, current.useDefaultAlerts ? null : current.alerts),
-      };
-      // Its rules under the name the app writes them: not both.
-      if (current.recurrenceRule && patch.recurrenceRules) patch.recurrenceRule = null;
-      // A new version for those invited (RFC 5546 §2.1.4), whether or not the server counts it itself.
-      if (moved && patch.participants) patch.sequence = (current.sequence ?? 0) + 1;
-      if (current.recurrenceOverrides) {
-        const overrides = overridesAfter(current.recurrenceOverrides, before, { ...timing, rules });
-        patch.recurrenceOverrides = Object.keys(overrides).length ? overrides : null;
-      }
-      await setEvent(event.accountId, { update: { [event.id]: patch } });
+      const { calendar, ...form } = next;
+      await calendarWrite('PATCH', `events/${eventPath(event)}`, {
+        event: form,
+        ...(calendar.accountId === event.accountId && { calendar: `${calendar.accountId}/${calendar.id}` }),
+        ...(event.occurrence && scope === 'occurrence' && { occurrence: event.occurrence, scope }),
+      });
     },
     async deleteEvent(event, scope) {
-      if (event.occurrence && scope === 'occurrence') {
-        const overrides = await overridesOf(event);
-        overrides[event.occurrence] = { excluded: true };
-        await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
-        return;
-      }
-      await setEvent(event.accountId, { destroy: [event.id] });
+      const one = event.occurrence && scope === 'occurrence';
+      const query = one ? `?${new URLSearchParams({ occurrence: event.occurrence ?? '', scope })}` : '';
+      await calendarWrite('DELETE', `events/${eventPath(event)}${query}`);
     },
     async fromMessage(email, floatingZone) {
       const invited = await parsedOf(email);
@@ -2369,32 +2285,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
     },
     async respond(event, status, scope) {
       if (!event.me) return;
-      if (event.occurrence && scope === 'occurrence') {
-        const overrides = await overridesOf(event);
-        const current = overrides[event.occurrence];
-        if (!current) {
-          // Stalwart refuses an attendee adding an occurrence with scheduling messages (it reads it
-          // as changing the series' dates), not changing one: the occurrence is added as it stands,
-          // quietly, then answered.
-          const now = event.participants.find((p) => p.key === event.me)?.status ?? 'needs-action';
-          const added = { ...overrides, [event.occurrence]: answered({}, event.me, now) };
-          await request(
-            [CALENDARS],
-            [
-              [
-                'CalendarEvent/set',
-                { accountId: event.accountId, update: { [event.id]: { recurrenceOverrides: added } } },
-                's',
-              ],
-            ],
-          );
-        }
-        overrides[event.occurrence] = answered(current ?? {}, event.me, status);
-        await setEvent(event.accountId, { update: { [event.id]: { recurrenceOverrides: overrides } } });
-        return;
-      }
-      await setEvent(event.accountId, {
-        update: { [event.id]: { [`participants/${event.me}/participationStatus`]: status } },
+      await calendarWrite('POST', `events/${eventPath(event)}/answer`, {
+        status,
+        ...(event.occurrence && scope === 'occurrence' && { occurrence: event.occurrence, scope }),
       });
     },
     async update(calendar, { name, color, visible }) {

@@ -19,9 +19,9 @@ use serde_json::{Map, Value, json};
 /// Past this many occurrences, a rule stops being expanded: a guard against endless ones.
 const MAX_OCCURRENCES: usize = 5000;
 
-const WEEKDAYS: [&str; 7] = ["su", "mo", "tu", "we", "th", "fr", "sa"];
+pub(crate) const WEEKDAYS: [&str; 7] = ["su", "mo", "tu", "we", "th", "fr", "sa"];
 /// Monday first, as the week is shown.
-const WEEK: [&str; 7] = ["mo", "tu", "we", "th", "fr", "sa", "su"];
+pub(crate) const WEEK: [&str; 7] = ["mo", "tu", "we", "th", "fr", "sa", "su"];
 
 type Object = Map<String, Value>;
 
@@ -68,7 +68,7 @@ pub fn wall(local: &str) -> Option<NaiveDateTime> {
         .ok()
 }
 
-fn local(d: NaiveDateTime) -> String {
+pub(crate) fn local(d: NaiveDateTime) -> String {
     d.format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
@@ -86,7 +86,7 @@ fn days_in_year(year: i32) -> u32 {
 }
 
 /// 0 for Sunday, as JSCalendar's weekdays are listed in WEEKDAYS.
-fn weekday_of(d: NaiveDateTime) -> usize {
+pub(crate) fn weekday_of(d: NaiveDateTime) -> usize {
     d.weekday().num_days_from_sunday() as usize
 }
 
@@ -160,7 +160,7 @@ fn signed_minutes(duration: &str) -> Option<i64> {
     Some(sign * (days * 1440 + minutes))
 }
 
-fn add_duration(start: NaiveDateTime, duration: &str) -> NaiveDateTime {
+pub(crate) fn add_duration(start: NaiveDateTime, duration: &str) -> NaiveDateTime {
     let (days, minutes) = parse_duration(duration);
     start + Duration::days(days) + Duration::minutes(minutes)
 }
@@ -343,7 +343,7 @@ fn iso(instant: DateTime<Utc>) -> String {
 // ---- Rules.
 
 /// A rule's values, as read: one the app cannot read is left out with its event (`occurrences`).
-struct Rule {
+pub(crate) struct Rule {
     frequency: Frequency,
     interval: i64,
     first_day_of_week: usize,
@@ -388,7 +388,7 @@ fn weekday_index(day: &str) -> Option<usize> {
 }
 
 impl Rule {
-    fn read(rule: &Object) -> Option<Rule> {
+    pub(crate) fn read(rule: &Object) -> Option<Rule> {
         let frequency = match rule.get("frequency")?.as_str()? {
             "yearly" => Frequency::Yearly,
             "monthly" => Frequency::Monthly,
@@ -500,7 +500,12 @@ fn first_period(rule: &Rule, base: NaiveDateTime, from: Option<NaiveDateTime>) -
 /// Each period of the frequency gives its candidates: the BY parts finer than the frequency expand
 /// it (the days of a month, the hours of a day), those as coarse or coarser limit it (the months of a
 /// year); bySetPosition then picks among a period's candidates.
-fn starts(rule: &Rule, base: NaiveDateTime, end: NaiveDateTime, from: Option<NaiveDateTime>) -> Vec<NaiveDateTime> {
+pub(crate) fn starts(
+    rule: &Rule,
+    base: NaiveDateTime,
+    end: NaiveDateTime,
+    from: Option<NaiveDateTime>,
+) -> Vec<NaiveDateTime> {
     let frequency = rule.frequency;
     let week_start = rule.first_day_of_week;
     let mut months = rule.by_month.clone();
@@ -718,7 +723,7 @@ fn excluded(override_: &Object) -> bool {
 }
 
 /// Whether one of the rules gives this wall-clock start (the series' own start always counts).
-fn is_rule_date(rules: &[Rule], base: NaiveDateTime, at: NaiveDateTime) -> bool {
+pub(crate) fn is_rule_date(rules: &[Rule], base: NaiveDateTime, at: NaiveDateTime) -> bool {
     if at == base {
         return true;
     }
@@ -735,7 +740,7 @@ pub fn address_of(uri: Option<&str>) -> String {
     bare.trim().to_lowercase()
 }
 
-fn email_of(p: &Value) -> String {
+pub(crate) fn email_of(p: &Value) -> String {
     let field = |key: &str| p.get(key).and_then(Value::as_str);
     let send_to = p.get("sendTo").and_then(|s| s.get("imip")).and_then(Value::as_str);
     address_of(field("calendarAddress").or(send_to).or(field("email")))
@@ -746,7 +751,7 @@ fn text(value: Option<&Value>) -> String {
 }
 
 /// Of an alert, the reminder it is in minutes before the start: one shown, offset from the start; None for others.
-fn reminder_of(alert: &Value) -> Option<i64> {
+pub(crate) fn reminder_of(alert: &Value) -> Option<i64> {
     if alert.get("action").and_then(Value::as_str).unwrap_or("display") != "display" {
         return None;
     }
@@ -904,7 +909,7 @@ fn repeat_of(rules: &[Object], base: NaiveDateTime) -> &'static str {
 }
 
 /// Which week of its month a day is in (1–5), and whether it is that weekday's last.
-fn nth_of(day: NaiveDateTime) -> (i64, bool) {
+pub(crate) fn nth_of(day: NaiveDateTime) -> (i64, bool) {
     let date = day.day();
     (date.div_ceil(7) as i64, date + 7 > days_in_month(day.year(), day.month0()))
 }
