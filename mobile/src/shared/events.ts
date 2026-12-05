@@ -24,7 +24,9 @@ export function watchEvents(
   let connectedBefore = false;
 
   const schedule = () => {
-    if (stopped) return;
+    if (stopped) {
+      return;
+    }
     failures++;
     // A second, doubling up to a minute, with some jitter.
     const delay = Math.min(1000 * 2 ** (failures - 1), 60_000) + Math.random() * 1000;
@@ -39,57 +41,68 @@ export function watchEvents(
     } catch {
       return schedule();
     }
-    if (stopped) return;
+    if (stopped) {
+      return;
+    }
     const xhr = new XMLHttpRequest();
     current = xhr;
     let read = 0;
-    let buffer = "";
+    let buffer = '';
     let open = false;
     const watch = () => {
       clearTimeout(watchdog);
       watchdog = setTimeout(() => xhr.abort(), 2 * PING_SECONDS * 1000 + 5000);
     };
     const opened = () => {
-      if (open || xhr.status !== 200) return;
+      if (open || xhr.status !== 200) {
+        return;
+      }
       open = true;
       failures = 0;
-      if (connectedBefore) onReconnect();
+      if (connectedBefore) {
+        onReconnect();
+      }
       connectedBefore = true;
     };
     xhr.onreadystatechange = () => {
-      if (xhr.readyState >= 2) opened();
+      if (xhr.readyState >= 2) {
+        opened();
+      }
     };
     xhr.onprogress = () => {
       // Anything, a ping included, shows the stream is alive.
       watch();
       opened();
       const text = xhr.responseText;
-      buffer += text.slice(read).replaceAll("\r", "");
+      buffer += text.slice(read).replaceAll('\r', '');
       read = text.length;
-      let end = buffer.indexOf("\n\n");
+      let end = buffer.indexOf('\n\n');
       while (end !== -1) {
         const block = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
-        end = buffer.indexOf("\n\n");
-        const name = /^event:\s*(.*)$/m.exec(block)?.[1].trim() ?? "message";
-        const data = [...block.matchAll(/^data:\s?(.*)$/gm)].map((m) => m[1]).join("\n");
+        end = buffer.indexOf('\n\n');
+        const name = /^event:\s*(.*)$/m.exec(block)?.[1].trim() ?? 'message';
+        const data = [...block.matchAll(/^data:\s?(.*)$/gm)].map((m) => m[1]).join('\n');
         onEvent(name, data);
       }
-      if (read > MAX_TEXT) xhr.abort();
+      if (read > MAX_TEXT) {
+        xhr.abort();
+      }
     };
     xhr.onloadend = () => {
       clearTimeout(watchdog);
-      if (current === xhr) current = null;
+      if (current === xhr) {
+        current = null;
+      }
       // A stream that worked a while and ended comes back at once; a refused one waits.
-      if (open) failures = 0;
+      if (open) {
+        failures = 0;
+      }
       schedule();
     };
-    xhr.open(
-      "GET",
-      url.replace("{types}", "*").replace("{closeafter}", "no").replace("{ping}", String(PING_SECONDS)),
-    );
-    xhr.setRequestHeader("authorization", token);
-    xhr.setRequestHeader("accept", "text/event-stream");
+    xhr.open('GET', url.replace('{types}', '*').replace('{closeafter}', 'no').replace('{ping}', String(PING_SECONDS)));
+    xhr.setRequestHeader('authorization', token);
+    xhr.setRequestHeader('accept', 'text/event-stream');
     watch();
     xhr.send();
   }

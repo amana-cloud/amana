@@ -1,7 +1,8 @@
 # The web app (types, lint, build, the browser tests of client/e2e/browser in Chromium), the
-# Rust workspace (format, lint, tests), and the app against the development stack in Docker,
-# without the antivirus (docker-compose.ci.yml), in Chromium: on the fixtures (client/e2e/app)
-# and on the development accounts (client/e2e/stack), each job with a stack of its own.
+# mobile app (types, lint, unit tests), the Rust workspace (format, lint, tests), and the app
+# against the development stack in Docker, without the antivirus (docker-compose.ci.yml), in
+# Chromium: on the fixtures (client/e2e/app) and on the development accounts (client/e2e/stack),
+# each job with a stack of its own.
 name: CI
 
 on:
@@ -21,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       client: ${{ steps.paths.outputs.client }}
+      mobile: ${{ steps.paths.outputs.mobile }}
       rust: ${{ steps.paths.outputs.rust }}
       stack: ${{ steps.paths.outputs.stack }}
       model: ${{ steps.paths.outputs.model }}
@@ -59,6 +61,21 @@ jobs:
           name: playwright-report
           path: client/playwright-report
           retention-days: 7
+
+  mobile:
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run test
 
   rust:
     name: ${{ matrix.service }}

@@ -11,6 +11,7 @@ from fnmatch import fnmatchcase
 rust_workspace = ("Cargo.toml", "Cargo.lock", "rustfmt.toml", ".cargo/*", "rust-toolchain*")
 paths = {
     "client": ("client/*",),
+    "mobile": ("mobile/*",),
     "stack": (
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
         "certs/*", "issuerd/*", "postgres/*", "rustfs/*", "stalwart/*", "scripts/seed-mail.ts",
@@ -49,7 +50,7 @@ def main():
     services = [service for service in ("sync", "timu") if service in jobs]
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print("rust=" + json.dumps(services), file=output)
-        for job in ("client", "stack", "model"):
+        for job in ("client", "mobile", "stack", "model"):
             print(f"{job}={str(job in jobs).lower()}", file=output)
 
 

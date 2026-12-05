@@ -10,6 +10,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
     "test": "bun test ./tests/compose.test.mjs ./tests/html.test.mjs ./tests/search.test.mjs",
     "test:stack": "node --test tests/mailbox.test.mjs",
     "android:apk": "sh scripts/android-apk.sh"
@@ -37,6 +39,7 @@
     "react-native-webview": "14.0.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.8",
     "@types/react": "~19.3.0",
     "playwright": "1.65.1",
     "typescript": "~6.0.3"

@@ -10,11 +10,7 @@
       "icon": "./assets/amana-mark.png"
     },
     "version": "0.1.0",
-    "platforms": [
-      "android",
-      "ios",
-      "web"
-    ],
+    "platforms": ["android", "ios", "web"],
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-web-browser",

@@ -1,30 +1,40 @@
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
-import { BackHandler, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, type TextStyle } from "react-native";
-import { locale, t } from "../i18n";
-import { formatAddress, parseAddresses, sameAddress, suggestContacts, type Address } from "../mail/compose";
-import { Action, Avatar, Icon, IconButton, errorText, s, violet } from "../shared/ui";
-import { deviceZone, type EventForm } from "./calendar";
-import { addDays, isoDate, monthOf, sameDay, sameMonth, weeksOf } from "./dates";
-import type { Calendar, CalendarEvent, Repeat } from "./types";
+import { type ComponentProps, useEffect, useMemo, useState } from 'react';
+import {
+  BackHandler,
+  Platform,
+  Pressable,
+  ScrollView,
+  Switch,
+  Text,
+  TextInput,
+  type TextStyle,
+  View,
+} from 'react-native';
+import { locale, t } from '../i18n';
+import { type Address, formatAddress, parseAddresses, sameAddress, suggestContacts } from '../mail/compose';
+import { Action, Avatar, errorText, Icon, IconButton, s, violet } from '../shared/ui';
+import { deviceZone, type EventForm } from './calendar';
+import { addDays, isoDate, monthOf, sameDay, sameMonth, weeksOf } from './dates';
+import type { Calendar, CalendarEvent, Repeat } from './types';
 
 /** The fields have no browser focus ring on the web. */
-const plain = (Platform.OS === "web" ? { outlineStyle: "none" } : {}) as TextStyle;
+const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
 
-const pad = (n: number) => String(n).padStart(2, "0");
+const pad = (n: number) => String(n).padStart(2, '0');
 const timeOf = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-const dayLabel = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-const monthLabel = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" });
-const weekdayLabel = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
+const dayLabel = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' });
+const weekdayLabel = new Intl.DateTimeFormat(locale, { weekday: 'narrow' });
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A day ("YYYY-MM-DD") and a time ("HH:mm") as a local Date: the device's own zone. */
-const at = (day: string, time = "00:00") => {
-  const [y, m, d] = day.split("-").map(Number);
-  const [h, min] = time.split(":").map(Number);
+const at = (day: string, time = '00:00') => {
+  const [y, m, d] = day.split('-').map(Number);
+  const [h, min] = time.split(':').map(Number);
   return new Date(y, m - 1, d, h, min);
 };
 
-const REPEATS: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"];
+const REPEATS: Repeat[] = ['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'];
 /** Reminders the form offers, in minutes before the start. */
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440];
 
@@ -47,18 +57,20 @@ type Draft = {
 /** A new event at the next whole hour of `day` (now, when it is today), for an hour. */
 export function newDraft(day: Date, calendar: Calendar | null): Draft {
   const now = new Date();
-  const start = sameDay(day, now) ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1) : at(isoDate(day), "09:00");
+  const start = sameDay(day, now)
+    ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1)
+    : at(isoDate(day), '09:00');
   const end = new Date(start.getTime() + 3600_000);
   return {
-    title: "",
+    title: '',
     allDay: false,
     startDay: isoDate(start),
     startTime: timeOf(start),
     endDay: isoDate(end),
     endTime: timeOf(end),
-    location: "",
-    description: "",
-    repeat: "none",
+    location: '',
+    description: '',
+    repeat: 'none',
     reminders: [15],
     participants: [],
     calendar,
@@ -89,10 +101,14 @@ export function draftOf(e: CalendarEvent, whole: boolean, calendar: Calendar | n
 
 /** The draft as Amana's server reads a form; a message when it cannot be one. */
 function formOf(d: Draft, floating: boolean): EventForm | string {
-  if (!d.title.trim()) return t.titleRequired;
+  if (!d.title.trim()) {
+    return t.titleRequired;
+  }
   const start = d.allDay ? at(d.startDay) : at(d.startDay, d.startTime);
   const end = d.allDay ? at(d.endDay) : at(d.endDay, d.endTime);
-  if (end < start || (!d.allDay && end.getTime() === start.getTime() && d.startDay !== d.endDay)) return t.endBeforeStart;
+  if (end < start || (!d.allDay && end.getTime() === start.getTime() && d.startDay !== d.endDay)) {
+    return t.endBeforeStart;
+  }
   return {
     title: d.title.trim(),
     allDay: d.allDay,
@@ -105,7 +121,7 @@ function formOf(d: Draft, floating: boolean): EventForm | string {
     repeat: d.repeat,
     rule: null,
     reminders: d.reminders,
-    participants: d.participants.map((p) => ({ name: p.name ?? "", email: p.email })),
+    participants: d.participants.map((p) => ({ name: p.name ?? '', email: p.email })),
   };
 }
 
@@ -133,13 +149,13 @@ export function EventFormView({
   save: (form: EventForm, calendar: Calendar) => Promise<void>;
 }) {
   const [d, setD] = useState(initial);
-  const [error, setError] = useState("");
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<"startDay" | "endDay" | "startTime" | "endTime" | null>(null);
+  const [open, setOpen] = useState<'startDay' | 'endDay' | 'startTime' | 'endTime' | null>(null);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((current) => ({ ...current, [key]: value }));
 
   useEffect(() => {
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       close();
       return true;
     });
@@ -148,17 +164,29 @@ export function EventFormView({
 
   /** A start moved keeps the event's length: its end follows. */
   function moveStart(day: string, time: string) {
-    const length = (d.allDay ? at(d.endDay) : at(d.endDay, d.endTime)).getTime() - (d.allDay ? at(d.startDay) : at(d.startDay, d.startTime)).getTime();
+    const length =
+      (d.allDay ? at(d.endDay) : at(d.endDay, d.endTime)).getTime() -
+      (d.allDay ? at(d.startDay) : at(d.startDay, d.startTime)).getTime();
     const end = new Date((d.allDay ? at(day) : at(day, time)).getTime() + Math.max(0, length));
-    setD((current) => ({ ...current, startDay: day, startTime: time, endDay: isoDate(end), endTime: d.allDay ? current.endTime : timeOf(end) }));
+    setD((current) => ({
+      ...current,
+      startDay: day,
+      startTime: time,
+      endDay: isoDate(end),
+      endTime: d.allDay ? current.endTime : timeOf(end),
+    }));
   }
 
   async function submit() {
     const form = formOf(d, floating);
-    if (typeof form === "string") return setError(form);
-    if (!d.calendar) return setError(t.noOwnCalendar);
+    if (typeof form === 'string') {
+      return setError(form);
+    }
+    if (!d.calendar) {
+      return setError(t.noOwnCalendar);
+    }
     setBusy(true);
-    setError("");
+    setError('');
     try {
       await save(form, d.calendar);
     } catch (e) {
@@ -168,8 +196,8 @@ export function EventFormView({
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#fff" }}>
-      <View style={[s.between, { backgroundColor: "#f2eefb", paddingHorizontal: 6, paddingVertical: 6 }]}>
+    <View style={{ flex: 1, backgroundColor: '#fff' }}>
+      <View style={[s.between, { backgroundColor: '#f2eefb', paddingHorizontal: 6, paddingVertical: 6 }]}>
         <IconButton label={t.close} icon="x" onPress={close} disabled={busy} />
         <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1, paddingLeft: 4 }]}>
           {title}
@@ -190,9 +218,9 @@ export function EventFormView({
             placeholder={t.eventTitle}
             placeholderTextColor="#8a8497"
             value={d.title}
-            onChangeText={(v) => set("title", v)}
+            onChangeText={(v) => set('title', v)}
             autoFocus={!initial.title}
-            style={[s.fieldInput, { fontSize: 20, fontWeight: "600" }, plain]}
+            style={[s.fieldInput, { fontSize: 20, fontWeight: '600' }, plain]}
           />
         </View>
         <View style={[s.field, s.between]}>
@@ -200,8 +228,8 @@ export function EventFormView({
           <Switch
             accessibilityLabel={t.allDay}
             value={d.allDay}
-            onValueChange={(v) => set("allDay", v)}
-            trackColor={{ true: violet, false: "#d6d0e2" }}
+            onValueChange={(v) => set('allDay', v)}
+            trackColor={{ true: violet, false: '#d6d0e2' }}
             thumbColor="#fff"
           />
         </View>
@@ -210,7 +238,7 @@ export function EventFormView({
           day={d.startDay}
           time={d.startTime}
           allDay={d.allDay}
-          open={open === "startDay" ? "day" : open === "startTime" ? "time" : null}
+          open={open === 'startDay' ? 'day' : open === 'startTime' ? 'time' : null}
           toggle={(what) => setOpen((o) => (o === `start${what}` ? null : (`start${what}` as typeof open)))}
           pickDay={(day) => {
             moveStart(day, d.startTime);
@@ -226,14 +254,14 @@ export function EventFormView({
           day={d.endDay}
           time={d.endTime}
           allDay={d.allDay}
-          open={open === "endDay" ? "day" : open === "endTime" ? "time" : null}
+          open={open === 'endDay' ? 'day' : open === 'endTime' ? 'time' : null}
           toggle={(what) => setOpen((o) => (o === `end${what}` ? null : (`end${what}` as typeof open)))}
           pickDay={(day) => {
-            set("endDay", day);
+            set('endDay', day);
             setOpen(null);
           }}
           pickTime={(time) => {
-            set("endTime", time);
+            set('endTime', time);
             setOpen(null);
           }}
         />
@@ -243,16 +271,16 @@ export function EventFormView({
             label={t.repeat}
             value={d.repeat}
             // A rule made elsewhere, which the form cannot say, is kept as it is.
-            options={(d.repeat === "custom" ? [...REPEATS, "custom" as const] : REPEATS).map((r) => ({
+            options={(d.repeat === 'custom' ? [...REPEATS, 'custom' as const] : REPEATS).map((r) => ({
               value: r,
-              label: r === "none" ? t.noRepeat : t.repeats[r],
+              label: r === 'none' ? t.noRepeat : t.repeats[r],
             }))}
-            pick={(r) => set("repeat", r)}
+            pick={(r) => set('repeat', r)}
           />
         )}
-        <View style={[s.field, { alignItems: "flex-start" }]}>
+        <View style={[s.field, { alignItems: 'flex-start' }]}>
           <Icon name="bell" size={18} color="#716a80" />
-          <View style={[s.inline, { flex: 1, flexWrap: "wrap", gap: 6, paddingVertical: 8 }]}>
+          <View style={[s.inline, { flex: 1, flexWrap: 'wrap', gap: 6, paddingVertical: 8 }]}>
             {REMINDERS.map((m) => {
               const on = d.reminders.includes(m);
               return (
@@ -261,7 +289,12 @@ export function EventFormView({
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: on }}
                   aria-checked={on}
-                  onPress={() => set("reminders", on ? d.reminders.filter((r) => r !== m) : [...d.reminders, m].sort((a, b) => a - b))}
+                  onPress={() =>
+                    set(
+                      'reminders',
+                      on ? d.reminders.filter((r) => r !== m) : [...d.reminders, m].sort((a, b) => a - b),
+                    )
+                  }
                   style={[s.recipient, { paddingRight: 12 }, on && { backgroundColor: violet }]}
                 >
                   <Text style={[s.recipientText, on && s.white]}>{reminderLabel(m)}</Text>
@@ -277,18 +310,18 @@ export function EventFormView({
             placeholder={t.place}
             placeholderTextColor="#8a8497"
             value={d.location}
-            onChangeText={(v) => set("location", v)}
+            onChangeText={(v) => set('location', v)}
             style={[s.fieldInput, plain]}
           />
         </View>
-        <Participants list={d.participants} setList={(list) => set("participants", list)} contacts={contacts} />
+        <Participants list={d.participants} setList={(list) => set('participants', list)} contacts={contacts} />
         {!occurrence && calendars.length > 1 && (
           <Choice
             icon="calendar"
             label={t.calendar}
-            value={d.calendar ? `${d.calendar.accountId}/${d.calendar.id}` : ""}
+            value={d.calendar ? `${d.calendar.accountId}/${d.calendar.id}` : ''}
             options={calendars.map((c) => ({ value: `${c.accountId}/${c.id}`, label: c.name }))}
-            pick={(key) => set("calendar", calendars.find((c) => `${c.accountId}/${c.id}` === key) ?? null)}
+            pick={(key) => set('calendar', calendars.find((c) => `${c.accountId}/${c.id}` === key) ?? null)}
           />
         )}
         <TextInput
@@ -297,8 +330,8 @@ export function EventFormView({
           placeholderTextColor="#8a8497"
           multiline
           value={d.description}
-          onChangeText={(v) => set("description", v)}
-          style={[s.text, { minHeight: 120, paddingHorizontal: 22, paddingTop: 16, textAlignVertical: "top" }, plain]}
+          onChangeText={(v) => set('description', v)}
+          style={[s.text, { minHeight: 120, paddingHorizontal: 22, paddingTop: 16, textAlignVertical: 'top' }, plain]}
         />
       </ScrollView>
     </View>
@@ -307,9 +340,15 @@ export function EventFormView({
 
 /** "15 min", "1 h", "La veille": a reminder as a chip says it. */
 function reminderLabel(minutes: number) {
-  if (minutes === 0) return t.reminderAtStart;
-  if (minutes % 1440 === 0) return t.reminderDays(minutes / 1440);
-  if (minutes % 60 === 0) return t.reminderHours(minutes / 60);
+  if (minutes === 0) {
+    return t.reminderAtStart;
+  }
+  if (minutes % 1440 === 0) {
+    return t.reminderDays(minutes / 1440);
+  }
+  if (minutes % 60 === 0) {
+    return t.reminderHours(minutes / 60);
+  }
   return t.reminderMinutes(minutes);
 }
 
@@ -328,8 +367,8 @@ function When({
   day: string;
   time: string;
   allDay: boolean;
-  open: "day" | "time" | null;
-  toggle: (what: "Day" | "Time") => void;
+  open: 'day' | 'time' | null;
+  toggle: (what: 'Day' | 'Time') => void;
   pickDay: (day: string) => void;
   pickTime: (time: string) => void;
 }) {
@@ -340,26 +379,31 @@ function When({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${label}, ${dayLabel.format(at(day))}`}
-          accessibilityState={{ expanded: open === "day" }}
-          onPress={() => toggle("Day")}
-          style={({ pressed }) => [{ flex: 1, minHeight: 48, justifyContent: "center" }, pressed && s.pressed]}
+          accessibilityState={{ expanded: open === 'day' }}
+          onPress={() => toggle('Day')}
+          style={({ pressed }) => [{ flex: 1, minHeight: 48, justifyContent: 'center' }, pressed && s.pressed]}
         >
-          <Text style={[s.text, open === "day" && { color: violet }]}>{capitalized(dayLabel.format(at(day)))}</Text>
+          <Text style={[s.text, open === 'day' && { color: violet }]}>{capitalized(dayLabel.format(at(day)))}</Text>
         </Pressable>
         {!allDay && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${label}, ${time}`}
-            accessibilityState={{ expanded: open === "time" }}
-            onPress={() => toggle("Time")}
-            style={({ pressed }) => [{ minHeight: 48, justifyContent: "center", paddingHorizontal: 8 }, pressed && s.pressed]}
+            accessibilityState={{ expanded: open === 'time' }}
+            onPress={() => toggle('Time')}
+            style={({ pressed }) => [
+              { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 },
+              pressed && s.pressed,
+            ]}
           >
-            <Text style={[s.text, { fontVariant: ["tabular-nums"] }, open === "time" && { color: violet }]}>{time}</Text>
+            <Text style={[s.text, { fontVariant: ['tabular-nums'] }, open === 'time' && { color: violet }]}>
+              {time}
+            </Text>
           </Pressable>
         )}
       </View>
-      {open === "day" && <MonthPicker value={day} pick={pickDay} />}
-      {open === "time" && <TimePicker value={time} pick={pickTime} />}
+      {open === 'day' && <MonthPicker value={day} pick={pickDay} />}
+      {open === 'time' && <TimePicker value={time} pick={pickTime} />}
     </View>
   );
 }
@@ -370,14 +414,14 @@ function MonthPicker({ value, pick }: { value: string; pick: (day: string) => vo
   const [month, setMonth] = useState(monthOf(chosen));
   const today = new Date();
   return (
-    <View style={{ paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1, borderColor: "#eeebf1" }}>
+    <View style={{ paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1, borderColor: '#eeebf1' }}>
       <View style={s.between}>
         <IconButton label={t.previousMonth} icon="chevron-left" onPress={() => setMonth(monthOf(month, -1))} />
         <Text style={s.bold}>{capitalized(monthLabel.format(month))}</Text>
         <IconButton label={t.nextMonth} icon="chevron-right" onPress={() => setMonth(monthOf(month, 1))} />
       </View>
       {weeksOf(month).map((week, i) => (
-        <View key={i} style={{ flexDirection: "row" }}>
+        <View key={week[0].getTime()} style={{ flexDirection: 'row' }}>
           {week.map((day) => {
             const isChosen = sameDay(day, chosen);
             return (
@@ -393,8 +437,8 @@ function MonthPicker({ value, pick }: { value: string; pick: (day: string) => vo
                 <Text
                   style={[
                     s.text,
-                    !sameMonth(day, month) && { color: "#b5afc2" },
-                    sameDay(day, today) && { color: violet, fontWeight: "700" },
+                    !sameMonth(day, month) && { color: '#b5afc2' },
+                    sameDay(day, today) && { color: violet, fontWeight: '700' },
                     isChosen && s.white,
                   ]}
                 >
@@ -431,9 +475,13 @@ function TimePicker({ value, pick }: { value: string; pick: (time: string) => vo
             accessibilityRole="button"
             accessibilityState={{ selected: on }}
             onPress={() => pick(time)}
-            style={[s.recipient, { width: 64, justifyContent: "center", paddingRight: 12 }, on && { backgroundColor: violet }]}
+            style={[
+              s.recipient,
+              { width: 64, justifyContent: 'center', paddingRight: 12 },
+              on && { backgroundColor: violet },
+            ]}
           >
-            <Text style={[s.recipientText, { fontVariant: ["tabular-nums"] }, on && s.white]}>{time}</Text>
+            <Text style={[s.recipientText, { fontVariant: ['tabular-nums'] }, on && s.white]}>{time}</Text>
           </Pressable>
         );
       })}
@@ -449,18 +497,18 @@ function Choice<T extends string>({
   options,
   pick,
 }: {
-  icon: ComponentProps<typeof Icon>["name"];
+  icon: ComponentProps<typeof Icon>['name'];
   label: string;
   value: T;
   options: { value: T; label: string }[];
   pick: (value: T) => void;
 }) {
   return (
-    <View accessibilityLabel={label} style={[s.field, { alignItems: "flex-start" }]}>
+    <View accessibilityLabel={label} style={[s.field, { alignItems: 'flex-start' }]}>
       <View style={{ paddingTop: 14 }}>
         <Icon name={icon} size={18} color="#716a80" />
       </View>
-      <View style={[s.inline, { flex: 1, flexWrap: "wrap", gap: 6, paddingVertical: 8 }]}>
+      <View style={[s.inline, { flex: 1, flexWrap: 'wrap', gap: 6, paddingVertical: 8 }]}>
         {options.map((o) => {
           const on = o.value === value;
           return (
@@ -482,24 +530,36 @@ function Choice<T extends string>({
 }
 
 /** Those invited, as chips; an address typed becomes one at a comma, people known are suggested. */
-function Participants({ list, setList, contacts }: { list: Address[]; setList: (list: Address[]) => void; contacts: Address[] }) {
-  const [text, setText] = useState("");
+function Participants({
+  list,
+  setList,
+  contacts,
+}: {
+  list: Address[];
+  setList: (list: Address[]) => void;
+  contacts: Address[];
+}) {
+  const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
   const suggestions = focused ? suggestContacts(contacts, text, list) : [];
   const add = (found: Address[]) => setList([...list, ...found.filter((a) => !list.some((b) => sameAddress(a, b)))]);
   function commit(value: string, all = false) {
     const parts = value.split(/[,;\n]/);
-    const parsed = parseAddresses((all ? parts : parts.slice(0, -1)).join(","));
-    if (parsed.list.length) add(parsed.list);
-    setText([...parsed.invalid, all ? "" : parts[parts.length - 1].trimStart()].filter(Boolean).join(", "));
+    const parsed = parseAddresses((all ? parts : parts.slice(0, -1)).join(','));
+    if (parsed.list.length) {
+      add(parsed.list);
+    }
+    setText([...parsed.invalid, all ? '' : parts[parts.length - 1].trimStart()].filter(Boolean).join(', '));
   }
   return (
     <View>
-      <View style={[s.field, { alignItems: "flex-start" }]}>
+      <View style={[s.field, { alignItems: 'flex-start' }]}>
         <View style={{ paddingTop: 14 }}>
           <Icon name="users" size={18} color="#716a80" />
         </View>
-        <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingVertical: 6 }}>
+        <View
+          style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingVertical: 6 }}
+        >
           {list.map((a) => (
             <Pressable
               key={a.email}
@@ -516,7 +576,7 @@ function Participants({ list, setList, contacts }: { list: Address[]; setList: (
           ))}
           <TextInput
             accessibilityLabel={t.participants}
-            placeholder={list.length ? "" : t.participants}
+            placeholder={list.length ? '' : t.participants}
             placeholderTextColor="#8a8497"
             value={text}
             onChangeText={(v) => (/[,;\n]/.test(v) ? commit(v) : setText(v))}
@@ -533,7 +593,11 @@ function Participants({ list, setList, contacts }: { list: Address[]; setList: (
             keyboardType="email-address"
             inputMode="email"
             blurOnSubmit={false}
-            style={[s.fieldInput, { flexGrow: 1, flexBasis: 60, minWidth: 60, minHeight: 36, paddingVertical: 6 }, plain]}
+            style={[
+              s.fieldInput,
+              { flexGrow: 1, flexBasis: 60, minWidth: 60, minHeight: 36, paddingVertical: 6 },
+              plain,
+            ]}
           />
         </View>
       </View>
@@ -546,7 +610,7 @@ function Participants({ list, setList, contacts }: { list: Address[]; setList: (
               accessibilityLabel={formatAddress(c)}
               onPress={() => {
                 add([c]);
-                setText("");
+                setText('');
               }}
               style={({ pressed }) => [s.inline, s.suggestion, pressed && s.pressed]}
             >

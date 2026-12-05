@@ -9,7 +9,8 @@ bun install --frozen-lockfile
 bun run web
 ```
 
-Run `bun run typecheck` to check the TypeScript sources.
+Run `bun run typecheck` to check the TypeScript sources, and `bun run lint` to check them
+with Biome, the same rules as the web app (`bun run format` fixes what it can).
 
 ## Test mail on the development stack
 

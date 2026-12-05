@@ -1,5 +1,5 @@
-import * as DocumentPicker from "expo-document-picker";
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import * as DocumentPicker from 'expo-document-picker';
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -8,23 +8,23 @@ import {
   ScrollView,
   Text,
   TextInput,
-  View,
   type TextStyle,
-} from "react-native";
+  View,
+} from 'react-native';
+import { formatSize, t } from '../i18n';
+import { Action, Avatar, errorText, Icon, IconButton, s, violet } from '../shared/ui';
 import {
+  type Address,
   addressText,
+  type ComposeKind,
   formatAddress,
   isEmpty,
+  type Outgoing,
   parseAddresses,
   sameAddress,
   suggestContacts,
-  type Address,
-  type ComposeKind,
-  type Outgoing,
-} from "./compose";
-import { Refused, type Inbox } from "./mail";
-import { Action, Avatar, Icon, IconButton, errorText, s, violet } from "../shared/ui";
-import { formatSize, t } from "../i18n";
+} from './compose';
+import { type Inbox, Refused } from './mail';
 
 /** Words saying a file comes with the message, in what the person wrote (not the quote below). */
 const MENTIONS = /\b(pi[eè]ces?[\s-]+jointes?|pj|ci[\s-]+joint(e|s|es)?|je (te |vous )?joins|attached|attachment)\b/i;
@@ -33,9 +33,9 @@ const MENTIONS = /\b(pi[eè]ces?[\s-]+jointes?|pj|ci[\s-]+joint(e|s|es)?|je (te 
 const OWN_TEXT_END = /\n-- \n/;
 
 /** The fields of the composer are plain: no browser focus ring around them on the web. */
-const plain = (Platform.OS === "web" ? { outlineStyle: "none" } : {}) as TextStyle;
+const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
 
-type Phase = "editing" | "sending" | "unconfirmed" | "closing";
+type Phase = 'editing' | 'sending' | 'unconfirmed' | 'closing';
 
 export function Composer({
   inbox,
@@ -58,7 +58,7 @@ export function Composer({
   const [cc, setCc] = useState(initial.cc);
   const [bcc, setBcc] = useState(initial.bcc);
   // What is typed in each recipient field and not yet an address of its own.
-  const [typed, setTyped] = useState({ to: "", cc: "", bcc: "" });
+  const [typed, setTyped] = useState({ to: '', cc: '', bcc: '' });
   const [copies, setCopies] = useState(initial.cc.length > 0 || initial.bcc.length > 0);
   const [subject, setSubject] = useState(initial.subject);
   const [body, setBody] = useState(initial.body);
@@ -67,10 +67,10 @@ export function Composer({
   const [attachments, setAttachments] = useState(initial.attachments);
   /** Files on their way to the server, by a key of their own. */
   const [uploading, setUploading] = useState<{ key: string; name: string }[]>([]);
-  const [phase, setPhase] = useState<Phase>("editing");
+  const [phase, setPhase] = useState<Phase>('editing');
   const [height, setHeight] = useState(200);
-  const [error, setError] = useState("");
-  const [warned, setWarned] = useState("");
+  const [error, setError] = useState('');
+  const [warned, setWarned] = useState('');
   const draft = useRef(initialDraft);
   const [contacts, setContacts] = useState<Address[]>([]);
   useEffect(() => {
@@ -85,7 +85,9 @@ export function Composer({
   function current(): Outgoing | string {
     const extra = { to: parseAddresses(typed.to), cc: parseAddresses(typed.cc), bcc: parseAddresses(typed.bcc) };
     const invalid = [...extra.to.invalid, ...extra.cc.invalid, ...extra.bcc.invalid];
-    if (invalid.length) return t.invalidAddress(invalid.join(", "));
+    if (invalid.length) {
+      return t.invalidAddress(invalid.join(', '));
+    }
     return {
       ...initial,
       to: [...to, ...extra.to.list],
@@ -109,13 +111,17 @@ export function Composer({
     attachments.length !== initial.attachments.length;
 
   function leave() {
-    if (phase === "sending") return;
-    if (phase === "unconfirmed" || !changed) return close();
-    setPhase("closing");
+    if (phase === 'sending') {
+      return;
+    }
+    if (phase === 'unconfirmed' || !changed) {
+      return close();
+    }
+    setPhase('closing');
   }
 
   useEffect(() => {
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       leave();
       return true;
     });
@@ -124,8 +130,10 @@ export function Composer({
 
   async function attach() {
     const picked = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
-    if (picked.canceled) return;
-    setError("");
+    if (picked.canceled) {
+      return;
+    }
+    setError('');
     await Promise.all(
       picked.assets.map(async (asset, i) => {
         const key = `${Date.now()}-${i}`;
@@ -134,7 +142,7 @@ export function Composer({
         try {
           const added = await inbox.upload({
             name,
-            type: asset.mimeType || asset.file?.type || "application/octet-stream",
+            type: asset.mimeType || asset.file?.type || 'application/octet-stream',
             size: asset.size ?? asset.file?.size ?? 0,
             uri: asset.uri,
             content: asset.file,
@@ -151,15 +159,21 @@ export function Composer({
 
   async function save() {
     const o = current();
-    if (typeof o === "string") return setError(o);
-    if (busy.current) return;
+    if (typeof o === 'string') {
+      return setError(o);
+    }
+    if (busy.current) {
+      return;
+    }
     busy.current = true;
-    setError("");
+    setError('');
     try {
-      if (!isEmpty(o)) draft.current = await inbox.saveDraft(o, draft.current);
+      if (!isEmpty(o)) {
+        draft.current = await inbox.saveDraft(o, draft.current);
+      }
       saved();
     } catch (e) {
-      setPhase("editing");
+      setPhase('editing');
       setError(errorText(e));
     } finally {
       busy.current = false;
@@ -167,13 +181,17 @@ export function Composer({
   }
 
   async function discard() {
-    if (busy.current) return;
+    if (busy.current) {
+      return;
+    }
     busy.current = true;
     try {
-      if (draft.current) await inbox.destroy([draft.current]);
+      if (draft.current) {
+        await inbox.destroy([draft.current]);
+      }
       close();
     } catch (e) {
-      setPhase("editing");
+      setPhase('editing');
       setError(errorText(e));
     } finally {
       busy.current = false;
@@ -182,69 +200,84 @@ export function Composer({
 
   async function send() {
     const o = current();
-    if (typeof o === "string") return setError(o);
-    if (!o.to.length && !o.cc.length && !o.bcc.length) return setError(t.needRecipient);
+    if (typeof o === 'string') {
+      return setError(o);
+    }
+    if (!o.to.length && !o.cc.length && !o.bcc.length) {
+      return setError(t.needRecipient);
+    }
     const warning = !o.subject
       ? t.noSubjectWarning
       : MENTIONS.test(body.split(OWN_TEXT_END)[0]) && !attachments.length
         ? t.missingAttachment
-        : "";
+        : '';
     if (warning && warned !== warning) {
       setWarned(warning);
-      setError("");
+      setError('');
       return;
     }
-    if (busy.current) return;
+    if (busy.current) {
+      return;
+    }
     busy.current = true;
-    setPhase("sending");
-    setError("");
-    setWarned("");
-    let stage: "save" | "submit" = "save";
+    setPhase('sending');
+    setError('');
+    setWarned('');
+    let stage: 'save' | 'submit' = 'save';
     try {
       draft.current = await inbox.saveDraft(o, draft.current);
-      stage = "submit";
+      stage = 'submit';
       await inbox.submit(draft.current, o.answering);
       sent(o);
     } catch (e) {
       // A lost answer to the submission can still mean delivery: never resubmit by ourselves.
-      if (stage === "submit" && !(e instanceof Refused)) setPhase("unconfirmed");
-      else setPhase("editing");
+      if (stage === 'submit' && !(e instanceof Refused)) {
+        setPhase('unconfirmed');
+      } else {
+        setPhase('editing');
+      }
       setError(errorText(e));
     } finally {
       busy.current = false;
     }
   }
 
-  const editable = phase === "editing";
+  const editable = phase === 'editing';
   const ready = editable && !uploading.length;
-  const field = (name: "to" | "cc" | "bcc") => ({
+  const field = (name: 'to' | 'cc' | 'bcc') => ({
     text: typed[name],
     setText: (text: string) => setTyped((all) => ({ ...all, [name]: text })),
   });
   return (
-    <View style={{ flex: 1, backgroundColor: "#fff" }}>
-      <View style={[s.between, { backgroundColor: "#f2eefb", paddingHorizontal: 6, paddingVertical: 6, gap: 0 }]}>
-        <IconButton label={t.close} icon="x" onPress={leave} disabled={phase === "sending"} />
+    <View style={{ flex: 1, backgroundColor: '#fff' }}>
+      <View style={[s.between, { backgroundColor: '#f2eefb', paddingHorizontal: 6, paddingVertical: 6, gap: 0 }]}>
+        <IconButton label={t.close} icon="x" onPress={leave} disabled={phase === 'sending'} />
         <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1, paddingLeft: 4 }]}>
           {t.composeTitles[kind]}
         </Text>
         {editable && <IconButton label={t.attach} icon="paperclip" onPress={() => void attach()} />}
         {editable && <IconButton label={t.saveDraft} icon="save" onPress={save} disabled={!ready} />}
         <View style={{ paddingLeft: 6 }}>
-          <Action primary icon="send" label={phase === "sending" ? t.sending : t.send} onPress={send} disabled={!ready} />
+          <Action
+            primary
+            icon="send"
+            label={phase === 'sending' ? t.sending : t.send}
+            onPress={send}
+            disabled={!ready}
+          />
         </View>
       </View>
-      {phase === "closing" && (
+      {phase === 'closing' && (
         <View style={[s.reply, { margin: 14 }]}>
           <Text style={s.bold}>{t.keepMessage}</Text>
-          <View style={[s.inline, { flexWrap: "wrap" }]}>
+          <View style={[s.inline, { flexWrap: 'wrap' }]}>
             <Action primary icon="save" label={t.saveDraft} onPress={save} />
             <Action danger icon="trash-2" label={t.delete} onPress={discard} />
-            <Action label={t.continue} onPress={() => setPhase("editing")} />
+            <Action label={t.continue} onPress={() => setPhase('editing')} />
           </View>
         </View>
       )}
-      {(!!error || !!warned || phase === "unconfirmed") && (
+      {(!!error || !!warned || phase === 'unconfirmed') && (
         <View style={{ paddingHorizontal: 22, paddingTop: 12, gap: 8 }}>
           {!!error && (
             <Text accessibilityRole="alert" style={s.error}>
@@ -256,7 +289,7 @@ export function Composer({
               {warned} {t.sendAnyway}
             </Text>
           )}
-          {phase === "unconfirmed" && (
+          {phase === 'unconfirmed' && (
             <>
               <Text style={s.muted}>{t.unconfirmed}</Text>
               <Action label={t.close} icon="x" onPress={close} />
@@ -277,16 +310,19 @@ export function Composer({
           accessibilityLabel={t.recipients}
           list={to}
           setList={setTo}
-          {...field("to")}
+          {...field('to')}
           editable={editable}
-          autoFocus={kind === "new" || kind === "forward"}
+          autoFocus={kind === 'new' || kind === 'forward'}
         >
           {!copies && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t.addCopies}
               onPress={() => setCopies(true)}
-              style={({ pressed }) => [{ minHeight: 44, justifyContent: "center", paddingHorizontal: 6 }, pressed && s.pressed]}
+              style={({ pressed }) => [
+                { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 },
+                pressed && s.pressed,
+              ]}
             >
               <Text style={s.actionText}>{t.copies}</Text>
             </Pressable>
@@ -294,8 +330,22 @@ export function Composer({
         </AddressField>
         {copies && (
           <>
-            <AddressField contacts={contacts} label={t.cc} list={cc} setList={setCc} {...field("cc")} editable={editable} />
-            <AddressField contacts={contacts} label={t.bcc} list={bcc} setList={setBcc} {...field("bcc")} editable={editable} />
+            <AddressField
+              contacts={contacts}
+              label={t.cc}
+              list={cc}
+              setList={setCc}
+              {...field('cc')}
+              editable={editable}
+            />
+            <AddressField
+              contacts={contacts}
+              label={t.bcc}
+              list={bcc}
+              setList={setBcc}
+              {...field('bcc')}
+              editable={editable}
+            />
           </>
         )}
         <View style={s.field}>
@@ -306,13 +356,17 @@ export function Composer({
             value={subject}
             onChangeText={setSubject}
             editable={editable}
-            style={[s.fieldInput, { fontWeight: "600" }, plain]}
+            style={[s.fieldInput, { fontWeight: '600' }, plain]}
           />
         </View>
         {attachments.length + uploading.length > 0 && (
           <View style={{ paddingHorizontal: 22, paddingTop: 12, gap: 6 }}>
             {uploading.map((u) => (
-              <View key={u.key} accessibilityLabel={`${u.name}, ${t.uploading}`} style={[s.inline, s.attachment, { paddingRight: 12 }]}>
+              <View
+                key={u.key}
+                accessibilityLabel={`${u.name}, ${t.uploading}`}
+                style={[s.inline, s.attachment, { paddingRight: 12 }]}
+              >
                 <ActivityIndicator color={violet} />
                 <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
                   {u.name}
@@ -342,19 +396,19 @@ export function Composer({
           placeholder={t.bodyPlaceholder}
           placeholderTextColor="#8a8497"
           multiline
-          autoFocus={kind === "reply" || kind === "replyAll"}
+          autoFocus={kind === 'reply' || kind === 'replyAll'}
           value={body}
           onChangeText={setBody}
           editable={editable}
           scrollEnabled={false}
           // The cursor starts at the top, above the signature, where the person writes.
-          selection={kind === "draft" ? undefined : body === initial.body ? { start: 0, end: 0 } : undefined}
+          selection={kind === 'draft' ? undefined : body === initial.body ? { start: 0, end: 0 } : undefined}
           onContentSizeChange={(e) => {
             // Grows with the text; the measured height already counts the padding on web.
             const next = Math.ceil(e.nativeEvent.contentSize.height);
-            setHeight((h) => (next > h ? next : h));
+            setHeight((h) => Math.max(next, h));
           }}
-          style={[s.text, { height, paddingHorizontal: 22, paddingTop: 18, textAlignVertical: "top" }, plain]}
+          style={[s.text, { height, paddingHorizontal: 22, paddingTop: 18, textAlignVertical: 'top' }, plain]}
         />
         {!!quote && (
           <Pressable
@@ -363,13 +417,17 @@ export function Composer({
             disabled={!editable}
             onPress={() => {
               // Shown, the quote joins the text: the person may cut or answer it inline.
-              setBody((text) => `${text.replace(/\s+$/, "")}\n\n${quote}`);
-              setQuote("");
+              setBody((text) => `${text.replace(/\s+$/, '')}\n\n${quote}`);
+              setQuote('');
             }}
-            style={({ pressed }) => [s.inline, { alignSelf: "flex-start", minHeight: 44, marginHorizontal: 22 }, pressed && s.pressed]}
+            style={({ pressed }) => [
+              s.inline,
+              { alignSelf: 'flex-start', minHeight: 44, marginHorizontal: 22 },
+              pressed && s.pressed,
+            ]}
           >
             <Icon name="more-horizontal" size={18} color={violet} />
-            <Text style={s.actionText}>{kind === "forward" ? t.showForwarded : t.showQuote}</Text>
+            <Text style={s.actionText}>{kind === 'forward' ? t.showForwarded : t.showQuote}</Text>
           </Pressable>
         )}
       </ScrollView>
@@ -414,20 +472,22 @@ function AddressField({
   function commit(value: string, all = false) {
     const parts = value.split(/[,;\n]/);
     const done = all ? parts : parts.slice(0, -1);
-    const rest = all ? "" : parts[parts.length - 1];
-    const parsed = parseAddresses(done.join(","));
-    if (parsed.list.length) add(parsed.list);
-    setText([...parsed.invalid, rest.trimStart()].filter(Boolean).join(", "));
+    const rest = all ? '' : parts[parts.length - 1];
+    const parsed = parseAddresses(done.join(','));
+    if (parsed.list.length) {
+      add(parsed.list);
+    }
+    setText([...parsed.invalid, rest.trimStart()].filter(Boolean).join(', '));
   }
 
   return (
     <View>
-      <View style={[s.field, { alignItems: "flex-start" }]}>
+      <View style={[s.field, { alignItems: 'flex-start' }]}>
         <Text style={[s.fieldLabel, { paddingTop: 13 }]}>{label}</Text>
         <Pressable
           accessible={false}
           onPress={() => input.current?.focus()}
-          style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, paddingVertical: 6 }}
+          style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingVertical: 6 }}
         >
           {list.map((a) => (
             <Pressable
@@ -451,7 +511,9 @@ function AddressField({
             onChangeText={(value) => (/[,;\n]/.test(value) ? commit(value) : setText(value))}
             onKeyPress={(e) => {
               // Backspace in an empty field takes back the last recipient.
-              if (e.nativeEvent.key === "Backspace" && !text && list.length) setList(list.slice(0, -1));
+              if (e.nativeEvent.key === 'Backspace' && !text && list.length) {
+                setList(list.slice(0, -1));
+              }
             }}
             onSubmitEditing={() => commit(text, true)}
             onFocus={() => setFocused(true)}
@@ -469,7 +531,11 @@ function AddressField({
             keyboardType="email-address"
             inputMode="email"
             blurOnSubmit={false}
-            style={[s.fieldInput, { flexGrow: 1, flexBasis: 60, minWidth: 60, minHeight: 36, paddingVertical: 6 }, plain]}
+            style={[
+              s.fieldInput,
+              { flexGrow: 1, flexBasis: 60, minWidth: 60, minHeight: 36, paddingVertical: 6 },
+              plain,
+            ]}
           />
         </Pressable>
         {children}
@@ -483,7 +549,7 @@ function AddressField({
               accessibilityLabel={formatAddress(c)}
               onPress={() => {
                 add([c]);
-                setText("");
+                setText('');
                 input.current?.focus();
               }}
               style={({ pressed }) => [s.inline, s.suggestion, pressed && s.pressed]}

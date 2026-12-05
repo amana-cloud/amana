@@ -1,33 +1,33 @@
-import { apiOrigin, connectApi } from "../shared/api";
-import { watchEvents } from "../shared/events";
-import type { Session } from "../shared/auth";
+import { formatSize, t } from '../i18n';
+import { apiOrigin, connectApi } from '../shared/api';
+import type { Session } from '../shared/auth';
+import { watchEvents } from '../shared/events';
 import {
-  collectContacts,
-  fullBody,
-  sameAddress,
-  unsubscribeFrom,
   type Address,
   type Attachment,
+  collectContacts,
+  fullBody,
   type Outgoing,
   type Source,
+  sameAddress,
   type Unsubscribe,
-} from "./compose";
-import { htmlToText, rasterType } from "./html";
-import { formatSize, t } from "../i18n";
+  unsubscribeFrom,
+} from './compose';
+import { htmlToText, rasterType } from './html';
 
-const CORE = "urn:ietf:params:jmap:core";
-const MAIL = "urn:ietf:params:jmap:mail";
-const SUBMISSION = "urn:ietf:params:jmap:submission";
-const METADATA = "urn:ietf:params:jmap:metadata";
+const CORE = 'urn:ietf:params:jmap:core';
+const MAIL = 'urn:ietf:params:jmap:mail';
+const SUBMISSION = 'urn:ietf:params:jmap:submission';
+const METADATA = 'urn:ietf:params:jmap:metadata';
 /** Where the web app keeps its own mailbox details (a label's color, the personal folder). */
-const APP_NAMESPACE = "app.amana";
-const AUTHENTICATION_RESULTS = "header:Authentication-Results:asText:all";
-const UNSUBSCRIBE_URLS = "header:List-Unsubscribe:asURLs";
-const UNSUBSCRIBE_POST = "header:List-Unsubscribe-Post:asText";
+const APP_NAMESPACE = 'app.amana';
+const AUTHENTICATION_RESULTS = 'header:Authentication-Results:asText:all';
+const UNSUBSCRIBE_URLS = 'header:List-Unsubscribe:asURLs';
+const UNSUBSCRIBE_POST = 'header:List-Unsubscribe-Post:asText';
 
 type Identity = Address & { id: string; textSignature?: string | null };
 export type Account = { id: string; email: string; personal: boolean };
-export type Role = "inbox" | "drafts" | "sent" | "archive" | "junk" | "trash" | "personal";
+export type Role = 'inbox' | 'drafts' | 'sent' | 'archive' | 'junk' | 'trash' | 'personal';
 /** A label: a mailbox without a role, which messages are in on top of their folder. */
 export type Label = { id: string; name: string; hue: number };
 export type Folder = { id: string; role: Role; name: string; unread: number };
@@ -61,7 +61,7 @@ type Message = Summary & {
 type Part = Attachment & { partId: string | null; disposition: string | null; cid: string | null };
 /** An image the HTML refers to by `cid:`, to download when the message shows. */
 export type InlinePart = { cid: string; blobId: string; type: string };
-export type OpenMessage = Omit<Message, "attachments"> &
+export type OpenMessage = Omit<Message, 'attachments'> &
   Source & {
     attachments: Attachment[];
     /** The HTML version, with any plain text part between, or null when the message has none. */
@@ -85,7 +85,7 @@ type SetResult = {
 export class Refused extends Error {}
 
 const escapeHtml = (text: string) =>
-  text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 /**
  * Whether DMARC or SPF failed in the Authentication-Results the receiving server recorded. Only
@@ -104,19 +104,32 @@ async function dataUrl(blob: Blob, type: string) {
     reader.onerror = () => reject(reader.error ?? new Error(t.unreadableImage));
     reader.readAsDataURL(blob);
   });
-  return `data:${type};base64,${read.slice(read.indexOf(",") + 1)}`;
+  return `data:${type};base64,${read.slice(read.indexOf(',') + 1)}`;
 }
 
-const ROLES: Role[] = ["inbox", "drafts", "sent", "archive", "personal", "junk", "trash"];
+const ROLES: Role[] = ['inbox', 'drafts', 'sent', 'archive', 'personal', 'junk', 'trash'];
 
 /** A label's color when the web app set none: the same as its own, from the name. */
 function hueOf(value: string) {
   let hash = 0;
-  for (const char of value) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  for (const char of value) {
+    hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  }
   return hash;
 }
 const PAGE = 30;
-const summaryFields = ["id", "threadId", "subject", "from", "to", "receivedAt", "preview", "keywords", "mailboxIds", "hasAttachment"];
+const summaryFields = [
+  'id',
+  'threadId',
+  'subject',
+  'from',
+  'to',
+  'receivedAt',
+  'preview',
+  'keywords',
+  'mailboxIds',
+  'hasAttachment',
+];
 
 /** What a list shows: a folder, a label, the starred messages, a category of the inbox. */
 export type View = {
@@ -154,7 +167,8 @@ export function visibleIn(m: Summary, view: View) {
 
 export function conversation(latest: Summary, messages: Summary[], view: View): Conversation {
   const sorted = [...messages].sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
-  const inView = view.folder ? sorted.filter((m) => m.mailboxIds[view.folder!.id]) : sorted;
+  const folder = view.folder;
+  const inView = folder ? sorted.filter((m) => m.mailboxIds[folder.id]) : sorted;
   return {
     latest,
     messages: sorted,
@@ -168,26 +182,26 @@ export function conversation(latest: Summary, messages: Summary[], view: View): 
 }
 
 const fullFields = [
-  "id",
-  "threadId",
-  "subject",
-  "from",
-  "to",
-  "receivedAt",
-  "preview",
-  "keywords",
-  "mailboxIds",
-  "hasAttachment",
-  "cc",
-  "bcc",
-  "replyTo",
-  "messageId",
-  "inReplyTo",
-  "references",
-  "textBody",
-  "htmlBody",
-  "bodyValues",
-  "attachments",
+  'id',
+  'threadId',
+  'subject',
+  'from',
+  'to',
+  'receivedAt',
+  'preview',
+  'keywords',
+  'mailboxIds',
+  'hasAttachment',
+  'cc',
+  'bcc',
+  'replyTo',
+  'messageId',
+  'inReplyTo',
+  'references',
+  'textBody',
+  'htmlBody',
+  'bodyValues',
+  'attachments',
   AUTHENTICATION_RESULTS,
   UNSUBSCRIBE_URLS,
   UNSUBSCRIBE_POST,
@@ -195,30 +209,32 @@ const fullFields = [
 
 /** A message as the reader shows it: its text, its HTML, its files and inline images. */
 function opened(message: Message): OpenMessage {
-  const value = (p: Part) => (p.partId && message.bodyValues[p.partId]?.value) || "";
+  const value = (p: Part) => (p.partId && message.bodyValues[p.partId]?.value) || '';
   const parts = message.textBody.length ? message.textBody : message.htmlBody;
   const body = parts
-    .map((p) => (p.type === "text/html" ? htmlToText(value(p)) : value(p)))
-    .join("\n\n")
-    .replace(/\n{3,}/g, "\n\n")
+    .map((p) => (p.type === 'text/html' ? htmlToText(value(p)) : value(p)))
+    .join('\n\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
   // Inline images referenced by the HTML are part of the body, not files to open.
   const attachments = (message.attachments ?? [])
-    .filter((a) => a.disposition === "attachment" || !a.cid)
+    .filter((a) => a.disposition === 'attachment' || !a.cid)
     .map(({ blobId, name, type, size }) => ({ blobId, name, type, size }));
   // A mixed message can interleave plain text parts with the HTML ones.
-  const html = message.htmlBody.some((p) => p.type === "text/html")
+  const html = message.htmlBody.some((p) => p.type === 'text/html')
     ? message.htmlBody
-        .filter((p) => p.type === "text/html" || p.type === "text/plain")
-        .map((p) => (p.type === "text/html" ? value(p) : `<pre>${escapeHtml(value(p))}</pre>`))
-        .join("\n")
+        .filter((p) => p.type === 'text/html' || p.type === 'text/plain')
+        .map((p) => (p.type === 'text/html' ? value(p) : `<pre>${escapeHtml(value(p))}</pre>`))
+        .join('\n')
     : null;
   // Only the raster images the HTML refers to: any other part could be a document of its own.
   const inline = new Map<string, InlinePart>();
   for (const p of [...message.htmlBody, ...(message.attachments ?? [])]) {
-    const cid = p.cid?.replace(/^<|>$/g, "");
+    const cid = p.cid?.replace(/^<|>$/g, '');
     const type = rasterType(p.type);
-    if (html && cid && p.blobId && type && html.includes(`cid:${cid}`)) inline.set(cid, { cid, blobId: p.blobId, type });
+    if (html && cid && p.blobId && type && html.includes(`cid:${cid}`)) {
+      inline.set(cid, { cid, blobId: p.blobId, type });
+    }
   }
   return {
     ...message,
@@ -242,41 +258,43 @@ export async function connectMail(session: Session) {
     eventSourceUrl: string;
     capabilities: Record<string, { maxSizeUpload?: number }>;
     accounts: Record<string, { name: string; accountCapabilities: Record<string, unknown> }>;
-  } = await (await send("/jmap/session")).json();
+  } = await (await send('/jmap/session')).json();
   const accounts: Account[] = Object.entries(raw.accounts)
     .filter(
       ([id, a]) =>
-        MAIL in a.accountCapabilities &&
-        (id === raw.primaryAccounts[MAIL] || SUBMISSION in a.accountCapabilities),
+        MAIL in a.accountCapabilities && (id === raw.primaryAccounts[MAIL] || SUBMISSION in a.accountCapabilities),
     )
     .map(([id, a]) => ({ id, email: a.name, personal: id === raw.primaryAccounts[MAIL] }))
     .sort((a, b) => Number(b.personal) - Number(a.personal) || a.email.localeCompare(b.email));
-  const path = new URL(raw.apiUrl, "https://mail.invalid").pathname;
-  if (!accounts.length || !["/jmap", "/jmap/"].includes(path))
+  const path = new URL(raw.apiUrl, 'https://mail.invalid').pathname;
+  if (!accounts.length || !['/jmap', '/jmap/'].includes(path)) {
     throw new Error(t.inboxNotFound);
+  }
 
   /** Several method calls in one request, each answered in order; any error response throws. */
   async function batch(accountId: string, calls: [string, Record<string, unknown>][]) {
     const methodCalls: Call[] = calls.map(([name, args], i) => [name, { ...args, accountId }, String(i)]);
     const { methodResponses } = await (
       await send(path, {
-        method: "POST",
+        method: 'POST',
         body: JSON.stringify({ using: [CORE, MAIL, SUBMISSION, ...(hasMetadata ? [METADATA] : [])], methodCalls }),
       })
     ).json();
     return calls.map(([name], i) => {
       const [method, result] = methodResponses[i] ?? [];
-      if (method !== name) throw new Refused(t.operationRefused(result?.type ?? name));
+      if (method !== name) {
+        throw new Refused(t.operationRefused(result?.type ?? name));
+      }
       return result;
     });
   }
   function downloadPath(accountId: string, a: { blobId: string; type: string; name: string | null }) {
     const url = raw.downloadUrl
-      .replace("{accountId}", encodeURIComponent(accountId))
-      .replace("{blobId}", encodeURIComponent(a.blobId))
-      .replace("{type}", encodeURIComponent(a.type))
-      .replace("{name}", encodeURIComponent(a.name || t.attachmentFile));
-    const target = new URL(url, "https://mail.invalid");
+      .replace('{accountId}', encodeURIComponent(accountId))
+      .replace('{blobId}', encodeURIComponent(a.blobId))
+      .replace('{type}', encodeURIComponent(a.type))
+      .replace('{name}', encodeURIComponent(a.name || t.attachmentFile));
+    const target = new URL(url, 'https://mail.invalid');
     return target.pathname + target.search;
   }
   /** The most a file may weigh, as the server says; 50 MB when it doesn't. */
@@ -289,8 +307,8 @@ export async function connectMail(session: Session) {
 
   async function open(account: Account) {
     const [mailboxes, identities] = (await batch(account.id, [
-      ["Mailbox/get", { properties: ["id", "role", "name", "unreadEmails", ...(hasMetadata ? ["metadata"] : [])] }],
-      ["Identity/get", {}],
+      ['Mailbox/get', { properties: ['id', 'role', 'name', 'unreadEmails', ...(hasMetadata ? ['metadata'] : [])] }],
+      ['Identity/get', {}],
     ])) as [
       {
         list: {
@@ -304,46 +322,54 @@ export async function connectMail(session: Session) {
       { list: Identity[] },
     ];
     // The folder the person keeps private, marked by the web app: neither a role nor a label.
-    const isPersonal = (m: (typeof mailboxes.list)[number]) => m.metadata?.[APP_NAMESPACE]?.personal === "true";
+    const isPersonal = (m: (typeof mailboxes.list)[number]) => m.metadata?.[APP_NAMESPACE]?.personal === 'true';
     const folders: Folder[] = ROLES.flatMap((role) => {
-      const found = mailboxes.list.find((f) => (role === "personal" ? isPersonal(f) : f.role === role));
-      return found ? [{ id: found.id, role, name: role === "personal" ? found.name : t.folders[role], unread: found.unreadEmails }] : [];
+      const found = mailboxes.list.find((f) => (role === 'personal' ? isPersonal(f) : f.role === role));
+      return found
+        ? [{ id: found.id, role, name: role === 'personal' ? found.name : t.folders[role], unread: found.unreadEmails }]
+        : [];
     });
     const roles = new Set<string>(ROLES);
     const labels: Label[] = mailboxes.list
       .filter((m) => !isPersonal(m) && (!m.role || !roles.has(m.role)))
       .map((m) => {
         const hue = Number(m.metadata?.[APP_NAMESPACE]?.hue);
-        return { id: m.id, name: m.name, hue: Number.isFinite(hue) && m.metadata?.[APP_NAMESPACE]?.hue ? hue : hueOf(m.name) };
+        return {
+          id: m.id,
+          name: m.name,
+          hue: Number.isFinite(hue) && m.metadata?.[APP_NAMESPACE]?.hue ? hue : hueOf(m.name),
+        };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
     const folder = (role: Role) => folders.find((f) => f.role === role)?.id;
-    const inbox = folder("inbox"),
-      drafts = folder("drafts"),
-      sent = folder("sent");
-    if (!inbox) throw new Error(t.inboxUnreachable);
-    hiddenFolders = [folder("trash"), folder("junk")].filter((id): id is string => !!id);
+    const inboxFolder = folders.find((f) => f.role === 'inbox');
+    const drafts = folder('drafts');
+    const sent = folder('sent');
+    if (!inboxFolder) {
+      throw new Error(t.inboxUnreachable);
+    }
+    hiddenFolders = [folder('trash'), folder('junk')].filter((id): id is string => !!id);
     const identity = identities.list.find((i) => i.email.toLowerCase() === account.email.toLowerCase());
 
-    function draftObject(o: Outgoing) {
+    function draftObject(o: Outgoing, from: Identity, draftsId: string) {
       return {
-        mailboxIds: { [drafts!]: true },
+        mailboxIds: { [draftsId]: true },
         keywords: { $draft: true, $seen: true },
-        from: [{ email: identity!.email, ...(identity!.name && { name: identity!.name }) }],
+        from: [{ email: from.email, ...(from.name && { name: from.name }) }],
         to: o.to,
         ...(o.cc.length && { cc: o.cc }),
         ...(o.bcc.length && { bcc: o.bcc }),
         subject: o.subject,
         ...(o.inReplyTo?.length && { inReplyTo: o.inReplyTo }),
         ...(o.references?.length && { references: o.references }),
-        textBody: [{ partId: "body", type: "text/plain" }],
+        textBody: [{ partId: 'body', type: 'text/plain' }],
         bodyValues: { body: { value: fullBody(o) } },
         ...(o.attachments.length && {
           attachments: o.attachments.map((a) => ({
             blobId: a.blobId,
             type: a.type,
             name: a.name,
-            disposition: "attachment",
+            disposition: 'attachment',
           })),
         }),
       };
@@ -352,8 +378,10 @@ export async function connectMail(session: Session) {
     /** Sets or clears a keyword ($seen, $flagged…) on messages. */
     async function mark(ids: string[], keyword: string, on: boolean) {
       const update = Object.fromEntries(ids.map((id) => [id, { [`keywords/${keyword}`]: on || null }]));
-      const result = await call<SetResult>(account.id, "Email/set", { update });
-      if (result.notUpdated && Object.keys(result.notUpdated).length) throw new Error(t.changeRefused);
+      const result = await call<SetResult>(account.id, 'Email/set', { update });
+      if (result.notUpdated && Object.keys(result.notUpdated).length) {
+        throw new Error(t.changeRefused);
+      }
     }
 
     /** Every message a list brought, as it was then: what the search in loaded messages looks at. */
@@ -363,12 +391,21 @@ export async function connectMail(session: Session) {
     return {
       account,
       folders,
+      /** The inbox: every account has one. */
+      inboxFolder,
       labels,
       /** Adds messages to labels and takes them out of others; their folder stays. */
       async label(ids: string[], add: string[], remove: string[]) {
-        const patch = { ...Object.fromEntries(add.map((l) => [`mailboxIds/${l}`, true])), ...Object.fromEntries(remove.map((l) => [`mailboxIds/${l}`, null])) };
-        const result = await call<SetResult>(account.id, "Email/set", { update: Object.fromEntries(ids.map((id) => [id, patch])) });
-        if (result.notUpdated && Object.keys(result.notUpdated).length) throw new Error(t.changeRefused);
+        const patch = {
+          ...Object.fromEntries(add.map((l) => [`mailboxIds/${l}`, true])),
+          ...Object.fromEntries(remove.map((l) => [`mailboxIds/${l}`, null])),
+        };
+        const result = await call<SetResult>(account.id, 'Email/set', {
+          update: Object.fromEntries(ids.map((id) => [id, patch])),
+        });
+        if (result.notUpdated && Object.keys(result.notUpdated).length) {
+          throw new Error(t.changeRefused);
+        }
       },
       cached: () => [...seen.values()],
       /**
@@ -379,16 +416,16 @@ export async function connectMail(session: Session) {
         known ??= (async () => {
           const [recent, directory] = await Promise.all([
             batch(account.id, [
-              ["Email/query", { sort: [{ property: "receivedAt", isAscending: false }], limit: 300 }],
+              ['Email/query', { sort: [{ property: 'receivedAt', isAscending: false }], limit: 300 }],
               [
-                "Email/get",
+                'Email/get',
                 {
-                  "#ids": { resultOf: "0", name: "Email/query", path: "/ids" },
-                  properties: ["receivedAt", "from", "to", "cc"],
+                  '#ids': { resultOf: '0', name: 'Email/query', path: '/ids' },
+                  properties: ['receivedAt', 'from', 'to', 'cc'],
                 },
               ],
             ]).then(([, got]) => got.list as Summary[]),
-            send("/api/directory")
+            send('/api/directory')
               .then((r) => r.json() as Promise<{ people?: Address[]; groups?: Address[] }>)
               .catch(() => ({ people: [], groups: [] })),
           ]);
@@ -406,16 +443,16 @@ export async function connectMail(session: Session) {
       folder,
       sender: identity && drafts && sent ? identity.email : null,
       /** The signature of the sending identity, the same as the web app's. */
-      signature: identity?.textSignature ?? "",
+      signature: identity?.textSignature ?? '',
       /** Leaves a mailing list in one click (RFC 8058), the request made by Amana's server. */
       async unsubscribe(url: string) {
-        await send("/api/unsubscribe", { method: "POST", body: JSON.stringify({ url }) });
+        await send('/api/unsubscribe', { method: 'POST', body: JSON.stringify({ url }) });
       },
       /** Unread messages by folder id, as the server counts them now. */
       async counts() {
-        const { list } = await call<{ list: { id: string; unreadEmails: number }[] }>(account.id, "Mailbox/get", {
+        const { list } = await call<{ list: { id: string; unreadEmails: number }[] }>(account.id, 'Mailbox/get', {
           ids: folders.map((f) => f.id),
-          properties: ["unreadEmails"],
+          properties: ['unreadEmails'],
         });
         return Object.fromEntries(list.map((m) => [m.id, m.unreadEmails]));
       },
@@ -425,35 +462,41 @@ export async function connectMail(session: Session) {
        * a row of its own (drafts).
        */
       async page(view: View, search: object | null, position = 0, limit = PAGE): Promise<Page> {
-        const filter = search ? { operator: "AND", conditions: [view.filter, search] } : view.filter;
+        const filter = search ? { operator: 'AND', conditions: [view.filter, search] } : view.filter;
         const query = {
           filter,
-          sort: [{ property: "receivedAt", isAscending: false }],
+          sort: [{ property: 'receivedAt', isAscending: false }],
           collapseThreads: view.collapse,
           limit,
           position,
         };
         const ref = (resultOf: string, name: string, path: string) => ({ resultOf, name, path });
         const responses = await batch(account.id, [
-          ["Email/query", query],
-          ["Email/get", { "#ids": ref("0", "Email/query", "/ids"), properties: summaryFields }],
+          ['Email/query', query],
+          ['Email/get', { '#ids': ref('0', 'Email/query', '/ids'), properties: summaryFields }],
           ...(view.collapse
             ? ([
-                ["Thread/get", { "#ids": ref("1", "Email/get", "/list/*/threadId") }],
-                ["Email/get", { "#ids": ref("2", "Thread/get", "/list/*/emailIds"), properties: summaryFields }],
+                ['Thread/get', { '#ids': ref('1', 'Email/get', '/list/*/threadId') }],
+                ['Email/get', { '#ids': ref('2', 'Thread/get', '/list/*/emailIds'), properties: summaryFields }],
               ] as [string, Record<string, unknown>][])
             : []),
         ]);
         const ids: string[] = responses[0].ids;
         const found = new Map<string, Summary>();
-        for (const m of [...responses[1].list, ...(responses[3]?.list ?? [])] as Summary[]) found.set(m.id, m);
+        for (const m of [...responses[1].list, ...(responses[3]?.list ?? [])] as Summary[]) {
+          found.set(m.id, m);
+        }
         const threads = new Map<string, string[]>(
           ((responses[2]?.list ?? []) as { id: string; emailIds: string[] }[]).map((th) => [th.id, th.emailIds]),
         );
-        for (const m of found.values()) seen.set(m.id, m);
+        for (const m of found.values()) {
+          seen.set(m.id, m);
+        }
         const list = ids.flatMap((id): Conversation[] => {
           const latest = found.get(id);
-          if (!latest) return [];
+          if (!latest) {
+            return [];
+          }
           const thread = view.collapse ? (threads.get(latest.threadId) ?? [id]) : [id];
           const messages = thread.flatMap((m) => found.get(m) ?? []).filter((m) => visibleIn(m, view));
           return [conversation(latest, messages.length ? messages : [latest], view)];
@@ -462,25 +505,29 @@ export async function connectMail(session: Session) {
       },
       /** The messages of a conversation, whole, oldest first. */
       async readThread(row: Conversation): Promise<OpenMessage[]> {
-        const { list } = await call<{ list: Message[] }>(account.id, "Email/get", {
+        const { list } = await call<{ list: Message[] }>(account.id, 'Email/get', {
           ids: row.messages.map((m) => m.id),
           properties: fullFields,
           fetchTextBodyValues: true,
           fetchHTMLBodyValues: true,
           maxBodyValueBytes: 5_000_000,
         });
-        if (!list.length) throw new Error(t.messageGone);
+        if (!list.length) {
+          throw new Error(t.messageGone);
+        }
         return list.map(opened).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
       },
       async read(id: string): Promise<OpenMessage> {
-        const { list } = await call<{ list: Message[] }>(account.id, "Email/get", {
+        const { list } = await call<{ list: Message[] }>(account.id, 'Email/get', {
           ids: [id],
           properties: fullFields,
           fetchTextBodyValues: true,
           fetchHTMLBodyValues: true,
           maxBodyValueBytes: 5_000_000,
         });
-        if (!list[0]) throw new Error(t.messageGone);
+        if (!list[0]) {
+          throw new Error(t.messageGone);
+        }
         return opened(list[0]);
       },
       /** The inline images of a message as data URLs by cid; one that fails is left out. */
@@ -506,70 +553,87 @@ export async function connectMail(session: Session) {
        * web; on a device, the file is read from its local URI.
        */
       async upload(file: { name: string; type: string; size: number; uri: string; content?: Blob }) {
-        if (file.size > maxUpload) throw new Refused(t.fileTooLarge(file.name, formatSize(maxUpload)));
+        if (file.size > maxUpload) {
+          throw new Refused(t.fileTooLarge(file.name, formatSize(maxUpload)));
+        }
         const content = file.content ?? (await (await fetch(file.uri)).blob());
-        const path = new URL(raw.uploadUrl.replace("{accountId}", encodeURIComponent(account.id)), "https://mail.invalid");
+        const path = new URL(
+          raw.uploadUrl.replace('{accountId}', encodeURIComponent(account.id)),
+          'https://mail.invalid',
+        );
         const uploaded: { blobId: string; type: string; size: number } = await (
           await send(path.pathname, {
-            method: "POST",
+            method: 'POST',
             body: content,
-            headers: { "content-type": file.type || "application/octet-stream" },
+            headers: { 'content-type': file.type || 'application/octet-stream' },
           })
         ).json();
         return { blobId: uploaded.blobId, name: file.name, type: uploaded.type || file.type, size: uploaded.size };
       },
       /** Moves messages from one folder to another; they keep any other folder (label) they are in. */
       async move(ids: string[], from: string, to: string) {
-        const update = Object.fromEntries(ids.map((id) => [id, { [`mailboxIds/${from}`]: null, [`mailboxIds/${to}`]: true }]));
-        const result = await call<SetResult>(account.id, "Email/set", { update });
-        if (result.notUpdated && Object.keys(result.notUpdated).length) throw new Error(t.moveRefused);
+        const update = Object.fromEntries(
+          ids.map((id) => [id, { [`mailboxIds/${from}`]: null, [`mailboxIds/${to}`]: true }]),
+        );
+        const result = await call<SetResult>(account.id, 'Email/set', { update });
+        if (result.notUpdated && Object.keys(result.notUpdated).length) {
+          throw new Error(t.moveRefused);
+        }
       },
       async destroy(ids: string[]) {
-        const result = await call<SetResult>(account.id, "Email/set", { destroy: ids });
-        if (result.notDestroyed && Object.keys(result.notDestroyed).length) throw new Error(t.deleteRefused);
+        const result = await call<SetResult>(account.id, 'Email/set', { destroy: ids });
+        if (result.notDestroyed && Object.keys(result.notDestroyed).length) {
+          throw new Error(t.deleteRefused);
+        }
       },
       /** Saves the draft, replacing the previous version of it in the same request. Returns its new id. */
       async saveDraft(o: Outgoing, replacing: string | null) {
-        if (!identity || !drafts) throw new Refused(t.cannotSaveDraft);
-        const result = await call<SetResult>(account.id, "Email/set", {
-          create: { draft: draftObject(o) },
+        if (!identity || !drafts) {
+          throw new Refused(t.cannotSaveDraft);
+        }
+        const result = await call<SetResult>(account.id, 'Email/set', {
+          create: { draft: draftObject(o, identity, drafts) },
           ...(replacing && { destroy: [replacing] }),
         });
         const created = result.created?.draft;
-        if (!created) throw new Refused(result.notCreated?.draft?.description ?? t.draftRefused);
+        if (!created) {
+          throw new Refused(result.notCreated?.draft?.description ?? t.draftRefused);
+        }
         return created.id;
       },
       /**
        * Submits a saved draft, files it in Sent, then marks the message it answers. Throws Refused
        * when the server answered no (nothing went out); any other error leaves delivery unknown.
        */
-      async submit(draftId: string, answering: Outgoing["answering"]) {
-        if (!identity || !sent || !drafts) throw new Refused(t.noIdentity);
-        const result = await call<SetResult>(account.id, "EmailSubmission/set", {
+      async submit(draftId: string, answering: Outgoing['answering']) {
+        if (!identity || !sent || !drafts) {
+          throw new Refused(t.noIdentity);
+        }
+        const result = await call<SetResult>(account.id, 'EmailSubmission/set', {
           create: { mail: { emailId: draftId, identityId: identity.id } },
           onSuccessUpdateEmail: {
-            "#mail": {
+            '#mail': {
               [`mailboxIds/${drafts}`]: null,
               [`mailboxIds/${sent}`]: true,
-              "keywords/$draft": null,
+              'keywords/$draft': null,
             },
           },
         });
         if (!result.created?.mail) {
           const reason = result.notCreated?.mail;
           throw new Refused(
-            reason?.type === "invalidRecipients"
-              ? t.recipientRefused
-              : (reason?.description ?? t.sendRefused),
+            reason?.type === 'invalidRecipients' ? t.recipientRefused : (reason?.description ?? t.sendRefused),
           );
         }
         // Sent already: a failure to mark the original must not read as a failure to send.
-        if (answering) await mark([answering.id], answering.keyword, true).catch(() => {});
+        if (answering) {
+          await mark([answering.id], answering.keyword, true).catch(() => {});
+        }
       },
       /** Web only: downloads an attachment through the authenticated relay and saves it. */
       async download(a: Attachment) {
         const blob = await (await send(downloadPath(account.id, a))).blob();
-        const link = document.createElement("a");
+        const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
         link.download = a.name || t.attachmentFile;
         link.click();
@@ -592,13 +656,15 @@ export async function connectMail(session: Session) {
    * message arrives, another device reads or moves one. Returns how to stop listening.
    */
   function watch(onChange: () => void) {
-    const target = new URL(raw.eventSourceUrl, "https://mail.invalid");
-    const url = apiOrigin() + target.pathname + target.search.replace(/%7B/gi, "{").replace(/%7D/gi, "}");
+    const target = new URL(raw.eventSourceUrl, 'https://mail.invalid');
+    const url = apiOrigin() + target.pathname + target.search.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
     return watchEvents(
       url,
       () => session.authorization(),
       (name, data) => {
-        if (name === "state" && /"(Email|Mailbox|Thread)"/.test(data)) onChange();
+        if (name === 'state' && /"(Email|Mailbox|Thread)"/.test(data)) {
+          onChange();
+        }
       },
       onChange,
     );
@@ -608,4 +674,4 @@ export async function connectMail(session: Session) {
 }
 
 export type Mail = Awaited<ReturnType<typeof connectMail>>;
-export type Inbox = Awaited<ReturnType<Mail["open"]>>;
+export type Inbox = Awaited<ReturnType<Mail['open']>>;

@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from 'react';
 
 /**
  * A prepared message document in a sandboxed iframe: no scripts (no allow-scripts). allow-same-origin
@@ -19,27 +19,33 @@ export function HtmlFrame({
   link.current = onLink;
   useEffect(() => () => observer.current?.disconnect(), []);
 
-  return createElement("iframe", {
+  return createElement('iframe', {
     title,
-    sandbox: "allow-same-origin",
-    referrerPolicy: "no-referrer",
+    sandbox: 'allow-same-origin',
+    referrerPolicy: 'no-referrer',
     srcDoc: document,
-    style: { display: "block", width: "100%", height, border: 0, background: "#fff" },
+    style: { display: 'block', width: '100%', height, border: 0, background: '#fff' },
     onLoad: (e: { currentTarget: HTMLIFrameElement }) => {
       const frame = e.currentTarget;
       const doc = frame.contentDocument;
-      if (!doc?.body) return;
-      doc.addEventListener("click", (event) => {
+      if (!doc?.body) {
+        return;
+      }
+      doc.addEventListener('click', (event) => {
         const target = event.target as Element | null;
-        const anchor = target?.closest?.("a, area");
-        const href = anchor?.getAttribute("href");
-        if (!href || href.startsWith("#")) return;
+        const anchor = target?.closest?.('a, area');
+        const href = anchor?.getAttribute('href');
+        if (!href || href.startsWith('#')) {
+          return;
+        }
         event.preventDefault();
-        link.current(href, anchor?.textContent ?? "");
+        link.current(href, anchor?.textContent ?? '');
       });
       // A message wider than the screen (a 600px newsletter table) is zoomed out to fit.
       const wide = doc.documentElement.scrollWidth;
-      if (wide > frame.clientWidth + 1) doc.body.style.setProperty("zoom", String(frame.clientWidth / wide));
+      if (wide > frame.clientWidth + 1) {
+        doc.body.style.setProperty('zoom', String(frame.clientWidth / wide));
+      }
       const fit = () => setHeight(Math.min(doc.documentElement.scrollHeight, 50_000));
       observer.current?.disconnect();
       observer.current = new ResizeObserver(() => requestAnimationFrame(fit));

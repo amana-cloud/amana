@@ -1,11 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { addressText, parseMailto, splitQuote, type Address, type Attachment, type Outgoing, type Unsubscribe } from "./compose";
-import { HtmlFrame } from "./HtmlFrame";
-import { linkHost, misleadingText, prepareHtml } from "./html";
-import type { Conversation, Folder, Inbox, OpenMessage, View as Scope } from "./mail";
-import { Action, Avatar, Icon, IconButton, Loading, errorText, s, useLoad, violet } from "../shared/ui";
-import { formatSize, fullDate, listDate, plural, t } from "../i18n";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { formatSize, fullDate, listDate, plural, t } from '../i18n';
+import { Action, Avatar, errorText, Icon, IconButton, Loading, s, useLoad, violet } from '../shared/ui';
+import {
+  type Address,
+  type Attachment,
+  addressText,
+  type Outgoing,
+  parseMailto,
+  splitQuote,
+  type Unsubscribe,
+} from './compose';
+import { HtmlFrame } from './HtmlFrame';
+import { linkHost, misleadingText, prepareHtml } from './html';
+import type { Conversation, Folder, Inbox, OpenMessage, View as Scope } from './mail';
 
 const shortDate = (iso: string) => listDate(new Date(iso)).stamp;
 
@@ -40,10 +58,11 @@ export function ThreadView({
   back: () => void;
   actions: ThreadActions;
 }) {
-  const load = useCallback(() => inbox.readThread(row), [inbox, row.latest.threadId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again for another thread, not for a fresher row of the same one.
+  const load = useCallback(() => inbox.readThread(row), [inbox, row.latest.threadId]);
   const state = useLoad(load);
   const [flagged, setFlagged] = useState<boolean | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [open, setOpen] = useState<Set<string> | null>(null);
   const [labeling, setLabeling] = useState(false);
@@ -62,21 +81,24 @@ export function ThreadView({
   }
   const messages = state.value;
   const folder = view.folder;
-  const archive = inbox.folders.find((f) => f.role === "archive");
-  const trash = inbox.folders.find((f) => f.role === "trash");
-  const inbound = inbox.folders.find((f) => f.role === "inbox")!;
+  const archive = inbox.folders.find((f) => f.role === 'archive');
+  const trash = inbox.folders.find((f) => f.role === 'trash');
+  const inbound = inbox.inboxFolder;
   const isFlagged = flagged ?? row.flagged;
   const canReply = !!inbox.sender;
   const last = messages?.filter((m) => !m.keywords.$draft).at(-1) ?? messages?.at(-1);
-  const deleteForever = folder?.role === "trash" || !trash;
+  const deleteForever = folder?.role === 'trash' || !trash;
 
   // Unread messages and the last one start open.
   const shown = open ?? new Set(messages?.filter((m) => !m.keywords.$seen || m === last).map((m) => m.id));
   const toggle = (id: string) =>
     setOpen(() => {
       const next = new Set(shown);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
       return next;
     });
 
@@ -84,7 +106,7 @@ export function ThreadView({
     const ids = isFlagged ? row.messages.filter((m) => m.keywords.$flagged).map((m) => m.id) : [row.latest.id];
     setFlagged(!isFlagged);
     try {
-      await actions.mark(row, ids, "$flagged", !isFlagged);
+      await actions.mark(row, ids, '$flagged', !isFlagged);
     } catch (e) {
       setFlagged(isFlagged);
       setError(errorText(e));
@@ -110,7 +132,7 @@ export function ThreadView({
             <IconButton
               label={isFlagged ? t.unflag : t.flag}
               icon="star"
-              color={isFlagged ? "#c27a00" : undefined}
+              color={isFlagged ? '#c27a00' : undefined}
               active={isFlagged}
               onPress={toggleFlag}
             />
@@ -118,21 +140,21 @@ export function ThreadView({
               label={t.markUnread}
               icon="mail"
               onPress={() => {
-                actions.mark(row, row.filed.length ? row.filed : [row.latest.id], "$seen", false).then(back, (e) =>
-                  setError(errorText(e)),
-                );
+                actions
+                  .mark(row, row.filed.length ? row.filed : [row.latest.id], '$seen', false)
+                  .then(back, (e) => setError(errorText(e)));
               }}
             />
             {inbox.labels.length > 0 && (
               <IconButton label={t.labels} icon="tag" active={labeling} onPress={() => setLabeling((v) => !v)} />
             )}
             {folder &&
-              (folder.role === "archive" || folder.role === "trash" || folder.role === "junk" ? (
+              (folder.role === 'archive' || folder.role === 'trash' || folder.role === 'junk' ? (
                 <IconButton label={t.backToInbox} icon="inbox" onPress={() => actions.move(row, inbound)} />
               ) : (
                 archive &&
-                folder.role !== "sent" &&
-                folder.role !== "drafts" && (
+                folder.role !== 'sent' &&
+                folder.role !== 'drafts' && (
                   <IconButton label={t.archive} icon="archive" onPress={() => actions.move(row, archive)} />
                 )
               ))}
@@ -140,7 +162,7 @@ export function ThreadView({
               <IconButton
                 label={deleteForever ? t.deleteForever : t.delete}
                 icon="trash-2"
-                onPress={() => (deleteForever ? setConfirmDelete(true) : actions.move(row, trash!))}
+                onPress={() => (trash && !deleteForever ? actions.move(row, trash) : setConfirmDelete(true))}
               />
             )}
           </View>
@@ -163,7 +185,7 @@ export function ThreadView({
                 onPress={() => void toggleLabel(l.id)}
                 style={({ pressed }) => [s.inline, { minHeight: 44 }, pressed && s.pressed]}
               >
-                <Icon name={on ? "check-square" : "square"} color={`hsl(${l.hue}, 50%, 35%)`} />
+                <Icon name={on ? 'check-square' : 'square'} color={`hsl(${l.hue}, 50%, 35%)`} />
                 <Text style={s.text}>{l.name}</Text>
               </Pressable>
             );
@@ -173,7 +195,7 @@ export function ThreadView({
       {confirmDelete && (
         <View style={[s.reply, { marginHorizontal: 22 }]}>
           <Text style={s.bold}>{t.confirmDeleteForever}</Text>
-          <View style={[s.inline, { flexWrap: "wrap" }]}>
+          <View style={[s.inline, { flexWrap: 'wrap' }]}>
             <Action danger icon="trash-2" label={t.deleteForever} onPress={() => actions.move(row, null)} />
             <Action label={t.cancel} onPress={() => setConfirmDelete(false)} />
           </View>
@@ -189,7 +211,7 @@ export function ThreadView({
               message={m}
               open={shown.has(m.id)}
               toggle={() => toggle(m.id)}
-              untrusted={m.unverified || folder?.role === "junk"}
+              untrusted={m.unverified || folder?.role === 'junk'}
               actions={actions}
               canReply={canReply}
               last={m === last}
@@ -198,7 +220,7 @@ export function ThreadView({
           {last && (
             <View style={[s.content, { paddingTop: 8 }]}>
               {canReply ? (
-                <View style={[s.inline, { flexWrap: "wrap" }]}>
+                <View style={[s.inline, { flexWrap: 'wrap' }]}>
                   <Action primary icon="corner-up-left" label={t.reply} onPress={() => actions.reply(last, false)} />
                   {[...(last.to ?? []), ...(last.cc ?? [])].length > 1 && (
                     <Action icon="corner-up-left" label={t.replyAll} onPress={() => actions.reply(last, true)} />
@@ -241,7 +263,7 @@ function MessageCard({
 }) {
   const sender = m.from?.[0];
   const draft = !!m.keywords.$draft;
-  const name = m.from?.map((a) => a.name || a.email).join(", ") || t.unknownSender;
+  const name = m.from?.map((a) => a.name || a.email).join(', ') || t.unknownSender;
   return (
     <View style={s.card2}>
       <Pressable
@@ -250,13 +272,13 @@ function MessageCard({
         aria-expanded={open}
         accessibilityLabel={`${name}, ${fullDate(m.receivedAt)}`}
         onPress={toggle}
-        style={({ pressed }) => [s.inline, { alignItems: "flex-start" }, pressed && s.pressed]}
+        style={({ pressed }) => [s.inline, { alignItems: 'flex-start' }, pressed && s.pressed]}
       >
         <Avatar name={sender?.name} address={sender?.email} />
         <View style={{ flex: 1, gap: 3 }}>
           <View style={s.between}>
             <Text numberOfLines={1} style={[s.bold, { flexShrink: 1 }]}>
-              {draft && <Text style={{ color: "#a32d43" }}>{t.draftPrefix}</Text>}
+              {draft && <Text style={{ color: '#a32d43' }}>{t.draftPrefix}</Text>}
               {name}
             </Text>
             <Text style={s.time}>{shortDate(m.receivedAt)}</Text>
@@ -265,7 +287,7 @@ function MessageCard({
             <>
               {m.from?.some((a) => a.name && a.name !== a.email) && (
                 <Text selectable style={s.muted}>
-                  {m.from.map((a) => a.email).join(", ")}
+                  {m.from.map((a) => a.email).join(', ')}
                 </Text>
               )}
               <People label={t.to} list={m.to} />
@@ -294,18 +316,18 @@ function MessageCard({
             <PlainBody body={m.body} />
           )}
           {m.attachments.length > 0 && <Attachments inbox={inbox} list={m.attachments} />}
-          {m.unsubscribe && !draft && !untrusted && <UnsubscribePanel inbox={inbox} way={m.unsubscribe} write={actions.write} />}
-          {draft ? (
-            canReply && <Action primary icon="edit-3" label={t.editDraft} onPress={() => actions.editDraft(m)} />
-          ) : (
-            canReply &&
-            !last && (
-              <View style={[s.inline, { gap: 0, alignSelf: "flex-end" }]}>
-                <IconButton label={t.reply} icon="corner-up-left" onPress={() => actions.reply(m, false)} />
-                <IconButton label={t.forward} icon="corner-up-right" onPress={() => actions.forward(m)} />
-              </View>
-            )
+          {m.unsubscribe && !draft && !untrusted && (
+            <UnsubscribePanel inbox={inbox} way={m.unsubscribe} write={actions.write} />
           )}
+          {draft
+            ? canReply && <Action primary icon="edit-3" label={t.editDraft} onPress={() => actions.editDraft(m)} />
+            : canReply &&
+              !last && (
+                <View style={[s.inline, { gap: 0, alignSelf: 'flex-end' }]}>
+                  <IconButton label={t.reply} icon="corner-up-left" onPress={() => actions.reply(m, false)} />
+                  <IconButton label={t.forward} icon="corner-up-right" onPress={() => actions.forward(m)} />
+                </View>
+              )}
         </View>
       )}
     </View>
@@ -334,12 +356,10 @@ function LinkSheet({ url, text, close, open }: { url: string; text: string; clos
           {(mismatch || target?.foreign) && (
             <View accessibilityRole="alert" style={[s.inline, s.warning]}>
               <Icon name="alert-triangle" size={16} color="#a32d43" />
-              <Text style={[s.error, { flex: 1 }]}>
-                {mismatch ? t.linkMismatch(text.trim()) : t.linkForeign}
-              </Text>
+              <Text style={[s.error, { flex: 1 }]}>{mismatch ? t.linkMismatch(text.trim()) : t.linkForeign}</Text>
             </View>
           )}
-          <View style={[s.inline, { justifyContent: "flex-end", flexWrap: "wrap" }]}>
+          <View style={[s.inline, { justifyContent: 'flex-end', flexWrap: 'wrap' }]}>
             <Action label={t.cancel} onPress={close} />
             <Action primary icon="external-link" label={t.openLink} onPress={open} />
           </View>
@@ -351,38 +371,42 @@ function LinkSheet({ url, text, close, open }: { url: string; text: string; clos
 
 /** Leaving the mailing list a message came from: in one click when it allows, else by mail or on its page. */
 function UnsubscribePanel({ inbox, way, write }: { inbox: Inbox; way: Unsubscribe; write: (draft: Outgoing) => void }) {
-  const [phase, setPhase] = useState<"idle" | "asking" | "busy" | "done">("idle");
-  const [error, setError] = useState("");
+  const [phase, setPhase] = useState<'idle' | 'asking' | 'busy' | 'done'>('idle');
+  const [error, setError] = useState('');
   async function leave() {
-    setError("");
+    setError('');
     if (way.oneClick) {
-      setPhase("busy");
+      setPhase('busy');
       try {
         await inbox.unsubscribe(way.oneClick);
-        setPhase("done");
+        setPhase('done');
       } catch (e) {
-        setPhase("asking");
+        setPhase('asking');
         setError(errorText(e));
       }
     } else if (way.mail) {
-      setPhase("idle");
+      setPhase('idle');
       write(parseMailto(way.mail));
     } else if (way.web) {
-      setPhase("idle");
+      setPhase('idle');
       Linking.openURL(way.web).catch(() => setError(t.cannotOpenLink));
     }
   }
-  if (phase === "done") return <Text style={s.muted}>{t.unsubscribed}</Text>;
+  if (phase === 'done') {
+    return <Text style={s.muted}>{t.unsubscribed}</Text>;
+  }
   return (
     <View style={{ gap: 8 }}>
-      {phase === "idle" ? (
-        <Action icon="user-x" label={t.unsubscribe} onPress={() => setPhase("asking")} />
+      {phase === 'idle' ? (
+        <Action icon="user-x" label={t.unsubscribe} onPress={() => setPhase('asking')} />
       ) : (
         <View style={s.reply}>
-          <Text style={s.text}>{way.oneClick ? t.unsubscribeOneClick : way.mail ? t.unsubscribeByMail : t.unsubscribeOnPage}</Text>
-          <View style={[s.inline, { flexWrap: "wrap" }]}>
-            <Action primary label={t.unsubscribe} onPress={() => void leave()} disabled={phase === "busy"} />
-            <Action label={t.cancel} onPress={() => setPhase("idle")} />
+          <Text style={s.text}>
+            {way.oneClick ? t.unsubscribeOneClick : way.mail ? t.unsubscribeByMail : t.unsubscribeOnPage}
+          </Text>
+          <View style={[s.inline, { flexWrap: 'wrap' }]}>
+            <Action primary label={t.unsubscribe} onPress={() => void leave()} disabled={phase === 'busy'} />
+            <Action label={t.cancel} onPress={() => setPhase('idle')} />
           </View>
         </View>
       )}
@@ -398,9 +422,9 @@ function QuoteToggle({ shown, toggle }: { shown: boolean; toggle: () => void }) 
       accessibilityState={{ expanded: shown }}
       aria-expanded={shown}
       onPress={toggle}
-      style={({ pressed }) => [s.inline, { alignSelf: "flex-start", minHeight: 40 }, pressed && s.pressed]}
+      style={({ pressed }) => [s.inline, { alignSelf: 'flex-start', minHeight: 40 }, pressed && s.pressed]}
     >
-      <Icon name={shown ? "chevron-up" : "more-horizontal"} size={18} color={violet} />
+      <Icon name={shown ? 'chevron-up' : 'more-horizontal'} size={18} color={violet} />
       <Text style={s.actionText}>{shown ? t.hideQuote : t.showQuote}</Text>
     </Pressable>
   );
@@ -449,7 +473,7 @@ function HtmlBody({
   const [images, setImages] = useState<Record<string, string> | null>(null);
   const [fetching, setFetching] = useState(false);
   const [showQuote, setShowQuote] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState('');
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -458,28 +482,41 @@ function HtmlBody({
     };
   }, []);
   useEffect(() => {
-    if (!message.inline.length) return;
+    if (!message.inline.length) {
+      return;
+    }
     inbox.inlineImages(message.inline).then((loaded) => mounted.current && setInline(loaded));
   }, [inbox, message]);
 
   const prepared = useMemo(() => {
-    if (!inline || message.html === null) return null;
+    if (!inline || message.html === null) {
+      return null;
+    }
     try {
-      return prepareHtml(message.html, { remoteImages: images !== null, images: images ?? undefined, inline, showQuote });
+      return prepareHtml(message.html, {
+        remoteImages: images !== null,
+        images: images ?? undefined,
+        inline,
+        showQuote,
+      });
     } catch {
       return undefined;
     }
   }, [message.html, inline, images, showQuote]);
 
   async function showImages() {
-    if (!prepared) return;
+    if (!prepared) {
+      return;
+    }
     setFetching(true);
     const loaded: Record<string, string> = {};
     const queue = [...prepared.remoteImages];
     const worker = async () => {
       for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
         const image = await inbox.image(url).catch(() => null);
-        if (image) loaded[url] = image;
+        if (image) {
+          loaded[url] = image;
+        }
       }
     };
     await Promise.all(Array.from({ length: PARALLEL }, worker));
@@ -491,23 +528,31 @@ function HtmlBody({
 
   const [pending, setPending] = useState<{ url: string; text: string } | null>(null);
   function open(href: string, text: string) {
-    if (untrusted) return setNotice(t.linksClosed);
-    if (/^mailto:/i.test(href)) return write(parseMailto(href));
+    if (untrusted) {
+      return setNotice(t.linksClosed);
+    }
+    if (/^mailto:/i.test(href)) {
+      return write(parseMailto(href));
+    }
     // A web link opens once the reader has seen where it really leads.
-    if (/^https?:/i.test(href)) return setPending({ url: href, text });
+    if (/^https?:/i.test(href)) {
+      return setPending({ url: href, text });
+    }
     Linking.openURL(href).catch(() => setNotice(t.cannotOpenLink));
   }
 
-  if (prepared === undefined) return <>{fallback}</>;
-  if (!prepared) return <ActivityIndicator accessibilityLabel={t.loadingMessage} color={violet} style={{ padding: 24 }} />;
+  if (prepared === undefined) {
+    return <>{fallback}</>;
+  }
+  if (!prepared) {
+    return <ActivityIndicator accessibilityLabel={t.loadingMessage} color={violet} style={{ padding: 24 }} />;
+  }
   return (
     <View style={{ gap: 10 }}>
       {message.unverified && (
         <View accessibilityRole="alert" style={[s.inline, s.warning]}>
           <Icon name="alert-triangle" size={16} color="#a32d43" />
-          <Text style={[s.error, { flex: 1 }]}>
-            {t.unverifiedSender}
-          </Text>
+          <Text style={[s.error, { flex: 1 }]}>{t.unverifiedSender}</Text>
         </View>
       )}
       {prepared.blockedImages > 0 && images === null && !untrusted && (
@@ -537,7 +582,9 @@ function HtmlBody({
 }
 
 function People({ label, list }: { label: string; list: Address[] | null }) {
-  if (!list?.length) return null;
+  if (!list?.length) {
+    return null;
+  }
   return (
     <Text selectable style={s.muted}>
       {t.labelled(label, addressText(list))}
@@ -546,18 +593,16 @@ function People({ label, list }: { label: string; list: Address[] | null }) {
 }
 
 function Attachments({ inbox, list }: { inbox: Inbox; list: Attachment[] }) {
-  const [error, setError] = useState("");
-  const web = Platform.OS === "web";
+  const [error, setError] = useState('');
+  const web = Platform.OS === 'web';
   return (
     <View style={{ gap: 6 }}>
-      <Text style={[s.muted, { fontWeight: "600" }]}>
-        {plural(list.length, t.attachments)}
-      </Text>
+      <Text style={[s.muted, { fontWeight: '600' }]}>{plural(list.length, t.attachments)}</Text>
       {list.map((a) => (
         <Pressable
           key={a.blobId}
-          accessibilityRole={web ? "button" : undefined}
-          accessibilityLabel={`${a.name || t.attachment}, ${formatSize(a.size)}${web ? `, ${t.download}` : ""}`}
+          accessibilityRole={web ? 'button' : undefined}
+          accessibilityLabel={`${a.name || t.attachment}, ${formatSize(a.size)}${web ? `, ${t.download}` : ''}`}
           disabled={!web}
           onPress={() => inbox.download(a).catch((e) => setError(errorText(e)))}
           style={({ pressed }) => [s.inline, s.attachment, { paddingRight: 12 }, pressed && s.pressed]}

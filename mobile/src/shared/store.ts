@@ -1,4 +1,4 @@
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from 'expo-secure-store';
 
 /** Small secrets kept between launches, in the device's keychain (iOS) or keystore (Android). */
 export const store = {

@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { View } from "react-native";
-import { WebView } from "react-native-webview";
+import { useState } from 'react';
+import { View } from 'react-native';
+import { WebView } from 'react-native-webview';
 
 /**
  * Sizes the frame to its content and fits a message wider than the frame (a 600px newsletter
@@ -50,32 +50,39 @@ export function HtmlFrame({
 }) {
   const [height, setHeight] = useState(80);
   const [width, setWidth] = useState(0);
-  if (!width)
+  if (!width) {
     return <View style={{ height }} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} />;
+  }
   return (
     <WebView
       key={width}
       accessibilityLabel={title}
-      originWhitelist={["*"]}
+      originWhitelist={['*']}
       source={{ html: document }}
       injectedJavaScript={fit(width)}
       onMessage={(e) => {
         const data = e.nativeEvent.data;
-        if (data.startsWith("{")) {
+        if (data.startsWith('{')) {
           try {
             const { href, text } = JSON.parse(data) as { href: string; text: string };
-            if (typeof href === "string") onLink(href, typeof text === "string" ? text : "");
+            if (typeof href === 'string') {
+              onLink(href, typeof text === 'string' ? text : '');
+            }
           } catch {
             // Not a link: nothing to do.
           }
           return;
         }
         const next = Number(data);
-        if (next > 0) setHeight(Math.min(next, 50_000));
+        if (next > 0) {
+          setHeight(Math.min(next, 50_000));
+        }
       }}
       onShouldStartLoadWithRequest={(request) => {
-        if (!OUTSIDE.test(request.url)) return true;
-        onLink(request.url, "");
+        if (!OUTSIDE.test(request.url)) {
+          return true;
+        }
+        onLink(request.url, '');
         return false;
       }}
       setSupportMultipleWindows={false}
@@ -85,10 +92,12 @@ export function HtmlFrame({
       incognito
       cacheEnabled={false}
       scrollEnabled={false}
-      style={{ height, backgroundColor: "#fff" }}
+      style={{ height, backgroundColor: '#fff' }}
       onLayout={(e) => {
         const next = Math.floor(e.nativeEvent.layout.width);
-        if (Math.abs(next - width) > 1) setWidth(next);
+        if (Math.abs(next - width) > 1) {
+          setWidth(next);
+        }
       }}
     />
   );

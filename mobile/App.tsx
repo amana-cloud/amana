@@ -1,27 +1,41 @@
-import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { forgetSession, prepareSignIn, restoreSession, type Session } from "./src/shared/auth";
-import { DeviceLogin } from "./src/shared/DeviceLogin";
-import { inExpoGo } from "./src/shared/expoGo";
-import { CalendarScreen } from "./src/calendar/Calendar";
-import { Mailbox } from "./src/mail/Mailbox";
-import { Action, Icon, Loading, Wordmark, errorText, s, useLoad, violet, type IconName } from "./src/shared/ui";
-import { t } from "./src/i18n";
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { CalendarScreen } from './src/calendar/Calendar';
+import { t } from './src/i18n';
+import { Mailbox } from './src/mail/Mailbox';
+import { forgetSession, prepareSignIn, restoreSession, type Session } from './src/shared/auth';
+import { DeviceLogin } from './src/shared/DeviceLogin';
+import { inExpoGo } from './src/shared/expoGo';
+import { Action, errorText, Icon, type IconName, Loading, s, useLoad, violet, Wordmark } from './src/shared/ui';
 
 function BrowserLogin({ onSession }: { onSession: (session: Session) => void }) {
   const request = useLoad(prepareSignIn);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState('');
   async function signIn() {
-    if (!request.value || busy) return;
+    if (!request.value || busy) {
+      return;
+    }
     setBusy(true);
-    setError("");
+    setError('');
     try {
       const session = await request.value();
-      if (session) onSession(session);
-      else request.retry();
+      if (session) {
+        onSession(session);
+      } else {
+        request.retry();
+      }
     } catch (e) {
       setError(errorText(e));
       request.retry();
@@ -49,23 +63,19 @@ function Login({ onSession, notice }: { onSession: (session: Session) => void; n
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 22 }}
+      contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 22 }}
     >
-      <View style={[s.card, { width: "100%", maxWidth: 450, alignSelf: "center" }]}>
+      <View style={[s.card, { width: '100%', maxWidth: 450, alignSelf: 'center' }]}>
         <View
           style={{
             height: 130,
-            backgroundColor: "#bdeacf",
-            overflow: "hidden",
-            alignItems: "flex-end",
-            justifyContent: "center",
+            backgroundColor: '#bdeacf',
+            overflow: 'hidden',
+            alignItems: 'flex-end',
+            justifyContent: 'center',
           }}
         >
-          <Image
-            accessible={false}
-            source={require("./public/timu-sunrise.png")}
-            style={{ width: 194, height: 194 }}
-          />
+          <Image accessible={false} source={require('./public/timu-sunrise.png')} style={{ width: 194, height: 194 }} />
         </View>
         <View style={[s.content, { paddingVertical: 26 }]}>
           <Text accessibilityRole="header" style={s.title}>
@@ -84,24 +94,24 @@ function Login({ onSession, notice }: { onSession: (session: Session) => void; n
   );
 }
 
-type AppId = "mail" | "calendar";
+type AppId = 'mail' | 'calendar';
 
 /** Mail and the calendar, a tab each; both stay as they were while the other is shown. */
 function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
-  const [app, setApp] = useState<AppId>("mail");
+  const [app, setApp] = useState<AppId>('mail');
   // The calendar opens the first time it is asked for, then stays.
   const [calendarOpened, setCalendarOpened] = useState(false);
   const tabs: { id: AppId; label: string; icon: IconName }[] = [
-    { id: "mail", label: t.mailTab, icon: "mail" },
-    { id: "calendar", label: t.agenda, icon: "calendar" },
+    { id: 'mail', label: t.mailTab, icon: 'mail' },
+    { id: 'calendar', label: t.agenda, icon: 'calendar' },
   ];
   return (
     <View style={{ flex: 1 }}>
-      <View style={[{ flex: 1 }, app !== "mail" && { display: "none" }]}>
+      <View style={[{ flex: 1 }, app !== 'mail' && { display: 'none' }]}>
         <Mailbox session={session} signOut={signOut} />
       </View>
       {calendarOpened && (
-        <View style={[{ flex: 1 }, app !== "calendar" && { display: "none" }]}>
+        <View style={[{ flex: 1 }, app !== 'calendar' && { display: 'none' }]}>
           <CalendarScreen session={session} />
         </View>
       )}
@@ -116,11 +126,13 @@ function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
               aria-selected={active}
               onPress={() => {
                 setApp(tab.id);
-                if (tab.id === "calendar") setCalendarOpened(true);
+                if (tab.id === 'calendar') {
+                  setCalendarOpened(true);
+                }
               }}
               style={s.tabItem}
             >
-              <Icon name={tab.icon} size={22} color={active ? violet : "#716a80"} />
+              <Icon name={tab.icon} size={22} color={active ? violet : '#716a80'} />
               <Text style={[s.tabLabel, active && { color: violet }]}>{tab.label}</Text>
             </Pressable>
           );
@@ -133,7 +145,7 @@ function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
 export default function App() {
   // undefined while the session kept from the last launch is being renewed.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState('');
   useEffect(() => {
     restoreSession().then(setSession, (e) => {
       // Provider unreachable: signing in is offered, the kept session stays for the next launch.
@@ -150,7 +162,7 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={s.screen}>
         <StatusBar style="dark" />
-        <KeyboardAvoidingView style={s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <KeyboardAvoidingView style={s.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={s.bar}>
             <Wordmark />
           </View>
