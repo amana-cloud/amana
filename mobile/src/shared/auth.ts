@@ -12,19 +12,25 @@ import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 import { lang, t } from '../i18n';
 import { deviceEndpoints } from './expoGo';
+import { instance } from './instance';
 import { store } from './store';
 
 WebBrowser.maybeCompleteAuthSession();
 
-const issuer = process.env.EXPO_PUBLIC_OIDC_ISSUER || 'http://issuerd.localhost:8080/realms/amana';
-const clientId = process.env.EXPO_PUBLIC_OIDC_CLIENT_ID || 'amana-web';
+/** The provider and client to sign in with: as set for development, or as the chosen server tells. */
+const issuer = () =>
+  process.env.EXPO_PUBLIC_OIDC_ISSUER || instance()?.issuer || 'http://issuerd.localhost:8080/realms/amana';
+const clientId = () => process.env.EXPO_PUBLIC_OIDC_CLIENT_ID || instance()?.clientId || 'amana-web';
 
 /** Where the session is kept between launches, and a mark left by signing out. */
 const SESSION_KEY = 'amana-session';
 const SIGNED_OUT_KEY = 'amana-signed-out';
 
-/** How the session was opened: in the browser (OIDC) or with a code typed on a computer (Expo Go). */
-export type Origin = 'browser' | 'device';
+/**
+ * How the session was opened: in the browser (OIDC), with the password typed in the app, or with a
+ * code typed on a computer (Expo Go).
+ */
+export type Origin = 'browser' | 'password' | 'device';
 type Stored = { issuer: string; origin: Origin; refreshToken: string };
 type Endpoints = Pick<DiscoveryDocument, 'tokenEndpoint' | 'revocationEndpoint'>;
 
@@ -37,8 +43,12 @@ export async function prepareSignIn() {
   if (Platform.OS === 'web' && !window.isSecureContext) {
     throw new Error(t.insecureContext);
   }
-  const discovery = await fetchDiscoveryAsync(issuer);
-  if (!discovery.authorizationEndpoint || !discovery.tokenEndpoint || discovery.discoveryDocument?.issuer !== issuer) {
+  const discovery = await fetchDiscoveryAsync(issuer());
+  if (
+    !discovery.authorizationEndpoint ||
+    !discovery.tokenEndpoint ||
+    discovery.discoveryDocument?.issuer !== issuer()
+  ) {
     throw new Error(t.badSignInConfig);
   }
   const redirectUri = Platform.OS === 'web' ? `${location.origin}/` : 'amana://auth';
@@ -46,10 +56,9 @@ export async function prepareSignIn() {
   // are, so that another account can sign in.
   const signedOut = (await store.get(SIGNED_OUT_KEY)) !== null;
   const request = new AuthRequest({
-    clientId,
+    clientId: clientId(),
     redirectUri,
-    // offline_access: a refresh token that outlives the provider's own session, kept between launches.
-    scopes: ['openid', 'profile', 'email', 'offline_access'],
+    scopes: SCOPES,
     usePKCE: true,
     ...(signedOut && { prompt: Prompt.Login }),
     extraParams: { ui_locales: lang },
@@ -65,7 +74,7 @@ export async function prepareSignIn() {
     }
     const tokens = await exchangeCodeAsync(
       {
-        clientId,
+        clientId: clientId(),
         redirectUri,
         code: result.params.code,
         extraParams: { code_verifier: request.codeVerifier },
@@ -77,12 +86,71 @@ export async function prepareSignIn() {
   };
 }
 
+/** Signing in can't happen in the app for this account or provider: it goes on in the browser. */
+export class BrowserNeeded extends Error {}
+
+/** The scopes asked for. offline_access: a refresh token that outlives the provider's session, kept between launches. */
+const SCOPES = ['openid', 'profile', 'email', 'offline_access'];
+
+/**
+ * Signs in with the username and password typed in the app (the OAuth password grant), without
+ * leaving it. Throws BrowserNeeded when the provider doesn't take passwords from apps (a Keycloak
+ * client without direct access grants) or the account has something to do first (a temporary
+ * password to change, a second factor to set up): the provider's own pages handle those.
+ */
+export async function signInWithPassword(username: string, password: string): Promise<Session> {
+  let discovery: Awaited<ReturnType<typeof fetchDiscoveryAsync>>;
+  try {
+    discovery = await fetchDiscoveryAsync(issuer());
+  } catch {
+    throw new Error(t.signInUnreachable);
+  }
+  if (!discovery.tokenEndpoint || discovery.discoveryDocument?.issuer !== issuer()) {
+    throw new Error(t.badSignInConfig);
+  }
+  const form = new URLSearchParams({
+    grant_type: 'password',
+    client_id: clientId(),
+    username,
+    password,
+    scope: SCOPES.join(' '),
+  });
+  let res: Response;
+  try {
+    res = await fetch(discovery.tokenEndpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: form.toString(),
+    });
+  } catch {
+    throw new Error(t.signInUnreachable);
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.access_token) {
+    const error: string = body.error ?? '';
+    const description: string = body.error_description ?? '';
+    if (error === 'unauthorized_client' || error === 'unsupported_grant_type') {
+      throw new BrowserNeeded(t.browserNeededProvider);
+    }
+    // issuerd and Keycloak alike, for required actions (a temporary password, a second factor).
+    if (error === 'invalid_grant' && /not fully set up/i.test(description)) {
+      throw new BrowserNeeded(t.browserNeededAccount);
+    }
+    if (error === 'invalid_grant') {
+      throw new Error(/disabled/i.test(description) ? t.accountDisabled : t.wrongCredentials);
+    }
+    throw new Error(t.signInRefused);
+  }
+  await signedIn();
+  return createSession(TokenResponse.fromQueryParams(body), discovery, 'password');
+}
+
 /** The endpoints a kept session is renewed and revoked at, found again on each launch. */
 async function endpoints(origin: Origin): Promise<Endpoints> {
   if (origin === 'device') {
     return deviceEndpoints();
   }
-  const discovery = await fetchDiscoveryAsync(issuer);
+  const discovery = await fetchDiscoveryAsync(issuer());
   return { tokenEndpoint: discovery.tokenEndpoint, revocationEndpoint: discovery.revocationEndpoint };
 }
 
@@ -98,7 +166,7 @@ export async function restoreSession(): Promise<Session | null> {
   } catch {
     stored = null as unknown as Stored;
   }
-  if (!stored?.refreshToken || stored.issuer !== issuer) {
+  if (!stored?.refreshToken || stored.issuer !== issuer()) {
     if (stored) {
       await store.remove(SESSION_KEY);
     }
@@ -107,7 +175,7 @@ export async function restoreSession(): Promise<Session | null> {
   const discovery = await endpoints(stored.origin);
   try {
     const kept = new TokenResponse({ accessToken: '', refreshToken: stored.refreshToken, issuedAt: 0, expiresIn: 0 });
-    return createSession(await kept.refreshAsync({ clientId }, discovery), discovery, stored.origin);
+    return createSession(await kept.refreshAsync({ clientId: clientId() }, discovery), discovery, stored.origin);
   } catch (e) {
     if (!(e instanceof TokenError)) {
       throw e;
@@ -133,7 +201,7 @@ export function createSession(tokens: TokenResponse, discovery: Endpoints, origi
     if (!tokens.refreshToken) {
       return;
     }
-    const stored: Stored = { issuer, origin, refreshToken: tokens.refreshToken };
+    const stored: Stored = { issuer: issuer(), origin, refreshToken: tokens.refreshToken };
     void store.set(SESSION_KEY, JSON.stringify(stored)).catch(() => undefined);
   };
   keep();
@@ -143,7 +211,7 @@ export function createSession(tokens: TokenResponse, discovery: Endpoints, origi
         if (!tokens.refreshToken) {
           throw new Error(t.sessionExpired);
         }
-        renewing ??= tokens.refreshAsync({ clientId }, discovery).finally(() => {
+        renewing ??= tokens.refreshAsync({ clientId: clientId() }, discovery).finally(() => {
           renewing = undefined;
         });
         tokens = await renewing;
@@ -153,7 +221,7 @@ export function createSession(tokens: TokenResponse, discovery: Endpoints, origi
     },
     async close() {
       if (discovery.revocationEndpoint) {
-        await revokeAsync({ clientId, token: tokens.refreshToken || tokens.accessToken }, discovery);
+        await revokeAsync({ clientId: clientId(), token: tokens.refreshToken || tokens.accessToken }, discovery);
       }
     },
   };

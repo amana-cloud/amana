@@ -48,6 +48,9 @@ issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not
 | `API_LISTEN` | no | `address:port` of `/api` and `/jmap`. Without it, the service only reconciles. |
 | `API_TRUSTED_PROXIES` | no | Comma-separated addresses of the proxies in front, whose `X-Forwarded-For` is believed. |
 
+`GET /api/instance` answers without a token with the issuer and the web app's client id
+(`OIDC_ISSUER`, `OIDC_AUDIENCE`): the mobile app, given only Amana's address, signs in with them.
+
 ## Web app
 
 Read by Vite when it builds or serves the app: in development from `client/.env.development`
@@ -142,7 +145,9 @@ Keycloak 24 or later, for its user profile and the subgroup counts the sync read
 26.8). The realm needs:
 
 - **The web app's client**: public, standard flow with PKCE (`S256`), its address as redirect URI
-  and web origin, and as post-logout redirect URI. Its id is `OIDC_AUDIENCE`.
+  and web origin, and as post-logout redirect URI, plus `amana://auth` for the mobile app. Its id
+  is `OIDC_AUDIENCE`. Turn on **Direct access grants** too: the mobile app signs in with the
+  password typed in it (the password grant). Without them, it sends people to the browser.
 - **The sync service's client**: confidential, service accounts on, the standard flow off. Its
   service account holds these roles of the realm's `realm-management` client: `view-users`,
   `manage-users`, `view-realm`, `manage-realm`, `view-clients`, `manage-clients`. Recent Keycloak

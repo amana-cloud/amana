@@ -4,6 +4,7 @@
 //! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
+//!   GET    /api/instance                             where to sign in { issuer, clientId }, no token needed
 //!   GET    /api/admin/directory                      the organization's people and groups
 //!   POST   /api/admin/users                          adds a person { username, firstName?, lastName?, password }
 //!   PATCH  /api/admin/users/{id}                     { enabled }
@@ -288,6 +289,14 @@ impl Api {
     fn respond(&mut self, method: &Method, path: &str, authorization: Option<&str>, body: &[u8], now: u64) -> Reply {
         if let Some(reply) = health(method, path) {
             return reply;
+        }
+        if path.trim_end_matches('/') == "/api/instance" {
+            // What an app given only this server's address needs to sign in.
+            return if *method == Method::GET {
+                (200, json!({ "issuer": self.verifier.issuer(), "clientId": self.verifier.audience() }))
+            } else {
+                not_allowed(&[Method::GET])
+            };
         }
         let segments: Vec<&str> = path.trim_end_matches('/').split('/').skip(1).collect();
         let allowed: &[Method] = match segments.as_slice() {
@@ -1776,6 +1785,17 @@ mod tests {
         assert_eq!(api.respond(&Method::GET, "/api/health", None, b"", NOW), (200, json!({ "status": "ok" })));
         assert_eq!(api.respond(&Method::GET, "/api/elsewhere", None, b"", NOW).0, 404);
         assert_eq!(api.respond(&Method::GET, "/api/admin/users/u1/groups", None, b"", NOW).0, 404);
+    }
+
+    #[test]
+    fn instance_tells_where_to_sign_in_without_a_token() {
+        let mut setup = Setup::new(None);
+        let api = &mut setup.api;
+        assert_eq!(
+            api.respond(&Method::GET, "/api/instance", None, b"", NOW),
+            (200, json!({ "issuer": ISSUER, "clientId": "amana-web" }))
+        );
+        assert_eq!(api.respond(&Method::POST, "/api/instance", None, b"", NOW).0, 405);
     }
 
     // Over HTTP: the real server on a local port, as the web app reaches it.

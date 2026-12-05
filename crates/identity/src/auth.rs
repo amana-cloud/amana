@@ -96,6 +96,16 @@ impl Verifier {
         Self { jwks_url, issuer, audience, agent: http::agent(), keys: Mutex::default() }
     }
 
+    /// The issuer tokens must come from.
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    /// The client tokens must be issued to: the one the apps sign in with.
+    pub fn audience(&self) -> &str {
+        &self.audience
+    }
+
     /// The claims of a valid token.
     pub fn verify(&self, token: &str, now: u64) -> std::result::Result<Claims, Rejection> {
         let mut parts = token.split('.');

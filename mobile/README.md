@@ -161,12 +161,22 @@ adb reverse tcp:8590 tcp:8590
 adb install -r dist/amana-preview.apk
 ```
 
-Open **Amana**, tap **Se connecter** and sign in on the provider's page on the
-device. Android returns to Amana through `amana://auth`. The app talks to
-the mail relay directly. USB port forwarding is needed while using the
-computer's loopback services. To use a development server reachable over
-Wi-Fi, set `EXPO_PUBLIC_OIDC_ISSUER` and `EXPO_PUBLIC_API_ORIGIN` to its
-HTTPS endpoints and rebuild. Expo Go and Metro are optional for this APK.
+Open **Amana**. At first launch it asks for the Amana instance: the address
+where Amana opens in a browser (`/api`, `/jmap` and `/timu` under it). The app
+reads `/api/instance` there to learn the issuer and the client to sign in with,
+and keeps the instance; **Changer** on the sign-in screen picks another. With
+the local stack, enter `http://127.0.0.1:8590` (prefilled from
+`EXPO_PUBLIC_API_ORIGIN` when set). `EXPO_PUBLIC_*` values, when set, still win
+over what the instance tells.
+
+Then sign in with your username and password, typed in the app: it uses the
+provider's password grant (issuerd takes it; Keycloak needs direct access
+grants on the client). The provider's page opens in the browser instead, back
+through `amana://auth`, from **Se connecter avec le navigateur**, or by itself
+when the provider refuses the grant or the account has a step to take first,
+such as a temporary password to change. USB port forwarding is needed
+while using the computer's loopback services. Expo Go and Metro are optional
+for this APK.
 
 For an iOS development build, configure reachable HTTPS endpoints and run
 `bun expo run:ios`.

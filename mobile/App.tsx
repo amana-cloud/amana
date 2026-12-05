@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -14,52 +14,17 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { CalendarScreen } from './src/calendar/Calendar';
 import { t } from './src/i18n';
 import { Mailbox } from './src/mail/Mailbox';
-import { forgetSession, prepareSignIn, restoreSession, type Session } from './src/shared/auth';
+import { forgetSession, restoreSession, type Session } from './src/shared/auth';
+import { BrowserLogin } from './src/shared/BrowserLogin';
 import { DeviceLogin } from './src/shared/DeviceLogin';
 import { inExpoGo } from './src/shared/expoGo';
-import { Action, errorText, Icon, type IconName, Loading, s, useLoad, violet, Wordmark } from './src/shared/ui';
+import { InstanceForm } from './src/shared/InstanceForm';
+import { choosesInstance, type Instance, instance, instanceHost, loadInstance } from './src/shared/instance';
+import { PasswordLogin } from './src/shared/PasswordLogin';
+import { errorText, Icon, type IconName, s, violet, Wordmark } from './src/shared/ui';
 
-function BrowserLogin({ onSession }: { onSession: (session: Session) => void }) {
-  const request = useLoad(prepareSignIn);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function signIn() {
-    if (!request.value || busy) {
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const session = await request.value();
-      if (session) {
-        onSession(session);
-      } else {
-        request.retry();
-      }
-    } catch (e) {
-      setError(errorText(e));
-      request.retry();
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      {request.value ? (
-        <Action primary icon="log-in" label={t.signIn} onPress={signIn} disabled={busy} />
-      ) : (
-        <Loading {...request} />
-      )}
-      {!!error && (
-        <Text accessibilityRole="alert" style={s.error}>
-          {error}
-        </Text>
-      )}
-    </>
-  );
-}
-
-function Login({ onSession, notice }: { onSession: (session: Session) => void; notice?: string }) {
+/** The card the person signs in on, under the Timu sunrise. */
+function Welcome({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -79,18 +44,51 @@ function Login({ onSession, notice }: { onSession: (session: Session) => void; n
         </View>
         <View style={[s.content, { paddingVertical: 26 }]}>
           <Text accessibilityRole="header" style={s.title}>
-            {t.loginTitle}
+            {title}
           </Text>
-          <Text style={s.muted}>{t.loginIntro}</Text>
-          {!!notice && (
-            <Text accessibilityRole="alert" style={s.error}>
-              {notice}
-            </Text>
-          )}
-          {inExpoGo ? <DeviceLogin onSession={onSession} /> : <BrowserLogin onSession={onSession} />}
+          <Text style={s.muted}>{intro}</Text>
+          {children}
         </View>
       </View>
     </ScrollView>
+  );
+}
+
+function Login({
+  onSession,
+  notice,
+  changeInstance,
+}: {
+  onSession: (session: Session) => void;
+  notice?: string;
+  changeInstance: () => void;
+}) {
+  const chosen = instance();
+  return (
+    <Welcome title={t.loginTitle} intro={t.loginIntro}>
+      {chosen && (
+        <View style={s.between}>
+          <Text style={[s.muted, { flexShrink: 1 }]} numberOfLines={1}>
+            {t.labelled(t.instance, instanceHost(chosen))}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={changeInstance} hitSlop={10}>
+            <Text style={[s.muted, { color: violet, fontWeight: '600' }]}>{t.instanceChange}</Text>
+          </Pressable>
+        </View>
+      )}
+      {!!notice && (
+        <Text accessibilityRole="alert" style={s.error}>
+          {notice}
+        </Text>
+      )}
+      {inExpoGo ? (
+        <DeviceLogin onSession={onSession} />
+      ) : choosesInstance ? (
+        <PasswordLogin onSession={onSession} />
+      ) : (
+        <BrowserLogin onSession={onSession} />
+      )}
+    </Welcome>
   );
 }
 
@@ -149,13 +147,34 @@ export default function App() {
   // undefined while the session kept from the last launch is being renewed.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [notice, setNotice] = useState('');
-  useEffect(() => {
+  // Asking which Amana server to use: at the first launch of an installed app, or when changing it.
+  const [askingInstance, setAskingInstance] = useState(false);
+  function restore() {
     restoreSession().then(setSession, (e) => {
       // Provider unreachable: signing in is offered, the kept session stays for the next launch.
       setNotice(errorText(e));
       setSession(null);
     });
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, at launch.
+  useEffect(() => {
+    if (!choosesInstance) {
+      restore();
+      return;
+    }
+    void loadInstance().then((chosen) => {
+      if (chosen) {
+        restore();
+      } else {
+        setAskingInstance(true);
+        setSession(null);
+      }
+    });
   }, []);
+  function chosen(_: Instance) {
+    setNotice('');
+    setAskingInstance(false);
+  }
   function signOut() {
     void session?.close().catch(() => undefined);
     void forgetSession();
@@ -175,8 +194,15 @@ export default function App() {
             <ActivityIndicator accessibilityLabel={t.loading} color="#6142b6" style={{ flex: 1 }} />
           ) : session ? (
             <Apps session={session} signOut={signOut} />
+          ) : askingInstance ? (
+            <Welcome title={t.instanceTitle} intro={t.instanceIntro}>
+              <InstanceForm
+                initial={instance()?.origin ?? process.env.EXPO_PUBLIC_API_ORIGIN ?? ''}
+                onChosen={chosen}
+              />
+            </Welcome>
           ) : (
-            <Login onSession={setSession} notice={notice} />
+            <Login onSession={setSession} notice={notice} changeInstance={() => setAskingInstance(true)} />
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
