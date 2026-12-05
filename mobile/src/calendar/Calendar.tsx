@@ -3,23 +3,25 @@ import { AppState, BackHandler, Pressable, Text, View } from 'react-native';
 import { locale, t } from '../i18n';
 import type { Address } from '../mail/compose';
 import type { Session } from '../shared/auth';
-import { errorText, Icon, IconButton, Loading, type Notice, Toast, useLoad } from '../shared/ui';
+import { errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { type CalendarSource, connectCalendar, type Scope } from './calendar';
 import { DayView } from './DayView';
 import { addDays, isoDate, monthOf, sameDay, sameMonth, weekOf, weeksOf } from './dates';
 import { draftOf, EventFormView, newDraft } from './EventForm';
 import { EventView } from './EventView';
+import { FullMonthView } from './FullMonthView';
 import { MonthView } from './MonthView';
 import { capitalized } from './parts';
 import { c, cs } from './theme';
 import type { Calendar, CalendarEvent } from './types';
 import { WeekView } from './WeekView';
 
-type ViewId = 'month' | 'week' | 'day';
-const VIEWS: { id: ViewId; label: () => string }[] = [
-  { id: 'month', label: () => t.viewMonth },
-  { id: 'week', label: () => t.viewWeek },
-  { id: 'day', label: () => t.viewDay },
+type ViewId = 'month' | 'week' | 'list' | 'day';
+const VIEWS: { id: ViewId; icon: IconName; label: () => string }[] = [
+  { id: 'month', icon: 'grid', label: () => t.viewMonth },
+  { id: 'week', icon: 'columns', label: () => t.viewWeek },
+  { id: 'list', icon: 'list', label: () => t.viewList },
+  { id: 'day', icon: 'square', label: () => t.viewDay },
 ];
 
 const monthTitle = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' });
@@ -29,7 +31,7 @@ const dayMonthYear = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'l
 
 /** What the header says of the period shown. */
 function titleOf(view: ViewId, day: Date) {
-  if (view === 'month') {
+  if (view === 'month' || view === 'list') {
     return capitalized(monthTitle.format(day));
   }
   if (view === 'week') {
@@ -213,7 +215,7 @@ function Agenda({ source }: { source: CalendarSource }) {
   const today = new Date();
   const step = (direction: -1 | 1) => () =>
     setDay((d) =>
-      view === 'month'
+      view === 'month' || view === 'list'
         ? new Date(d.getFullYear(), d.getMonth() + direction, Math.min(d.getDate(), 28))
         : addDays(d, direction * (view === 'week' ? 7 : 1)),
     );
@@ -258,7 +260,7 @@ function Agenda({ source }: { source: CalendarSource }) {
           <IconButton label={t.nextPeriod} icon="chevron-right" onPress={step(1)} color={c.ink} />
         </View>
         <View accessibilityRole="tablist" accessibilityLabel={t.calendarView} style={cs.segment}>
-          {VIEWS.map(({ id, label }) => {
+          {VIEWS.map(({ id, icon, label }) => {
             const on = view === id;
             return (
               <Pressable
@@ -269,6 +271,7 @@ function Agenda({ source }: { source: CalendarSource }) {
                 onPress={() => setView(id)}
                 style={[cs.segmentItem, on && cs.segmentActive]}
               >
+                <Icon name={icon} size={16} color={on ? c.accent : c.muted} />
                 <Text style={[cs.segmentText, on && cs.segmentTextActive]}>{label()}</Text>
               </Pressable>
             );
@@ -281,6 +284,16 @@ function Agenda({ source }: { source: CalendarSource }) {
         <View style={{ flex: 1 }}>
           {!!error && <Text style={{ color: c.danger, paddingHorizontal: 18, paddingBottom: 8 }}>{error}</Text>}
           {view === 'month' && (
+            <FullMonthView
+              month={monthOf(day)}
+              events={list}
+              calendarOf={calendarOf}
+              openDay={showDay}
+              previous={step(-1)}
+              next={step(1)}
+            />
+          )}
+          {view === 'list' && (
             <MonthView
               month={monthOf(day)}
               selected={day}

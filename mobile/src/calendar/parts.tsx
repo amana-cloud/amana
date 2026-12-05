@@ -125,8 +125,8 @@ export function EventCard({
           pending && { borderStyle: 'dashed', borderWidth: 1.5, borderColor: colorOf(calendar) },
         ]}
       >
-        <View style={{ width: 5, backgroundColor: colorOf(calendar) }} />
-        <View style={{ flex: 1, paddingHorizontal: 14, paddingVertical: 12, gap: 4 }}>
+        <Tint color={colorOf(calendar)} opacity={0.17} />
+        <View style={{ flex: 1, paddingHorizontal: 16, paddingVertical: 14, gap: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text
               numberOfLines={2}

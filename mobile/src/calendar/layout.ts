@@ -133,3 +133,41 @@ export const minutesBetween = (a: Date, b: Date) => Math.round((b.getTime() - a.
 
 /** Whether a day is today. */
 export const isToday = (day: Date) => sameDay(day, new Date());
+
+/**
+ * Every event of a week of the month grid, as bars in rows that do not overlap: those over several
+ * days first, across the days they cover, then each day's others by their start.
+ */
+export function monthBars(events: CalendarEvent[], week: Date[]): Bar[] {
+  const bars = events
+    .map((event) => {
+      const covered = week.map((day, i) => (onDay(event, day) ? i : -1)).filter((i) => i >= 0);
+      if (!covered.length) {
+        return null;
+      }
+      // A timed event of less than a day shows on its first day only.
+      const to = inBand(event) ? covered[covered.length - 1] : covered[0];
+      return { event, from: covered[0], to, row: 0 };
+    })
+    .filter((b): b is Bar => b !== null)
+    .sort(
+      (a, b) =>
+        Number(inBand(b.event)) - Number(inBand(a.event)) ||
+        a.from - b.from ||
+        b.to - b.from - (a.to - a.from) ||
+        a.event.start.localeCompare(b.event.start),
+    );
+  const taken: boolean[][] = [];
+  for (const bar of bars) {
+    let row = 0;
+    while (taken[row]?.slice(bar.from, bar.to + 1).some(Boolean)) {
+      row++;
+    }
+    taken[row] ??= [];
+    for (let i = bar.from; i <= bar.to; i++) {
+      taken[row][i] = true;
+    }
+    bar.row = row;
+  }
+  return bars;
+}
