@@ -1,9 +1,11 @@
 import { type ComponentProps, useEffect, useMemo, useState } from 'react';
 import {
   BackHandler,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Switch,
   Text,
   TextInput,
@@ -12,9 +14,11 @@ import {
 } from 'react-native';
 import { locale, t } from '../i18n';
 import { type Address, formatAddress, parseAddresses, sameAddress, suggestContacts } from '../mail/compose';
-import { Action, Avatar, errorText, Icon, IconButton, s, violet } from '../shared/ui';
+import { Avatar, errorText, Icon, IconButton, s, violet } from '../shared/ui';
 import { deviceZone, type EventForm } from './calendar';
 import { addDays, isoDate, monthOf, sameDay, sameMonth, weeksOf } from './dates';
+import { calendarLabel } from './parts';
+import { c, colorOf, cs } from './theme';
 import type { Calendar, CalendarEvent, Repeat } from './types';
 
 /** The fields have no browser focus ring on the web. */
@@ -22,7 +26,7 @@ const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextSty
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const timeOf = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-const dayLabel = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const dayLabel = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' });
 const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' });
 const weekdayLabel = new Intl.DateTimeFormat(locale, { weekday: 'narrow' });
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -54,12 +58,18 @@ type Draft = {
   calendar: Calendar | null;
 };
 
-/** A new event at the next whole hour of `day` (now, when it is today), for an hour. */
+/**
+ * A new event for an hour: at `day`'s time when it has one (an hour touched in the grid), else at the
+ * next whole hour when it is today, else at nine.
+ */
 export function newDraft(day: Date, calendar: Calendar | null): Draft {
   const now = new Date();
-  const start = sameDay(day, now)
-    ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1)
-    : at(isoDate(day), '09:00');
+  const start =
+    day.getHours() || day.getMinutes()
+      ? day
+      : sameDay(day, now)
+        ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1)
+        : at(isoDate(day), '09:00');
   const end = new Date(start.getTime() + 3600_000);
   return {
     title: '',
@@ -152,6 +162,7 @@ export function EventFormView({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<'startDay' | 'endDay' | 'startTime' | 'endTime' | null>(null);
+  const [sheet, setSheet] = useState<'repeat' | 'reminder' | 'calendar' | null>(null);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((current) => ({ ...current, [key]: value }));
 
   useEffect(() => {
@@ -195,145 +206,220 @@ export function EventFormView({
     }
   }
 
+  const repeatOptions = (d.repeat === 'custom' ? [...REPEATS, 'custom' as const] : REPEATS).map((r) => ({
+    value: r,
+    label: r === 'none' ? t.noRepeat : t.repeats[r],
+  }));
+  const calendarKey = (cal: Calendar) => `${cal.accountId}/${cal.id}`;
+
   return (
-    <View style={{ flex: 1, backgroundColor: '#fff' }}>
-      <View style={[s.between, { backgroundColor: '#f2eefb', paddingHorizontal: 6, paddingVertical: 6 }]}>
-        <IconButton label={t.close} icon="x" onPress={close} disabled={busy} />
-        <Text accessibilityRole="header" numberOfLines={1} style={[s.bold, { flex: 1, paddingLeft: 4 }]}>
+    <View style={{ flex: 1, backgroundColor: c.canvas }}>
+      <View style={[cs.headerRow, { paddingHorizontal: 8, paddingVertical: 8 }]}>
+        <IconButton label={t.close} icon="x" onPress={close} disabled={busy} color={c.ink} />
+        <Text accessibilityRole="header" numberOfLines={1} style={[cs.cardTitle, { flex: 1, paddingLeft: 4 }]}>
           {title}
         </Text>
-        <View style={{ paddingLeft: 6 }}>
-          <Action primary icon="check" label={busy ? t.saving : t.save} onPress={() => void submit()} disabled={busy} />
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          onPress={() => void submit()}
+          style={({ pressed }) => [form.save, (pressed || busy) && { opacity: 0.6 }]}
+        >
+          <Text style={{ color: '#fff', fontSize: 15, fontWeight: '700' }}>{busy ? t.saving : t.save}</Text>
+        </Pressable>
       </View>
       {!!error && (
-        <Text accessibilityRole="alert" style={[s.error, { paddingHorizontal: 22, paddingTop: 12 }]}>
+        <Text accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 22, paddingBottom: 8 }}>
           {error}
         </Text>
       )}
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 60 }}>
-        <View style={s.field}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 60, gap: 12 }}
+      >
+        <View style={form.card}>
           <TextInput
             accessibilityLabel={t.eventTitle}
-            placeholder={t.eventTitle}
-            placeholderTextColor="#8a8497"
+            placeholder={t.addTitle}
+            placeholderTextColor={c.faint}
             value={d.title}
             onChangeText={(v) => set('title', v)}
             autoFocus={!initial.title}
-            style={[s.fieldInput, { fontSize: 20, fontWeight: '600' }, plain]}
+            style={[form.title, plain]}
           />
         </View>
-        <View style={[s.field, s.between]}>
-          <Text style={s.text}>{t.allDay}</Text>
-          <Switch
-            accessibilityLabel={t.allDay}
-            value={d.allDay}
-            onValueChange={(v) => set('allDay', v)}
-            trackColor={{ true: violet, false: '#d6d0e2' }}
-            thumbColor="#fff"
+        <View style={form.card}>
+          <View style={[s.field, s.between, form.row]}>
+            <View style={[s.inline, { gap: 14 }]}>
+              <Icon name="clock" size={18} color={c.muted} />
+              <Text style={form.text}>{t.allDay}</Text>
+            </View>
+            <Switch
+              accessibilityLabel={t.allDay}
+              value={d.allDay}
+              onValueChange={(v) => set('allDay', v)}
+              trackColor={{ true: violet, false: '#d6d0e2' }}
+              thumbColor="#fff"
+            />
+          </View>
+          <When
+            label={t.starts}
+            day={d.startDay}
+            time={d.startTime}
+            allDay={d.allDay}
+            open={open === 'startDay' ? 'day' : open === 'startTime' ? 'time' : null}
+            toggle={(what) => setOpen((o) => (o === `start${what}` ? null : (`start${what}` as typeof open)))}
+            pickDay={(day) => {
+              moveStart(day, d.startTime);
+              setOpen(null);
+            }}
+            pickTime={(time) => {
+              moveStart(d.startDay, time);
+              setOpen(null);
+            }}
+          />
+          <When
+            label={t.ends}
+            day={d.endDay}
+            time={d.endTime}
+            allDay={d.allDay}
+            last
+            open={open === 'endDay' ? 'day' : open === 'endTime' ? 'time' : null}
+            toggle={(what) => setOpen((o) => (o === `end${what}` ? null : (`end${what}` as typeof open)))}
+            pickDay={(day) => {
+              set('endDay', day);
+              setOpen(null);
+            }}
+            pickTime={(time) => {
+              set('endTime', time);
+              setOpen(null);
+            }}
           />
         </View>
-        <When
-          label={t.starts}
-          day={d.startDay}
-          time={d.startTime}
-          allDay={d.allDay}
-          open={open === 'startDay' ? 'day' : open === 'startTime' ? 'time' : null}
-          toggle={(what) => setOpen((o) => (o === `start${what}` ? null : (`start${what}` as typeof open)))}
-          pickDay={(day) => {
-            moveStart(day, d.startTime);
-            setOpen(null);
-          }}
-          pickTime={(time) => {
-            moveStart(d.startDay, time);
-            setOpen(null);
-          }}
-        />
-        <When
-          label={t.ends}
-          day={d.endDay}
-          time={d.endTime}
-          allDay={d.allDay}
-          open={open === 'endDay' ? 'day' : open === 'endTime' ? 'time' : null}
-          toggle={(what) => setOpen((o) => (o === `end${what}` ? null : (`end${what}` as typeof open)))}
-          pickDay={(day) => {
-            set('endDay', day);
-            setOpen(null);
-          }}
-          pickTime={(time) => {
-            set('endTime', time);
-            setOpen(null);
-          }}
-        />
-        {!occurrence && (
-          <Choice
-            icon="repeat"
-            label={t.repeat}
-            value={d.repeat}
-            // A rule made elsewhere, which the form cannot say, is kept as it is.
-            options={(d.repeat === 'custom' ? [...REPEATS, 'custom' as const] : REPEATS).map((r) => ({
-              value: r,
-              label: r === 'none' ? t.noRepeat : t.repeats[r],
-            }))}
-            pick={(r) => set('repeat', r)}
-          />
-        )}
-        <View style={[s.field, { alignItems: 'flex-start' }]}>
-          <Icon name="bell" size={18} color="#716a80" />
-          <View style={[s.inline, { flex: 1, flexWrap: 'wrap', gap: 6, paddingVertical: 8 }]}>
-            {REMINDERS.map((m) => {
-              const on = d.reminders.includes(m);
-              return (
-                <Pressable
-                  key={m}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: on }}
-                  aria-checked={on}
-                  onPress={() =>
-                    set(
-                      'reminders',
-                      on ? d.reminders.filter((r) => r !== m) : [...d.reminders, m].sort((a, b) => a - b),
-                    )
-                  }
-                  style={[s.recipient, { paddingRight: 12 }, on && { backgroundColor: violet }]}
-                >
-                  <Text style={[s.recipientText, on && s.white]}>{reminderLabel(m)}</Text>
-                </Pressable>
-              );
-            })}
+        <View style={form.card}>
+          {!occurrence && (
+            <OptionRow
+              icon="repeat"
+              label={t.repeat}
+              value={repeatOptions.find((o) => o.value === d.repeat)?.label ?? ''}
+              onPress={() => setSheet('repeat')}
+            />
+          )}
+          {d.reminders.map((m, i) => (
+            <View key={m} style={[s.field, form.row, !occurrence || i > 0 ? form.divided : null]}>
+              <Icon name="bell" size={18} color={i === 0 ? c.muted : 'transparent'} />
+              <Text style={[form.text, { flex: 1 }]}>{reminderLabel(m)}</Text>
+              <IconButton
+                label={t.removeReminder(reminderLabel(m))}
+                icon="x"
+                color={c.muted}
+                onPress={() =>
+                  set(
+                    'reminders',
+                    d.reminders.filter((r) => r !== m),
+                  )
+                }
+              />
+            </View>
+          ))}
+          {d.reminders.length < REMINDERS.length && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setSheet('reminder')}
+              style={({ pressed }) => [
+                s.field,
+                form.row,
+                (!occurrence || d.reminders.length > 0) && form.divided,
+                pressed && s.pressed,
+              ]}
+            >
+              <Icon name="bell" size={18} color={d.reminders.length ? 'transparent' : c.muted} />
+              <Text style={[form.text, { color: c.accent, fontWeight: '600' }]}>{t.addReminder}</Text>
+            </Pressable>
+          )}
+        </View>
+        <View style={form.card}>
+          <View style={[s.field, form.row]}>
+            <Icon name="map-pin" size={18} color={c.muted} />
+            <TextInput
+              accessibilityLabel={t.place}
+              placeholder={t.place}
+              placeholderTextColor={c.faint}
+              value={d.location}
+              onChangeText={(v) => set('location', v)}
+              style={[s.fieldInput, plain]}
+            />
+          </View>
+          <View style={form.divided}>
+            <Participants list={d.participants} setList={(list) => set('participants', list)} contacts={contacts} />
           </View>
         </View>
-        <View style={s.field}>
-          <Icon name="map-pin" size={18} color="#716a80" />
+        <View style={form.card}>
+          {!occurrence && calendars.length > 1 && d.calendar && (
+            <OptionRow
+              icon="calendar"
+              label={t.calendar}
+              value={calendarLabel(d.calendar)}
+              swatch={colorOf(d.calendar)}
+              onPress={() => setSheet('calendar')}
+            />
+          )}
           <TextInput
-            accessibilityLabel={t.place}
-            placeholder={t.place}
-            placeholderTextColor="#8a8497"
-            value={d.location}
-            onChangeText={(v) => set('location', v)}
-            style={[s.fieldInput, plain]}
+            accessibilityLabel={t.notes}
+            placeholder={t.notes}
+            placeholderTextColor={c.faint}
+            multiline
+            value={d.description}
+            onChangeText={(v) => set('description', v)}
+            style={[
+              form.text,
+              { minHeight: 110, paddingHorizontal: 18, paddingVertical: 14, textAlignVertical: 'top' },
+              !occurrence && calendars.length > 1 && form.divided,
+              plain,
+            ]}
           />
         </View>
-        <Participants list={d.participants} setList={(list) => set('participants', list)} contacts={contacts} />
-        {!occurrence && calendars.length > 1 && (
-          <Choice
-            icon="calendar"
-            label={t.calendar}
-            value={d.calendar ? `${d.calendar.accountId}/${d.calendar.id}` : ''}
-            options={calendars.map((c) => ({ value: `${c.accountId}/${c.id}`, label: c.name }))}
-            pick={(key) => set('calendar', calendars.find((c) => `${c.accountId}/${c.id}` === key) ?? null)}
-          />
-        )}
-        <TextInput
-          accessibilityLabel={t.notes}
-          placeholder={t.notes}
-          placeholderTextColor="#8a8497"
-          multiline
-          value={d.description}
-          onChangeText={(v) => set('description', v)}
-          style={[s.text, { minHeight: 120, paddingHorizontal: 22, paddingTop: 16, textAlignVertical: 'top' }, plain]}
-        />
       </ScrollView>
+      {sheet === 'repeat' && (
+        <OptionSheet
+          title={t.repeat}
+          options={repeatOptions}
+          value={d.repeat}
+          pick={(r) => set('repeat', r)}
+          close={() => setSheet(null)}
+        />
+      )}
+      {sheet === 'reminder' && (
+        <OptionSheet
+          title={t.addReminder}
+          options={REMINDERS.filter((m) => !d.reminders.includes(m)).map((m) => ({
+            value: String(m),
+            label: reminderLabel(m),
+          }))}
+          value=""
+          pick={(m) =>
+            set(
+              'reminders',
+              [...d.reminders, Number(m)].sort((a, b) => a - b),
+            )
+          }
+          close={() => setSheet(null)}
+        />
+      )}
+      {sheet === 'calendar' && (
+        <OptionSheet
+          title={t.calendar}
+          options={calendars.map((cal) => ({
+            value: calendarKey(cal),
+            label: calendarLabel(cal),
+            swatch: colorOf(cal),
+          }))}
+          value={d.calendar ? calendarKey(d.calendar) : ''}
+          pick={(key) => set('calendar', calendars.find((cal) => calendarKey(cal) === key) ?? null)}
+          close={() => setSheet(null)}
+        />
+      )}
     </View>
   );
 }
@@ -367,23 +453,26 @@ function When({
   day: string;
   time: string;
   allDay: boolean;
+  /** The last row of its card. */
+  last?: boolean;
   open: 'day' | 'time' | null;
   toggle: (what: 'Day' | 'Time') => void;
   pickDay: (day: string) => void;
   pickTime: (time: string) => void;
 }) {
   return (
-    <View>
-      <View style={s.field}>
-        <Text style={[s.fieldLabel, { width: 64 }]}>{label}</Text>
+    <View style={form.divided}>
+      <View style={[s.field, form.row]}>
+        <Text style={[form.text, { width: 50, color: c.soft }]}>{label}</Text>
+        <View style={{ flex: 1 }} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${label}, ${dayLabel.format(at(day))}`}
           accessibilityState={{ expanded: open === 'day' }}
           onPress={() => toggle('Day')}
-          style={({ pressed }) => [{ flex: 1, minHeight: 48, justifyContent: 'center' }, pressed && s.pressed]}
+          style={({ pressed }) => [form.pill, open === 'day' && form.pillOpen, pressed && s.pressed]}
         >
-          <Text style={[s.text, open === 'day' && { color: violet }]}>{capitalized(dayLabel.format(at(day)))}</Text>
+          <Text style={[form.text, open === 'day' && { color: violet }]}>{capitalized(dayLabel.format(at(day)))}</Text>
         </Pressable>
         {!allDay && (
           <Pressable
@@ -391,12 +480,9 @@ function When({
             accessibilityLabel={`${label}, ${time}`}
             accessibilityState={{ expanded: open === 'time' }}
             onPress={() => toggle('Time')}
-            style={({ pressed }) => [
-              { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 },
-              pressed && s.pressed,
-            ]}
+            style={({ pressed }) => [form.pill, open === 'time' && form.pillOpen, pressed && s.pressed]}
           >
-            <Text style={[s.text, { fontVariant: ['tabular-nums'] }, open === 'time' && { color: violet }]}>
+            <Text style={[form.text, { fontVariant: ['tabular-nums'] }, open === 'time' && { color: violet }]}>
               {time}
             </Text>
           </Pressable>
@@ -489,43 +575,80 @@ function TimePicker({ value, pick }: { value: string; pick: (time: string) => vo
   );
 }
 
-/** One choice among a few, shown as chips. */
-function Choice<T extends string>({
+/** A choice shown as a row with its value; it opens its options. */
+function OptionRow({
   icon,
   label,
   value,
-  options,
-  pick,
+  swatch,
+  onPress,
 }: {
   icon: ComponentProps<typeof Icon>['name'];
   label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  pick: (value: T) => void;
+  value: string;
+  swatch?: string;
+  onPress: () => void;
 }) {
   return (
-    <View accessibilityLabel={label} style={[s.field, { alignItems: 'flex-start' }]}>
-      <View style={{ paddingTop: 14 }}>
-        <Icon name={icon} size={18} color="#716a80" />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${value}`}
+      onPress={onPress}
+      style={({ pressed }) => [s.field, form.row, pressed && s.pressed]}
+    >
+      <Icon name={icon} size={18} color={c.muted} />
+      {swatch && <View style={{ width: 12, height: 12, borderRadius: 4, backgroundColor: swatch }} />}
+      <Text style={[form.text, { flex: 1 }]}>{value}</Text>
+      <Icon name="chevron-right" size={18} color={c.faint} />
+    </Pressable>
+  );
+}
+
+/** Options in a sheet from the bottom: one is picked, and the sheet closes. */
+function OptionSheet<T extends string>({
+  title,
+  options,
+  value,
+  pick,
+  close,
+}: {
+  title: string;
+  options: { value: T; label: string; swatch?: string }[];
+  value: T;
+  pick: (value: T) => void;
+  close: () => void;
+}) {
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={close}>
+      <View style={s.sheetBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={close} />
+        <View accessibilityViewIsModal style={[s.sheet, { gap: 4, paddingHorizontal: 8 }]}>
+          <Text accessibilityRole="header" style={[cs.cardTitle, { paddingHorizontal: 14, paddingBottom: 8 }]}>
+            {title}
+          </Text>
+          {options.map((o) => {
+            const on = o.value === value;
+            return (
+              <Pressable
+                key={o.value}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on }}
+                aria-checked={on}
+                onPress={() => {
+                  pick(o.value);
+                  close();
+                }}
+                style={({ pressed }) => [form.option, on && { backgroundColor: c.accentSoft }, pressed && s.pressed]}
+              >
+                {o.swatch && <View style={{ width: 12, height: 12, borderRadius: 4, backgroundColor: o.swatch }} />}
+                <Text style={[form.text, { flex: 1 }, on && { color: c.accent, fontWeight: '700' }]}>{o.label}</Text>
+                {on && <Icon name="check" size={18} color={c.accent} />}
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
-      <View style={[s.inline, { flex: 1, flexWrap: 'wrap', gap: 6, paddingVertical: 8 }]}>
-        {options.map((o) => {
-          const on = o.value === value;
-          return (
-            <Pressable
-              key={o.value}
-              accessibilityRole="radio"
-              accessibilityState={{ selected: on }}
-              aria-checked={on}
-              onPress={() => pick(o.value)}
-              style={[s.recipient, { paddingRight: 12 }, on && { backgroundColor: violet }]}
-            >
-              <Text style={[s.recipientText, on && s.white]}>{o.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </View>
+    </Modal>
   );
 }
 
@@ -632,3 +755,34 @@ function Participants({
     </View>
   );
 }
+
+const form = StyleSheet.create({
+  card: {
+    backgroundColor: c.card,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.line,
+    overflow: 'hidden',
+  },
+  row: { borderBottomWidth: 0, gap: 14, paddingHorizontal: 18 },
+  divided: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.line },
+  title: { fontSize: 22, fontWeight: '700', color: c.ink, paddingHorizontal: 18, paddingVertical: 16, minHeight: 64 },
+  text: { fontSize: 16, lineHeight: 22, color: c.ink },
+  pill: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    justifyContent: 'center',
+    backgroundColor: '#f1eff5',
+  },
+  pillOpen: { backgroundColor: c.accentSoft },
+  save: { minHeight: 40, paddingHorizontal: 18, borderRadius: 20, justifyContent: 'center', backgroundColor: c.accent },
+  option: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 50,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+  },
+});

@@ -108,6 +108,9 @@ function Apps({ session, signOut }: { session: Session; signOut: () => void }) {
   return (
     <View style={{ flex: 1 }}>
       <View style={[{ flex: 1 }, app !== 'mail' && { display: 'none' }]}>
+        <View style={s.bar}>
+          <Wordmark />
+        </View>
         <Mailbox session={session} signOut={signOut} />
       </View>
       {calendarOpened && (
@@ -163,9 +166,11 @@ export default function App() {
       <SafeAreaView style={s.screen}>
         <StatusBar style="dark" />
         <KeyboardAvoidingView style={s.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={s.bar}>
-            <Wordmark />
-          </View>
+          {!session && (
+            <View style={s.bar}>
+              <Wordmark />
+            </View>
+          )}
           {session === undefined ? (
             <ActivityIndicator accessibilityLabel={t.loading} color="#6142b6" style={{ flex: 1 }} />
           ) : session ? (
