@@ -30,7 +30,7 @@ function contentSecurityPolicy(issuer: string | undefined): Plugin {
         const policy = [
           "default-src 'self'",
           // The dev server adds an inline script (React's refresh preamble) and talks over a WebSocket.
-          `script-src 'self'${dev ? " 'unsafe-inline'" : ''}`,
+          `script-src 'self' 'wasm-unsafe-eval'${dev ? " 'unsafe-inline'" : ''}`,
           "style-src 'self' 'unsafe-inline'",
           // Remote images of a message come through the API, as object URLs (MessageHtml).
           "img-src 'self' data: blob:",
@@ -57,7 +57,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), contentSecurityPolicy(loadEnv(mode, process.cwd(), 'VITE_').VITE_OIDC_ISSUER)],
   // Only the administration's lazy chunk imports it: bundled up front, so the dev server does not
   // discover it on first open and reload the page.
-  optimizeDeps: { include: ['@tanstack/react-query'] },
+  optimizeDeps: { include: ['@tanstack/react-query'], exclude: ['@matrix-org/matrix-sdk-crypto-wasm'] },
   server: {
     // The identity provider redirects back here: one fixed origin, allowed in its client settings.
     host: '127.0.0.1',

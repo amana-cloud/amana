@@ -8,6 +8,12 @@ SELECT to_regclass('public.device') IS NULL AS needs_devices \gset
 \if :needs_devices
 \ir 0001_devices.sql
 \endif
+SELECT NOT EXISTS (
+    SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='device' AND column_name='ed25519'
+) AS needs_device_keys \gset
+\if :needs_device_keys
+\ir 0002_identity_keys.sql
+\endif
 SELECT pg_advisory_unlock(18267501);
 RESET ROLE;
 GRANT CONNECT ON DATABASE timu TO account_devices;

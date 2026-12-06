@@ -85,6 +85,7 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0007_call_invitations.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0008_quoted_replies.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../../crates/devices/migrations/0001_devices.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../../crates/devices/migrations/0002_identity_keys.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -121,6 +122,21 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(request(&app, "GET", devices, "lea", Value::Null).await.1, json!([]));
     assert_eq!(request(&app, "DELETE", &device, "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([{ "id": id, "name": "Laptop" }]));
+    let keys_path = format!("{device}/keys");
+    let keys = json!({"ed25519": "A".repeat(43), "curve25519": "B".repeat(42) + "A"});
+    for _ in 0..2 {
+        assert_eq!(request(&app, "PUT", &keys_path, "alice", keys.clone()).await.0, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(request(&app, "PUT", &keys_path, "lea", keys.clone()).await.0, StatusCode::CONFLICT);
+    let mut invalid = keys.clone();
+    invalid["curve25519"] = json!("invalid");
+    assert_eq!(request(&app, "PUT", &keys_path, "alice", invalid).await.0, StatusCode::BAD_REQUEST);
+    let mut replacement = keys.clone();
+    replacement["ed25519"] = json!("C".repeat(42) + "A");
+    assert_eq!(request(&app, "PUT", &keys_path, "alice", replacement).await.0, StatusCode::CONFLICT);
+    let row = &request(&app, "GET", devices, "alice", Value::Null).await.1[0];
+    assert_eq!(row["curve25519"], keys["curve25519"]);
+    assert_eq!(row["ed25519"], keys["ed25519"]);
     assert_eq!(request(&app, "DELETE", &device, "alice", Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([]));
 

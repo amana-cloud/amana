@@ -33,6 +33,14 @@ the code as they are, including what is not covered yet. To report a vulnerabili
 - The mail server checks the same token on its own, and the sync service blocks sign-in on a
   disabled person's mail account.
 
+## Browser device identities
+
+Each account in a browser profile has its own Matrix Olm identity. The Matrix Rust SDK keeps
+the private keys in that origin's IndexedDB. Amana publishes the public Ed25519 signing key and
+Curve25519 agreement key to the authenticated account's device registry. Once attached, those
+keys stay bound to the registration. Losing the local keys creates a new device on enrollment.
+A registration identifies a browser profile. Verification by another device is a separate step.
+
 ## The web app's own policy
 
 The web app's page carries a Content-Security-Policy (a meta element added when it is built, see
@@ -40,7 +48,8 @@ The web app's page carries a Content-Security-Policy (a meta element added when 
 person's tokens away:
 
 - **Scripts** come only from the app's own files: no inline script, no `eval`, no plugin
-  (`object-src 'none'`), no `<base>` to redirect its relative URLs.
+  (`object-src 'none'`), no `<base>` to redirect its relative URLs. The policy permits WebAssembly
+  compilation for the bundled Matrix crypto SDK.
 - **Requests** go only to the app's origin (`/api`, `/jmap`) and the identity provider
   (`VITE_OIDC_ISSUER`'s origin, for the token endpoint).
 - **Inline styles and `data:`/`blob:` images** stay allowed: a message's frame inherits this policy

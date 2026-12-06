@@ -51,6 +51,7 @@ services:
       # What a database needs beyond its role, run once it exists (stalwart.sql: its text search).
       - ./postgres/devices.sql:/setup.d/timu.sql:ro
       - ./crates/devices/migrations/0001_devices.sql:/setup.d/0001_devices.sql:ro
+      - ./crates/devices/migrations/0002_identity_keys.sql:/setup.d/0002_identity_keys.sql:ro
       - ./postgres/stalwart.sql:/setup.d/stalwart.sql:ro
     depends_on:
       postgres:
