@@ -1,4 +1,5 @@
 use axum::extract::{Path, State};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use uuid::Uuid;
 
 use axum::{
@@ -14,13 +15,21 @@ pub use sqlx::PgPool;
 pub struct Subject(pub String);
 
 pub fn router(db: PgPool) -> Router {
-    Router::new().route("/devices", get(list)).route("/devices/{id}", put(register).delete(forget)).with_state(db)
+    Router::new()
+        .route("/devices", get(list))
+        .route("/devices/{id}", put(register).delete(forget))
+        .route("/devices/{id}/keys", put(publish_keys))
+        .with_state(db)
 }
 
 #[derive(Serialize, sqlx::FromRow)]
 struct Device {
     id: Uuid,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ed25519: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    curve25519: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -32,7 +41,7 @@ async fn list(
     State(db): State<PgPool>,
     Extension(Subject(subject)): Extension<Subject>,
 ) -> Result<Json<Vec<Device>>, StatusCode> {
-    sqlx::query_as("SELECT id, name FROM device WHERE subject = $1 ORDER BY created_at, id")
+    sqlx::query_as("SELECT id, name, ed25519, curve25519 FROM device WHERE subject = $1 ORDER BY created_at, id")
         .bind(subject)
         .fetch_all(&db)
         .await
@@ -71,5 +80,40 @@ async fn forget(
         .execute(&db)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityKeys {
+    ed25519: String,
+    curve25519: String,
+}
+
+async fn publish_keys(
+    State(db): State<PgPool>,
+    Extension(Subject(subject)): Extension<Subject>,
+    Path(id): Path<Uuid>,
+    Json(keys): Json<IdentityKeys>,
+) -> Result<StatusCode, StatusCode> {
+    for key in [&keys.ed25519, &keys.curve25519] {
+        if key.len() != 43 || STANDARD_NO_PAD.decode(key).map_or(true, |bytes| bytes.len() != 32) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    let written = sqlx::query(
+        "UPDATE device SET ed25519 = $3, curve25519 = $4
+        WHERE subject = $1 AND id = $2 AND (ed25519 IS NULL OR (ed25519 = $3 AND curve25519 = $4))",
+    )
+    .bind(subject)
+    .bind(id)
+    .bind(keys.ed25519)
+    .bind(keys.curve25519)
+    .execute(&db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if written.rows_affected() == 0 {
+        return Err(StatusCode::CONFLICT);
+    }
     Ok(StatusCode::NO_CONTENT)
 }

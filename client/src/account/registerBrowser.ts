@@ -26,19 +26,37 @@ function suggestedName(fallback: string) {
 /** A forgotten browser stays forgotten until the next explicit sign-in. */
 export async function registerBrowser(api: PersonalApi, fallback: string, signedIn = false) {
   const { id: subject } = await api.settings();
-  const id = await browserId(subject);
-  const marker = `amana.device.registered.${subject}.${id}`;
-  await navigator.locks.request(marker, async () => {
-    if (signedIn) {
-      localStorage.removeItem(marker);
+  return navigator.locks.request(`amana.device.keys.${subject}`, async () => {
+    let id = await browserId(subject);
+    const marker = () => `amana.device.registered.${subject}.${id}`;
+    const registered = localStorage.getItem(marker());
+    const { deviceKeys } = await import('./deviceKeys');
+    let keys = await deviceKeys(subject, id);
+    if (!signedIn && registered === keys.ed25519) {
+      return id;
     }
-    if (!localStorage.getItem(marker)) {
-      const known = await api.devices();
-      if (!known.some((device) => device.id === id)) {
-        await api.registerDevice(id, suggestedName(fallback));
-      }
-      localStorage.setItem(marker, '1');
+    const rows = await api.devices();
+    const known = rows.find((device) => device.id === id);
+    if (!known && registered && !signedIn) {
+      return id;
     }
+    // A missing IndexedDB store can leave the old identifier in localStorage.
+    // Both the last published fingerprint and the registry bind it to its original keys.
+    if (
+      (registered && registered !== '1' && registered !== keys.ed25519) ||
+      (known?.ed25519 && (known.ed25519 !== keys.ed25519 || known.curve25519 !== keys.curve25519))
+    ) {
+      id = crypto.randomUUID();
+      localStorage.setItem(`amana.device.${subject}`, id);
+      keys = await deviceKeys(subject, id);
+    }
+    if (known?.id !== id) {
+      await api.registerDevice(id, suggestedName(fallback));
+    }
+    if (known?.id !== id || !known.ed25519) {
+      await api.publishDeviceKeys(id, keys);
+    }
+    localStorage.setItem(marker(), keys.ed25519);
+    return id;
   });
-  return id;
 }

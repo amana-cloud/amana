@@ -12,8 +12,21 @@ test('mail and calendar manage the same account devices when Timu is offline', a
       page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.registered.'))),
     )
     .toBe(true);
+  const fingerprint = await page.evaluate(() => {
+    const marker = Object.keys(localStorage).find((key) => key.startsWith('amana.device.registered.'));
+    return marker && localStorage.getItem(marker);
+  });
+  expect(fingerprint).toMatch(/^[A-Za-z0-9+/]{43}$/);
   const account = await mailbox.openAccount();
+  const listed = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/me/devices' && response.request().method() === 'GET',
+  );
   await account.getByRole('link', { name: 'Mes appareils' }).click();
+  expect(await (await listed).json()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ ed25519: fingerprint, curve25519: expect.stringMatching(/^[A-Za-z0-9+/]{43}$/) }),
+    ]),
+  );
   await expect(page).toHaveURL(/\/account\/devices$/);
   const devicesPage = page.getByRole('main', { name: 'Mes appareils' });
   await expect(devicesPage.getByText(/^Chrome · .+ \(ce navigateur\)$/)).toBeVisible();
