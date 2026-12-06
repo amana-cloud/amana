@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+amana-devices = { path = "../crates/devices" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }

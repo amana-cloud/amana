@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App';
+import { registerBrowser } from './account/registerBrowser';
 import { Logo, Wordmark } from './components/Logo';
 import { ProfileProvider } from './components/Profile';
 import { useI18n } from './i18n';
@@ -21,19 +22,28 @@ export function Root() {
   const { t, lang } = useI18n();
   const [state, setState] = useState<State>({ phase: 'loading' });
 
-  const open = useCallback(async (connect: () => Promise<MailSource>) => {
-    setState({ phase: 'loading' });
-    try {
-      const source = await connect();
-      const mailbox = await source.load();
-      setState({ phase: 'ready', source, mailbox, key: Date.now() });
-    } catch (error) {
-      console.error(error);
-      setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
-    }
-  }, []);
+  const open = useCallback(
+    async (connect: () => Promise<MailSource>, signedIn: boolean) => {
+      setState({ phase: 'loading' });
+      try {
+        const source = await connect();
+        const mailbox = await source.load();
+        void registerBrowser(source.personal, t.webBrowser, signedIn).catch((error) =>
+          console.warn('Device registration unavailable', error),
+        );
+        setState({ phase: 'ready', source, mailbox, key: Date.now() });
+      } catch (error) {
+        console.error(error);
+        setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
+      }
+    },
+    [t.webBrowser],
+  );
 
-  const openSession = useCallback((session: Session) => open(() => connectJmap(session)), [open]);
+  const openSession = useCallback(
+    (session: Session, signedIn: boolean) => open(() => connectJmap(session), signedIn),
+    [open],
+  );
 
   // Back from the sign-in page, or a session kept from last time. Once, even under StrictMode.
   const started = useRef(false);
@@ -44,9 +54,10 @@ export function Root() {
     started.current = true;
     (async () => {
       try {
-        const session = (await completeSignIn()) ?? (await resumeSession());
+        const authenticated = await completeSignIn();
+        const session = authenticated ?? (await resumeSession());
         if (session) {
-          openSession(session);
+          openSession(session, !!authenticated);
         } else {
           setState({ phase: 'signIn' });
         }

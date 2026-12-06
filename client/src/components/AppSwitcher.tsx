@@ -1,12 +1,15 @@
-import { LayoutGrid, type LucideIcon, Settings2 } from 'lucide-react';
+import { LayoutGrid, type LucideIcon, Monitor, Settings2 } from 'lucide-react';
 import { type KeyboardEvent, type MouseEvent, useEffect, useId, useRef, useState } from 'react';
-import { APPS, type AppId } from '../apps';
+import { DevicesLink } from '../account/DevicesLink';
+import { APPS, type AppId, type AppPage } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { AccountDetails } from '../types';
 
+import { useOwnProfile } from './Profile';
+
 interface Props {
-  current: AppId;
+  current: AppPage;
   onSwitch: (app: AppId) => void;
   /** Read when the panel opens: the administration is offered to admins only. */
   loadAccount: () => Promise<AccountDetails>;
@@ -19,6 +22,7 @@ const TILE =
 /** The grid button by the logo: Amana's apps, one click away from each other. */
 export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Props) {
   const { t } = useI18n();
+  const own = useOwnProfile();
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [timu, setTimu] = useState(current === 'timu');
@@ -131,6 +135,12 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
                 </span>
               </a>
             ))}
+            {own && (
+              <DevicesLink className={TILE} onFollow={close}>
+                <Tile icon={Monitor} active={current === 'devices'} />
+                <span>{t.devices}</span>
+              </DevicesLink>
+            )}
             {admin && (
               <button
                 type="button"

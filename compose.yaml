@@ -44,10 +44,13 @@ services:
       PGUSER: postgres
       PGPASSWORD: amana-dev
       # name:password, space-separated (development-only passwords).
+      ACCOUNT_DEVICES_PASSWORD: amana-dev-devices
       DATABASES: issuerd:amana-dev-issuerd timu:amana-dev-timu stalwart:amana-dev-stalwart
     volumes:
       - ./postgres/setup.sh:/setup.sh:ro
       # What a database needs beyond its role, run once it exists (stalwart.sql: its text search).
+      - ./postgres/devices.sql:/setup.d/timu.sql:ro
+      - ./crates/devices/migrations/0001_devices.sql:/setup.d/0001_devices.sql:ro
       - ./postgres/stalwart.sql:/setup.d/stalwart.sql:ro
     depends_on:
       postgres:
@@ -187,6 +190,7 @@ services:
     volumes:
       - ./timu/setup.sql:/timu/setup.sql:ro
       - ./timu/migrations:/timu/migrations:ro
+      - ./crates/devices/migrations:/crates/devices/migrations:ro
     command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/timu/setup.sql"]
     depends_on:
       postgres-setup:
@@ -264,6 +268,7 @@ services:
       # Backend API for the web app (admin routes need a token with the amana-admin role), and the
       # mail server's JMAP relayed. Behind a TLS proxy, API_TRUSTED_PROXIES lists its addresses
       # (comma-separated), so the mail server knows people by their own.
+      ACCOUNT_DEVICES_DATABASE_URL: postgres://account_devices:amana-dev-devices@postgres/timu
       API_LISTEN: 0.0.0.0:8590
     ports:
       - "127.0.0.1:8590:8590"

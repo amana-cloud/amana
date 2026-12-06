@@ -1,13 +1,15 @@
 import { lazy, Suspense } from 'react';
 import type { AdminRoute } from './admin/route';
-import type { AppId } from './apps';
+import type { AppId, AppPage } from './apps';
 import { Reminders } from './calendar/Reminders';
 import { AccountMenu } from './components/AccountMenu';
+import { AppMenu, AppRail } from './components/AppRail';
 import type { MailSource } from './mail/source';
 import type { Settings } from './settings';
 import type { Contact, MailAccount } from './types';
 
 /** Downloaded when the calendar is first opened. */
+const DevicesPage = lazy(() => import('./account/DevicesPage'));
 const CalendarApp = lazy(() => import('./calendar/CalendarApp'));
 const TimuApp = lazy(() => import('./timu/TimuApp'));
 /** Downloaded when the address book is first opened. */
@@ -22,7 +24,7 @@ export interface TimuFocus {
 }
 
 interface Props {
-  app: AppId;
+  app: AppPage;
   source: MailSource;
   me: Contact;
   accounts: MailAccount[];
@@ -43,8 +45,45 @@ interface Props {
 export function OtherApps({ app, source, me, accounts, settings, updateSettings, contacts, ...props }: Props) {
   const { goApp, goAdmin, onSignOut } = props;
   const openAdmin = () => goAdmin({ section: 'users', dialog: null });
+  const own = accounts.find((a) => !a.shared);
+  const account = (compact: boolean) => (
+    <AccountMenu
+      compact={compact}
+      me={own ? { name: own.name, email: own.email } : me}
+      loadDetails={source.account}
+      onOpenAdmin={openAdmin}
+      onSignOut={onSignOut}
+    />
+  );
   return (
     <>
+      {app === 'devices' && (
+        <div className="flex h-dvh overflow-hidden">
+          {settings.mailMenu === 'full' && (
+            <AppMenu
+              className="max-lg:hidden"
+              current={app}
+              onSwitch={goApp}
+              loadAccount={source.account}
+              onOpenAdmin={openAdmin}
+              onCollapse={() => updateSettings({ mailMenu: 'rail' })}
+              account={account(false)}
+            />
+          )}
+          <AppRail
+            className={settings.mailMenu === 'full' ? 'lg:hidden' : undefined}
+            current={app}
+            onSwitch={goApp}
+            loadAccount={source.account}
+            onOpenAdmin={openAdmin}
+            onExpand={() => updateSettings({ mailMenu: 'full' })}
+            account={account(true)}
+          />
+          <Suspense fallback={null}>
+            <DevicesPage api={source.personal} />
+          </Suspense>
+        </div>
+      )}
       {app === 'timu' && (
         <Suspense fallback={null}>
           <TimuApp
@@ -56,18 +95,7 @@ export function OtherApps({ app, source, me, accounts, settings, updateSettings,
             onAnswerConsumed={props.onAnswerConsumed}
             menu={settings.timuMenu}
             onMenu={(timuMenu) => updateSettings({ timuMenu })}
-            account={(compact) => {
-              const own = accounts.find((a) => !a.shared);
-              return (
-                <AccountMenu
-                  compact={compact}
-                  me={own ? { name: own.name, email: own.email } : me}
-                  loadDetails={source.account}
-                  onOpenAdmin={openAdmin}
-                  onSignOut={onSignOut}
-                />
-              );
-            }}
+            account={account}
           />
         </Suspense>
       )}

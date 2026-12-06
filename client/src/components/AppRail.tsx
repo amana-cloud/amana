@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
-import { APPS, type AppId } from '../apps';
+import { APPS, type AppId, type AppPage } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { NotificationBell } from '../notifications/Notifications';
@@ -13,14 +13,14 @@ import { Wordmark } from './Logo';
 export type MenuMode = 'full' | 'rail';
 
 interface Common {
-  current: AppId;
+  current: AppPage;
   onSwitch: (app: AppId) => void;
   loadAccount: () => Promise<AccountDetails>;
   onOpenAdmin: () => void;
 }
 
 /** Timu is offered only where it answers, as in the app switcher. */
-function useApps(current: AppId) {
+function useApps(current: AppPage) {
   const [timu, setTimu] = useState(current === 'timu');
   useEffect(() => {
     if (current === 'timu') {

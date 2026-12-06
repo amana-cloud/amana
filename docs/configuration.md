@@ -46,6 +46,7 @@ issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `API_LISTEN` | no | `address:port` of `/api` and `/jmap`. Without it, the service only reconciles. |
+| `ACCOUNT_DEVICES_DATABASE_URL` | for device management | PostgreSQL connection for `/api/me/devices`. Compose provisions a role restricted to the existing device registry. The Timu service can be offline. |
 | `API_TRUSTED_PROXIES` | no | Comma-separated addresses of the proxies in front, whose `X-Forwarded-For` is believed. |
 
 `GET /api/instance` answers without a token with the issuer and the web app's client id
