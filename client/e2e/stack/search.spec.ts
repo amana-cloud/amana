@@ -57,10 +57,12 @@ test('Stalwart searches the calendar beyond the visible period', async ({ page }
   await signIn(page, 'moi');
   await page.goto('/calendar');
   const answer = page.waitForResponse((response) => {
-    const data = response.request().postData();
-    return Boolean(data?.includes('CalendarEvent/query') && data.includes('calendarsearchprobe'));
+    const url = new URL(response.url());
+    return url.pathname === '/api/calendar/search' && url.searchParams.get('text') === 'calendarsearchprobe';
   });
   await page.getByRole('searchbox', { name: 'Rechercher un événement' }).fill('calendarsearchprobe');
-  expect((await (await answer).json()).methodResponses[0][0]).toBe('CalendarEvent/query');
+  const response = await answer;
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject({ events: [] });
   await expect(page.getByRole('region', { name: 'Résultats de recherche' })).toContainText('Aucun résultat');
 });
