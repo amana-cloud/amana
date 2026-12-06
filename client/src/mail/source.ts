@@ -318,6 +318,9 @@ export interface Profile {
   photo: string | null;
 }
 export interface PersonalApi {
+  devices(): Promise<{ id: string; name: string }[]>;
+  registerDevice(id: string, name: string): Promise<void>;
+  forgetDevice(id: string): Promise<void>;
   profile(id?: string): Promise<Profile>;
   saveProfile(profile: Profile): Promise<void>;
   settings(): Promise<PersonalSettings>;

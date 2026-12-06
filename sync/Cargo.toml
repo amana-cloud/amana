@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+amana-devices = { path = "../crates/devices" }
 amana-identity = { path = "../crates/identity" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.22"

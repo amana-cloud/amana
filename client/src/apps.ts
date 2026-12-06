@@ -1,5 +1,6 @@
 import { BookUser, CalendarDays, type LucideIcon, Mail, MessagesSquare } from 'lucide-react';
 import { useCallback } from 'react';
+import { DEVICES_PATH } from './account/DevicesLink';
 import { navigate, usePathname } from './location';
 
 /**
@@ -12,6 +13,8 @@ import { navigate, usePathname } from './location';
  */
 export type AppId = 'mail' | 'calendar' | 'contacts' | 'timu';
 
+export type AppPage = AppId | 'devices';
+
 export const APPS: { id: AppId; icon: LucideIcon; path: string }[] = [
   { id: 'mail', icon: Mail, path: '/' },
   { id: 'calendar', icon: CalendarDays, path: '/calendar' },
@@ -19,13 +22,16 @@ export const APPS: { id: AppId; icon: LucideIcon; path: string }[] = [
   { id: 'timu', icon: MessagesSquare, path: '/chat' },
 ];
 
-function appOf(path: string): AppId {
+function appOf(path: string): AppPage {
+  if (path.replace(/\/$/, '') === DEVICES_PATH) {
+    return 'devices';
+  }
   const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
   return APPS.find(({ path }) => path !== '/' && under(path))?.id ?? 'mail';
 }
 
 /** The app the address bar shows, and a move to another (a new history entry). */
-export function useApp(): [AppId, (app: AppId) => void] {
+export function useApp(): [AppPage, (app: AppId) => void] {
   const app = appOf(usePathname());
   const go = useCallback((next: AppId) => {
     const target = APPS.find((a) => a.id === next);

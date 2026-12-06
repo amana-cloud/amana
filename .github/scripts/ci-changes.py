@@ -15,11 +15,11 @@ paths = {
     "stack": (
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
         "certs/*", "issuerd/*", "postgres/*", "rustfs/*", "stalwart/*", "scripts/seed-mail.ts",
-        "sync/Dockerfile", "livekit/*", "timu/*",
+        "sync/Dockerfile", "crates/devices/*", "livekit/*", "timu/*",
     ),
-    "sync": ("sync/*", "crates/identity/*", *rust_workspace),
-    "timu": ("timu/*.rs", "timu/Cargo.toml", "timu/Dockerfile", *rust_workspace),
-    "model": ("timu/migrations/*", "timu/tests/*.sql", "timu/setup.sql"),
+    "sync": ("sync/*", "crates/identity/*", "crates/devices/*", *rust_workspace),
+    "timu": ("crates/devices/*", "timu/*.rs", "timu/Cargo.toml", "timu/Dockerfile", *rust_workspace),
+    "model": ("crates/devices/migrations/*", "timu/migrations/*", "timu/tests/*.sql", "timu/setup.sql"),
 }
 workflow = {".github/workflows/ci.yml", ".github/scripts/ci-changes.py"}
 

@@ -73,6 +73,9 @@ export function adminApi(backend: Backend): AdminApi {
 /** The person's own profile and settings. */
 export function personalApi(backend: Backend): PersonalApi {
   return {
+    devices: async () => (await backend('GET', '/me/devices')).json(),
+    registerDevice: async (id, name) => void (await backend('PUT', `/me/devices/${encodeURIComponent(id)}`, { name })),
+    forgetDevice: async (id) => void (await backend('DELETE', `/me/devices/${encodeURIComponent(id)}`)),
     profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
     saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),
     settings: async () => (await backend('GET', '/me')).json(),

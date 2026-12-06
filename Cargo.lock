@@ -24,6 +24,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "amana-devices"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "sqlx",
+ "uuid",
+]
+
+[[package]]
 name = "amana-identity"
 version = "0.1.0"
 dependencies = [
@@ -38,6 +48,7 @@ dependencies = [
 name = "amana-sync"
 version = "0.1.0"
 dependencies = [
+ "amana-devices",
  "amana-identity",
  "axum",
  "base64 0.22.1",
@@ -62,6 +73,7 @@ dependencies = [
 name = "amana-timu"
 version = "0.1.0"
 dependencies = [
+ "amana-devices",
  "axum",
  "base64 0.22.1",
  "futures-util",

@@ -1,5 +1,6 @@
-import { ChevronsUpDown, ExternalLink, Inbox, LogOut, Settings2, ShieldCheck, UserCog } from 'lucide-react';
+import { ChevronsUpDown, ExternalLink, Inbox, LogOut, Monitor, Settings2, ShieldCheck, UserCog } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { DevicesLink } from '../account/DevicesLink';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { AccountDetails, Contact } from '../types';
@@ -148,6 +149,12 @@ export function AccountMenu({ me, loadDetails, onOpenAdmin, onSignOut, compact }
                   <span className="text-fg-muted text-xs">{t.administrationHint}</span>
                 </span>
               </button>
+            )}
+            {own && (
+              <DevicesLink className={ACTION} onFollow={close}>
+                <Monitor size={16} />
+                {t.devices}
+              </DevicesLink>
             )}
             {own && (
               <button

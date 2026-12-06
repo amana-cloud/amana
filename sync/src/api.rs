@@ -900,8 +900,13 @@ async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) 
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let outbound = api.outbound.clone();
     let calendar = relay.clone().map(crate::calendar::Calendar::new);
-    let app =
-        Router::new().fallback(answer).with_state(Shared { api: Arc::new(Mutex::new(api)), relay, outbound, calendar });
+    let shared = Shared { api: Arc::new(Mutex::new(api)), relay, outbound, calendar };
+    let mut app = Router::new().fallback(answer).with_state(shared.clone());
+    if let Ok(url) = std::env::var("ACCOUNT_DEVICES_DATABASE_URL") {
+        let db = amana_devices::PgPool::connect_lazy(&url)?;
+        let devices = amana_devices::router(db).route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
+        app = app.nest("/api/me", devices);
+    }
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
@@ -914,6 +919,22 @@ struct Shared {
     outbound: Outbound,
     /// Reads the calendars through the relay, with the person's own token.
     calendar: Option<crate::calendar::Calendar>,
+}
+
+async fn device_owner(State(shared): State<Shared>, mut request: Request, next: axum::middleware::Next) -> Response {
+    let authorization = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let mut api = shared.api.lock_owned().await;
+    let claims = tokio::task::spawn_blocking(move || api.signed_in(authorization.as_deref(), now())).await;
+    match claims {
+        Ok(Ok(claims)) => {
+            request.extensions_mut().insert(amana_devices::Subject(claims.subject));
+            let mut result = next.run(request).await;
+            result.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            result
+        }
+        Ok(Err(denied)) => response(denied),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 async fn answer(
@@ -1842,6 +1863,27 @@ mod tests {
         let text = response.body_mut().read_to_string().unwrap();
         let body = if text.is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap() };
         (status, meta, body)
+    }
+
+    #[test]
+    #[ignore = "requires ACCOUNT_DEVICES_DATABASE_URL with the device schema"]
+    fn account_devices_work_without_the_chat_service() {
+        let served = Served::start();
+        let devices = served.url("/api/me/devices");
+        let device = format!("{devices}/550e8400-e29b-41d4-a716-446655440000");
+        let token = served.token(&[]);
+        assert_eq!(served.agent.get(&devices).call().unwrap().status(), 401);
+        let write = served.agent.put(&device).header("Authorization", &token).send_json(json!({"name":"Desktop"}));
+        assert_eq!(write.unwrap().status(), 204);
+        let (_, _, rows) = read(served.agent.get(&devices).header("Authorization", &token).call().unwrap());
+        assert!(
+            rows.as_array().unwrap().contains(&json!({"id":"550e8400-e29b-41d4-a716-446655440000", "name":"Desktop"}))
+        );
+        assert_eq!(served.agent.delete(&device).header("Authorization", &token).call().unwrap().status(), 204);
+        assert_eq!(
+            served.agent.get(served.url("/api/me")).header("Authorization", &token).call().unwrap().status(),
+            200
+        );
     }
 
     #[test]

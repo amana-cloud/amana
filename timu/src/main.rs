@@ -92,6 +92,13 @@ fn router(
         .build()
         .into();
     let state = App { calls, me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db, files, events };
+    let legacy_devices = amana_devices::router(state.db.clone()).route_layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        |person: Person, mut req: axum::extract::Request, next: axum::middleware::Next| async move {
+            req.extensions_mut().insert(amana_devices::Subject(person.id));
+            next.run(req).await
+        },
+    ));
     Router::new()
         .route("/timu/health", get(|| async { StatusCode::OK }))
         .route("/timu/calls/incoming", get(calls::incoming))
@@ -121,6 +128,7 @@ fn router(
         .route("/timu/notifications", get(messages::notifications))
         .route("/timu/notifications/read", post(messages::read_notifications))
         .with_state(state)
+        .nest("/timu/me", legacy_devices)
 }
 
 #[tokio::main]

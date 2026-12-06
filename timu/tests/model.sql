@@ -45,3 +45,19 @@ BEGIN
     END;
 END $$;
 ROLLBACK;
+
+BEGIN;
+DO $$
+DECLARE
+    created timestamptz;
+    modified timestamptz;
+    device_id uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO device (subject, id, name, created_at) VALUES ('model-test', device_id, 'Browser', '2020-01-01Z')
+        RETURNING created_at, updated_at INTO created, modified;
+    IF created <> '2020-01-01Z' OR modified <> created THEN RAISE EXCEPTION 'incorrect initial timestamps'; END IF;
+    UPDATE device SET name = 'Desktop', created_at = now() WHERE id = device_id AND subject = 'model-test'
+        RETURNING created_at, updated_at INTO created, modified;
+    IF created <> '2020-01-01Z' OR modified <= created THEN RAISE EXCEPTION 'incorrect update timestamps'; END IF;
+END $$;
+ROLLBACK;

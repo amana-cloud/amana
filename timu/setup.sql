@@ -38,3 +38,7 @@ SELECT NOT EXISTS (
 \if :needs_quoted_replies
 \ir migrations/0008_quoted_replies.sql
 \endif
+SELECT to_regclass('public.device') IS NULL AS needs_devices \gset
+\if :needs_devices
+\ir ../crates/devices/migrations/0001_devices.sql
+\endif
