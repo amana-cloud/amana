@@ -171,7 +171,7 @@ impl Calendar {
         response(reply.unwrap_or_else(|failure| failure))
     }
 
-    /// JMAP method calls, answered in order; a call the server refused (an error answer) fails them all.
+    /// JMAP method calls, answered in order.
     async fn jmap(&self, headers: &HeaderMap, peer: SocketAddr, calls: Vec<Value>) -> Result<Vec<Value>, Failure> {
         let body = json!({ "using": [CORE, CALENDARS], "methodCalls": calls });
         let (status, answer) =
@@ -193,6 +193,13 @@ impl Calendar {
                 let args = r.get(1).cloned().unwrap_or(Value::Null);
                 if name == "error" {
                     let kind = args.get("type").and_then(Value::as_str).unwrap_or("error");
+                    // A delegated mailbox can advertise calendars even when none are shared.
+                    let call_id = r.get(2).and_then(Value::as_str).unwrap_or("");
+                    if call_id.starts_with("shared-calendar-")
+                        && matches!(kind, "accountNotSupportedByMethod" | "forbidden")
+                    {
+                        return Ok(json!({ "list": [] }));
+                    }
                     Err(failed(&format!("the mail server refused a call ({kind})")))
                 } else {
                     Ok(args)
@@ -240,10 +247,15 @@ impl Calendar {
             .iter()
             .enumerate()
             .map(|(i, account)| {
+                let id = if Some(account) == own.as_ref() {
+                    "primary-calendar".to_owned()
+                } else {
+                    format!("shared-calendar-{i}")
+                };
                 json!(["Calendar/get", {
                     "accountId": account,
                     "properties": ["id", "isVisible", "defaultAlertsWithTime", "defaultAlertsWithoutTime"],
-                }, format!("c{i}")])
+                }, id])
             })
             .collect();
         if let Some(own) = &own {
