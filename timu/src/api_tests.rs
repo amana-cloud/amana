@@ -127,7 +127,7 @@ async fn conversations_are_private_to_their_members() {
     for _ in 0..2 {
         assert_eq!(request(&app, "PUT", &keys_path, "alice", keys.clone()).await.0, StatusCode::NO_CONTENT);
     }
-    assert_eq!(request(&app, "PUT", &keys_path, "lea", keys.clone()).await.0, StatusCode::CONFLICT);
+    assert_eq!(request(&app, "PUT", &keys_path, "lea", keys.clone()).await.0, StatusCode::NOT_FOUND);
     let mut invalid = keys.clone();
     invalid["curve25519"] = json!("invalid");
     assert_eq!(request(&app, "PUT", &keys_path, "alice", invalid).await.0, StatusCode::BAD_REQUEST);
