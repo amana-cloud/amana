@@ -105,7 +105,7 @@ async fn publish_keys(
         "UPDATE device SET ed25519 = $3, curve25519 = $4
         WHERE subject = $1 AND id = $2 AND (ed25519 IS NULL OR (ed25519 = $3 AND curve25519 = $4))",
     )
-    .bind(subject)
+    .bind(&subject)
     .bind(id)
     .bind(keys.ed25519)
     .bind(keys.curve25519)
@@ -113,7 +113,14 @@ async fn publish_keys(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if written.rows_affected() == 0 {
-        return Err(StatusCode::CONFLICT);
+        // Told apart so that a client can re-register a forgotten device instead of rotating.
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM device WHERE subject = $1 AND id = $2)")
+            .bind(subject)
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Err(if exists { StatusCode::CONFLICT } else { StatusCode::NOT_FOUND });
     }
     Ok(StatusCode::NO_CONTENT)
 }

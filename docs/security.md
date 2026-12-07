@@ -41,6 +41,12 @@ Curve25519 agreement key to the authenticated account's device registry. Once at
 keys stay bound to the registration. Losing the local keys creates a new device on enrollment.
 A registration identifies a browser profile. Verification by another device is a separate step.
 
+The SDK's store is not encrypted with a passphrase: a passphrase would have to be kept in the
+same browser profile, where it protects nothing a script running on the origin cannot reach.
+The keys are as safe as the origin, which is what the policy below defends. A browser that cannot
+run the SDK (no IndexedDB, WebAssembly blocked) is still registered, without keys, and publishes
+them once it can.
+
 ## The web app's own policy
 
 The web app's page carries a Content-Security-Policy (a meta element added when it is built, see
