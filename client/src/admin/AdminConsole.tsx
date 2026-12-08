@@ -1,14 +1,14 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { ArrowLeft, Globe, Plus, Search, ShieldCheck, Trash2, UserPlus, Users, UsersRound } from 'lucide-react';
+import { Plus, Search, Trash2, UserPlus } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
-import { Wordmark } from '../components/Logo';
 import { cx } from '../cx';
 import { stripAccents } from '../format';
 import { useI18n } from '../i18n';
 import { type AdminApi, ForbiddenError } from '../mail/source';
-import type { AdminDirectory, AdminDomain, AdminGroup, AdminUser } from '../types';
+import type { AdminDirectory, AdminDomain, AdminGroup, AdminUser, Contact } from '../types';
+import { AdminNavigation } from './AdminNavigation';
 import { CreateDomainDialog, DeleteDomainDialog, DomainDialog, DomainTable } from './Domains';
 import { CreateGroupDialog, DeleteGroupDialog, GroupDialog } from './GroupDialogs';
 import { createAdminQueryClient, useDirectory, useDomains } from './queries';
@@ -19,6 +19,7 @@ import { CreateUserDialog, fullName, UserDialog } from './UserDialogs';
 interface Props {
   /** The organization's people and groups, through Amana's backend. */
   admin: AdminApi;
+  me: Contact;
   /** Where the console is, from the address bar. */
   route: AdminRoute;
   /** Moves the console, as a new history entry or, with `replace`, in place of this one. */
@@ -43,7 +44,7 @@ export default function AdminConsole(props: Props) {
   );
 }
 
-function Console({ admin, route, onNavigate, onClose }: Props) {
+function Console({ admin, me, route, onNavigate, onClose }: Props) {
   const { t, plural } = useI18n();
   const { section, dialog } = route;
   const listing = useDirectory(admin);
@@ -96,49 +97,16 @@ function Console({ admin, route, onNavigate, onClose }: Props) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape anywhere in the console leaves it.
     <div
-      className="bg-canvas fixed inset-0 z-40 grid grid-cols-[248px_minmax(0,1fr)] max-lg:grid-cols-1 max-lg:grid-rows-[auto_minmax(0,1fr)]"
+      className="bg-canvas fixed inset-0 z-40 grid grid-cols-[auto_minmax(0,1fr)] max-lg:grid-cols-[minmax(0,1fr)] max-lg:grid-rows-[auto_minmax(0,1fr)]"
       onKeyDown={onKeyDown}
     >
-      <aside className="bg-sidebar text-sidebar-fg flex min-h-0 flex-col p-3 max-lg:flex-row max-lg:flex-wrap max-lg:items-center max-lg:gap-2">
-        <Wordmark className="text-sidebar-fg-active mt-1 mb-1 h-10 px-2 max-lg:m-0" />
-        <h1 className="text-sidebar-fg mb-5 flex items-center gap-2 px-2 text-sm font-medium max-lg:mb-0">
-          <ShieldCheck size={15} strokeWidth={2} />
-          {t.administration}
-        </h1>
-        <nav
-          className="flex flex-1 flex-col gap-0.5 max-lg:order-last max-lg:w-full max-lg:flex-row"
-          aria-label={t.adminSections}
-        >
-          <SectionButton
-            active={section === 'users'}
-            count={directory?.users.length}
-            onClick={() => setSection('users')}
-          >
-            <Users size={18} strokeWidth={1.75} />
-            {t.adminUsers}
-          </SectionButton>
-          <SectionButton
-            active={section === 'groups'}
-            count={directory?.groups.length}
-            onClick={() => setSection('groups')}
-          >
-            <UsersRound size={18} strokeWidth={1.75} />
-            {t.adminGroups}
-          </SectionButton>
-          <SectionButton active={section === 'domains'} count={domains?.length} onClick={() => setSection('domains')}>
-            <Globe size={18} strokeWidth={1.75} />
-            {t.adminDomains}
-          </SectionButton>
-        </nav>
-        <button
-          type="button"
-          className="text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-active flex h-9 items-center gap-2.5 rounded-md px-3 text-sm max-lg:ml-auto"
-          onClick={onClose}
-        >
-          <ArrowLeft size={16} />
-          {t.backToMail}
-        </button>
-      </aside>
+      <AdminNavigation
+        me={me}
+        section={section}
+        counts={{ users: directory?.users.length, groups: directory?.groups.length, domains: domains?.length }}
+        onNavigate={setSection}
+        onClose={onClose}
+      />
 
       <main className="flex min-h-0 flex-col">
         <header className="border-line flex flex-wrap items-center gap-x-4 gap-y-3 border-b px-6 pt-5 pb-4 max-lg:px-4">
@@ -338,35 +306,6 @@ function OpenUser({
 }) {
   const user = directory.users.find((u) => u.id === id);
   return user ? children(user) : null;
-}
-
-function SectionButton({
-  active,
-  count,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  count?: number;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className={cx(
-        'flex h-9 items-center gap-3 rounded-md px-3 text-left text-base transition-[background,color] max-lg:flex-1',
-        active
-          ? 'bg-sidebar-active font-semibold text-sidebar-fg-active'
-          : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-active',
-      )}
-      aria-current={active ? 'page' : undefined}
-      onClick={onClick}
-    >
-      {children}
-      {count !== undefined && <span className="ml-auto text-xs font-semibold tabular-nums">{count}</span>}
-    </button>
-  );
 }
 
 const TABLE = 'w-full border-collapse text-left text-sm';

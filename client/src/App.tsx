@@ -1142,6 +1142,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             <Suspense fallback={null}>
               <AdminConsole
                 admin={source.admin}
+                me={me}
                 route={adminRoute}
                 onNavigate={goAdmin}
                 onClose={() => goAdmin(null)}

@@ -15,14 +15,15 @@ export interface Command {
 
 interface Props {
   commands: Command[];
+  label?: string;
   /** Fallback entry: search the mailbox for what was typed. */
-  onSearch: (text: string) => void;
+  onSearch?: (text: string) => void;
   onClose: () => void;
 }
 
 const normalize = (value: string) => stripAccents(value).toLowerCase();
 
-export function CommandPalette({ commands, onSearch, onClose }: Props) {
+export function CommandPalette({ commands, label, onSearch, onClose }: Props) {
   const { t } = useI18n();
   const listId = useId();
   const [text, setText] = useState('');
@@ -35,7 +36,7 @@ export function CommandPalette({ commands, onSearch, onClose }: Props) {
       return words.every((w) => haystack.includes(w));
     });
     const query = text.trim();
-    if (!query) {
+    if (!query || !onSearch) {
       return matches;
     }
     const search: Command = {
@@ -58,7 +59,7 @@ export function CommandPalette({ commands, onSearch, onClose }: Props) {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (results.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
       setActive((i) => (i + step + results.length) % results.length);
@@ -69,7 +70,12 @@ export function CommandPalette({ commands, onSearch, onClose }: Props) {
   };
 
   return (
-    <Modal label={t.commandPalette} onClose={onClose} placement="top" className="w-[min(600px,calc(100vw-32px))]">
+    <Modal
+      label={label ?? t.commandPalette}
+      onClose={onClose}
+      placement="top"
+      className="w-[min(600px,calc(100vw-32px))]"
+    >
       <div className="border-line text-fg-muted flex items-center gap-3 border-b px-4">
         <Search size={18} />
         <input
@@ -79,8 +85,8 @@ export function CommandPalette({ commands, onSearch, onClose }: Props) {
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={results.length ? `${listId}-${active}` : undefined}
-          aria-label={t.commandPalette}
-          placeholder={t.paletteHint}
+          aria-label={label ?? t.commandPalette}
+          placeholder={label ?? t.paletteHint}
           autoComplete="off"
           value={text}
           onChange={(e) => {
