@@ -1,6 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 /**
  * The app's Content-Security-Policy, as a meta element (docs/security.md): scripts only from the
@@ -8,16 +8,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
  * (srcdoc) inherits it on top of its own, stricter one (html.ts): inline styles and the images a
  * message shows stay allowed for it.
  */
-function contentSecurityPolicy(issuer: string | undefined): Plugin {
-  // The provider's discovery, token, user info and revocation endpoints are fetched from the app.
-  let provider = '';
-  try {
-    if (issuer) {
-      provider = ` ${new URL(issuer).origin}`;
-    }
-  } catch {
-    // An invalid issuer fails at sign-in, with its own message.
-  }
+function contentSecurityPolicy(): Plugin {
   let dev = false;
   return {
     name: 'amana-content-security-policy',
@@ -36,7 +27,7 @@ function contentSecurityPolicy(issuer: string | undefined): Plugin {
           "img-src 'self' data: blob:",
           "media-src 'self' blob:",
           "font-src 'self' data:",
-          `connect-src 'self'${provider}${dev ? ' ws: wss:' : ''}`,
+          `connect-src 'self'${dev ? ' http://issuerd.localhost:18080 ws: wss:' : ''}`,
           "object-src 'none'",
           "base-uri 'none'",
           "form-action 'self'",
@@ -53,8 +44,8 @@ function contentSecurityPolicy(issuer: string | undefined): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), contentSecurityPolicy(loadEnv(mode, process.cwd(), 'VITE_').VITE_OIDC_ISSUER)],
+export default defineConfig(() => ({
+  plugins: [react(), tailwindcss(), contentSecurityPolicy()],
   // Only the administration's lazy chunk imports it: bundled up front, so the dev server does not
   // discover it on first open and reload the page.
   optimizeDeps: { include: ['@tanstack/react-query'], exclude: ['@matrix-org/matrix-sdk-crypto-wasm'] },

@@ -9,13 +9,12 @@ import { AuthError } from './source';
  * the next sign-in asks for the password again.
  * The mail server accepts the provider's access tokens as bearer tokens.
  *
- * Configuration: VITE_OIDC_ISSUER (issuer URL, discovery is read from it),
- * VITE_OIDC_CLIENT_ID, and optionally VITE_OIDC_ACCOUNT_URL (the provider's
+ * Configuration comes from the sync service's /api/instance endpoint. Optionally,
+ * VITE_OIDC_ACCOUNT_URL links to the provider's
  * account page). The provider must allow this app's origin (CORS).
  */
 
-const ISSUER = import.meta.env.VITE_OIDC_ISSUER;
-const CLIENT_ID = import.meta.env.VITE_OIDC_CLIENT_ID;
+let clientId: string | null = null;
 const SCOPE = 'openid profile email offline_access';
 /** The provider's page where people manage their own account, if configured. */
 export const ACCOUNT_URL = import.meta.env.VITE_OIDC_ACCOUNT_URL || null;
@@ -93,15 +92,19 @@ async function challengeOf(verifier: string) {
 let metadata: Promise<Metadata> | null = null;
 
 function discover(): Promise<Metadata> {
-  if (!ISSUER || !CLIENT_ID) {
-    return Promise.reject(new Error('VITE_OIDC_ISSUER and VITE_OIDC_CLIENT_ID must be set'));
-  }
-  metadata ??= fetch(`${ISSUER.replace(/\/$/, '')}/.well-known/openid-configuration`)
+  metadata ??= fetch('/api/instance')
     .then((res) => {
       if (!res.ok) {
-        throw new Error(`OIDC discovery: ${res.status}`);
+        throw new Error(`Sign-in configuration: ${res.status}`);
       }
       return res.json();
+    })
+    .then(async ({ issuer, clientId: configuredClientId }: { issuer: string; clientId: string }) => {
+      if (!issuer || !configuredClientId) throw new Error('Sync returned incomplete sign-in configuration');
+      clientId = configuredClientId;
+      const res = await fetch(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`);
+      if (!res.ok) throw new Error(`OIDC discovery: ${res.status}`);
+      return res.json() as Promise<Metadata>;
     })
     .catch((error) => {
       // Not kept: the provider may just be starting, the next call tries again.
@@ -116,7 +119,7 @@ async function token(params: Record<string, string>): Promise<TokenResponse> {
   const res = await fetch(token_endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: CLIENT_ID ?? '', ...params }),
+    body: new URLSearchParams({ client_id: clientId ?? '', ...params }),
   });
   if (res.status === 400 || res.status === 401) {
     throw new AuthError();
@@ -142,7 +145,7 @@ export async function startSignIn(lang: string): Promise<void> {
   const url = new URL(authorization_endpoint);
   url.search = new URLSearchParams({
     response_type: 'code',
-    client_id: CLIENT_ID ?? '',
+    client_id: clientId ?? '',
     redirect_uri: redirectUri(),
     scope: SCOPE,
     state,
@@ -247,7 +250,7 @@ function createSession(issuer: string, initial: TokenResponse): Session {
             body: new URLSearchParams({
               token: refreshToken,
               token_type_hint: 'refresh_token',
-              client_id: CLIENT_ID ?? '',
+              client_id: clientId ?? '',
             }),
           });
         }
@@ -259,7 +262,7 @@ function createSession(issuer: string, initial: TokenResponse): Session {
       }
       const url = new URL(endSessionEndpoint);
       url.search = new URLSearchParams({
-        client_id: CLIENT_ID ?? '',
+        client_id: clientId ?? '',
         post_logout_redirect_uri: redirectUri(),
         ...(idToken && { id_token_hint: idToken }),
       }).toString();
