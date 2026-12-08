@@ -2,10 +2,10 @@ import { connect } from 'node:net';
 import { type Browser, expect, type Page, test } from '@playwright/test';
 
 /**
- * The real stack (root compose.yaml): accounts from issuerd/provision.yaml,
- * mail seeded by scripts/seed-mail.ts. Every password is "amana-dev".
+ * The real stack (root compose.yaml): accounts from config/issuerd/provision.yaml,
+ * mail seeded by script/seed-mail.ts. Every password is "amana-dev".
  * The identity provider listens on ISSUERD_PORT, as in the compose file; on KEYCLOAK_PORT
- * when the stack runs on Keycloak (docker-compose.keycloak.yml, keycloak/amana-realm.json).
+ * when the stack runs on Keycloak (docker-compose.keycloak.yml, config/keycloak/amana-realm.json).
  */
 export const PROVIDER_URL = `http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8080}`;
 const TOKEN_URL = `${PROVIDER_URL}/realms/amana/protocol/openid-connect/token`;

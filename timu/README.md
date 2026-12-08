@@ -69,7 +69,7 @@ Attachments are kept in an S3 bucket: `TIMU_S3_URL`, `TIMU_S3_BUCKET`, `TIMU_S3_
 `us-east-1`), `TIMU_S3_ACCESS_KEY` and `TIMU_S3_SECRET_KEY`. Without `TIMU_S3_BUCKET`, attachments are
 refused. With `TIMU_CLAMD` (clamd's `host:port`), every file is scanned before it is stored.
 
-From the repository root, run `python3 scripts/seed-timu.py` to populate the local development accounts
+From the repository root, run `python3 script/seed-timu.py` to populate the local development accounts
 with five public and private channels, direct conversations, a long history over several days, a
 thread, reactions, a quoted message and a mention; each run leaves the last 80 minutes unread for moi
 and camille.

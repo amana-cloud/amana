@@ -79,7 +79,7 @@ In the development stack (`compose.yaml`), `postgres-setup` makes them at every 
 pairs, space-separated, each name being both the role and the database it owns. What exists is kept,
 what is missing is created, and each role's password is set to the one given. A service that needs a
 database adds itself there and waits for `postgres-setup` to complete. On a server of your own, make
-the same databases and roles once, by hand or with `postgres/setup.sh` (it reads `DATABASES`, and the
+the same databases and roles once, by hand or with `script/setup-postgres.sh` (it reads `DATABASES`, and the
 usual `PGHOST`, `PGUSER` and `PGPASSWORD`).
 
 ## Object storage
@@ -91,20 +91,20 @@ has a bucket of its own.
 In the development stack, `rustfs-setup` makes the buckets at every start, from `BUCKETS`
 (space-separated names), with the credentials in `S3_ACCESS_KEY` and `S3_SECRET_KEY` and the
 storage at `S3_URL`: what exists is kept, what is missing is created. On a storage of your own, make
-the same buckets once, by hand or with `rustfs/setup.sh`.
+the same buckets once, by hand or with `script/setup-rustfs.sh`.
 
 ## Mail server storage
 
-`stalwart/config.json` tells the mail server where its data lives: the `stalwart` database, which
+`config/stalwart/config.json` tells the mail server where its data lives: the `stalwart` database, which
 holds its mailboxes, the search index, accounts and settings. The rest of its configuration lives
 there too, set by the sync service at each start. On a server of your own, give it your database's
 host and the `stalwart` role's password.
 
 The messages themselves, attachments included (an attachment is part of its message), are kept in
 an S3 bucket. The mail server reads where at start only, and moves no message from one storage to
-another: `stalwart/setup.sh` sets it before the server first starts, by starting it in recovery mode
+another: `script/setup-stalwart.sh` sets it before the server first starts, by starting it in recovery mode
 on its database for the time of one request. It runs in the mail server's image, with
-`stalwart/config.json`, and reads:
+`config/stalwart/config.json`, and reads:
 
 | Variable | Meaning |
 | --- | --- |
@@ -118,7 +118,7 @@ stored in its database. The script leaves a server already set up alone, and ref
 its messages elsewhere (in another bucket, or in its database once it has accounts), as they would
 become unreadable: start such a development stack over (`docker compose down -v`).
 
-Its search uses PostgreSQL's full-text search, which needs `postgres/stalwart.sql` run on the
+Its search uses PostgreSQL's full-text search, which needs `config/postgres/stalwart.sql` run on the
 `stalwart` database as a superuser (`postgres-setup` does it in the development stack). The mail
 server indexes a message in the language it detects in it, but searches in the one it detects in
 the query, English for most short queries: a search of a few French words would find nothing. The
@@ -132,12 +132,12 @@ such as its domain (`from:amana.test`).
 
 ## Identity provider
 
-`issuerd/issuerd.toml` and `issuerd/provision.yaml` set up the development realm: the web app's
+`config/issuerd/issuerd.toml` and `config/issuerd/provision.yaml` set up the development realm: the web app's
 client, the sync service's client, the `amana-admin` role, the webhooks and a few people and
 groups. issuerd stores them in its PostgreSQL database (`[storage.postgres]`). On PostgreSQL,
 issuerd does not make its `master` realm by itself, as it does on SQLite: the provision file
 defines it, with its realm-management roles and its `admin` user, and the sync service's client
-lives there. `keycloak/amana-realm.json` sets up the same realm in Keycloak, for the stack of
+lives there. `config/keycloak/amana-realm.json` sets up the same realm in Keycloak, for the stack of
 `docker-compose.keycloak.yml`. Their secrets and passwords are for development only.
 
 ### Keycloak
@@ -166,7 +166,7 @@ Keycloak requires a first and a last name by default, while Amana leaves both op
 added without one is asked for it when they first sign in. To spare them, make both optional in
 the realm's user profile, as the development realm does.
 
-Amana's sign-in page is `keycloak/themes/amana`, a login theme over Keycloak's own: copy the
+Amana's sign-in page is `config/keycloak/themes/amana`, a login theme over Keycloak's own: copy the
 directory into Keycloak's `themes/`, and make `amana` the realm's login theme. The name beside the
 mark is the realm's HTML display name. To make the page the organization's own, replace
 `login/resources/img/logo.svg` (the mark, also the tab's icon) and change the colors at the top of

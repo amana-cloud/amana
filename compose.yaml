@@ -17,7 +17,7 @@ services:
     image: alpine:3.22
     command: ["/generate.sh"]
     volumes:
-      - ./certs/generate.sh:/generate.sh:ro
+      - ./script/generate-certs.sh:/generate.sh:ro
       - certs:/certs
 
   postgres:
@@ -34,7 +34,7 @@ services:
       timeout: 5s
       retries: 12
 
-  # One database and role per service, created when missing (postgres/setup.sh). A service that
+  # One database and role per service, created when missing (script/setup-postgres.sh). A service that
   # needs a database adds itself to DATABASES and waits for this one.
   postgres-setup:
     image: postgres:18-alpine
@@ -47,12 +47,12 @@ services:
       ACCOUNT_DEVICES_PASSWORD: amana-dev-devices
       DATABASES: issuerd:amana-dev-issuerd timu:amana-dev-timu stalwart:amana-dev-stalwart
     volumes:
-      - ./postgres/setup.sh:/setup.sh:ro
+      - ./script/setup-postgres.sh:/setup.sh:ro
       # What a database needs beyond its role, run once it exists (stalwart.sql: its text search).
-      - ./postgres/devices.sql:/setup.d/timu.sql:ro
+      - ./config/postgres/devices.sql:/setup.d/timu.sql:ro
       - ./crates/devices/migrations/0001_devices.sql:/setup.d/0001_devices.sql:ro
       - ./crates/devices/migrations/0002_identity_keys.sql:/setup.d/0002_identity_keys.sql:ro
-      - ./postgres/stalwart.sql:/setup.d/stalwart.sql:ro
+      - ./config/postgres/stalwart.sql:/setup.d/stalwart.sql:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -85,13 +85,13 @@ services:
       S3_SECRET_KEY: amana-dev-rustfs
       BUCKETS: stalwart timu
     volumes:
-      - ./rustfs/setup.sh:/setup.sh:ro
+      - ./script/setup-rustfs.sh:/setup.sh:ro
     entrypoint: ["/setup.sh"]
     depends_on:
       rustfs:
         condition: service_healthy
 
-  # Points the mail server's blob store at its bucket before it starts (stalwart/setup.sh).
+  # Points the mail server's blob store at its bucket before it starts (script/setup-stalwart.sh).
   stalwart-setup:
     image: stalwartlabs/stalwart:v1.2.2 # the same as the mail server
     entrypoint: ["/setup.sh"]
@@ -100,8 +100,8 @@ services:
       S3_BUCKET: stalwart
       S3_ACCESS_KEY: amana-dev
     volumes:
-      - ./stalwart/setup.sh:/setup.sh:ro
-      - ./stalwart/config.json:/etc/stalwart/config.json:ro
+      - ./script/setup-stalwart.sh:/setup.sh:ro
+      - ./config/stalwart/config.json:/etc/stalwart/config.json:ro
     depends_on:
       postgres-setup:
         condition: service_completed_successfully
@@ -128,7 +128,7 @@ services:
       # Where the data lives: the stalwart database made by postgres-setup. Without it the server
       # starts in bootstrap mode, and only leaves it once set up by hand and restarted; the sync
       # creates the mail domain instead.
-      - ./stalwart/config.json:/etc/stalwart/config.json:ro
+      - ./config/stalwart/config.json:/etc/stalwart/config.json:ro
     depends_on:
       stalwart-setup:
         condition: service_completed_successfully
@@ -139,7 +139,7 @@ services:
     environment:
       CLAMAV_NO_MILTERD: "false"
     volumes:
-      - ./clamav/clamav-milter.conf:/etc/clamav/clamav-milter.conf:ro
+      - ./config/clamav/clamav-milter.conf:/etc/clamav/clamav-milter.conf:ro
       # Virus signatures (~300 MB), kept between restarts; freshclam updates them.
       - clamav-data:/var/lib/clamav
     healthcheck:
@@ -162,9 +162,9 @@ services:
     ports:
       - "127.0.0.1:${ISSUERD_PORT:-8080}:${ISSUERD_PORT:-8080}"
     volumes:
-      - ./issuerd/issuerd.toml:/etc/issuerd/issuerd.toml:ro
-      - ./issuerd/provision.yaml:/etc/issuerd/provision.yaml:ro
-      - ./issuerd/themes:/etc/issuerd/themes:ro
+      - ./config/issuerd/issuerd.toml:/etc/issuerd/issuerd.toml:ro
+      - ./config/issuerd/provision.yaml:/etc/issuerd/provision.yaml:ro
+      - ./config/issuerd/themes:/etc/issuerd/themes:ro
       - certs:/certs:ro
     networks:
       default:
@@ -201,7 +201,7 @@ services:
     image: livekit/livekit-server:v1.13.11
     command: ["--config", "/etc/livekit.yaml"]
     volumes:
-      - ./livekit/dev.yaml:/etc/livekit.yaml:ro
+      - ./config/livekit/dev.yaml:/etc/livekit.yaml:ro
     ports:
       - "127.0.0.1:7880:7880"
       - "127.0.0.1:7881:7881"
@@ -247,7 +247,7 @@ services:
     environment:
       ISSUERD_URL: http://issuerd:${ISSUERD_PORT:-8080}
       ISSUERD_REALM: amana
-      # Service account of the master realm client from issuerd/provision.yaml.
+      # Service account of the master realm client from config/issuerd/provision.yaml.
       ISSUERD_SYNC_CLIENT_ID: amana-sync
       ISSUERD_SYNC_CLIENT_SECRET: amana-dev-sync-secret
       STALWART_URL: http://stalwart:8080

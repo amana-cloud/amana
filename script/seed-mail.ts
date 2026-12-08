@@ -1,13 +1,13 @@
 /**
  * Seeds the local mail server (docker compose) with a few messages exchanged
  * between the test accounts, so the JMAP client has real mail to show.
- * Accounts live in the identity provider (issuerd/provision.yaml, or
- * keycloak/amana-realm.json with KEYCLOAK_PORT set): the script
+ * Accounts live in the identity provider (config/issuerd/provision.yaml, or
+ * config/keycloak/amana-realm.json with KEYCLOAK_PORT set): the script
  * signs in there and uses the access tokens with the mail server. The sync
  * service (sync/) sets up the mail server and creates the mail accounts.
  *
- *   bun scripts/seed-mail.ts           (idempotent)
- *   bun scripts/seed-mail.ts --reset   (deletes the seeded accounts' mail, then seeds again)
+ *   bun script/seed-mail.ts           (idempotent)
+ *   bun script/seed-mail.ts --reset   (deletes the seeded accounts' mail, then seeds again)
  */
 
 const URL = process.env.STALWART_URL ?? "http://127.0.0.1:8580";
@@ -16,7 +16,7 @@ const TOKEN_URL =
 	`http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8080}/realms/amana/protocol/openid-connect/token`;
 const CLIENT_ID = "amana-web";
 const DOMAIN = "amana.test";
-/** Development-only password shared by every account in issuerd/provision.yaml. */
+/** Development-only password shared by every account in config/issuerd/provision.yaml. */
 const PASSWORD = "amana-dev";
 
 const ACCOUNTS = [

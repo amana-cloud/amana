@@ -6,8 +6,8 @@
  * answer, accepted, tentative and declined, a cancelled event, long titles and descriptions, places
  * and participants.
  *
- *   bun scripts/seed-calendar.ts              (moi and camille)
- *   bun scripts/seed-calendar.ts hugo lea     (other accounts)
+ *   bun script/seed-calendar.ts              (moi and camille)
+ *   bun script/seed-calendar.ts hugo lea     (other accounts)
  *
  * Seeded events have uids starting "amana-seed-": a new run removes them first, and leaves the
  * others (the stack tests' fixtures, what a person made) as they are. Times are in Europe/Paris.
@@ -19,7 +19,7 @@ const TOKEN_URL =
 	`http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8080}/realms/amana/protocol/openid-connect/token`;
 const CLIENT_ID = "amana-web";
 const DOMAIN = "amana.test";
-/** Development-only password shared by every account in issuerd/provision.yaml. */
+/** Development-only password shared by every account in config/issuerd/provision.yaml. */
 const PASSWORD = "amana-dev";
 const ZONE = "Europe/Paris";
 const PREFIX = "amana-seed-";

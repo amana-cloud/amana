@@ -98,7 +98,7 @@ test('a member of a group writes as its shared mailbox', async ({ browser }) => 
 
   await moi.getByRole('button', { name: 'Nouveau message' }).click();
   const composer = moi.getByRole('dialog').filter({ has: moi.getByRole('button', { name: 'Fermer et enregistrer' }) });
-  // Their own address unless they choose another (moi is in "direction": issuerd/provision.yaml).
+  // Their own address unless they choose another (moi is in "direction": config/issuerd/provision.yaml).
   const from = composer.getByRole('combobox', { name: 'De' });
   await expect(from).toHaveValue('moi@amana.test');
   await from.selectOption('direction@amana.test');
@@ -507,7 +507,7 @@ async function openAccount(page: Page, address: string) {
 test('the account panel shows the role and shared mailboxes from the stack', async ({ browser }) => {
   const [moi, camille] = await Promise.all([signedIn(browser, 'moi'), signedIn(browser, 'camille')]);
 
-  // moi: amana-admin, in the "direction" group (issuerd/provision.yaml).
+  // moi: amana-admin, in the "direction" group (config/issuerd/provision.yaml).
   const moiPanel = await openAccount(moi, 'moi@amana.test');
   await expect(moiPanel).toContainText('Admin');
   await expect(moiPanel.getByRole('region', { name: 'Boîtes partagées' })).toContainText('direction@amana.test');

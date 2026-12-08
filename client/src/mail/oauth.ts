@@ -19,7 +19,7 @@ const CLIENT_ID = import.meta.env.VITE_OIDC_CLIENT_ID;
 const SCOPE = 'openid profile email offline_access';
 /** The provider's page where people manage their own account, if configured. */
 export const ACCOUNT_URL = import.meta.env.VITE_OIDC_ACCOUNT_URL || null;
-/** Realm role of the organization's administrators (see issuerd/provision.yaml). */
+/** Realm role of the organization's administrators (see config/issuerd/provision.yaml). */
 const ADMIN_ROLE = 'amana-admin';
 const STORAGE_KEY = 'amana-oidc';
 const PENDING_KEY = 'amana-oidc-pending';

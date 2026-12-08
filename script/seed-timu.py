@@ -4,7 +4,7 @@ Five channels; direct conversations between moi, camille and hugo, and one of th
 history in général over several days (pages, day separators); a thread, reactions and a quoted
 message; and, for moi and camille, unread messages and a mention. Run again to set the unread back.
 
-Run from the repository root with python3 scripts/seed-timu.py.
+Run from the repository root with python3 script/seed-timu.py.
 Use ISSUERD_PORT or KEYCLOAK_PORT when the development identity provider uses a different port.
 """
 

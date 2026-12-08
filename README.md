@@ -28,11 +28,8 @@ to contribute, [CONTRIBUTING.md](CONTRIBUTING.md).
 | `client/` | The web app. Talks JMAP to the mail server, through the sync service, with the user's access token. See [client/README.md](client/README.md). |
 | `sync/` | Keeps the mail server in step with the identity provider: an account for every user, a shared mailbox for every group. Also configures the mail server (mail domain, OIDC directory, antivirus, a limit on the messages each account sends in an hour) and the claims of the web app's tokens, and serves Amana's backend API (the administration: people, groups, access, temporary passwords, storage, aliases, the domains with the DNS records each needs, delegation and departures). It is also the mail server's only way in over HTTP: it relays `/jmap` as it came, streamed and with the person's own token, reading no message, and refuses passwords there, so the mail server's administration stays out of reach. The mail server is told to ban and rate-limit the address the relay names, the person's, not the relay's (behind a TLS proxy, give its address in `API_TRUSTED_PROXIES`); its HTTP must then be reachable from the sync service only. It also shares a person's folders with their delegates (never their personal ones), blocks signing in on a disabled account, and deletes a departed person's mailbox and account once their retention is over. The identity provider sits behind one Rust trait (`crates/identity/src/directory.rs`), implemented for issuerd and for Keycloak. |
 | `crates/identity/` | The identity provider for Amana's Rust services: the directory trait and its issuerd and Keycloak implementations, the check of people's tokens, and the settings naming both. |
-| `issuerd/` | Identity provider configuration: realm, web client, `amana-admin` role, development users and groups. |
-| `keycloak/` | The same development realm for Keycloak (`docker-compose.keycloak.yml`), and Amana's sign-in page as a Keycloak login theme. |
-| `clamav/` | Antivirus milter configuration: every message is scanned before it is accepted, received over SMTP or sent from the web app. |
-| `scripts/seed-mail.ts` | Fills the development accounts with a few conversations. |
-| `scripts/seed-calendar.ts` | Fills the development accounts' calendars around today with every case the calendar views draw. |
+| `config/` | The configuration of the services around Amana, one folder each, mounted by `compose.yaml`: `issuerd/` (realm, web client, `amana-admin` role, development users and groups), `keycloak/` (the same realm for Keycloak, `docker-compose.keycloak.yml`, and Amana's sign-in page as a Keycloak login theme), `clamav/` (every message is scanned before it is accepted, received over SMTP or sent from the web app), `stalwart/`, `postgres/`, `livekit/`, and `helm/`, the Kubernetes chart. |
+| `script/` | The stack's setup scripts (`setup-*.sh`, `generate-certs.sh`, run by `compose.yaml`), and the seeds: `seed-mail.ts` fills the development accounts with a few conversations, `seed-calendar.ts` their calendars around today with every case the calendar views draw, `seed-timu.py` their conversations in Timu. |
 
 ## Running it locally
 
@@ -41,8 +38,8 @@ Requirements: Docker with Compose, [Bun](https://bun.sh).
 ```sh
 docker compose up -d            # database, mail server, identity provider, antivirus, sync
 docker compose logs -f sync     # wait for the first sync to finish
-bun scripts/seed-mail.ts        # optional: some mail to read (--reset starts over)
-bun scripts/seed-calendar.ts    # optional: events around today for moi and camille (run again to move them)
+bun script/seed-mail.ts        # optional: some mail to read (--reset starts over)
+bun script/seed-calendar.ts    # optional: events around today for moi and camille (run again to move them)
 
 cd client
 cp .env.example .env.development # where the app finds the identity provider
@@ -87,7 +84,7 @@ the seed script and the stack tests:
 ```sh
 export ISSUERD_PORT=18080
 docker compose up -d
-bun scripts/seed-mail.ts
+bun script/seed-mail.ts
 cd client && bun run test:e2e:stack   # starts the app with the matching issuer
 ```
 
@@ -107,7 +104,7 @@ Its admin console is at `http://keycloak.localhost:8080/admin` (`admin` / `amana
 `KEYCLOAK_PORT` plays the part of `ISSUERD_PORT`, for the seed script and the stack tests too:
 
 ```sh
-KEYCLOAK_PORT=8080 bun scripts/seed-mail.ts
+KEYCLOAK_PORT=8080 bun script/seed-mail.ts
 cd client && KEYCLOAK_PORT=8080 bun run test:e2e:stack
 ```
 
@@ -175,8 +172,8 @@ own signs in with an API key instead:
    holding it.
 3. Put the key in `STALWART_ADMIN`, in place of `user:password`.
 
-Keep these secrets out of the repository, as those of `issuerd/provision.yaml` and
-`keycloak/amana-realm.json`, which are for development only. With Keycloak, see what its realm
+Keep these secrets out of the repository, as those of `config/issuerd/provision.yaml` and
+`config/keycloak/amana-realm.json`, which are for development only. With Keycloak, see what its realm
 needs in [the configuration](docs/configuration.md#keycloak).
 
 ## License

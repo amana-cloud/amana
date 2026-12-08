@@ -14,8 +14,9 @@ paths = {
     "mobile": ("mobile/*",),
     "stack": (
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
-        "certs/*", "issuerd/*", "postgres/*", "rustfs/*", "stalwart/*", "scripts/seed-mail.ts",
-        "sync/Dockerfile", "crates/devices/*", "livekit/*", "timu/*",
+        "config/issuerd/*", "config/postgres/*", "config/stalwart/*", "config/livekit/*",
+        "script/generate-certs.sh", "script/setup-*.sh", "script/seed-mail.ts",
+        "sync/Dockerfile", "crates/devices/*", "timu/*",
     ),
     "sync": ("sync/*", "crates/identity/*", "crates/devices/*", *rust_workspace),
     "timu": ("crates/devices/*", "timu/*.rs", "timu/Cargo.toml", "timu/Dockerfile", *rust_workspace),

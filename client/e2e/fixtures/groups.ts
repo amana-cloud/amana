@@ -2,7 +2,7 @@ import { JMAP_URL, PROVIDER_URL, providerAdmin, token } from '../stack/stack';
 import type { Person } from './load';
 
 /**
- * A test account in one of the organization's groups (issuerd/provision.yaml), so it has that
+ * A test account in one of the organization's groups (config/issuerd/provision.yaml), so it has that
  * group's shared mailbox to send from. It leaves after its tests.
  */
 

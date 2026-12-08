@@ -1,6 +1,6 @@
 /*
  * Amana's sign-in page on Keycloak, loaded after Keycloak's own styles (theme.properties). The same
- * page as issuerd's theme (issuerd/themes/amana/login.css), in the web app's values
+ * page as issuerd's theme (config/issuerd/themes/amana/login.css), in the web app's values
  * (client/src/styles): people come from its sign-in screen and go back to it.
  *
  * The variables below are the whole palette; the mark is img/logo.svg, the name beside it the
