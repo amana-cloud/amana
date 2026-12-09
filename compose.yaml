@@ -1,7 +1,7 @@
 # Local development stack:
 #   - stalwart: mail server, JMAP API and web admin on http://localhost:8580
-#   - issuerd:  identity provider (OpenID Connect), consoles on http://issuerd.localhost:18080
-#               (override ISSUERD_PORT only when needed)
+#   - issuerd:  identity provider (OpenID Connect), consoles on http://issuerd.localhost:8592
+#               (ISSUERD_PORT=18592 docker compose up -d when 8592 is taken: see the README)
 #   - clamav:   antivirus, called by the mail server as a milter on every message, received or sent
 #   - sync:     sets up the mail server, then gives every issuerd user and group a mail account,
 #               told of each change by issuerd's webhooks; also Amana's backend API on http://localhost:8590
@@ -157,10 +157,10 @@ services:
       # The usual roots plus the development CA that signed the sync service's certificate.
       SSL_CERT_FILE: /certs/ca-bundle.pem
       # Same port inside and out: the issuer URL must work for the browser and the mail server alike.
-      ISSUERD_PORT: ${ISSUERD_PORT:-18080}
-      ISSUERD_ISSUER_URL: http://issuerd.localhost:${ISSUERD_PORT:-18080}
+      ISSUERD_PORT: ${ISSUERD_PORT:-8592}
+      ISSUERD_ISSUER_URL: http://issuerd.localhost:${ISSUERD_PORT:-8592}
     ports:
-      - "127.0.0.1:${ISSUERD_PORT:-18080}:${ISSUERD_PORT:-18080}"
+      - "127.0.0.1:${ISSUERD_PORT:-8592}:${ISSUERD_PORT:-8592}"
     volumes:
       - ./config/issuerd/issuerd.toml:/etc/issuerd/issuerd.toml:ro
       - ./config/issuerd/provision.yaml:/etc/issuerd/provision.yaml:ro
@@ -171,7 +171,7 @@ services:
         # The issuer name, resolvable from the mail server too.
         aliases: [issuerd.localhost]
     healthcheck:
-      test: ["CMD", "issuerd", "healthcheck", "--url", "http://localhost:${ISSUERD_PORT:-18080}/ready"]
+      test: ["CMD", "issuerd", "healthcheck", "--url", "http://localhost:${ISSUERD_PORT:-8592}/ready"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -245,7 +245,7 @@ services:
     # A small init as PID 1 forwards stop signals to the binary, which would otherwise be PID 1 itself.
     init: true
     environment:
-      ISSUERD_URL: http://issuerd:${ISSUERD_PORT:-18080}
+      ISSUERD_URL: http://issuerd:${ISSUERD_PORT:-8592}
       ISSUERD_REALM: amana
       # Service account of the master realm client from config/issuerd/provision.yaml.
       ISSUERD_SYNC_CLIENT_ID: amana-sync
@@ -254,7 +254,7 @@ services:
       STALWART_ADMIN: admin:amana-dev
       MAIL_DOMAIN: amana.test
       # Issuer as the browser sees it: tokens name it, the mail server checks it.
-      OIDC_ISSUER: http://issuerd.localhost:${ISSUERD_PORT:-18080}/realms/amana
+      OIDC_ISSUER: http://issuerd.localhost:${ISSUERD_PORT:-8592}/realms/amana
       OIDC_AUDIENCE: amana-web
       MILTER: clamav:7357
       # The end-to-end tests send much more than a person does: well above the default 100 an hour.

@@ -28,8 +28,8 @@ sign-in skips the provider's form when the provider still has a session,
 except after **Se déconnecter**, which forgets the token and asks for
 credentials next time, so that another account can sign in.
 
-The default issuer is `http://issuerd.localhost:8080/realms/amana`.
-If the stack uses port 18080 or Keycloak, set `EXPO_PUBLIC_OIDC_ISSUER`
+The default issuer is `http://issuerd.localhost:8592/realms/amana`.
+If the stack uses port 18592 or Keycloak, set `EXPO_PUBLIC_OIDC_ISSUER`
 in `.env.local` to the same issuer as the web client. The default public
 client is `amana-web`. Metro forwards web mail requests and remote message
 images to the local Amana relay on port 8590. A deployed web app needs
@@ -43,7 +43,7 @@ settings from the repository's provider configuration.
 
 To test **Expo Web in Chrome on Android** with the local HTTP stack, connect
 the device over USB with debugging enabled. Run `adb reverse tcp:8082 tcp:8082`
-and `adb reverse tcp:8080 tcp:8080` (use 18080 on both sides if configured).
+and `adb reverse tcp:8592 tcp:8592` (use 18592 on both sides if configured).
 Open `http://localhost:8082/` in Chrome on the device. PKCE requires a
 secure browser context, which localhost provides.
 
@@ -153,10 +153,10 @@ Prebuild and Gradle run in a temporary copy of the project.
 For the local Compose stack, set `EXPO_PUBLIC_OIDC_ISSUER` in `.env.local`
 before building (use the same URL as the web client). With USB debugging
 enabled or an emulator running, connect the device to the two local services
-and install the APK. Replace 8080 with the issuer port on both sides if needed.
+and install the APK. Replace 8592 with the issuer port on both sides if needed.
 
 ```sh
-adb reverse tcp:8080 tcp:8080
+adb reverse tcp:8592 tcp:8592
 adb reverse tcp:8590 tcp:8590
 adb install -r dist/amana-preview.apk
 ```

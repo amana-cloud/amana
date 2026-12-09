@@ -20,7 +20,7 @@ WebBrowser.maybeCompleteAuthSession();
 
 /** The provider and client to sign in with: as set for development, or as the chosen server tells. */
 const issuer = () =>
-  process.env.EXPO_PUBLIC_OIDC_ISSUER || instance()?.issuer || 'http://issuerd.localhost:8080/realms/amana';
+  process.env.EXPO_PUBLIC_OIDC_ISSUER || instance()?.issuer || 'http://issuerd.localhost:8592/realms/amana';
 const clientId = () => process.env.EXPO_PUBLIC_OIDC_CLIENT_ID || instance()?.clientId || 'amana-web';
 
 /**

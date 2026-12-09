@@ -17,7 +17,7 @@ import { defineConfig, devices } from '@playwright/test';
 const CI = !!process.env.CI;
 
 /**
- * The stack's identity provider moved off 8080 (ISSUERD_PORT), or Keycloak in its place
+ * The stack's identity provider moved off 8592 (ISSUERD_PORT), or Keycloak in its place
  * (KEYCLOAK_PORT, docker-compose.keycloak.yml): the app must sign in there.
  */
 const ISSUERD_PORT = process.env.ISSUERD_PORT;

@@ -7,7 +7,7 @@ const deviceGrant = 'urn:ietf:params:oauth:grant-type:device_code';
 const routes = new Set(['/expo-go/device', '/expo-go/token', '/expo-go/revoke']);
 
 async function deviceAuth(req, res, next) {
-  const issuer = process.env.EXPO_PUBLIC_OIDC_ISSUER || 'http://issuerd.localhost:8080/realms/amana';
+  const issuer = process.env.EXPO_PUBLIC_OIDC_ISSUER || 'http://issuerd.localhost:8592/realms/amana';
   const verify = new URL(`${issuer}/protocol/openid-connect/auth/device-verify`);
   if (req.method === 'GET' && req.url === '/expo-go') {
     res.setHeader('cache-control', 'no-store');

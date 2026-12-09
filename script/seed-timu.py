@@ -136,7 +136,7 @@ CHATTER = [
 
 
 def subject(username):
-    port = os.environ.get("KEYCLOAK_PORT") or os.environ.get("ISSUERD_PORT", "8080")
+    port = os.environ.get("KEYCLOAK_PORT") or os.environ.get("ISSUERD_PORT", "8592")
     token_url = f"http://127.0.0.1:{port}/realms/amana/protocol/openid-connect/token"
     login = urlencode({
         "grant_type": "password",

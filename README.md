@@ -71,25 +71,25 @@ Ports, all bound to `127.0.0.1`:
 | Port | Service |
 | --- | --- |
 | 5317 | Web app (Vite dev server) |
-| 8080 | Identity provider, admin console at `/admin/console` |
+| 8592 | Identity provider, admin console at `/admin/console` |
 | 8580 | Mail server: JMAP and web admin, for development (the app goes through 8590) |
 | 8590 | Sync service: backend API (`/api`) and the mail server's JMAP (`/jmap`), both also served by the Vite dev server |
 | 2525 / 4650 | SMTP incoming / submission (TLS) |
 | 9930 | IMAP (TLS), to compare with a regular mail client |
 
-Port 8080 taken? Start the stack with another one for the identity provider,
+Port 8592 taken? Start the stack with another one for the identity provider,
 and give the same to the app (`VITE_OIDC_ISSUER` in `client/.env.development`),
 the seed script and the stack tests:
 
 ```sh
-export ISSUERD_PORT=18080
+export ISSUERD_PORT=18592
 docker compose up -d
 bun script/seed-mail.ts
 cd client && bun run test:e2e:stack   # starts the app with the matching issuer
 ```
 
 To run the stack on Keycloak instead of issuerd, add its compose file, and point the app at it
-(`VITE_OIDC_ISSUER=http://keycloak.localhost:8080/realms/amana`):
+(`VITE_OIDC_ISSUER=http://keycloak.localhost:8592/realms/amana`):
 
 ```sh
 docker compose stop    # the issuerd stack, if it runs: both use the same ports
@@ -100,12 +100,12 @@ It is a compose project of its own (`amana-keycloak`), with its own mailboxes: t
 follow issuerd's ids, which Keycloak's would clash with. `docker compose start` brings the issuerd
 stack back, once this one is stopped.
 
-Its admin console is at `http://keycloak.localhost:8080/admin` (`admin` / `amana-dev`), and
+Its admin console is at `http://keycloak.localhost:8592/admin` (`admin` / `amana-dev`), and
 `KEYCLOAK_PORT` plays the part of `ISSUERD_PORT`, for the seed script and the stack tests too:
 
 ```sh
-KEYCLOAK_PORT=8080 bun script/seed-mail.ts
-cd client && KEYCLOAK_PORT=8080 bun run test:e2e:stack
+KEYCLOAK_PORT=8592 bun script/seed-mail.ts
+cd client && KEYCLOAK_PORT=8592 bun run test:e2e:stack
 ```
 
 ## Tests

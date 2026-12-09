@@ -27,7 +27,7 @@ function contentSecurityPolicy(): Plugin {
           "img-src 'self' data: blob:",
           "media-src 'self' blob:",
           "font-src 'self' data:",
-          `connect-src 'self'${dev ? ' http://issuerd.localhost:18080 ws: wss:' : ''}`,
+          `connect-src 'self'${dev ? ' http://issuerd.localhost:8592 ws: wss:' : ''}`,
           "object-src 'none'",
           "base-uri 'none'",
           "form-action 'self'",

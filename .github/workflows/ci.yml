@@ -45,7 +45,7 @@ jobs:
         working-directory: client
     # The development values of .env.example: the sign-in test routes the provider itself.
     env:
-      VITE_OIDC_ISSUER: http://issuerd.localhost:8080/realms/amana
+      VITE_OIDC_ISSUER: http://issuerd.localhost:8592/realms/amana
       VITE_OIDC_CLIENT_ID: amana-web
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -162,7 +162,7 @@ jobs:
         working-directory: client
         # The app signs in with the stack's issuerd, on its default port.
         env:
-          ISSUERD_PORT: 8080
+          ISSUERD_PORT: 8592
         run: bun run test:e2e:stack
       - if: failure()
         run: docker compose -f compose.yaml -f docker-compose.ci.yml logs --no-color > stack.log
@@ -198,7 +198,7 @@ jobs:
         working-directory: client
         # The app signs in with the stack's issuerd, on its default port.
         env:
-          ISSUERD_PORT: 8080
+          ISSUERD_PORT: 8592
         run: bun run test:e2e:app --workers=4
       - if: failure()
         run: docker compose -f compose.yaml -f docker-compose.ci.yml logs --no-color > stack.log

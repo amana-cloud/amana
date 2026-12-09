@@ -2,12 +2,12 @@
 # Single node, PostgreSQL storage (its own database on the compose's server), plain HTTP.
 
 bind = "0.0.0.0"
-# The compose file sets both from ISSUERD_PORT (default 8080).
-port = 8080
+# The compose file sets both from ISSUERD_PORT (default 8592).
+port = 8592
 
 # Same name for the browser (*.localhost resolves to this machine) and for the
 # mail server container (Docker network alias): token issuers must match.
-issuer_url = "http://issuerd.localhost:8080"
+issuer_url = "http://issuerd.localhost:8592"
 
 # Realm "amana", its users and the web app client; applied once, at first start.
 provision = "/etc/issuerd/provision.yaml"

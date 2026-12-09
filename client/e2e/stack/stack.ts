@@ -7,7 +7,7 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
  * The identity provider listens on ISSUERD_PORT, as in the compose file; on KEYCLOAK_PORT
  * when the stack runs on Keycloak (docker-compose.keycloak.yml, config/keycloak/amana-realm.json).
  */
-export const PROVIDER_URL = `http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8080}`;
+export const PROVIDER_URL = `http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8592}`;
 const TOKEN_URL = `${PROVIDER_URL}/realms/amana/protocol/openid-connect/token`;
 export const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';

@@ -19,12 +19,12 @@ can't reach the identity provider.
 
 | Variable | Development value |
 | --- | --- |
-| `VITE_OIDC_ISSUER` | `http://issuerd.localhost:8080/realms/amana` |
+| `VITE_OIDC_ISSUER` | `http://issuerd.localhost:8592/realms/amana` |
 | `VITE_OIDC_CLIENT_ID` | `amana-web` |
-| `VITE_OIDC_ACCOUNT_URL` | `http://issuerd.localhost:8080/realms/amana/account` (optional: the identity provider's page for password and sessions, linked from the account panel) |
+| `VITE_OIDC_ACCOUNT_URL` | `http://issuerd.localhost:8592/realms/amana/account` (optional: the identity provider's page for password and sessions, linked from the account panel) |
 
 On the Keycloak stack (`docker-compose.keycloak.yml`), the provider is at
-`http://keycloak.localhost:8080/realms/amana` (and `/account`) instead.
+`http://keycloak.localhost:8592/realms/amana` (and `/account`) instead.
 
 In development, Vite proxies `/jmap` and `/api` to the sync service on port 8590,
 which relays `/jmap` to the mail server: the app, the mail API and the backend
