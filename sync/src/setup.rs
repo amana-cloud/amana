@@ -1,6 +1,6 @@
 //! Brings the identity provider and mail server settings in line with the configuration. Idempotent.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::config::{Config, Milter};
 use crate::directory::DirectoryProvider;
@@ -46,6 +46,32 @@ fn reload_if_pending(pending: &mut bool, reload: impl FnOnce() -> Result<()>) ->
     Ok(())
 }
 
+/// The mail server's OIDC directory for the issuer, as `trust_identity_provider` finds it.
+#[derive(Debug, PartialEq)]
+enum OidcDirectory {
+    /// One already names the issuer.
+    Current(String),
+    /// The one authentication uses names another issuer (the provider moved, a new port for
+    /// one): it is pointed at the new one. A second directory beside it would keep the old
+    /// issuer, which the mail server then tries to reach at every settings reload.
+    Moved(String),
+    /// None yet.
+    Missing,
+}
+
+fn oidc_directory(directories: &[Value], authentication: &[Value], issuer: &str) -> OidcDirectory {
+    let oidc = |d: &&Value| d["@type"] == "Oidc";
+    let id = |d: &Value| d["id"].as_str().map(str::to_owned);
+    if let Some(found) = directories.iter().filter(oidc).find(|d| d["issuerUrl"] == issuer).and_then(id) {
+        return OidcDirectory::Current(found);
+    }
+    let used = authentication.first().and_then(|a| a["directoryId"].as_str());
+    match directories.iter().filter(oidc).find(|d| used.is_some_and(|used| d["id"] == used)).and_then(id) {
+        Some(found) => OidcDirectory::Moved(found),
+        None => OidcDirectory::Missing,
+    }
+}
+
 /// Makes the mail server accept the identity provider's access tokens: an OIDC
 /// directory for the issuer, used for authentication and by the mail domain.
 /// Returns true when something changed.
@@ -55,14 +81,19 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
     let domain = stalwart.get("Domain", Some(&[domain_id]), Some(&["directoryId"]))?;
     let authentication = stalwart.get("Authentication", Some(&["singleton"]), Some(&["directoryId"]))?;
 
-    let existing = directories
-        .iter()
-        .find(|d| d["@type"] == "Oidc" && d["issuerUrl"] == config.oidc.issuer.as_str())
-        .and_then(|d| d["id"].as_str().map(str::to_owned));
     let mut changed = false;
-    let directory_id = match existing {
-        Some(id) => id,
-        None => {
+    let directory_id = match oidc_directory(&directories, &authentication, &config.oidc.issuer) {
+        OidcDirectory::Current(id) => id,
+        OidcDirectory::Moved(id) => {
+            stalwart.call(json!([["x:Directory/set", {
+                "accountId": account_id,
+                "update": { id.as_str(): { "issuerUrl": config.oidc.issuer } },
+            }, "u"]]))?;
+            changed = true;
+            println!("+ mail server: OIDC directory moved to {}", config.oidc.issuer);
+            id
+        }
+        OidcDirectory::Missing => {
             let oidc = json!({
                 "@type": "Oidc",
                 "description": format!("{} (realm {})", config.provider.kind.name(), config.provider.realm),
@@ -204,6 +235,37 @@ fn send_limit_change(current: Option<&serde_json::Value>, limit: Option<u64>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn oidc(id: &str, issuer: &str) -> Value {
+        json!({ "@type": "Oidc", "id": id, "issuerUrl": issuer })
+    }
+
+    #[test]
+    fn the_directory_naming_the_issuer_is_kept() {
+        let directories = [json!({ "@type": "Internal", "id": "i" }), oidc("a", "http://idp:8592/realms/amana")];
+        let authentication = [json!({ "directoryId": "a" })];
+        let found = oidc_directory(&directories, &authentication, "http://idp:8592/realms/amana");
+        assert_eq!(found, OidcDirectory::Current("a".into()));
+    }
+
+    #[test]
+    fn the_directory_in_use_follows_an_issuer_that_moved() {
+        let directories = [oidc("a", "http://idp:8080/realms/amana")];
+        let authentication = [json!({ "directoryId": "a" })];
+        let found = oidc_directory(&directories, &authentication, "http://idp:8592/realms/amana");
+        assert_eq!(found, OidcDirectory::Moved("a".into()));
+    }
+
+    #[test]
+    fn a_directory_authentication_does_not_use_is_left_alone() {
+        let directories = [json!({ "@type": "Internal", "id": "i" }), oidc("a", "http://other/realms/x")];
+        let authentication = [json!({ "directoryId": "i" })];
+        assert_eq!(
+            oidc_directory(&directories, &authentication, "http://idp:8592/realms/amana"),
+            OidcDirectory::Missing
+        );
+        assert_eq!(oidc_directory(&[], &[], "http://idp:8592/realms/amana"), OidcDirectory::Missing);
+    }
 
     #[test]
     fn a_reload_that_failed_is_tried_again_until_it_goes_through() {
