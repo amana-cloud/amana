@@ -151,7 +151,7 @@ services:
       start_period: 5m
 
   issuerd:
-    image: issuerd/issuerd:0.2.9
+    image: issuerd/issuerd:0.3.1
     restart: unless-stopped
     environment:
       # The usual roots plus the development CA that signed the sync service's certificate.
