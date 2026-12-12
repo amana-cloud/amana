@@ -9,6 +9,13 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
  */
 export const PROVIDER_URL = `http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8592}`;
 const TOKEN_URL = `${PROVIDER_URL}/realms/amana/protocol/openid-connect/token`;
+/** As the web app asks for them (src/mail/oauth.ts): the mail server refuses a token without its own scopes. */
+const SCOPE = [
+  'openid profile email',
+  'urn:ietf:params:oauth:scope:mail',
+  'urn:ietf:params:oauth:scope:calendars',
+  'urn:ietf:params:oauth:scope:contacts',
+].join(' ');
 export const JMAP_URL = 'http://127.0.0.1:8580/jmap';
 const PASSWORD = 'amana-dev';
 const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
@@ -319,7 +326,13 @@ export async function signedIn(browser: Browser, username: string): Promise<Page
 export async function token(username: string): Promise<string> {
   const response = await fetch(TOKEN_URL, {
     method: 'POST',
-    body: new URLSearchParams({ grant_type: 'password', client_id: 'amana-web', username, password: PASSWORD }),
+    body: new URLSearchParams({
+      grant_type: 'password',
+      client_id: 'amana-web',
+      username,
+      password: PASSWORD,
+      scope: SCOPE,
+    }),
   }).catch(() => {
     throw new Error('Identity provider unreachable: start the stack (docker compose up -d in the repository root)');
   });

@@ -102,8 +102,19 @@ export async function prepareSignIn() {
 /** Signing in can't happen in the app for this account or provider: it goes on in the browser. */
 export class BrowserNeeded extends Error {}
 
-/** The scopes asked for. offline_access: a refresh token that outlives the provider's session, kept between launches. */
-const SCOPES = ['openid', 'profile', 'email', 'offline_access'];
+/**
+ * The scopes asked for. offline_access: a refresh token that outlives the provider's session, kept between launches.
+ * The mail server's own scopes come last: it refuses a token without them.
+ */
+const SCOPES = [
+  'openid',
+  'profile',
+  'email',
+  'offline_access',
+  'urn:ietf:params:oauth:scope:mail',
+  'urn:ietf:params:oauth:scope:calendars',
+  'urn:ietf:params:oauth:scope:contacts',
+];
 
 /**
  * Signs in with the username and password typed in the app (the OAuth password grant), without

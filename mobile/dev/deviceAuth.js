@@ -5,6 +5,13 @@ const { URLSearchParams } = require('node:url');
 
 const deviceGrant = 'urn:ietf:params:oauth:grant-type:device_code';
 const routes = new Set(['/expo-go/device', '/expo-go/token', '/expo-go/revoke']);
+// As the app asks for them (src/shared/auth.ts): the mail server refuses a token without its own scopes.
+const SCOPE = [
+  'openid profile email offline_access',
+  'urn:ietf:params:oauth:scope:mail',
+  'urn:ietf:params:oauth:scope:calendars',
+  'urn:ietf:params:oauth:scope:contacts',
+].join(' ');
 
 async function deviceAuth(req, res, next) {
   const issuer = process.env.EXPO_PUBLIC_OIDC_ISSUER || 'http://issuerd.localhost:8592/realms/amana';
@@ -57,7 +64,7 @@ async function deviceAuth(req, res, next) {
     const input = new URLSearchParams(body);
     if (req.url === '/expo-go/device') {
       endpoint = 'auth/device';
-      form.set('scope', 'openid profile email offline_access');
+      form.set('scope', SCOPE);
     } else if (req.url === '/expo-go/revoke' && input.get('token')) {
       endpoint = 'revoke';
       form.set('token', input.get('token'));
@@ -72,7 +79,7 @@ async function deviceAuth(req, res, next) {
         }
         form.set('username', input.get('username'));
         form.set('password', input.get('password'));
-        form.set('scope', 'openid profile email offline_access');
+        form.set('scope', SCOPE);
       } else if (grant === deviceGrant || grant === 'refresh_token') {
         const key = grant === deviceGrant ? 'device_code' : 'refresh_token';
         if (!input.get(key)) {

@@ -15,7 +15,16 @@ import { AuthError } from './source';
  */
 
 let clientId: string | null = null;
-const SCOPE = 'openid profile email offline_access';
+/**
+ * The mail server's scopes come on top of the usual ones: it refuses a token without them
+ * (urn:ietf:params:oauth:scope:mail covers mail, sending and filters).
+ */
+const SCOPE = [
+  'openid profile email offline_access',
+  'urn:ietf:params:oauth:scope:mail',
+  'urn:ietf:params:oauth:scope:calendars',
+  'urn:ietf:params:oauth:scope:contacts',
+].join(' ');
 /** The provider's page where people manage their own account, if configured. */
 export const ACCOUNT_URL = import.meta.env.VITE_OIDC_ACCOUNT_URL || null;
 /** Realm role of the organization's administrators (see config/issuerd/provision.yaml). */

@@ -17,7 +17,8 @@ use ureq::http::Response;
 use crate::config::ProviderConfig;
 use crate::directory::{
     Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
-    DirectoryGroup, DirectoryProvider, DirectoryUser, NewUser, Refusal, decode_attributes, segment,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes, mail_scope,
+    segment,
 };
 use crate::http::{self, Result};
 
@@ -139,6 +140,40 @@ impl DirectoryProvider for Keycloak {
                     scope.name
                 );
             }
+        }
+        Ok(added)
+    }
+
+    fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Scope {
+            id: String,
+            name: String,
+        }
+        let client = self.client(client_id)?;
+        let mut given: Vec<Scope> = self.get(&format!("clients/{client}/default-client-scopes"))?;
+        given.extend(self.get::<Vec<Scope>>(&format!("clients/{client}/optional-client-scopes"))?);
+        let missing: Vec<&str> =
+            MAIL_SCOPES.into_iter().filter(|name| !given.iter().any(|s| s.name == *name)).collect();
+        if missing.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut realm: Vec<Scope> = self.get("client-scopes")?;
+        for name in &missing {
+            if !realm.iter().any(|s| s.name == *name) {
+                failure("client-scopes", self.change(Verb::Post, "client-scopes", Some(&mail_scope(name))))?;
+            }
+        }
+        realm = self.get("client-scopes")?;
+        let mut added = Vec::new();
+        for name in missing {
+            let scope = realm
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| format!("keycloak client-scopes: {name} created, but not listed"))?;
+            let path = format!("clients/{client}/default-client-scopes/{}", scope.id);
+            failure(&path, self.change(Verb::Put, &path, None))?;
+            added.push(name.to_owned());
         }
         Ok(added)
     }

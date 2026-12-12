@@ -1152,6 +1152,9 @@ mod tests {
         fn ensure_token_claims(&mut self, _: &str) -> Result<Vec<String>> {
             Ok(vec![])
         }
+        fn ensure_mail_scopes(&mut self, _: &str) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
     }
 
     impl Fake {

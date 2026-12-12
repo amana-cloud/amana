@@ -125,6 +125,9 @@ mod tests {
         fn ensure_token_claims(&mut self, _: &str) -> Result<Vec<String>> {
             unimplemented!()
         }
+        fn ensure_mail_scopes(&mut self, _: &str) -> Result<Vec<String>> {
+            unimplemented!()
+        }
     }
 
     impl DirectoryAdmin for Provider {

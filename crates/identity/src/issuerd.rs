@@ -13,7 +13,8 @@ use ureq::http::Response;
 use crate::config::ProviderConfig;
 use crate::directory::{
     Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
-    DirectoryGroup, DirectoryProvider, DirectoryUser, NewUser, Refusal, decode_attributes, segment,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes, mail_scope,
+    segment,
 };
 use crate::http::{self, Result};
 
@@ -98,6 +99,40 @@ impl DirectoryProvider for Issuerd {
 
     fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>> {
         self.ensure_client_mappers(client_id, &token_claims())
+    }
+
+    fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Scope {
+            id: String,
+            name: String,
+        }
+        let client = self.client(client_id)?;
+        let mut given: Vec<Scope> = self.get(&format!("clients/{client}/default-client-scopes"))?;
+        given.extend(self.get::<Vec<Scope>>(&format!("clients/{client}/optional-client-scopes"))?);
+        let missing: Vec<&str> =
+            MAIL_SCOPES.into_iter().filter(|name| !given.iter().any(|s| s.name == *name)).collect();
+        if missing.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut realm: Vec<Scope> = self.get("client-scopes")?;
+        for name in &missing {
+            if !realm.iter().any(|s| s.name == *name) {
+                self.post("client-scopes", &mail_scope(name))?;
+            }
+        }
+        realm = self.get("client-scopes")?;
+        let mut added = Vec::new();
+        for name in missing {
+            let scope = realm
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| format!("issuerd client-scopes: {name} created, but not listed"))?;
+            let path = format!("clients/{client}/default-client-scopes/{}", scope.id);
+            self.change(Verb::Put, &path, None).map_err(|refusal| format!("issuerd {path}: {refusal:?}"))?;
+            added.push(name.to_owned());
+        }
+        Ok(added)
     }
 }
 
@@ -249,20 +284,11 @@ impl Issuerd {
     /// hand is kept as it is. Returns the names of the mappers added.
     fn ensure_client_mappers(&mut self, client_id: &str, mappers: &[Value]) -> Result<Vec<String>> {
         #[derive(Deserialize)]
-        struct Client {
-            id: String,
-            client_id: String,
-        }
-        #[derive(Deserialize)]
         struct Mapper {
             protocol_mapper: String,
         }
-        let client = self
-            .get::<Vec<Client>>(&format!("clients?clientId={client_id}"))?
-            .into_iter()
-            .find(|c| c.client_id == client_id)
-            .ok_or_else(|| format!("issuerd: no client {client_id} in realm {}", self.config.realm))?;
-        let path = format!("clients/{}/protocol-mappers/models", client.id);
+        let client = self.client(client_id)?;
+        let path = format!("clients/{client}/protocol-mappers/models");
         let present: Vec<Mapper> = self.get(&path)?;
         let mut added = Vec::new();
         for mapper in mappers {
@@ -274,6 +300,20 @@ impl Issuerd {
             added.push(mapper["name"].as_str().unwrap_or(kind).to_owned());
         }
         Ok(added)
+    }
+
+    /// The internal id of a client, from its client id.
+    fn client(&mut self, client_id: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Client {
+            id: String,
+            client_id: String,
+        }
+        self.get::<Vec<Client>>(&format!("clients?clientId={client_id}"))?
+            .into_iter()
+            .find(|c| c.client_id == client_id)
+            .map(|c| c.id)
+            .ok_or_else(|| format!("issuerd: no client {client_id} in realm {}", self.config.realm).into())
     }
 
     fn get<T: DeserializeOwned>(&mut self, path: &str) -> Result<T> {

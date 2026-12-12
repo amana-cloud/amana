@@ -15,6 +15,12 @@ const TOKEN_URL =
 	process.env.OIDC_TOKEN_URL ??
 	`http://127.0.0.1:${process.env.KEYCLOAK_PORT ?? process.env.ISSUERD_PORT ?? 8592}/realms/amana/protocol/openid-connect/token`;
 const CLIENT_ID = "amana-web";
+const SCOPE = [
+	"openid",
+	"urn:ietf:params:oauth:scope:mail",
+	"urn:ietf:params:oauth:scope:calendars",
+	"urn:ietf:params:oauth:scope:contacts",
+].join(" ");
 const DOMAIN = "amana.test";
 /** Development-only password shared by every account in config/issuerd/provision.yaml. */
 const PASSWORD = "amana-dev";
@@ -40,6 +46,8 @@ async function auth(name: string): Promise<string> {
 			client_id: CLIENT_ID,
 			username: name,
 			password: PASSWORD,
+			// The mail server refuses a token without its own scopes.
+			scope: SCOPE,
 		}),
 	});
 	if (!response.ok)

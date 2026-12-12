@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use serde_json::{Value, json};
+
 use crate::http::Result;
 
 /// A person of the organization, as Amana needs them.
@@ -195,6 +197,26 @@ pub fn segment(id: &str) -> Change<&str> {
     if valid { Ok(id) } else { Err(Refusal::NotFound) }
 }
 
+/// The mail server's own scopes, which the apps' tokens carry: mail (JMAP mail, IMAP, SMTP
+/// submission, Sieve), calendars and contacts. The mail server refuses a token without one of
+/// them, so a token that leaves them out, or is narrowed down by an exchange, opens no more than
+/// they allow.
+pub const MAIL_SCOPES: [&str; 3] = [
+    "urn:ietf:params:oauth:scope:mail",
+    "urn:ietf:params:oauth:scope:calendars",
+    "urn:ietf:params:oauth:scope:contacts",
+];
+
+/// One of `MAIL_SCOPES` as a client scope of the realm: named in the token's `scope` claim, where
+/// the mail server reads it.
+pub fn mail_scope(name: &str) -> Value {
+    json!({
+        "name": name,
+        "protocol": "openid-connect",
+        "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true" },
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct DirectoryGroup {
     pub id: String,
@@ -213,6 +235,10 @@ pub trait DirectoryProvider: DirectoryAdmin + Send {
     /// Makes the tokens issued to `client_id` carry the realm roles (`realm_access.roles`) and the
     /// user's groups by name (`groups`). Returns what it added, nothing when all was there.
     fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>>;
+
+    /// Makes the mail server's scopes (`MAIL_SCOPES`) client scopes of the realm, given to
+    /// `client_id` by default. Returns those it gave now, nothing when all were there.
+    fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>>;
 
     /// Makes the provider keep Amana's user attributes (delegates, departure), for one that only
     /// keeps those it is told of. Returns those it was told of now.

@@ -158,7 +158,9 @@ Keycloak 24 or later, for its user profile and the subgroup counts the sync read
 
 At start, the sync adds what the web app's tokens need to its client: the client itself as
 audience (Keycloak leaves it out of access tokens), the realm roles in userinfo, where the web app
-reads them, and the groups by name. It also declares its two user attributes in the realm's user
+reads them, and the groups by name, and gives the client the mail server's scopes
+(`urn:ietf:params:oauth:scope:mail`, `…:calendars`, `…:contacts`), made client scopes of the realm
+when missing: the apps ask for them, and the mail server refuses a token without one. It also declares its two user attributes in the realm's user
 profile, seen and changed by admins only (`amana_delegates`, `amana_departure`): Keycloak drops
 attributes the profile does not declare.
 

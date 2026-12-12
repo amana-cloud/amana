@@ -19,6 +19,9 @@ pub fn set_up(
     for name in directory.ensure_token_claims(&config.oidc.audience)? {
         println!("+ identity provider: {name} in {} tokens", config.oidc.audience);
     }
+    for name in directory.ensure_mail_scopes(&config.oidc.audience)? {
+        println!("+ identity provider: scope {name} for {}", config.oidc.audience);
+    }
     for name in directory.ensure_user_attributes()? {
         println!("+ identity provider: user attribute {name}");
     }

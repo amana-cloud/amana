@@ -3,7 +3,7 @@
 //! mail is accepted before a user's first sign-in and each group is a shared
 //! mailbox its members can open.
 //!
-//! Also sets up, at start, the claims of the web app's tokens (roles, groups)
+//! Also sets up, at start, the claims of the web app's tokens (roles, groups, the mail server's scopes)
 //! and the mail server (mail domain, OIDC directory, antivirus milter).
 //! Runs a full reconciliation every SYNC_INTERVAL seconds, and as soon as issuerd reports a change
 //! to a user or group when its webhook deliveries are set up (WEBHOOK_LISTEN); `--once` runs one
