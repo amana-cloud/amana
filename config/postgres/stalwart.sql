@@ -4,7 +4,7 @@
 -- detects (french for a French message) but searches with the one it detects in the query, English
 -- for most short queries: "Bienvenue sur Amana" is indexed as 'bienvenu' 'aman' and searched as
 -- 'bienvenu' & 'sur' & 'amana', which finds nothing. Stalwart treats this as expected
--- (https://support.stalw.art/t/1370). Here every configuration it can name ("english", "french",
+-- (https://support.stalw.art/t/1370), and 1.2.4 still does it. Here every configuration it can name ("english", "french",
 -- ...) is a copy of "simple", found before pg_catalog's in the role's search_path: index and query
 -- split words the same way, whatever the language, without stemming.
 DO $$
