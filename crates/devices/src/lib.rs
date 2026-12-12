@@ -9,10 +9,12 @@ use uuid::Uuid;
 use axum::{
     Extension, Json, Router,
     http::StatusCode,
-    routing::{get, put},
+    routing::{get, post, put},
 };
 use serde::{Deserialize, Serialize};
 pub use sqlx::PgPool;
+
+mod crypto;
 
 /// Inserted by the host after it authenticates the enabled account.
 #[derive(Clone)]
@@ -29,7 +31,11 @@ pub fn router(db: PgPool, server_name: Option<String>) -> Router {
     let crypto = server_name.is_some();
     let router = Router::new().route("/devices", get(list)).route("/devices/{id}", put(register).delete(forget));
     let router = if crypto {
-        router.route("/crypto", get(identity)).route("/devices/{id}/keys", put(publish_keys))
+        router
+            .route("/crypto", get(identity))
+            .route("/crypto/keys/query", post(crypto::query))
+            .route("/crypto/keys/claim", post(crypto::claim))
+            .route("/devices/{id}/keys", put(publish_keys))
     } else {
         router
     };
@@ -409,6 +415,91 @@ mod tests {
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// The keys a device publishes, as the crypto SDK uploads them: `n` one-time keys and a fallback.
+    fn upload(user: &str, device: &str, n: usize) -> Value {
+        let key = |c: char| format!("{}A", c.to_string().repeat(42));
+        let one_time: serde_json::Map<String, Value> =
+            (0..n).map(|i| (format!("signed_curve25519:k{i}"), json!({ "key": key('C'), "signatures": {} }))).collect();
+        json!({
+            "device_keys": {
+                "user_id": user,
+                "device_id": device,
+                "algorithms": ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"],
+                "keys": { format!("ed25519:{device}"): key('E'), format!("curve25519:{device}"): key('B') },
+                "signatures": {},
+            },
+            "one_time_keys": one_time,
+            "fallback_keys": { "signed_curve25519:f": { "key": key('D'), "fallback": true, "signatures": {} } },
+        })
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_colleague_reads_a_device_s_keys_and_claims_each_one_time_key_once() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        // The name the other test of this database gives too, whichever comes first.
+        let app = app_named(db.clone(), "first.test");
+        let device = "0b6f2f9e-5a39-4bd4-9c63-2f0f5e8f1a01";
+        assert_eq!(
+            request(&app, "PUT", &format!("/devices/{device}"), "nina", json!({"name":"Portable"})).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let nina = request(&app, "GET", "/crypto", "nina", Value::Null).await.1["user_id"].as_str().unwrap().to_owned();
+        let (status, _) =
+            request(&app, "PUT", &format!("/devices/{device}/keys"), "nina", upload(&nina, device, 3)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Read by a colleague: all of Nina's devices, or the one named; nobody else's.
+        for named in [json!([]), json!([device])] {
+            let (status, found) =
+                request(&app, "POST", "/crypto/keys/query", "omar", json!({ "device_keys": { &nina: named } })).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(found["device_keys"][&nina][device]["device_id"], json!(device));
+        }
+        let (_, found) =
+            request(&app, "POST", "/crypto/keys/query", "omar", json!({ "device_keys": { "@nobody:first.test": [] } }))
+                .await;
+        assert_eq!(found["device_keys"], json!({}));
+
+        // Six claims at once: the three one-time keys, one each, then the fallback, marked used.
+        let ask = json!({ "one_time_keys": { &nina: { device: "signed_curve25519" } } });
+        let claims: Vec<_> = (0..6)
+            .map(|i| {
+                let (app, ask) = (app.clone(), ask.clone());
+                tokio::spawn(async move { request(&app, "POST", "/crypto/keys/claim", &format!("p{i}"), ask).await })
+            })
+            .collect();
+        let mut keys = Vec::new();
+        for claim in claims {
+            let (_, claimed) = claim.await.unwrap();
+            keys.push(claimed["one_time_keys"][&nina][device].as_object().unwrap().keys().next().unwrap().clone());
+        }
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "signed_curve25519:f",
+                "signed_curve25519:f",
+                "signed_curve25519:f",
+                "signed_curve25519:k0",
+                "signed_curve25519:k1",
+                "signed_curve25519:k2"
+            ],
+            "a one-time key went twice, or one was left"
+        );
+        let used: bool = sqlx::query_scalar("SELECT used FROM fallback_key WHERE device_id = $1::uuid")
+            .bind(device)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert!(used);
+        // Another algorithm, or a device nobody has: nothing.
+        let other = json!({ "one_time_keys": { &nina: { device: "curve25519" }, "@nobody:first.test": { device: "signed_curve25519" } } });
+        let (_, nothing) = request(&app, "POST", "/crypto/keys/claim", "omar", other).await;
+        assert_eq!(nothing["one_time_keys"], json!({}));
     }
 
     #[tokio::test]
