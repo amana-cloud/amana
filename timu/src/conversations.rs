@@ -134,11 +134,7 @@ pub(crate) async fn open(
     .bind(&owner_subject)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO conversation_member(conversation_id,subject) SELECT $1, unnest($2::text[])")
-        .bind(id)
-        .bind(&members)
-        .execute(&mut *tx)
-        .await?;
+    add_members(&mut tx, id, &members).await?;
     let row = conversation(&mut tx, id).await?;
     events::publish(&mut *tx, Event::conversation(id)).await?;
     tx.commit().await?;
@@ -176,6 +172,26 @@ pub(crate) async fn discover(
     Ok(Json(rows))
 }
 
+/// Adds members to a conversation, those already in it left as they are; how many were added.
+/// Someone who joins starts at the latest message: the history before it is not news to them.
+async fn add_members(tx: &mut PgConnection, id: Uuid, subjects: &[String]) -> Result<u64, Error> {
+    let latest: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM message WHERE conversation_id=$1 ORDER BY id DESC LIMIT 1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let added = sqlx::query(
+        "INSERT INTO conversation_member(conversation_id,subject,last_read) SELECT $1, unnest($2::text[]), $3
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(subjects)
+    .bind(latest)
+    .execute(&mut *tx)
+    .await?;
+    Ok(added.rows_affected())
+}
+
 async fn conversation(db: &mut PgConnection, id: Uuid) -> Result<Conversation, Error> {
     Ok(sqlx::query_as(
         "SELECT id, kind, name, directory_group_id, visibility, owner_subject,
@@ -195,13 +211,7 @@ pub(crate) async fn join(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(StatusCode::NOT_FOUND)?;
-    let joined =
-        sqlx::query("INSERT INTO conversation_member(conversation_id,subject) VALUES($1,$2) ON CONFLICT DO NOTHING")
-            .bind(id)
-            .bind(person.id)
-            .execute(&mut *tx)
-            .await?;
-    if joined.rows_affected() > 0 {
+    if add_members(&mut tx, id, &[person.id]).await? > 0 {
         events::publish(&mut *tx, Event::conversation(id)).await?;
     }
     let row = conversation(&mut tx, id).await?;
@@ -234,13 +244,7 @@ pub(crate) async fn manage(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(StatusCode::NOT_FOUND)?;
-    sqlx::query(
-        "INSERT INTO conversation_member(conversation_id,subject) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING",
-    )
-    .bind(id)
-    .bind(input.add_members)
-    .execute(&mut *tx)
-    .await?;
+    add_members(&mut tx, id, &input.add_members).await?;
     events::publish(&mut *tx, Event::conversation(id)).await?;
     let row = conversation(&mut tx, id).await?;
     tx.commit().await?;

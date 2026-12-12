@@ -84,6 +84,7 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0006_calls.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0007_call_invitations.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0008_quoted_replies.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0009_members_start_read_in_timu.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../../crates/devices/migrations/0001_devices.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../../crates/devices/migrations/0002_identity_keys.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(

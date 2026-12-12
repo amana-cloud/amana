@@ -38,6 +38,12 @@ SELECT NOT EXISTS (
 \if :needs_quoted_replies
 \ir migrations/0008_quoted_replies.sql
 \endif
+SELECT EXISTS (
+    SELECT FROM pg_trigger WHERE tgname='conversation_member_starts_read'
+) AS needs_members_start_read_in_timu \gset
+\if :needs_members_start_read_in_timu
+\ir migrations/0009_members_start_read_in_timu.sql
+\endif
 SELECT to_regclass('public.device') IS NULL AS needs_devices \gset
 \if :needs_devices
 \ir ../crates/devices/migrations/0001_devices.sql
