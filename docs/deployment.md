@@ -42,6 +42,12 @@ Use persistent volumes for PostgreSQL and any self-hosted object storage. Stalwa
 
 Back up PostgreSQL and object storage together and test restoring them as a consistent set. Include identity provider data, Stalwart's database and mail bucket, and Timu's database and bucket. Preserve encryption keys and credentials needed to read restored data. Define retention, restore objectives, and storage capacity before production use. ClamAV signatures can be downloaded again, though persisting them avoids a full signature download after each restart.
 
+## Upgrading
+
+Read the release notes of each service before moving to a new version: some releases need a step on servers that already hold data.
+
+Stalwart 1.2.4 adds permissions for branding and messaging gateways (`sysBrandingGet`, `sysBrandingUpdate` and `sysMessagingGateway*`), which the default roles created by an earlier version do not hold. On a server first started before 1.2.4, including a development stack whose `postgres-data` volume predates it, start Stalwart once with `STALWART_UPDATE_ROLE_PERMISSIONS=true`, then remove the variable and restart it. In the development stack, a temporary Compose override that sets the variable on the `stalwart` service does it. A server set up from 1.2.4 on already has them.
+
 ## Configuration
 
 The full application configuration is documented in [configuration.md](configuration.md). The main deployment inputs include:
