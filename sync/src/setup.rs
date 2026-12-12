@@ -22,6 +22,18 @@ pub fn set_up(
     for name in directory.ensure_mail_scopes(&config.oidc.audience)? {
         println!("+ identity provider: scope {name} for {}", config.oidc.audience);
     }
+    let mut clients = vec![config.oidc.audience.as_str()];
+    if let Some(agent) = &config.oidc.agent_audience {
+        for name in directory.ensure_agent_client(agent)? {
+            println!("+ identity provider: {name} for {agent}");
+        }
+        clients.push(agent);
+    }
+    for client in directory.token_exchange_allowed(&clients)? {
+        eprintln!(
+            "! identity provider: {client} allows token exchange, which can give a token more of the mail server's rights: turn it off"
+        );
+    }
     for name in directory.ensure_user_attributes()? {
         println!("+ identity provider: user attribute {name}");
     }

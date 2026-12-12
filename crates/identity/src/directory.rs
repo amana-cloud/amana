@@ -207,6 +207,28 @@ pub const MAIL_SCOPES: [&str; 3] = [
     "urn:ietf:params:oauth:scope:contacts",
 ];
 
+/// The realm's built-in scope that puts `preferred_username` in tokens: the mail server names the
+/// person's account by it.
+pub const PROFILE_SCOPE: &str = "profile";
+
+/// How a client is given a scope: in every token (the apps'), or in those asking for it (agents',
+/// as the person grants them).
+#[derive(Clone, Copy)]
+pub enum ScopeKind {
+    Default,
+    Optional,
+}
+
+impl ScopeKind {
+    /// The client's list of them, in the admin API's paths.
+    pub fn list(self) -> &'static str {
+        match self {
+            ScopeKind::Default => "default-client-scopes",
+            ScopeKind::Optional => "optional-client-scopes",
+        }
+    }
+}
+
 /// One of `MAIL_SCOPES` as a client scope of the realm: named in the token's `scope` claim, where
 /// the mail server reads it.
 pub fn mail_scope(name: &str) -> Value {
@@ -239,6 +261,16 @@ pub trait DirectoryProvider: DirectoryAdmin + Send {
     /// Makes the mail server's scopes (`MAIL_SCOPES`) client scopes of the realm, given to
     /// `client_id` by default. Returns those it gave now, nothing when all were there.
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>>;
+
+    /// Sets up the client agents act through (the MCP server's): its own id in its tokens'
+    /// audience, and the mail server's scopes as optional ones, asked for as the person grants
+    /// them. Neither roles nor groups: an agent never administers. Returns what it added.
+    fn ensure_agent_client(&mut self, client_id: &str) -> Result<Vec<String>>;
+
+    /// Those of these clients a token may be exchanged for (RFC 8693, turned on by an admin). An
+    /// exchange can make a token with more of the mail server's rights than the one it came from
+    /// (Keycloak's lets one ask for scopes), so Amana's clients must not allow it.
+    fn token_exchange_allowed(&mut self, client_ids: &[&str]) -> Result<Vec<String>>;
 
     /// Makes the provider keep Amana's user attributes (delegates, departure), for one that only
     /// keeps those it is told of. Returns those it was told of now.

@@ -37,6 +37,11 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   server refuses a token without one of them, and opens no more than they allow: a token for the
   calendars alone reaches neither the mail nor IMAP and SMTP. A token without them would otherwise
   hold every right of the account, over JMAP, IMAP and SMTP submission alike.
+- **Agents act through a client of their own** (`OIDC_AGENT_AUDIENCE`, the MCP server's), whose
+  tokens carry only the mail server's scopes the person granted. The backend API marks them as
+  agents' and turns them away from the administration, even for an administrator. Token exchange
+  must stay off on Amana's clients: Keycloak's can make a token with more of the mail server's
+  rights than the one it came from, and the sync service says so at start when it finds it on.
 
 ## Browser device identities
 

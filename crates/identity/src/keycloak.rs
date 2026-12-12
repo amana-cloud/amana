@@ -17,8 +17,8 @@ use ureq::http::Response;
 use crate::config::ProviderConfig;
 use crate::directory::{
     Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
-    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes, mail_scope,
-    segment,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, PROFILE_SCOPE, Refusal, ScopeKind,
+    decode_attributes, mail_scope, segment,
 };
 use crate::http::{self, Result};
 
@@ -56,6 +56,8 @@ struct TokenResponse {
 }
 
 const PAGE: usize = 100;
+/// Set on the client that asks for an exchange (Keycloak's standard token exchange).
+const EXCHANGE_ATTRIBUTE: &str = "standard.token.exchange.enabled";
 
 pub struct Keycloak {
     config: ProviderConfig,
@@ -145,37 +147,36 @@ impl DirectoryProvider for Keycloak {
     }
 
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
-        #[derive(Deserialize)]
-        struct Scope {
-            id: String,
-            name: String,
-        }
+        self.give_mail_scopes(client_id, ScopeKind::Default)
+    }
+
+    fn ensure_agent_client(&mut self, client_id: &str) -> Result<Vec<String>> {
         let client = self.client(client_id)?;
-        let mut given: Vec<Scope> = self.get(&format!("clients/{client}/default-client-scopes"))?;
-        given.extend(self.get::<Vec<Scope>>(&format!("clients/{client}/optional-client-scopes"))?);
-        let missing: Vec<&str> =
-            MAIL_SCOPES.into_iter().filter(|name| !given.iter().any(|s| s.name == *name)).collect();
-        if missing.is_empty() {
-            return Ok(Vec::new());
+        let path = format!("clients/{client}/protocol-mappers/models");
+        let present: Vec<Value> = self.get(&path)?;
+        let mut added = Vec::new();
+        // Its own id as audience only: the roles and groups the web app's tokens carry stay out.
+        let [audience, ..] = token_claims(client_id);
+        if !present.iter().any(|mapper| same_mapper(mapper, &audience)) {
+            failure(&path, self.change(Verb::Post, &path, Some(&audience)))?;
+            added.push(audience["name"].as_str().unwrap_or_default().to_owned());
         }
-        let mut realm: Vec<Scope> = self.get("client-scopes")?;
-        for name in &missing {
-            if !realm.iter().any(|s| s.name == *name) {
-                failure("client-scopes", self.change(Verb::Post, "client-scopes", Some(&mail_scope(name))))?;
+        // preferred_username names the person's account to the mail server.
+        added.extend(self.give_scopes(client_id, &[PROFILE_SCOPE], ScopeKind::Default)?);
+        added.extend(self.give_mail_scopes(client_id, ScopeKind::Optional)?);
+        Ok(added)
+    }
+
+    fn token_exchange_allowed(&mut self, client_ids: &[&str]) -> Result<Vec<String>> {
+        let mut allowed = Vec::new();
+        for client_id in client_ids {
+            let client = self.client(client_id)?;
+            let representation: Value = self.get(&format!("clients/{client}"))?;
+            if representation["attributes"][EXCHANGE_ATTRIBUTE] == "true" {
+                allowed.push((*client_id).to_owned());
             }
         }
-        realm = self.get("client-scopes")?;
-        let mut added = Vec::new();
-        for name in missing {
-            let scope = realm
-                .iter()
-                .find(|s| s.name == name)
-                .ok_or_else(|| format!("keycloak client-scopes: {name} created, but not listed"))?;
-            let path = format!("clients/{client}/default-client-scopes/{}", scope.id);
-            failure(&path, self.change(Verb::Put, &path, None))?;
-            added.push(name.to_owned());
-        }
-        Ok(added)
+        Ok(allowed)
     }
 
     fn ensure_user_attributes(&mut self) -> Result<Vec<String>> {
@@ -335,6 +336,47 @@ impl Keycloak {
             user["attributes"][name] = json!(values);
         }
         self.change(Verb::Put, &path, Some(&user)).map(drop)
+    }
+
+    /// Gives a client the mail server's scopes it lacks, made client scopes of the realm when
+    /// missing. Returns those given now.
+    fn give_mail_scopes(&mut self, client_id: &str, kind: ScopeKind) -> Result<Vec<String>> {
+        self.give_scopes(client_id, &MAIL_SCOPES, kind)
+    }
+
+    /// Gives a client the scopes it lacks among these; one of `MAIL_SCOPES` is made a client scope
+    /// of the realm when missing, any other must be there already. Returns those given now.
+    fn give_scopes(&mut self, client_id: &str, names: &[&str], kind: ScopeKind) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Scope {
+            id: String,
+            name: String,
+        }
+        let client = self.client(client_id)?;
+        let mut given: Vec<Scope> = self.get(&format!("clients/{client}/default-client-scopes"))?;
+        given.extend(self.get::<Vec<Scope>>(&format!("clients/{client}/optional-client-scopes"))?);
+        let missing: Vec<&str> = names.iter().copied().filter(|name| !given.iter().any(|s| s.name == *name)).collect();
+        if missing.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut realm: Vec<Scope> = self.get("client-scopes")?;
+        for name in &missing {
+            if !realm.iter().any(|s| s.name == *name) && MAIL_SCOPES.contains(name) {
+                failure("client-scopes", self.change(Verb::Post, "client-scopes", Some(&mail_scope(name))))?;
+            }
+        }
+        realm = self.get("client-scopes")?;
+        let mut added = Vec::new();
+        for name in missing {
+            let scope = realm
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| format!("keycloak client-scopes: {name} not in the realm"))?;
+            let path = format!("clients/{client}/{}/{}", kind.list(), scope.id);
+            failure(&path, self.change(Verb::Put, &path, None))?;
+            added.push(name.to_owned());
+        }
+        Ok(added)
     }
 
     /// The internal id of a client, from its client id.

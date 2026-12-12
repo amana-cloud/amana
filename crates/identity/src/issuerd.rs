@@ -13,8 +13,8 @@ use ureq::http::Response;
 use crate::config::ProviderConfig;
 use crate::directory::{
     Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
-    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes, mail_scope,
-    segment,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, PROFILE_SCOPE, Refusal, ScopeKind,
+    decode_attributes, mail_scope, segment,
 };
 use crate::http::{self, Result};
 
@@ -49,6 +49,8 @@ struct TokenResponse {
 }
 
 const PAGE: usize = 100;
+/// Set on the client an exchange makes a token for (issuerd's opt-in).
+const EXCHANGE_ATTRIBUTE: &str = "token.exchange.enabled";
 
 /// Signs in as a master realm client's service account: admin roles only take effect in the master realm.
 pub struct Issuerd {
@@ -102,37 +104,27 @@ impl DirectoryProvider for Issuerd {
     }
 
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
-        #[derive(Deserialize)]
-        struct Scope {
-            id: String,
-            name: String,
-        }
-        let client = self.client(client_id)?;
-        let mut given: Vec<Scope> = self.get(&format!("clients/{client}/default-client-scopes"))?;
-        given.extend(self.get::<Vec<Scope>>(&format!("clients/{client}/optional-client-scopes"))?);
-        let missing: Vec<&str> =
-            MAIL_SCOPES.into_iter().filter(|name| !given.iter().any(|s| s.name == *name)).collect();
-        if missing.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut realm: Vec<Scope> = self.get("client-scopes")?;
-        for name in &missing {
-            if !realm.iter().any(|s| s.name == *name) {
-                self.post("client-scopes", &mail_scope(name))?;
+        self.give_mail_scopes(client_id, ScopeKind::Default)
+    }
+
+    fn ensure_agent_client(&mut self, client_id: &str) -> Result<Vec<String>> {
+        // issuerd puts the client in its own tokens' audience: the scopes are all it lacks, and
+        // `profile`, whose preferred_username names the person's account to the mail server.
+        let mut added = self.give_scopes(client_id, &[PROFILE_SCOPE], ScopeKind::Default)?;
+        added.extend(self.give_mail_scopes(client_id, ScopeKind::Optional)?);
+        Ok(added)
+    }
+
+    fn token_exchange_allowed(&mut self, client_ids: &[&str]) -> Result<Vec<String>> {
+        let mut allowed = Vec::new();
+        for client_id in client_ids {
+            let client = self.client(client_id)?;
+            let representation: Value = self.get(&format!("clients/{client}"))?;
+            if representation["attributes"][EXCHANGE_ATTRIBUTE] == "true" {
+                allowed.push((*client_id).to_owned());
             }
         }
-        realm = self.get("client-scopes")?;
-        let mut added = Vec::new();
-        for name in missing {
-            let scope = realm
-                .iter()
-                .find(|s| s.name == name)
-                .ok_or_else(|| format!("issuerd client-scopes: {name} created, but not listed"))?;
-            let path = format!("clients/{client}/default-client-scopes/{}", scope.id);
-            self.change(Verb::Put, &path, None).map_err(|refusal| format!("issuerd {path}: {refusal:?}"))?;
-            added.push(name.to_owned());
-        }
-        Ok(added)
+        Ok(allowed)
     }
 }
 
@@ -298,6 +290,47 @@ impl Issuerd {
             }
             self.post(&path, mapper)?;
             added.push(mapper["name"].as_str().unwrap_or(kind).to_owned());
+        }
+        Ok(added)
+    }
+
+    /// Gives a client the mail server's scopes it lacks, made client scopes of the realm when
+    /// missing. Returns those given now.
+    fn give_mail_scopes(&mut self, client_id: &str, kind: ScopeKind) -> Result<Vec<String>> {
+        self.give_scopes(client_id, &MAIL_SCOPES, kind)
+    }
+
+    /// Gives a client the scopes it lacks among these; one of `MAIL_SCOPES` is made a client scope
+    /// of the realm when missing, any other must be there already. Returns those given now.
+    fn give_scopes(&mut self, client_id: &str, names: &[&str], kind: ScopeKind) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Scope {
+            id: String,
+            name: String,
+        }
+        let client = self.client(client_id)?;
+        let mut given: Vec<Scope> = self.get(&format!("clients/{client}/default-client-scopes"))?;
+        given.extend(self.get::<Vec<Scope>>(&format!("clients/{client}/optional-client-scopes"))?);
+        let missing: Vec<&str> = names.iter().copied().filter(|name| !given.iter().any(|s| s.name == *name)).collect();
+        if missing.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut realm: Vec<Scope> = self.get("client-scopes")?;
+        for name in &missing {
+            if !realm.iter().any(|s| s.name == *name) && MAIL_SCOPES.contains(name) {
+                self.post("client-scopes", &mail_scope(name))?;
+            }
+        }
+        realm = self.get("client-scopes")?;
+        let mut added = Vec::new();
+        for name in missing {
+            let scope = realm
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| format!("issuerd client-scopes: {name} not in the realm"))?;
+            let path = format!("clients/{client}/{}/{}", kind.list(), scope.id);
+            self.change(Verb::Put, &path, None).map_err(|refusal| format!("issuerd {path}: {refusal:?}"))?;
+            added.push(name.to_owned());
         }
         Ok(added)
     }

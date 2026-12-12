@@ -156,12 +156,21 @@ Keycloak 24 or later, for its user profile and the subgroup counts the sync read
   versions also ask the admin API's callers for the `kc-admin-api` client scope: where the realm
   has it, make it one of the client's default scopes, or the sync is refused (401).
 - **The `amana-admin` realm role**, given to the organization's administrators.
+- **The MCP server's client**, only when agents are let in (`OIDC_AGENT_AUDIENCE`): confidential,
+  standard flow with PKCE (`S256`), the MCP server's callback as redirect URI, consent off (the
+  person grants scopes on the MCP server's own page). Create it before setting the variable: the
+  sync fails while it is missing. Never turn on token exchange (`standard.token.exchange.enabled`)
+  on it or on the web app's client: Keycloak's lets a token come out with more of the mail
+  server's rights than it went in with. The sync says so at start if it finds it on.
 
 At start, the sync adds what the web app's tokens need to its client: the client itself as
 audience (Keycloak leaves it out of access tokens), the realm roles in userinfo, where the web app
 reads them, and the groups by name, and gives the client the mail server's scopes
 (`urn:ietf:params:oauth:scope:mail`, `…:calendars`, `…:contacts`), made client scopes of the realm
-when missing: the apps ask for them, and the mail server refuses a token without one. It also declares its two user attributes in the realm's user
+when missing: the apps ask for them, and the mail server refuses a token without one. To the MCP
+server's client it adds only its own id as audience, the `profile` scope (whose
+`preferred_username` names the person's account to the mail server) and the mail server's scopes
+as optional ones, asked for as the person grants them: no roles, no groups. It also declares its two user attributes in the realm's user
 profile, seen and changed by admins only (`amana_delegates`, `amana_departure`): Keycloak drops
 attributes the profile does not declare.
 

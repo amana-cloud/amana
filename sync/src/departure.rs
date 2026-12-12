@@ -128,6 +128,12 @@ mod tests {
         fn ensure_mail_scopes(&mut self, _: &str) -> Result<Vec<String>> {
             unimplemented!()
         }
+        fn ensure_agent_client(&mut self, _: &str) -> Result<Vec<String>> {
+            unimplemented!()
+        }
+        fn token_exchange_allowed(&mut self, _: &[&str]) -> Result<Vec<String>> {
+            unimplemented!()
+        }
     }
 
     impl DirectoryAdmin for Provider {
