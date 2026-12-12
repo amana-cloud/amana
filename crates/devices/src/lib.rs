@@ -59,7 +59,7 @@ async fn register(
     if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    sqlx::query("INSERT INTO device (subject, id, name) VALUES ($1, $2, $3) ON CONFLICT (subject, id) DO UPDATE SET name = EXCLUDED.name")
+    sqlx::query("INSERT INTO device (subject, id, name) VALUES ($1, $2, $3) ON CONFLICT (subject, id) DO UPDATE SET name = EXCLUDED.name, updated_at = now()")
         .bind(subject)
         .bind(id)
         .bind(name)
@@ -102,7 +102,7 @@ async fn publish_keys(
         }
     }
     let written = sqlx::query(
-        "UPDATE device SET ed25519 = $3, curve25519 = $4
+        "UPDATE device SET ed25519 = $3, curve25519 = $4, updated_at = now()
         WHERE subject = $1 AND id = $2 AND (ed25519 IS NULL OR (ed25519 = $3 AND curve25519 = $4))",
     )
     .bind(&subject)
