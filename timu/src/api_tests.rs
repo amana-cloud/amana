@@ -529,5 +529,16 @@ async fn conversations_are_private_to_their_members() {
     let from_inside = json!({"body":"Cité","parent_id":question["id"],"reply_to_id":answer["id"]});
     let (status, quoting) = request(&app, "POST", &notes_messages, "alice", from_inside).await;
     assert_eq!((status, &quoting["quote"]["id"]), (StatusCode::CREATED, &answer["id"]));
+    // Reading the conversation past a thread's reply leaves it to be read in the thread.
+    let (_, after) = request(&app, "POST", &notes_messages, "alice", json!({"body":"Ensuite"})).await;
+    let seen = json!({"message_id":after["id"]});
+    assert_eq!(request(&app, "POST", &read, "lea", seen).await.0, StatusCode::NO_CONTENT);
+    let lea = notifications("lea").await;
+    let answered = lea.as_array().unwrap().iter().find(|n| n["message_id"] == answer["id"]).unwrap();
+    assert_eq!((&answered["kind"], &answered["read"]), (&json!("reply"), &json!(false)));
+    // The read marker does not move back.
+    let earlier = json!({"message_id":question["id"]});
+    assert_eq!(request(&app, "POST", &read, "lea", earlier).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(unread("lea").await, None);
     server.abort();
 }

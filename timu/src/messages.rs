@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
 use crate::conversations::{Page, Visibility, member_of};
-use crate::domain::{self, File};
+use crate::domain::{self, File, Waiting};
 use crate::error::Error;
 use crate::events::{self, Event};
 use crate::view::{self, COLUMNS, Message, Row};
@@ -270,30 +270,48 @@ pub(crate) async fn read(
     Path(id): Path<Uuid>,
     Json(input): Json<Read>,
 ) -> Result<StatusCode, Error> {
-    // The marker moves forward, and what it now covers is no longer news.
-    let member: Option<bool> = sqlx::query_scalar(
-        "WITH marked AS (
-             UPDATE conversation_member SET last_read = CASE
-                 WHEN last_read IS NULL OR last_read < $3 THEN $3 ELSE last_read END
-             WHERE conversation_id=$1 AND subject=$2
-               AND EXISTS (SELECT FROM message WHERE id=$3 AND conversation_id=$1)
-             RETURNING true AS member
-         ), cleared AS (
-             UPDATE notification SET read_at = now()
-             WHERE recipient=$2 AND conversation_id=$1 AND message_id <= $3 AND read_at IS NULL
-               AND EXISTS (SELECT FROM marked)
-               -- A thread's replies are read in the thread.
-               AND message_id IN (SELECT id FROM message WHERE conversation_id=$1 AND parent_id IS NULL)
-         )
-         SELECT member FROM marked",
+    let mut tx = state.db.begin().await?;
+    member_of(&mut *tx, id, &person.id).await?;
+    let marker: Option<Uuid> = sqlx::query_scalar(
+        "SELECT last_read FROM conversation_member WHERE conversation_id=$1 AND subject=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(&person.id)
-    .bind(input.message_id)
-    .fetch_optional(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
-    member.ok_or(StatusCode::NOT_FOUND)?;
-    events::publish(&state.db, Event::read(&person.id, Some(id))).await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM message WHERE id=$1 AND conversation_id=$2)")
+        .bind(input.message_id)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !exists {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    if let Some(marker) = domain::advance(marker, input.message_id) {
+        sqlx::query("UPDATE conversation_member SET last_read=$3 WHERE conversation_id=$1 AND subject=$2")
+            .bind(id)
+            .bind(&person.id)
+            .bind(marker)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // What it now covers is no longer news.
+    let waiting: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT n.id, n.message_id, m.parent_id FROM notification n JOIN message m ON m.id = n.message_id
+         WHERE n.recipient=$1 AND n.conversation_id=$2 AND n.read_at IS NULL",
+    )
+    .bind(&person.id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let waiting: Vec<Waiting> =
+        waiting.into_iter().map(|(id, message, thread)| Waiting { id, message, thread }).collect();
+    sqlx::query("UPDATE notification SET read_at = now() WHERE id = ANY($1)")
+        .bind(domain::read_up_to(&waiting, input.message_id))
+        .execute(&mut *tx)
+        .await?;
+    events::publish(&mut *tx, Event::read(&person.id, Some(id))).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
