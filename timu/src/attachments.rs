@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use uuid::Uuid;
 
 use crate::conversations::member_of;
+use crate::domain::{self, File};
 use crate::error::Error;
 use crate::{App, Person};
 
@@ -101,17 +102,19 @@ pub(crate) async fn download(
     Path((id, attachment)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, Error> {
     let files = state.files.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let (name, content_type): (String, String) = sqlx::query_as(
-        "SELECT a.name, a.content_type FROM attachment a
-         JOIN conversation_member cm ON cm.conversation_id = a.conversation_id AND cm.subject = $3
-         WHERE a.id = $1 AND a.conversation_id = $2 AND (a.message_id IS NOT NULL OR a.uploader_subject = $3)",
+    member_of(&state.db, id, &person.id).await?;
+    let (name, content_type, uploader, sent): (String, String, String, bool) = sqlx::query_as(
+        "SELECT name, content_type, uploader_subject, message_id IS NOT NULL FROM attachment
+         WHERE id = $1 AND conversation_id = $2",
     )
     .bind(attachment)
     .bind(id)
-    .bind(&person.id)
     .fetch_optional(&state.db)
     .await?
     .ok_or(StatusCode::NOT_FOUND)?;
+    if !domain::may_open(&person.id, &File { uploader: &uploader, sent }) {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
     let object = files.store.get(&key(attachment)).await.map_err(|error| {
         eprintln!("Timu: reading attachment {attachment}: {error}");
         StatusCode::SERVICE_UNAVAILABLE
@@ -137,14 +140,19 @@ pub(crate) async fn download(
 /// Image types shown in the page; anything else is downloaded.
 const INLINE: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// Files never sent with a message are removed a day after they came, every hour.
+/// How long a file waits for a message to carry it before it is removed.
+const UNSENT: Duration = Duration::from_secs(24 * 3600);
+
+/// Files never sent with a message are removed once they have waited too long, every hour.
 pub(crate) async fn remove_unsent(db: PgPool, files: Files) {
     let mut every = tokio::time::interval(Duration::from_secs(3600));
     loop {
         every.tick().await;
         let removed: Result<Vec<Uuid>, _> = sqlx::query_scalar(
-            "DELETE FROM attachment WHERE message_id IS NULL AND created_at < now() - interval '1 day' RETURNING id",
+            "DELETE FROM attachment WHERE message_id IS NULL AND created_at < now() - make_interval(secs => $1)
+             RETURNING id",
         )
+        .bind(UNSENT.as_secs_f64())
         .fetch_all(&db)
         .await;
         match removed {

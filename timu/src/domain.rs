@@ -87,6 +87,11 @@ pub(crate) struct File<'a> {
     pub(crate) sent: bool,
 }
 
+/// A member opens a file sent with a message, or one they sent and no message carries yet.
+pub(crate) fn may_open(member: &str, file: &File) -> bool {
+    file.sent || file.uploader == member
+}
+
 /// A message carries only its author's own files, not sent with another message.
 pub(crate) fn may_carry(author: &str, file: &File) -> bool {
     !file.sent && file.uploader == author
@@ -157,6 +162,8 @@ mod tests {
     fn a_file_not_sent_yet_is_its_uploaders_alone() {
         let unsent = File { uploader: "lea", sent: false };
         let sent = File { uploader: "lea", sent: true };
+        assert!(may_open("lea", &unsent) && !may_open("paul", &unsent));
+        assert!(may_open("paul", &sent));
         assert!(may_carry("lea", &unsent));
         assert!(!may_carry("paul", &unsent) && !may_carry("lea", &sent));
     }
