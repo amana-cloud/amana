@@ -148,17 +148,27 @@ async fn forget(
 
 /// The account's crypto user ID: a digest keeps it within Matrix's 255 bytes whatever the subject.
 async fn user_id(devices: &Devices, subject: &str) -> Result<String, StatusCode> {
-    let name: String = sqlx::query_scalar(
-        "WITH first AS (INSERT INTO server_name (name) VALUES ($1) ON CONFLICT DO NOTHING RETURNING name)
-        SELECT name FROM first UNION ALL SELECT name FROM server_name LIMIT 1",
-    )
-    .bind(&devices.server_name)
-    .fetch_one(&devices.db)
-    .await
-    .map_err(failed)?;
+    let name = server_name(devices).await?;
     let digest = Sha256::digest(subject.as_bytes());
     let localpart: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("@{localpart}:{name}"))
+}
+
+/// The deployment's name in crypto user IDs: the one kept at its first use, whatever the
+/// configuration has said since, so that changing the mail domain keeps everyone's identity.
+async fn server_name(devices: &Devices) -> Result<String, StatusCode> {
+    let kept: Option<String> =
+        sqlx::query_scalar("SELECT name FROM server_name").fetch_optional(&devices.db).await.map_err(failed)?;
+    if let Some(name) = kept {
+        return Ok(name);
+    }
+    // Its first use. Of two at once, the name written first is kept.
+    sqlx::query("INSERT INTO server_name (name) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(&devices.server_name)
+        .execute(&devices.db)
+        .await
+        .map_err(failed)?;
+    sqlx::query_scalar("SELECT name FROM server_name").fetch_one(&devices.db).await.map_err(failed)
 }
 
 async fn identity(
@@ -296,16 +306,27 @@ async fn publish_keys(
         .map_err(failed)?;
     }
     for (key_id, key) in &upload.fallback_keys {
+        let current: Option<(String, bool)> = sqlx::query_as(
+            "SELECT key_id, used FROM fallback_key WHERE subject = $1 AND device_id = $2 AND algorithm = $3 FOR UPDATE",
+        )
+        .bind(&subject)
+        .bind(id)
+        .bind(ALGORITHM)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let used = still_used(current.as_ref().map(|(id, used)| (id.as_str(), *used)), key_id);
         sqlx::query(
-            "INSERT INTO fallback_key (subject, device_id, algorithm, key_id, key) VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (subject, device_id, algorithm) DO UPDATE SET key_id = EXCLUDED.key_id, key = EXCLUDED.key,
-                used = fallback_key.used AND fallback_key.key_id = EXCLUDED.key_id",
+            "INSERT INTO fallback_key (subject, device_id, algorithm, key_id, key, used) VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (subject, device_id, algorithm)
+            DO UPDATE SET key_id = EXCLUDED.key_id, key = EXCLUDED.key, used = EXCLUDED.used",
         )
         .bind(&subject)
         .bind(id)
         .bind(ALGORITHM)
         .bind(key_id)
         .bind(key)
+        .bind(used)
         .execute(&mut *tx)
         .await
         .map_err(failed)?;
@@ -321,6 +342,12 @@ async fn publish_keys(
     }
     tx.commit().await.map_err(failed)?;
     Ok(Json(json!({ "one_time_key_counts": { ALGORITHM: count } })))
+}
+
+/// Whether a device's fallback key counts as used once it publishes one: the same key again keeps
+/// what it was; a new key replaces it, unused.
+fn still_used(current: Option<(&str, bool)>, published: &str) -> bool {
+    current.is_some_and(|(key_id, used)| used && key_id == published)
 }
 
 /// What publishing identity keys does to a device.
@@ -354,7 +381,16 @@ mod tests {
 
     /// The device API as the host serves it, without crypto, the person named by a test header.
     fn app(db: PgPool) -> Router {
-        router(db, None).layer(axum::middleware::from_fn(|mut request: Request<Body>, next: axum::middleware::Next| {
+        with_subject(router(db, None))
+    }
+
+    /// The same, with crypto under this server name.
+    fn app_named(db: PgPool, server_name: &str) -> Router {
+        with_subject(router(db, Some(server_name.to_owned())))
+    }
+
+    fn with_subject(router: Router) -> Router {
+        router.layer(axum::middleware::from_fn(|mut request: Request<Body>, next: axum::middleware::Next| {
             let subject = request.headers()["x-subject"].to_str().unwrap().to_owned();
             request.extensions_mut().insert(Subject(subject));
             next.run(request)
@@ -405,6 +441,21 @@ mod tests {
         assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([]));
         // A forgotten device does not come back under its ID.
         assert_eq!(request(&app, "PUT", &device, "alice", json!({"name":"Laptop"})).await.0, StatusCode::GONE);
+
+        // The server name in crypto user IDs is the one of the first use, whatever is configured later.
+        for configured in ["first.test", "second.test"] {
+            let crypto = app_named(db.clone(), configured);
+            let user_id = request(&crypto, "GET", "/crypto", "alice", Value::Null).await.1["user_id"].clone();
+            assert!(user_id.as_str().unwrap().ends_with(":first.test"), "{user_id}");
+        }
+    }
+
+    #[test]
+    fn a_new_fallback_key_starts_unused_and_the_same_one_stays_as_it_was() {
+        assert!(!still_used(None, "signed_curve25519:A"));
+        assert!(still_used(Some(("signed_curve25519:A", true)), "signed_curve25519:A"));
+        assert!(!still_used(Some(("signed_curve25519:A", false)), "signed_curve25519:A"));
+        assert!(!still_used(Some(("signed_curve25519:A", true)), "signed_curve25519:B"));
     }
 
     #[test]
