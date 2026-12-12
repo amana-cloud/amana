@@ -5,7 +5,8 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
-use crate::conversations::{Page, db_error};
+use crate::conversations::Page;
+use crate::error::Error;
 use crate::events::{self, Event};
 use crate::{App, Person};
 
@@ -68,18 +69,18 @@ pub(crate) async fn send(
     State(state): State<App>,
     Path(id): Path<Uuid>,
     Json(mut input): Json<NewMessage>,
-) -> Result<(StatusCode, Json<Message>), StatusCode> {
+) -> Result<(StatusCode, Json<Message>), Error> {
     input.attachments.sort();
     input.attachments.dedup();
     // Text, files, or both.
     let empty = input.body.trim().is_empty() && input.attachments.is_empty();
     if empty || input.body.len() > 16 * 1024 || input.body.contains('\0') {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     if input.mentions.len() > 100 || input.attachments.len() > MAX_PER_MESSAGE {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
-    let mut tx = state.db.begin().await.map_err(db_error)?;
+    let mut tx = state.db.begin().await?;
     if !input.attachments.is_empty() {
         // The author's own files, sent to this conversation and carried by no message yet.
         let free: Vec<Uuid> = sqlx::query_scalar(
@@ -91,10 +92,9 @@ pub(crate) async fn send(
         .bind(id)
         .bind(&person.id)
         .fetch_all(&mut *tx)
-        .await
-        .map_err(db_error)?;
+        .await?;
         if free.len() != input.attachments.len() {
-            return Err(StatusCode::BAD_REQUEST);
+            return Err(StatusCode::BAD_REQUEST.into());
         }
     }
     // One statement: the message, a notification for each member it concerns (named with @, in
@@ -146,19 +146,18 @@ pub(crate) async fn send(
     .map_err(|error| {
         if error.as_database_error().is_some_and(|e| e.is_foreign_key_violation()) {
             // A reply must point to a root message in this conversation.
-            StatusCode::BAD_REQUEST
+            StatusCode::BAD_REQUEST.into()
         } else {
-            db_error(error)
+            Error::from(error)
         }
     })?
     .ok_or(StatusCode::NOT_FOUND)?;
     let message = sqlx::query_as(&format!("SELECT {MESSAGE} FROM message m WHERE m.id = $1"))
         .bind(sent)
         .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    events::publish(&mut *tx, Event::message(id, sent, input.parent_id)).await.map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+        .await?;
+    events::publish(&mut *tx, Event::message(id, sent, input.parent_id)).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(message)))
 }
 
@@ -182,10 +181,10 @@ pub(crate) async fn search(
     person: Person,
     State(state): State<App>,
     Query(input): Query<Search>,
-) -> Result<Json<Vec<SearchHit>>, StatusCode> {
+) -> Result<Json<Vec<SearchHit>>, Error> {
     let q = input.q.trim();
     if q.is_empty() || q.chars().count() > 200 || q.contains('\0') {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     let rows = sqlx::query_as(
         "SELECT m.id, m.parent_id, m.author_subject,
@@ -200,7 +199,7 @@ pub(crate) async fn search(
          CROSS JOIN LATERAL (SELECT strpos(lower(txt.body),lower($2)) AS pos) hit
          WHERE cm.subject=$1 AND hit.pos>0 AND ($3::uuid IS NULL OR m.id<$3)
          ORDER BY m.id DESC LIMIT 25"
-    ).bind(person.id).bind(q).bind(input.before).fetch_all(&state.db).await.map_err(db_error)?;
+    ).bind(person.id).bind(q).bind(input.before).fetch_all(&state.db).await?;
     Ok(Json(rows))
 }
 
@@ -209,7 +208,7 @@ pub(crate) async fn history(
     State(state): State<App>,
     Path(id): Path<Uuid>,
     Query(page): Query<Page>,
-) -> Result<Json<Vec<Message>>, StatusCode> {
+) -> Result<Json<Vec<Message>>, Error> {
     // The conversation itself: replies stay in their threads, counted on the message they answer.
     let rows = sqlx::query_as(&format!(
         "SELECT {MESSAGE}
@@ -221,8 +220,7 @@ pub(crate) async fn history(
     .bind(id)
     .bind(page.before)
     .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     if rows.is_empty() {
         let member: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)",
@@ -230,10 +228,9 @@ pub(crate) async fn history(
         .bind(id)
         .bind(person.id)
         .fetch_one(&state.db)
-        .await
-        .map_err(db_error)?;
+        .await?;
         if !member {
-            return Err(StatusCode::NOT_FOUND);
+            return Err(StatusCode::NOT_FOUND.into());
         }
     }
     Ok(Json(rows))
@@ -251,7 +248,7 @@ pub(crate) async fn read(
     State(state): State<App>,
     Path(id): Path<Uuid>,
     Json(input): Json<Read>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, Error> {
     // The marker moves forward, and what it now covers is no longer news.
     let member: Option<bool> = sqlx::query_scalar(
         "WITH marked AS (
@@ -273,10 +270,9 @@ pub(crate) async fn read(
     .bind(&person.id)
     .bind(input.message_id)
     .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     member.ok_or(StatusCode::NOT_FOUND)?;
-    events::publish(&state.db, Event::read(&person.id, Some(id))).await.map_err(db_error)?;
+    events::publish(&state.db, Event::read(&person.id, Some(id))).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -290,7 +286,7 @@ pub(crate) struct Unread {
 }
 
 /// The conversations with something unread, and how much.
-pub(crate) async fn unread(person: Person, State(state): State<App>) -> Result<Json<Vec<Unread>>, StatusCode> {
+pub(crate) async fn unread(person: Person, State(state): State<App>) -> Result<Json<Vec<Unread>>, Error> {
     let rows = sqlx::query_as(
         "SELECT m.conversation_id, count(*) AS unread,
                 count(*) FILTER (WHERE EXISTS (
@@ -302,8 +298,7 @@ pub(crate) async fn unread(person: Person, State(state): State<App>) -> Result<J
     )
     .bind(person.id)
     .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     Ok(Json(rows))
 }
 
@@ -331,7 +326,7 @@ pub(crate) async fn notifications(
     person: Person,
     State(state): State<App>,
     Query(page): Query<Page>,
-) -> Result<Json<Vec<Notification>>, StatusCode> {
+) -> Result<Json<Vec<Notification>>, Error> {
     let rows = sqlx::query_as(
         "SELECT n.id, n.kind, n.conversation_id, c.kind AS conversation_kind, c.name, n.message_id,
                 m.parent_id AS thread_id, m.author_subject, left(convert_from(m.body, 'UTF8'), 200) AS body,
@@ -348,8 +343,7 @@ pub(crate) async fn notifications(
     .bind(person.id)
     .bind(page.before)
     .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     Ok(Json(rows))
 }
 
@@ -364,7 +358,7 @@ pub(crate) async fn read_notifications(
     person: Person,
     State(state): State<App>,
     Json(input): Json<ReadNotifications>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, Error> {
     sqlx::query(
         "UPDATE notification SET read_at = now()
          WHERE recipient=$1 AND read_at IS NULL AND ($2::uuid[] IS NULL OR id = ANY($2))",
@@ -372,9 +366,8 @@ pub(crate) async fn read_notifications(
     .bind(&person.id)
     .bind(input.ids)
     .execute(&state.db)
-    .await
-    .map_err(db_error)?;
-    events::publish(&state.db, Event::read(&person.id, None)).await.map_err(db_error)?;
+    .await?;
+    events::publish(&state.db, Event::read(&person.id, None)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -389,7 +382,7 @@ pub(crate) async fn replies(
     State(state): State<App>,
     Path((id, root)): Path<(Uuid, Uuid)>,
     Query(window): Query<ThreadWindow>,
-) -> Result<Json<Vec<Message>>, StatusCode> {
+) -> Result<Json<Vec<Message>>, Error> {
     let rows: Vec<Message> = sqlx::query_as(&format!(
         "SELECT {MESSAGE}
          FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id AND cm.subject=$1
@@ -402,10 +395,9 @@ pub(crate) async fn replies(
     .bind(root)
     .bind(window.from)
     .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     if rows.is_empty() {
-        return Err(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND.into());
     }
     Ok(Json(rows))
 }
@@ -415,16 +407,15 @@ pub(crate) async fn read_thread(
     person: Person,
     State(state): State<App>,
     Path((id, root)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, Error> {
     let member: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
             .bind(id)
             .bind(&person.id)
             .fetch_one(&state.db)
-            .await
-            .map_err(db_error)?;
+            .await?;
     if !member {
-        return Err(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND.into());
     }
     sqlx::query(
         "UPDATE notification SET read_at = now()
@@ -435,9 +426,8 @@ pub(crate) async fn read_thread(
     .bind(id)
     .bind(root)
     .execute(&state.db)
-    .await
-    .map_err(db_error)?;
-    events::publish(&state.db, Event::read(&person.id, Some(id))).await.map_err(db_error)?;
+    .await?;
+    events::publish(&state.db, Event::read(&person.id, Some(id))).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -455,10 +445,10 @@ pub(crate) async fn react(
     State(state): State<App>,
     Path((id, message)): Path<(Uuid, Uuid)>,
     Json(input): Json<React>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, Error> {
     let emoji = input.emoji.trim();
     if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(char::is_whitespace) {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS (
@@ -469,20 +459,18 @@ pub(crate) async fn react(
     .bind(id)
     .bind(&person.id)
     .fetch_one(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     if !allowed {
-        return Err(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND.into());
     }
     let query = if input.active {
         "INSERT INTO reaction (message_id, subject, emoji) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING"
     } else {
         "DELETE FROM reaction WHERE message_id = $1 AND subject = $2 AND emoji = $3"
     };
-    let changed =
-        sqlx::query(query).bind(message).bind(person.id).bind(emoji).execute(&state.db).await.map_err(db_error)?;
+    let changed = sqlx::query(query).bind(message).bind(person.id).bind(emoji).execute(&state.db).await?;
     if changed.rows_affected() > 0 {
-        events::publish(&state.db, Event::reaction(id, message)).await.map_err(db_error)?;
+        events::publish(&state.db, Event::reaction(id, message)).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }

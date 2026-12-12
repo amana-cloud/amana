@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use crate::error::Error;
 use crate::events::{self, Event};
 use crate::{App, Person};
 
@@ -47,22 +48,17 @@ pub(crate) struct Page {
     pub before: Option<Uuid>,
 }
 
-pub(crate) fn db_error(error: sqlx::Error) -> StatusCode {
-    eprintln!("Timu database error: {error}");
-    StatusCode::SERVICE_UNAVAILABLE
-}
-
 pub(crate) async fn list(
     person: Person,
     State(state): State<App>,
     Query(page): Query<Page>,
-) -> Result<Json<Vec<Conversation>>, StatusCode> {
+) -> Result<Json<Vec<Conversation>>, Error> {
     let rows = sqlx::query_as(
         "SELECT c.id, c.kind, c.name, c.directory_group_id, c.visibility, c.owner_subject,
                 ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\") AS members
          FROM conversation c JOIN conversation_member m ON m.conversation_id=c.id
          WHERE m.subject=$1 AND ($2::uuid IS NULL OR c.id < $2) ORDER BY c.id DESC LIMIT 50"
-    ).bind(person.id).bind(page.before).fetch_all(&state.db).await.map_err(db_error)?;
+    ).bind(person.id).bind(page.before).fetch_all(&state.db).await?;
     Ok(Json(rows))
 }
 
@@ -70,13 +66,13 @@ pub(crate) async fn open(
     person: Person,
     State(state): State<App>,
     Json(input): Json<Open>,
-) -> Result<(StatusCode, Json<Conversation>), StatusCode> {
+) -> Result<(StatusCode, Json<Conversation>), Error> {
     let (kind, name, visibility, owner_subject, mut members) = match input {
         Open::Direct { members } => ("direct", None, Visibility::Private, None, members),
         Open::Channel { name, visibility, members } => {
             let name = name.trim();
             if name.is_empty() || name.len() > 255 || name.contains('\0') {
-                return Err(StatusCode::BAD_REQUEST);
+                return Err(StatusCode::BAD_REQUEST.into());
             }
             ("channel", Some(name.to_owned()), visibility, Some(person.id.clone()), members)
         }
@@ -85,27 +81,26 @@ pub(crate) async fn open(
     members.sort();
     members.dedup();
     if kind == "direct" && members.len() < 2 {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     validate_members(&person, &members)?;
 
-    let mut tx = state.db.begin().await.map_err(db_error)?;
+    let mut tx = state.db.begin().await?;
     if kind == "direct" {
         // Serialize opens of the same participant set, including simultaneous opens by different people.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(array_to_json($1::text[])::text, 0))")
             .bind(&members)
             .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
+            .await?;
         let existing = sqlx::query_scalar(
             "SELECT c.id FROM conversation c JOIN conversation_member mine ON mine.conversation_id=c.id
              WHERE mine.subject=$1 AND c.kind='direct'
                AND ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\")=$2
              ORDER BY c.id LIMIT 1"
-        ).bind(&person.id).bind(&members).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        ).bind(&person.id).bind(&members).fetch_optional(&mut *tx).await?;
         if let Some(id) = existing {
             let row = conversation(&mut tx, id).await?;
-            tx.commit().await.map_err(db_error)?;
+            tx.commit().await?;
             return Ok((StatusCode::OK, Json(row)));
         }
     }
@@ -117,24 +112,22 @@ pub(crate) async fn open(
     .bind(visibility)
     .bind(&owner_subject)
     .fetch_one(&mut *tx)
-    .await
-    .map_err(db_error)?;
+    .await?;
     sqlx::query("INSERT INTO conversation_member(conversation_id,subject) SELECT $1, unnest($2::text[])")
         .bind(id)
         .bind(&members)
         .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
+        .await?;
     let row = conversation(&mut tx, id).await?;
-    events::publish(&mut *tx, Event::conversation(id)).await.map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    events::publish(&mut *tx, Event::conversation(id)).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-fn validate_members(person: &Person, members: &[String]) -> Result<(), StatusCode> {
+fn validate_members(person: &Person, members: &[String]) -> Result<(), Error> {
     let directory: std::collections::HashSet<_> = person.colleagues.iter().map(|user| &user.id).collect();
     if members.iter().any(|id| id != &person.id && !directory.contains(id)) {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     Ok(())
 }
@@ -149,7 +142,7 @@ pub(crate) async fn discover(
     person: Person,
     State(state): State<App>,
     Query(page): Query<Page>,
-) -> Result<Json<Vec<PublicChannel>>, StatusCode> {
+) -> Result<Json<Vec<PublicChannel>>, Error> {
     let rows = sqlx::query_as(
         "SELECT id, name FROM conversation c WHERE visibility='public'
          AND NOT EXISTS (SELECT FROM conversation_member WHERE conversation_id=c.id AND subject=$1)
@@ -158,43 +151,40 @@ pub(crate) async fn discover(
     .bind(person.id)
     .bind(page.before)
     .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     Ok(Json(rows))
 }
 
-async fn conversation(db: &mut PgConnection, id: Uuid) -> Result<Conversation, StatusCode> {
-    sqlx::query_as(
+async fn conversation(db: &mut PgConnection, id: Uuid) -> Result<Conversation, Error> {
+    Ok(sqlx::query_as(
         "SELECT id, kind, name, directory_group_id, visibility, owner_subject,
          ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\") AS members
          FROM conversation c WHERE id=$1",
-    ).bind(id).fetch_one(db).await.map_err(db_error)
+    ).bind(id).fetch_one(db).await?)
 }
 
 pub(crate) async fn join(
     person: Person,
     State(state): State<App>,
     Path(id): Path<Uuid>,
-) -> Result<Json<Conversation>, StatusCode> {
-    let mut tx = state.db.begin().await.map_err(db_error)?;
+) -> Result<Json<Conversation>, Error> {
+    let mut tx = state.db.begin().await?;
     sqlx::query("SELECT id FROM conversation WHERE id=$1 AND visibility='public' FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
+        .await?
         .ok_or(StatusCode::NOT_FOUND)?;
     let joined =
         sqlx::query("INSERT INTO conversation_member(conversation_id,subject) VALUES($1,$2) ON CONFLICT DO NOTHING")
             .bind(id)
             .bind(person.id)
             .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
+            .await?;
     if joined.rows_affected() > 0 {
-        events::publish(&mut *tx, Event::conversation(id)).await.map_err(db_error)?;
+        events::publish(&mut *tx, Event::conversation(id)).await?;
     }
     let row = conversation(&mut tx, id).await?;
-    tx.commit().await.map_err(db_error)?;
+    tx.commit().await?;
     Ok(Json(row))
 }
 
@@ -211,9 +201,9 @@ pub(crate) async fn manage(
     State(state): State<App>,
     Path(id): Path<Uuid>,
     Json(input): Json<ChannelSettings>,
-) -> Result<Json<Conversation>, StatusCode> {
+) -> Result<Json<Conversation>, Error> {
     validate_members(&person, &input.add_members)?;
-    let mut tx = state.db.begin().await.map_err(db_error)?;
+    let mut tx = state.db.begin().await?;
     sqlx::query(
         "UPDATE conversation SET visibility=coalesce($3, visibility) WHERE id=$1 AND kind='channel' AND owner_subject=$2 RETURNING id",
     )
@@ -221,8 +211,7 @@ pub(crate) async fn manage(
     .bind(person.id)
     .bind(input.visibility)
     .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_error)?
+    .await?
     .ok_or(StatusCode::NOT_FOUND)?;
     sqlx::query(
         "INSERT INTO conversation_member(conversation_id,subject) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING",
@@ -230,10 +219,9 @@ pub(crate) async fn manage(
     .bind(id)
     .bind(input.add_members)
     .execute(&mut *tx)
-    .await
-    .map_err(db_error)?;
-    events::publish(&mut *tx, Event::conversation(id)).await.map_err(db_error)?;
+    .await?;
+    events::publish(&mut *tx, Event::conversation(id)).await?;
     let row = conversation(&mut tx, id).await?;
-    tx.commit().await.map_err(db_error)?;
+    tx.commit().await?;
     Ok(Json(row))
 }

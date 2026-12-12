@@ -17,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
 
-use crate::conversations::db_error;
+use crate::error::Error;
 use crate::{App, Person};
 
 /// The largest file, in bytes.
@@ -56,30 +56,29 @@ pub(crate) async fn upload(
     Query(upload): Query<Upload>,
     headers: HeaderMap,
     body: Bytes,
-) -> Result<(StatusCode, Json<Attachment>), StatusCode> {
+) -> Result<(StatusCode, Json<Attachment>), Error> {
     let files = state.files.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let name = file_name(&upload.name).ok_or(StatusCode::BAD_REQUEST)?;
     let content_type = content_type(headers.get(header::CONTENT_TYPE));
     if body.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     let member: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
             .bind(id)
             .bind(&person.id)
             .fetch_one(&state.db)
-            .await
-            .map_err(db_error)?;
+            .await?;
     if !member {
-        return Err(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND.into());
     }
     if let Some(clamd) = &files.clamd {
         match scan(clamd, &body).await {
             Ok(Verdict::Clean) => {}
-            Ok(Verdict::Infected) => return Err(StatusCode::UNPROCESSABLE_ENTITY),
+            Ok(Verdict::Infected) => return Err(StatusCode::UNPROCESSABLE_ENTITY.into()),
             Err(error) => {
                 eprintln!("Timu: antivirus at {clamd}: {error}");
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
+                return Err(StatusCode::SERVICE_UNAVAILABLE.into());
             }
         }
     }
@@ -93,12 +92,11 @@ pub(crate) async fn upload(
     .bind(&content_type)
     .bind(body.len() as i64)
     .fetch_one(&state.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     if let Err(error) = files.store.put(&key(attachment.id), PutPayload::from_bytes(body)).await {
         eprintln!("Timu: storing attachment {}: {error}", attachment.id);
         let _ = sqlx::query("DELETE FROM attachment WHERE id=$1").bind(attachment.id).execute(&state.db).await;
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
+        return Err(StatusCode::SERVICE_UNAVAILABLE.into());
     }
     Ok((StatusCode::CREATED, Json(attachment)))
 }
@@ -108,7 +106,7 @@ pub(crate) async fn download(
     person: Person,
     State(state): State<App>,
     Path((id, attachment)): Path<(Uuid, Uuid)>,
-) -> Result<Response, StatusCode> {
+) -> Result<Response, Error> {
     let files = state.files.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let (name, content_type): (String, String) = sqlx::query_as(
         "SELECT a.name, a.content_type FROM attachment a
@@ -119,8 +117,7 @@ pub(crate) async fn download(
     .bind(id)
     .bind(&person.id)
     .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?
+    .await?
     .ok_or(StatusCode::NOT_FOUND)?;
     let object = files.store.get(&key(attachment)).await.map_err(|error| {
         eprintln!("Timu: reading attachment {attachment}: {error}");

@@ -132,17 +132,16 @@ pub(crate) async fn typing(
     State(state): State<App>,
     axum::extract::Path(id): axum::extract::Path<Uuid>,
     axum::Json(input): axum::Json<Typing>,
-) -> Result<axum::http::StatusCode, axum::http::StatusCode> {
+) -> Result<axum::http::StatusCode, crate::error::Error> {
     use axum::http::StatusCode;
     let member: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
             .bind(id)
             .bind(&person.id)
             .fetch_one(&state.db)
-            .await
-            .map_err(crate::conversations::db_error)?;
+            .await?;
     if !member {
-        return Err(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND.into());
     }
     publish(
         &state.db,
@@ -154,8 +153,7 @@ pub(crate) async fn typing(
             ..Event::conversation(id)
         },
     )
-    .await
-    .map_err(crate::conversations::db_error)?;
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
