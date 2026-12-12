@@ -212,12 +212,13 @@ pub(crate) struct Invitation {
     id: Uuid,
     conversation_id: Uuid,
     caller: String,
-    expires_at_ms: i64,
+    #[serde(rename = "expires_at_ms", serialize_with = "crate::view::as_millis")]
+    expires_at: time::OffsetDateTime,
 }
 
 pub(crate) async fn incoming(person: Person, State(app): State<App>) -> Result<Json<Vec<Invitation>>, Error> {
     let rows = sqlx::query_as(
-        "SELECT c.id, c.conversation_id, i.caller, (extract(epoch from i.expires_at)*1000)::bigint AS expires_at_ms
+        "SELECT c.id, c.conversation_id, i.caller, i.expires_at
         FROM call_invitation i JOIN active_call c ON c.id=i.call_id
         JOIN conversation_member m ON m.conversation_id=c.conversation_id AND m.subject=i.recipient
         WHERE i.recipient=$1 AND i.expires_at>now() ORDER BY i.expires_at",
