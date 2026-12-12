@@ -33,12 +33,12 @@ pub(crate) struct Files {
     pub(crate) clamd: Option<String>,
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(Clone, Debug, PartialEq, Serialize, FromRow)]
 pub(crate) struct Attachment {
-    id: Uuid,
-    name: String,
-    content_type: String,
-    size: i64,
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) content_type: String,
+    pub(crate) size: i64,
 }
 
 #[derive(Deserialize)]

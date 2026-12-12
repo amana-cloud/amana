@@ -4,6 +4,7 @@ mod conversations;
 mod error;
 mod events;
 mod messages;
+mod view;
 
 use std::{env, sync::Arc, time::Duration};
 

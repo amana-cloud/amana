@@ -8,6 +8,7 @@ use crate::attachments::MAX_PER_MESSAGE;
 use crate::conversations::{Page, member_of};
 use crate::error::Error;
 use crate::events::{self, Event};
+use crate::view::{self, COLUMNS, Message, Row};
 use crate::{App, Person};
 
 #[derive(Deserialize)]
@@ -23,46 +24,6 @@ pub(crate) struct NewMessage {
     #[serde(default)]
     attachments: Vec<Uuid>,
 }
-
-#[derive(Serialize, FromRow)]
-pub(crate) struct Message {
-    id: Uuid,
-    conversation_id: Uuid,
-    author_subject: String,
-    body: String,
-    parent_id: Option<Uuid>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    quote: Option<serde_json::Value>,
-    created_at_ms: i64,
-    /// Of a message with a thread: how many replies, and when the last one came.
-    reply_count: i64,
-    last_reply_at_ms: Option<i64>,
-    /// `[{"emoji":"👍","subjects":["…"]}]`, in the order the emojis were first put.
-    reactions: serde_json::Value,
-    /// `[{"id","name","content_type","size"}]`, in the order they were sent.
-    attachments: serde_json::Value,
-}
-
-/// The columns of a message as the API shows it, from `m`, its thread counted.
-const MESSAGE: &str = "m.id, m.conversation_id, m.author_subject, convert_from(m.body, 'UTF8') AS body, m.parent_id,
-    (SELECT json_build_object('id', q.id, 'author_subject', q.author_subject, 'excerpt',
-        coalesce(nullif(left(convert_from(q.body, 'UTF8'), 160), ''),
-            (SELECT name FROM attachment WHERE message_id=q.id ORDER BY id LIMIT 1), ''))
-        FROM message q WHERE q.id=m.reply_to_id AND q.conversation_id=m.conversation_id) AS quote,
-    floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms,
-    (SELECT count(*) FROM message r WHERE r.parent_id = m.id) AS reply_count,
-    (SELECT floor(extract(epoch FROM max(r.created_at)) * 1000)::bigint FROM message r WHERE r.parent_id = m.id)
-        AS last_reply_at_ms,
-    coalesce((
-        SELECT json_agg(json_build_object('emoji', emoji, 'subjects', subjects) ORDER BY first)
-        FROM (SELECT emoji, array_agg(subject ORDER BY created_at) AS subjects, min(created_at) AS first
-              FROM reaction WHERE message_id = m.id GROUP BY emoji) g
-    ), '[]'::json) AS reactions,
-    coalesce((
-        SELECT json_agg(json_build_object('id', a.id, 'name', a.name, 'content_type', a.content_type, 'size', a.size)
-                        ORDER BY a.id)
-        FROM attachment a WHERE a.message_id = m.id
-    ), '[]'::json) AS attachments";
 
 pub(crate) async fn send(
     person: Person,
@@ -152,10 +113,9 @@ pub(crate) async fn send(
         }
     })?
     .ok_or(StatusCode::NOT_FOUND)?;
-    let message = sqlx::query_as(&format!("SELECT {MESSAGE} FROM message m WHERE m.id = $1"))
-        .bind(sent)
-        .fetch_one(&mut *tx)
-        .await?;
+    let row: Row =
+        sqlx::query_as(&format!("SELECT {COLUMNS} FROM message WHERE id = $1")).bind(sent).fetch_one(&mut *tx).await?;
+    let message = view::show(&mut tx, vec![row]).await?.remove(0);
     events::publish(&mut *tx, Event::message(id, sent, input.parent_id)).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(message)))
@@ -211,16 +171,16 @@ pub(crate) async fn history(
 ) -> Result<Json<Vec<Message>>, Error> {
     member_of(&state.db, id, &person.id).await?;
     // The conversation itself: replies stay in their threads, counted on the message they answer.
-    let rows = sqlx::query_as(&format!(
-        "SELECT {MESSAGE} FROM message m
-         WHERE m.conversation_id=$1 AND m.parent_id IS NULL AND ($2::uuid IS NULL OR m.id < $2)
-         ORDER BY m.id DESC LIMIT 50"
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM message
+         WHERE conversation_id=$1 AND parent_id IS NULL AND ($2::uuid IS NULL OR id < $2)
+         ORDER BY id DESC LIMIT 50"
     ))
     .bind(id)
     .bind(page.before)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows))
+    Ok(Json(view::show(&mut *state.db.acquire().await?, rows).await?))
 }
 
 #[derive(Deserialize)]
@@ -371,11 +331,11 @@ pub(crate) async fn replies(
     Query(window): Query<ThreadWindow>,
 ) -> Result<Json<Vec<Message>>, Error> {
     member_of(&state.db, id, &person.id).await?;
-    let rows: Vec<Message> = sqlx::query_as(&format!(
-        "SELECT {MESSAGE} FROM message m
-         WHERE m.conversation_id=$1 AND (m.id=$2 OR (m.parent_id=$2 AND ($3::uuid IS NULL OR m.id >= $3)))
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM message
+         WHERE conversation_id=$1 AND (id=$2 OR (parent_id=$2 AND ($3::uuid IS NULL OR id >= $3)))
            AND EXISTS (SELECT FROM message WHERE id=$2 AND conversation_id=$1 AND parent_id IS NULL)
-         ORDER BY m.id LIMIT 500"
+         ORDER BY id LIMIT 500"
     ))
     .bind(id)
     .bind(root)
@@ -385,7 +345,7 @@ pub(crate) async fn replies(
     if rows.is_empty() {
         return Err(StatusCode::NOT_FOUND.into());
     }
-    Ok(Json(rows))
+    Ok(Json(view::show(&mut *state.db.acquire().await?, rows).await?))
 }
 
 /// The thread was seen: its notifications are read (the conversation's marker stays where it is).
