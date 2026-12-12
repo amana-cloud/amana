@@ -30,6 +30,8 @@ const ISSUER = KEYCLOAK_PORT
   : ISSUERD_PORT && `http://issuerd.localhost:${ISSUERD_PORT}/realms/amana`;
 
 const french = { locale: 'fr-FR', timezoneId: 'Europe/Paris' };
+/** How many app tests run at once on a developer's machine; CI keeps its own count. */
+const APP_WORKERS = CI ? undefined : 4;
 // The tests compute days and times on the runner: in the browser's zone, wherever they run (CI is UTC).
 process.env.TZ = french.timezoneId;
 
@@ -57,9 +59,11 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
     { name: 'site-mobile', testDir: 'e2e/site', use: { ...devices['Pixel 7'] } },
-    // The app on the fixtures, in the real stack: an account per test, side by side.
-    { name: 'app', testDir: 'e2e/app', use: { ...devices['Desktop Chrome'], ...french } },
-    { name: 'app-mobile', testDir: 'e2e/app', use: { ...devices['Pixel 7'], ...french } },
+    // The app on the fixtures, in the real stack: an account per test, side by side. A few at a time
+    // off CI: the stack's sync service answers its API one request at a time, and many more tests
+    // at once than CI runs wait on it past their timeouts.
+    { name: 'app', testDir: 'e2e/app', workers: APP_WORKERS, use: { ...devices['Desktop Chrome'], ...french } },
+    { name: 'app-mobile', testDir: 'e2e/app', workers: APP_WORKERS, use: { ...devices['Pixel 7'], ...french } },
     // Real accounts share one mailbox server: one test at a time, the files in turn too
     // (fullyParallel only orders the tests of a file; test:e2e:stack runs one worker).
     { name: 'stack', testDir: 'e2e/stack', fullyParallel: false, use: { ...devices['Desktop Chrome'], ...french } },

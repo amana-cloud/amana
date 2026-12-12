@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, asUser, JMAP_URL, mailAccounts, PROVIDER_URL, providerAdmin } from '../stack/stack';
+import { asUser, JMAP_URL, mailAccounts, PROVIDER_URL, providerAdmin, token } from '../stack/stack';
 
 /**
  * The fixtures: real mail (.eml) and what the mailbox holds, loaded into a real account of the
@@ -71,13 +71,17 @@ export async function ensurePerson(username: string, name = 'Moi'): Promise<Pers
   throw new Error(`No mailbox for ${username}: is the sync service running?`);
 }
 
-/** The person, once the sync service's directory has them: it makes the mailbox before. */
+/**
+ * The person, once the sync service's directory has them: it makes the mailbox before. Asked with
+ * one token, once a second: the sync service answers its API one request at a time.
+ */
 async function inDirectory(person: Person): Promise<Person> {
-  for (let tries = 0; tries < 120; tries++) {
-    if ((await api(person.username, '/api/me')).status === 200) {
+  const authorization = `Bearer ${await token(person.username)}`;
+  for (let tries = 0; tries < 60; tries++) {
+    if ((await fetch('http://127.0.0.1:5317/api/me', { headers: { authorization } })).ok) {
       return person;
     }
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 1_000));
   }
   throw new Error(`${person.username} is not in the sync service's directory`);
 }
