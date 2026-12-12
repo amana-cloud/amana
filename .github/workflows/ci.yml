@@ -2,7 +2,8 @@
 # mobile app (types, lint, unit tests), the Rust workspace (format, lint, tests), and the app
 # against the development stack in Docker, without the antivirus (docker-compose.ci.yml), in
 # Chromium: on the fixtures (client/e2e/app) and on the development accounts (client/e2e/stack),
-# each job with a stack of its own.
+# each job with a stack of its own. The images of the Rust services are built once, from the
+# layers of earlier runs when their sources did not change, and shared by both jobs.
 name: CI
 
 on:
@@ -138,15 +139,53 @@ jobs:
           PGPASSWORD: model-test
         run: psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f timu/setup.sql -f timu/setup.sql -f timu/tests/model.sql
 
-  stack:
+  images:
     needs: changes
     if: needs.changes.outputs.stack == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      # Every layer is cached (mode=max), the build stage's too: unchanged sources skip cargo.
+      - name: Build the chat service
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: timu/Dockerfile
+          tags: amana-timu:ci
+          load: true
+          cache-from: type=gha,scope=timu
+          cache-to: type=gha,scope=timu,mode=max
+      - name: Build the sync service
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: sync/Dockerfile
+          tags: amana-sync:ci
+          load: true
+          cache-from: type=gha,scope=sync
+          cache-to: type=gha,scope=sync,mode=max
+      - run: docker save amana-timu:ci amana-sync:ci -o images.tar
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: images
+          path: images.tar
+          retention-days: 1
+
+  stack:
+    needs: [changes, images]
+    if: needs.changes.outputs.stack == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: images
       - name: Start the stack
-        run: docker compose -f compose.yaml -f docker-compose.ci.yml up -d --build
+        run: |
+          docker load -i images.tar
+          docker compose -f compose.yaml -f docker-compose.ci.yml up -d --no-build
       - name: Wait for the sync service, then seed the mail
         # The seed signs in with the mail server, which takes tokens once the sync set it up.
         run: |
@@ -176,14 +215,19 @@ jobs:
           retention-days: 7
 
   app:
-    needs: changes
+    needs: [changes, images]
     if: needs.changes.outputs.stack == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: images
       - name: Start the stack
-        run: docker compose -f compose.yaml -f docker-compose.ci.yml up -d --build
+        run: |
+          docker load -i images.tar
+          docker compose -f compose.yaml -f docker-compose.ci.yml up -d --no-build
       - name: Wait for the sync service
         # The tests' accounts get their mailbox from the sync, once it set the mail server up.
         run: |
