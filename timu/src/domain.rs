@@ -1,0 +1,124 @@
+//! Timu's rules, apart from the database: who hears of a message, what a reply may quote, how far
+//! the read marker moves, who opens a file. Handlers read what a rule needs, ask it, then write
+//! what it decided.
+
+use uuid::Uuid;
+
+use crate::conversations::Kind;
+
+/// Why a member hears of a new message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Notice {
+    /// The message names them with @.
+    Mention,
+    /// They wrote in the thread it answers, or the message it quotes.
+    Reply,
+    /// It came in one of their direct conversations.
+    Direct,
+}
+
+impl Notice {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Notice::Mention => "mention",
+            Notice::Reply => "reply",
+            Notice::Direct => "direct",
+        }
+    }
+}
+
+/// Who hears of a new message, and why. A member named with @ is told of a mention; one who wrote
+/// in the thread it answers or the message it quotes, of a reply; in a direct conversation, every
+/// other member hears of it. Its author never does, and nobody outside the conversation.
+pub(crate) fn who_hears(
+    author: &str,
+    conversation: Kind,
+    members: &[String],
+    mentions: &[String],
+    involved: &[String],
+) -> Vec<(String, Notice)> {
+    members
+        .iter()
+        .filter(|member| *member != author)
+        .filter_map(|member| {
+            let notice = if mentions.contains(member) {
+                Notice::Mention
+            } else if involved.contains(member) {
+                Notice::Reply
+            } else if conversation == Kind::Direct {
+                Notice::Direct
+            } else {
+                return None;
+            };
+            Some((member.clone(), notice))
+        })
+        .collect()
+}
+
+/// A reply quotes a message from where it is posted: in a thread, its first message or one of its
+/// replies; outside threads, another message outside threads.
+pub(crate) fn may_quote(posted_in: Option<Uuid>, quoted: Uuid, quoted_thread: Option<Uuid>) -> bool {
+    quoted_thread == posted_in || Some(quoted) == posted_in
+}
+
+/// A file sent to a conversation, as far as who may use it goes.
+pub(crate) struct File<'a> {
+    pub(crate) uploader: &'a str,
+    /// Whether a message carries it.
+    pub(crate) sent: bool,
+}
+
+/// A message carries only its author's own files, not sent with another message.
+pub(crate) fn may_carry(author: &str, file: &File) -> bool {
+    !file.sent && file.uploader == author
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_mention_comes_first_then_a_reply_then_a_direct_message() {
+        let members = names(&["alice", "lea", "paul", "zoe"]);
+        let heard = who_hears("alice", Kind::Direct, &members, &names(&["lea", "alice"]), &names(&["lea", "paul"]));
+        assert_eq!(
+            heard,
+            [("lea".into(), Notice::Mention), ("paul".into(), Notice::Reply), ("zoe".into(), Notice::Direct)]
+        );
+    }
+
+    #[test]
+    fn in_a_channel_only_those_named_or_involved_hear() {
+        let members = names(&["alice", "lea", "paul"]);
+        assert_eq!(
+            who_hears("alice", Kind::Channel, &members, &names(&["zoe"]), &names(&["paul", "alice"])),
+            [("paul".into(), Notice::Reply)]
+        );
+        assert!(who_hears("alice", Kind::Channel, &members, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_reply_quotes_from_where_it_is_posted() {
+        let (root, reply, other) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        // In the thread of `root`: its first message, or a reply in it.
+        assert!(may_quote(Some(root), root, None));
+        assert!(may_quote(Some(root), reply, Some(root)));
+        assert!(!may_quote(Some(root), other, None));
+        assert!(!may_quote(Some(root), reply, Some(other)));
+        // Outside threads: another message outside threads.
+        assert!(may_quote(None, other, None));
+        assert!(!may_quote(None, reply, Some(root)));
+    }
+
+    #[test]
+    fn a_file_not_sent_yet_is_its_uploaders_alone() {
+        let unsent = File { uploader: "lea", sent: false };
+        let sent = File { uploader: "lea", sent: true };
+        assert!(may_carry("lea", &unsent));
+        assert!(!may_carry("paul", &unsent) && !may_carry("lea", &sent));
+    }
+}

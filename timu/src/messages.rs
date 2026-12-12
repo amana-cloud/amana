@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
 use crate::conversations::{Page, Visibility, member_of};
+use crate::domain::{self, File};
 use crate::error::Error;
 use crate::events::{self, Event};
 use crate::view::{self, COLUMNS, Message, Row};
@@ -45,67 +46,66 @@ pub(crate) async fn send(
         return Err(StatusCode::BAD_REQUEST.into());
     }
     let mut tx = state.db.begin().await?;
-    if !input.attachments.is_empty() {
-        // The author's own files, sent to this conversation and carried by no message yet.
-        let free: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM attachment
-             WHERE id = ANY($1) AND conversation_id = $2 AND uploader_subject = $3 AND message_id IS NULL
-             FOR UPDATE",
-        )
-        .bind(&input.attachments)
+    let kind = member_of(&mut *tx, id, &person.id).await?;
+    // The files it carries: in this conversation, and the author's own, not sent yet.
+    let files: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT uploader_subject, message_id IS NOT NULL FROM attachment
+         WHERE id = ANY($1) AND conversation_id = $2 FOR UPDATE",
+    )
+    .bind(&input.attachments)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let carried = files.iter().all(|(uploader, sent)| domain::may_carry(&person.id, &File { uploader, sent: *sent }));
+    if files.len() != input.attachments.len() || !carried {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
+    // The message it quotes, if any, and from where.
+    let quoted = match input.reply_to_id {
+        None => None,
+        Some(quoted) => {
+            let found: Option<(Option<Uuid>, String)> =
+                sqlx::query_as("SELECT parent_id, author_subject FROM message WHERE id = $1 AND conversation_id = $2")
+                    .bind(quoted)
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            match found {
+                Some((thread, author)) if domain::may_quote(input.parent_id, quoted, thread) => Some(author),
+                _ => return Err(StatusCode::NOT_FOUND.into()),
+            }
+        }
+    };
+    // Who is involved: those who wrote in the thread it answers, and the author of what it quotes.
+    let mut involved: Vec<String> = match input.parent_id {
+        None => Vec::new(),
+        Some(root) => {
+            sqlx::query_scalar(
+                "SELECT author_subject FROM message WHERE conversation_id = $1 AND (id = $2 OR parent_id = $2)",
+            )
+            .bind(id)
+            .bind(root)
+            .fetch_all(&mut *tx)
+            .await?
+        }
+    };
+    involved.extend(quoted);
+    let members: Vec<String> = sqlx::query_scalar("SELECT subject FROM conversation_member WHERE conversation_id = $1")
         .bind(id)
-        .bind(&person.id)
         .fetch_all(&mut *tx)
         .await?;
-        if free.len() != input.attachments.len() {
-            return Err(StatusCode::BAD_REQUEST.into());
-        }
-    }
-    // One statement: the message, a notification for each member it concerns (named with @, in
-    // the thread it answers, or in a direct conversation), and the author's own read marker.
+    let heard = domain::who_hears(&person.id, kind, &members, &input.mentions, &involved);
+
     let sent: Uuid = sqlx::query_scalar(
-        "WITH quoted AS (
-             SELECT author_subject FROM message WHERE conversation_id=$1 AND id=$7
-             AND (parent_id IS NOT DISTINCT FROM $4::uuid OR id=$4)
-         ), thread AS (
-             -- Who wrote in the thread a reply goes to: its author and those who answered.
-             SELECT author_subject AS subject FROM message
-             WHERE $4::uuid IS NOT NULL AND conversation_id = $1 AND (id = $4 OR parent_id = $4)
-             UNION ALL SELECT author_subject FROM quoted
-         ), sent AS (
-             INSERT INTO message (conversation_id, author_subject, body, parent_id, reply_to_id)
-             SELECT conversation_id, subject, $3, $4, $7 FROM conversation_member WHERE conversation_id=$1 AND subject=$2
-             AND ($7::uuid IS NULL OR EXISTS (SELECT FROM quoted))
-             RETURNING id, conversation_id
-         ), notified AS (
-             INSERT INTO notification (recipient, kind, conversation_id, message_id)
-             SELECT cm.subject,
-                    CASE WHEN cm.subject = ANY($5) THEN 'mention'
-                         WHEN cm.subject IN (SELECT subject FROM thread) THEN 'reply'
-                         ELSE 'direct' END,
-                    sent.conversation_id, sent.id
-             FROM sent
-             JOIN conversation c ON c.id = sent.conversation_id
-             JOIN conversation_member cm ON cm.conversation_id = sent.conversation_id
-             WHERE cm.subject <> $2
-               AND (cm.subject = ANY($5) OR c.kind = 'direct' OR cm.subject IN (SELECT subject FROM thread))
-         ), seen AS (
-             UPDATE conversation_member SET last_read = (SELECT id FROM sent)
-             WHERE conversation_id=$1 AND subject=$2 AND EXISTS (SELECT FROM sent)
-         ), carried AS (
-             UPDATE attachment SET message_id = (SELECT id FROM sent)
-             WHERE id = ANY($6) AND EXISTS (SELECT FROM sent)
-         )
-         SELECT id FROM sent",
+        "INSERT INTO message (conversation_id, author_subject, body, parent_id, reply_to_id)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(id)
     .bind(&person.id)
     .bind(input.body.as_bytes())
     .bind(input.parent_id)
-    .bind(&input.mentions)
-    .bind(&input.attachments)
     .bind(input.reply_to_id)
-    .fetch_optional(&mut *tx)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|error| {
         if error.as_database_error().is_some_and(|e| e.is_foreign_key_violation()) {
@@ -114,8 +114,31 @@ pub(crate) async fn send(
         } else {
             Error::from(error)
         }
-    })?
-    .ok_or(StatusCode::NOT_FOUND)?;
+    })?;
+    let (recipients, notices): (Vec<String>, Vec<&str>) =
+        heard.into_iter().map(|(subject, notice)| (subject, notice.as_str())).unzip();
+    sqlx::query(
+        "INSERT INTO notification (recipient, kind, conversation_id, message_id)
+         SELECT unnest($1::text[]), unnest($2::text[]), $3, $4",
+    )
+    .bind(&recipients)
+    .bind(&notices)
+    .bind(id)
+    .bind(sent)
+    .execute(&mut *tx)
+    .await?;
+    // Its author has seen it.
+    sqlx::query("UPDATE conversation_member SET last_read = $3 WHERE conversation_id = $1 AND subject = $2")
+        .bind(id)
+        .bind(&person.id)
+        .bind(sent)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE attachment SET message_id = $1 WHERE id = ANY($2)")
+        .bind(sent)
+        .bind(&input.attachments)
+        .execute(&mut *tx)
+        .await?;
     let row: Row =
         sqlx::query_as(&format!("SELECT {COLUMNS} FROM message WHERE id = $1")).bind(sent).fetch_one(&mut *tx).await?;
     let message = view::show(&mut tx, vec![row]).await?.remove(0);
