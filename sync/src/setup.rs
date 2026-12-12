@@ -54,6 +54,17 @@ fn reload_if_pending(pending: &mut bool, reload: impl FnOnce() -> Result<()>) ->
 /// whatever it was issued or exchanged for.
 const UNSCOPED_TOKENS: &str = "reject";
 
+/// The clients whose tokens the mail server accepts: the web app's, and agents' when they are let
+/// in (`OIDC_AGENT_AUDIENCE`). Agents' tokens carry the mail server's scopes they were granted.
+fn accepted_audiences(config: &Config) -> Value {
+    let mut audiences = serde_json::Map::new();
+    audiences.insert(config.oidc.audience.clone(), json!(true));
+    if let Some(agent) = &config.oidc.agent_audience {
+        audiences.insert(agent.clone(), json!(true));
+    }
+    Value::Object(audiences)
+}
+
 /// The mail server's OIDC directory for the issuer, as `trust_identity_provider` finds it.
 #[derive(Debug, PartialEq)]
 enum OidcDirectory {
@@ -108,7 +119,7 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
                 "issuerUrl": config.oidc.issuer,
                 "claimUsername": "preferred_username",
                 "usernameDomain": config.domain,
-                "acceptedAudiences": { config.oidc.audience.as_str(): true },
+                "acceptedAudiences": accepted_audiences(config),
                 "unscopedTokens": UNSCOPED_TOKENS,
             });
             let results = stalwart
@@ -124,6 +135,18 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
     };
     // A directory set up before the apps asked for the mail server's scopes took unscoped tokens.
     let current = directories.iter().find(|d| d["id"] == directory_id.as_str());
+    // Agents let in or turned away since: the audiences follow the configuration.
+    let audiences = accepted_audiences(config);
+    if current.is_some_and(|d| d["acceptedAudiences"] != audiences) {
+        stalwart.call(json!([["x:Directory/set", {
+            "accountId": account_id,
+            "update": { directory_id.as_str(): { "acceptedAudiences": audiences } },
+        }, "a"]]))?;
+        changed = true;
+        let names: Vec<&str> =
+            audiences.as_object().map(|a| a.keys().map(String::as_str).collect()).unwrap_or_default();
+        println!("+ mail server: accepts tokens issued to {}", names.join(", "));
+    }
     if current.is_some_and(|d| d["unscopedTokens"] != UNSCOPED_TOKENS) {
         stalwart.call(json!([["x:Directory/set", {
             "accountId": account_id,
