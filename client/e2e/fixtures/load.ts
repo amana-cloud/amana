@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { asUser, JMAP_URL, mailAccounts, PROVIDER_URL, providerAdmin } from '../stack/stack';
+import { api, asUser, JMAP_URL, mailAccounts, PROVIDER_URL, providerAdmin } from '../stack/stack';
 
 /**
  * The fixtures: real mail (.eml) and what the mailbox holds, loaded into a real account of the
@@ -36,12 +36,13 @@ const ROLES = { inbox: 'inbox', archive: 'archive', sent: 'sent', drafts: 'draft
 
 /**
  * A test account of its own, made once and kept: in the identity provider with a password that
- * needs no change, then its mailbox, made by the sync service.
+ * needs no change, then its mailbox, made by the sync service, and the sync service's directory,
+ * which its colleagues, the administration and the chat read.
  */
 export async function ensurePerson(username: string, name = 'Moi'): Promise<Person> {
   const person = { username, email: `${username}@amana.test`, name };
   if ((await mailAccounts()).some((a) => a.name === username)) {
-    return person;
+    return inDirectory(person);
   }
   const headers = { ...(await providerAdmin()), 'content-type': 'application/json' };
   const response = await fetch(`${PROVIDER_URL}/admin/realms/amana/users`, {
@@ -61,11 +62,22 @@ export async function ensurePerson(username: string, name = 'Moi'): Promise<Pers
   }
   for (let tries = 0; tries < 120; tries++) {
     if ((await mailAccounts()).some((a) => a.name === username)) {
-      return person;
+      return inDirectory(person);
     }
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`No mailbox for ${username}: is the sync service running?`);
+}
+
+/** The person, once the sync service's directory has them: it makes the mailbox before. */
+async function inDirectory(person: Person): Promise<Person> {
+  for (let tries = 0; tries < 120; tries++) {
+    if ((await api(person.username, '/api/me')).status === 200) {
+      return person;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`${person.username} is not in the sync service's directory`);
 }
 
 /** The date of Monday of this week (or of the week of `at`) plus `n` days, in the zone, as YYYYMMDD. */

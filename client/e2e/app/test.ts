@@ -1,15 +1,51 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { ensurePerson, type Person, refillMail } from '../fixtures/load';
-import { signIn } from '../stack/stack';
+import { removeLeftovers, removeUserAndTheirs, signIn } from '../stack/stack';
 
 /**
- * The app against the real stack, on the fixtures (e2e/fixtures): each worker has a test account
- * of its own, put back as the fixture mail has it before each test that opens the mailbox.
- * Workers do not share an account, so they run side by side. E2E_ACCOUNTS names the accounts
- * (`e2e` by default: e2e-0, e2e-1…), for runs that share a stack.
+ * The app against the real stack, on the fixtures (e2e/fixtures): each test has a test account of
+ * its own, made for it and removed after it with the accounts it made, so that nothing a test does,
+ * nor anything still on its way when it ends, reaches another. A worker makes the account of its
+ * next test while the current one runs. E2E_ACCOUNTS starts their names (`e2e` by default), for
+ * runs that share a stack.
  */
 
 const PREFIX = process.env.E2E_ACCOUNTS ?? 'e2e';
+/** The run's name (playwright.config.ts), shared by its workers. */
+const RUN = process.env.E2E_RUN ?? Date.now().toString(36);
+/** Starts a new name for each start of a worker in the run, a retry's included. */
+const START = Date.now().toString(36);
+
+/** The accounts of one worker's tests, each made while the test before runs. */
+class Accounts {
+  private made = 0;
+  private next: Promise<Person> | null = null;
+
+  constructor(private readonly prefix: string) {}
+
+  /** An account for the test starting, and the next one begun. */
+  take(): Promise<Person> {
+    const taken = this.next ?? this.make();
+    this.next = this.make();
+    return taken;
+  }
+
+  /** The account made for a test that did not come. */
+  async close() {
+    const left = await this.next?.catch(() => null);
+    this.next = null;
+    if (left) {
+      await removeUserAndTheirs(left.username);
+    }
+  }
+
+  private make(): Promise<Person> {
+    const made = ensurePerson(`${this.prefix}-${this.made++}`);
+    // Awaited by the test that takes it, or by close.
+    made.catch(() => {});
+    return made;
+  }
+}
 
 /** The app, signed in as the worker's account, on its fixture mailbox. */
 export class Mailbox {
@@ -75,11 +111,29 @@ export class Mailbox {
   }
 }
 
-export const test = base.extend<{ mailbox: Mailbox }, { person: Person }>({
-  person: [
+export const test = base.extend<{ mailbox: Mailbox; person: Person }, { accounts: Accounts }>({
+  accounts: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the fixtures a fixture uses from its first argument.
-    async ({}, use, worker) => use(await ensurePerson(`${PREFIX}-${worker.parallelIndex}`)),
+    async ({}, use, worker) => {
+      // What earlier runs left; the run's own accounts are other workers'. "run" sets these
+      // accounts apart from the stack tests' (e2e-team, e2e-call-first…), which stay.
+      await removeLeftovers(`${PREFIX}-run`, (name) => name.startsWith(`${PREFIX}-run${RUN}-`));
+      const prefix = `${PREFIX}-run${RUN}-${worker.parallelIndex}-${START}`;
+      const accounts = new Accounts(prefix);
+      await use(accounts);
+      await accounts.close();
+      // Mailboxes made again for the worker's removed accounts.
+      await removeLeftovers(`${prefix}-`, () => false);
+    },
     { scope: 'worker', timeout: 90_000 },
+  ],
+  person: [
+    async ({ accounts }, use) => {
+      const person = await accounts.take();
+      await use(person);
+      await removeUserAndTheirs(person.username);
+    },
+    { timeout: 90_000 },
   ],
   mailbox: async ({ page, person }, use) => {
     await refillMail(person);

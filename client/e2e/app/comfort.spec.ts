@@ -1,27 +1,18 @@
 import type { Page } from '@playwright/test';
 import { joinGroup, leaveGroup } from '../fixtures/groups';
-import { resetSettings } from '../fixtures/settings';
 import { test as base, expect, type Mailbox } from './signed-in';
 
 /**
- * The person sends as the support team too: a member of its group, with its shared mailbox. Their
- * settings are put back before each test.
+ * The person sends as the support team too: a member of its group, with its shared mailbox.
  */
-const test = base.extend<{ settings: undefined }, { support: undefined }>({
-  settings: [
-    async ({ person }, use) => {
-      await resetSettings(person);
-      await use(undefined);
-    },
-    { auto: true },
-  ],
+const test = base.extend<{ support: undefined }>({
   support: [
     async ({ person }, use) => {
       await joinGroup(person, 'support');
       await use(undefined);
       await leaveGroup(person, 'support');
     },
-    { scope: 'worker', auto: true, timeout: 90_000 },
+    { auto: true, timeout: 90_000 },
   ],
 });
 

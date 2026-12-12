@@ -1,24 +1,16 @@
 import type { Locator } from '@playwright/test';
 import { joinGroup, leaveGroup } from '../fixtures/groups';
-import { resetSettings } from '../fixtures/settings';
 import { test as base, expect, type Mailbox } from './signed-in';
 
 /** The person, with no filter yet, in the support team: its shared mailbox is theirs too. */
-const test = base.extend<{ settings: undefined }, { support: undefined }>({
-  settings: [
-    async ({ person }, use) => {
-      await resetSettings(person);
-      await use(undefined);
-    },
-    { auto: true },
-  ],
+const test = base.extend<{ support: undefined }>({
   support: [
     async ({ person }, use) => {
       await joinGroup(person, 'support');
       await use(undefined);
       await leaveGroup(person, 'support');
     },
-    { scope: 'worker', auto: true, timeout: 90_000 },
+    { auto: true, timeout: 90_000 },
   ],
 });
 

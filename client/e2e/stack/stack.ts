@@ -67,6 +67,31 @@ export async function removeUser(username: string) {
   await removeMailAccount(username);
 }
 
+/**
+ * Removes the test accounts whose names start with `start` and that `kept` does not cover: users a
+ * run left behind, and mailboxes the sync service made again for users removed during one of its
+ * rounds (it keeps a mailbox whose person is gone).
+ */
+export async function removeLeftovers(start: string, kept: (name: string) => boolean) {
+  const left = (name?: string) => Boolean(name?.startsWith(start)) && !kept(name ?? '');
+  await removeFromProvider('users', `search=${encodeURIComponent(start)}&max=1000`, (u) => left(u.username));
+  for (const account of (await mailAccounts()).filter((a) => left(a.name))) {
+    await stalwartAdmin([['x:Account/set', { destroy: [account.id] }, 'd']]);
+  }
+}
+
+/**
+ * Removes a test's account and those the test made after it, named `<username>-…` (a colleague, a
+ * team), from the identity provider, then their mailboxes.
+ */
+export async function removeUserAndTheirs(username: string) {
+  const theirs = (name?: string) => name === username || Boolean(name?.startsWith(`${username}-`));
+  await removeFromProvider('users', `search=${encodeURIComponent(username)}&max=1000`, (u) => theirs(u.username));
+  for (const account of (await mailAccounts()).filter((a) => theirs(a.name))) {
+    await stalwartAdmin([['x:Account/set', { destroy: [account.id] }, 'd']]);
+  }
+}
+
 /** Removes a group a test added, and the mailbox the mail server keeps after it. */
 export async function removeGroup(name: string) {
   await removeFromProvider('groups', `search=${encodeURIComponent(name)}`, (g) => g.name === name);
@@ -126,11 +151,15 @@ export async function autoReply(username: string): Promise<{ isEnabled: boolean;
 async function removeFromProvider(
   collection: 'users' | 'groups',
   query: string,
-  wanted: (item: { name?: string }) => boolean = () => true,
+  wanted: (item: { name?: string; username?: string }) => boolean = () => true,
 ) {
   const headers = await providerAdmin();
   const url = `${PROVIDER_URL}/admin/realms/amana/${collection}`;
-  const found = (await (await fetch(`${url}?${query}`, { headers })).json()) as { id: string; name?: string }[];
+  const found = (await (await fetch(`${url}?${query}`, { headers })).json()) as {
+    id: string;
+    name?: string;
+    username?: string;
+  }[];
   for (const { id } of found.filter(wanted)) {
     await fetch(`${url}/${id}`, { method: 'DELETE', headers });
   }
