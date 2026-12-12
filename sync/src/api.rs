@@ -55,10 +55,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::auth::{Claims, Rejection, Verifier};
+use crate::auth::{Claims, Verifier};
 use crate::departure::DepartureLock;
 use crate::directory::{Delegation, Departure, Directory, DirectoryProvider, NewUser, Refusal, is_date};
 use crate::dns::{DnsRecord, Published, Resolver, compare, parse_zone};
+use crate::gate::{Gate, Provider};
 use crate::http::{Result, now};
 use crate::outbound::{Outbound, Refused};
 use crate::plan::mailbox_name;
@@ -71,7 +72,7 @@ const ADMIN_ROLE: &str = "amana-admin";
 /// Request bodies are small JSON objects.
 const MAX_BODY: usize = 64 * 1024;
 
-type Reply = (u16, Value);
+pub(crate) type Reply = (u16, Value);
 
 /// A mailbox, as the mail server has it: storage in bytes (no limit when none is set), and the
 /// local parts of its other addresses.
@@ -130,8 +131,10 @@ pub trait MailServer: Send {
 
 pub struct Api {
     departures: DepartureLock,
-    verifier: Verifier,
-    directory: Box<dyn DirectoryProvider>,
+    /// Tokens, whether their holder is enabled, and what every signed-in person reads.
+    gate: Arc<Gate>,
+    /// The identity provider, for the changes the admin routes make; shared with the gate.
+    provider: Provider,
     /// Mail domain: a group's shared mailbox is `name@domain`.
     domain: String,
     /// Wakes the sync after a change.
@@ -244,7 +247,14 @@ impl Api {
     ) -> Self {
         let resolver = Arc::from(resolver);
         let outbound = Outbound::new();
-        Self { departures: DepartureLock::default(), verifier, directory, domain, wake, mail, resolver, outbound }
+        let provider: Provider = Arc::new(std::sync::Mutex::new(directory));
+        let gate = Arc::new(Gate::new(verifier, provider.clone(), domain.clone()));
+        Self { departures: DepartureLock::default(), gate, provider, domain, wake, mail, resolver, outbound }
+    }
+
+    /// The identity provider, for one call.
+    fn provider(&self) -> std::sync::MutexGuard<'_, Box<dyn DirectoryProvider>> {
+        self.provider.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Serves in the background. Connections are handled concurrently; the routes, which call the
@@ -290,10 +300,13 @@ impl Api {
         if let Some(reply) = health(method, path) {
             return reply;
         }
+        if let Some(reply) = self.gate.answer(method, path, authorization, now) {
+            return reply;
+        }
         if path.trim_end_matches('/') == "/api/instance" {
             // What an app given only this server's address needs to sign in.
             return if *method == Method::GET {
-                (200, json!({ "issuer": self.verifier.issuer(), "clientId": self.verifier.audience() }))
+                (200, json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() }))
             } else {
                 not_allowed(&[Method::GET])
             };
@@ -306,24 +319,6 @@ impl Api {
             ["api", "admin", "users", _, "password"] => &[Method::POST],
             ["api", "admin", "users", _, "delegates"] => &[Method::PUT],
             ["api", "admin", "users", _, "departure"] => &[Method::PUT, Method::DELETE],
-            ["api", "me"] => {
-                if *method != Method::GET {
-                    return not_allowed(&[Method::GET]);
-                }
-                return match self.signed_in(authorization, now) {
-                    Ok(claims) => self.me(&claims),
-                    Err(denied) => denied,
-                };
-            }
-            ["api", "directory"] => {
-                if *method != Method::GET {
-                    return not_allowed(&[Method::GET]);
-                }
-                return match self.signed_in(authorization, now) {
-                    Ok(_) => self.organization(),
-                    Err(denied) => denied,
-                };
-            }
             ["api", "me", "profile"] | ["api", "profiles", _] => {
                 let own = segments[1] == "me";
                 let allowed: &[Method] = if own { &[Method::GET, Method::PUT] } else { &[Method::GET] };
@@ -336,7 +331,7 @@ impl Api {
                 };
                 if *method == Method::GET {
                     let id = if own { &claims.subject } else { segments[2] };
-                    return self.directory.profile(id).map(|p| (200, p)).unwrap_or_else(refused("user"));
+                    return self.provider().profile(id).map(|p| (200, p)).unwrap_or_else(refused("user"));
                 }
                 let result = parse(body).and_then(|p: Profile| {
                     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -352,7 +347,7 @@ impl Api {
                             return Err(invalid("expected a JPEG thumbnail"));
                         }
                     }
-                    self.directory
+                    self.provider()
                         .set_profile(&claims.subject, p.first.trim(), p.last.trim(), p.photo.as_deref())
                         .map(|()| (204, Value::Null))
                         .map_err(refused("user"))
@@ -395,7 +390,7 @@ impl Api {
                     return Err((409, json!({ "error": "you cannot disable your own account" })));
                 }
                 let _guard = self.departures.lock().map_err(mail_failed)?;
-                self.directory.set_enabled(id, update.enabled).map_err(refused("user")).map(|()| (204, Value::Null))
+                self.provider().set_enabled(id, update.enabled).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
             (Method::PUT, [.., id, "departure"]) => parse(body).and_then(|d: DepartureBody| {
                 if *id == claims.subject {
@@ -411,7 +406,7 @@ impl Api {
                 if password.is_empty() {
                     return Err(invalid("a password is required"));
                 }
-                self.directory.reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
+                self.provider().reset_password(id, &password).map_err(refused("user")).map(|()| (204, Value::Null))
             }),
             (Method::GET, [.., "domains"]) => return self.domains(),
             (Method::GET, [.., id, "check"]) => return self.check_domain(id).resolve(),
@@ -423,10 +418,10 @@ impl Api {
             (Method::PUT, [.., "storage", id]) => parse(body).and_then(|Limit { limit }| self.set_limit(id, limit)),
             (Method::POST, [.., "groups"]) => parse(body).and_then(|new| self.create_group(new)),
             (Method::DELETE, [.., "groups", id]) => {
-                self.directory.delete_group(id).map_err(refused("group")).map(|()| (204, Value::Null))
+                self.provider().delete_group(id).map_err(refused("group")).map(|()| (204, Value::Null))
             }
             (_, [.., "groups", group, "members", user]) => self
-                .directory
+                .provider()
                 .set_member(group, user, *method == Method::PUT)
                 .map_err(refused("user or group"))
                 .map(|()| (204, Value::Null)),
@@ -437,74 +432,22 @@ impl Api {
 
     /// After a change that went through, wakes the sync so the mail server follows.
     fn woken(&self, reply: Reply) -> Reply {
-        if (200..300).contains(&reply.0)
-            && let Some(wake) = &self.wake
-        {
-            let _ = wake.send(());
+        if (200..300).contains(&reply.0) {
+            // What it changed is read again by the next person who asks.
+            self.gate.forget();
+            if let Some(wake) = &self.wake {
+                let _ = wake.send(());
+            }
         }
         reply
     }
 
     /// The person's own page: their colleagues (to delegate to) and delegates.
-    fn me(&mut self, claims: &Claims) -> Reply {
-        let directory = match self.directory.directory() {
-            Ok(directory) => directory,
-            Err(error) => return provider_failed(error),
-        };
-        let Some(me) = directory.users.iter().find(|u| u.id == claims.subject) else {
-            return (404, json!({ "error": "you are not in the directory" }));
-        };
-        let mut colleagues: Vec<_> = directory.users.iter().filter(|u| u.enabled && u.id != me.id).collect();
-        colleagues.sort_by(|a, b| a.username.cmp(&b.username));
-        (
-            200,
-            json!({
-                "id": me.id,
-                "colleagues": colleagues.iter().map(|u| json!({
-                    "id": u.id,
-                    "username": u.username,
-                    "firstName": u.first_name,
-                    "lastName": u.last_name,
-                    "hasPhoto": u.has_photo,
-                })).collect::<Vec<_>>(),
-                "delegates": delegates_json(&me.delegates),
-            }),
-        )
-    }
-
-    /// Who everyone may write to: the people still here and the groups' shared mailboxes, each with its
-    /// address, sorted by name. Nothing else of the directory (no roles, delegates or departures).
-    fn organization(&mut self) -> Reply {
-        let directory = match self.directory.directory() {
-            Ok(directory) => directory,
-            Err(error) => return provider_failed(error),
-        };
-        let domain = &self.domain;
-        let address = |name: &str| mailbox_name(name).map(|local| format!("{local}@{domain}"));
-        let entry = |id: &str, name: String, email: String| json!({ "id": id, "name": name, "email": email });
-        let mut people: Vec<Value> = directory
-            .users
-            .iter()
-            .filter(|u| u.enabled)
-            .filter_map(|u| {
-                let name = [u.first_name.as_deref(), u.last_name.as_deref()].into_iter().flatten().collect::<Vec<_>>();
-                let name = if name.is_empty() { u.username.clone() } else { name.join(" ") };
-                Some(entry(&u.id, name, address(&u.username)?))
-            })
-            .collect();
-        let mut groups: Vec<Value> =
-            directory.groups.iter().filter_map(|g| Some(entry(&g.id, g.name.clone(), address(&g.name)?))).collect();
-        let by_name = |a: &Value, b: &Value| a["name"].as_str().cmp(&b["name"].as_str());
-        people.sort_by(by_name);
-        groups.sort_by(by_name);
-        (200, json!({ "people": people, "groups": groups }))
-    }
-
     /// A person leaves: access cut at once, their mail handed to a successor until the purge, an
     /// automatic reply on their address. The sync purges the mailbox and the account after the date.
     fn plan_departure(&mut self, id: &str, body: DepartureBody) -> std::result::Result<Reply, Reply> {
         let _guard = self.departures.lock().map_err(mail_failed)?;
-        let directory = self.directory.directory().map_err(provider_failed)?;
+        let directory = self.provider().directory().map_err(provider_failed)?;
         if !directory.users.iter().any(|u| u.id == id) {
             return Err((404, json!({ "error": "no such user" })));
         }
@@ -529,19 +472,19 @@ impl Api {
         if reply.is_some() && !has_mailbox {
             return Err((409, json!({ "error": "the mailbox does not exist yet" })));
         }
-        self.directory.set_enabled(id, false).map_err(refused("user"))?;
+        self.provider().set_enabled(id, false).map_err(refused("user"))?;
         let delegates: Vec<Delegation> =
             body.successor.into_iter().map(|to| Delegation { to, until: Some(body.purge_on.clone()) }).collect();
-        self.directory.set_delegates(id, &delegates).map_err(refused("user"))?;
+        self.provider().set_delegates(id, &delegates).map_err(refused("user"))?;
         // Only schedule irreversible cleanup once the handover has been configured.
-        self.directory.set_departure(id, Some(&departure)).map_err(refused("user"))?;
+        self.provider().set_departure(id, Some(&departure)).map_err(refused("user"))?;
         Ok((204, Value::Null))
     }
 
     /// They stay after all: access back, no successor, no automatic reply.
     fn cancel_departure(&mut self, id: &str) -> std::result::Result<Reply, Reply> {
         let _guard = self.departures.lock().map_err(mail_failed)?;
-        let directory = self.directory.directory().map_err(provider_failed)?;
+        let directory = self.provider().directory().map_err(provider_failed)?;
         let Some(user) = directory.users.iter().find(|u| u.id == id) else {
             return Err((404, json!({ "error": "no such user" })));
         };
@@ -551,16 +494,16 @@ impl Api {
             return Err((404, json!({ "error": "no departure is planned for this person", "reason": "none" })));
         }
         // Stop the purge first, even if restoring access later fails.
-        self.directory.set_departure(id, None).map_err(refused("user"))?;
-        self.directory.set_delegates(id, &[]).map_err(refused("user"))?;
+        self.provider().set_departure(id, None).map_err(refused("user"))?;
+        self.provider().set_delegates(id, &[]).map_err(refused("user"))?;
         self.mail.set_auto_reply(id, None).map_err(mail_failed)?;
-        self.directory.set_enabled(id, true).map_err(refused("user"))?;
+        self.provider().set_enabled(id, true).map_err(refused("user"))?;
         Ok((204, Value::Null))
     }
 
     /// Delegations must name other people of the directory, and end today at the earliest.
     fn set_delegates(&mut self, user_id: &str, wanted: Vec<DelegateBody>) -> std::result::Result<Reply, Reply> {
-        let directory = self.directory.directory().map_err(provider_failed)?;
+        let directory = self.provider().directory().map_err(provider_failed)?;
         if !directory.users.iter().any(|u| u.id == user_id) {
             return Err((404, json!({ "error": "no such user" })));
         }
@@ -587,11 +530,12 @@ impl Api {
             delegates.retain(|d| d.to != id);
             delegates.push(Delegation { to: id, until });
         }
-        self.directory.set_delegates(user_id, &delegates).map_err(refused("user")).map(|()| (204, Value::Null))
+        self.provider().set_delegates(user_id, &delegates).map_err(refused("user")).map(|()| (204, Value::Null))
     }
 
     fn listing(&mut self, claims: &Claims) -> Reply {
-        match self.directory.directory() {
+        let read = self.provider().directory();
+        match read {
             Ok(directory) => {
                 // Without the mail server, the directory still shows: storage reads as unknown.
                 let mailboxes = self.mail.mailboxes().unwrap_or_else(|error| {
@@ -633,7 +577,7 @@ impl Api {
             last_name: name(new.last_name),
             password: new.password,
         };
-        match self.directory.create_user(&user) {
+        match self.provider().create_user(&user) {
             Ok(id) => Ok((201, json!({ "id": id, "address": email }))),
             Err(Refusal::Conflict) => Err((409, json!({ "error": "this username is already taken" }))),
             Err(refusal) => Err(refused("user")(refusal)),
@@ -679,7 +623,7 @@ impl Api {
         if aliases.len() > MAX_ALIASES {
             return Err(invalid(&format!("at most {MAX_ALIASES} aliases")));
         }
-        let directory = self.directory.directory().map_err(provider_failed)?;
+        let directory = self.provider().directory().map_err(provider_failed)?;
         let named = |name: &str, other: &str| mailbox_name(other).as_deref() == Some(name);
         let taken = aliases.iter().filter_map(|a| a.strip_suffix(&format!("@{primary}"))).find(|alias| {
             directory.users.iter().any(|u| named(alias, &u.username))
@@ -769,7 +713,7 @@ impl Api {
     /// A new person's or group's name becomes an address on the main domain: refused when a person,
     /// a group, a mailbox kept from before or another mailbox's alias already answers there.
     fn free_address(&mut self, name: &str) -> std::result::Result<(), Reply> {
-        let directory = self.directory.directory().map_err(provider_failed)?;
+        let directory = self.provider().directory().map_err(provider_failed)?;
         let named = |other: &str| mailbox_name(other).as_deref() == Some(name);
         if directory.groups.iter().any(|g| named(&g.name)) || directory.users.iter().any(|u| named(&u.username)) {
             return Err((409, json!({ "error": "this name is already taken", "reason": "taken" })));
@@ -793,7 +737,7 @@ impl Api {
         })?;
         self.free_address(&name)?;
         let address = format!("{name}@{}", self.domain);
-        match self.directory.create_group(&name) {
+        match self.provider().create_group(&name) {
             Ok(id) => Ok((201, json!({ "id": id, "address": address }))),
             Err(Refusal::Conflict) => Err((409, json!({ "error": "this name is already taken", "reason": "taken" }))),
             Err(refusal) => Err(refused("group")(refusal)),
@@ -809,31 +753,10 @@ impl Api {
         Ok(claims)
     }
 
-    /// Lets through a valid token, from someone the directory still has and has not disabled: a
+    /// Lets through a valid token, from someone the identity provider has and has not disabled: a
     /// token outlives a departure by its lifetime, and must not carry on acting for its holder.
     fn signed_in(&mut self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
-        let claims = self.token(authorization, now)?;
-        let directory = self.directory.directory().map_err(provider_failed)?;
-        if !directory.users.iter().any(|u| u.id == claims.subject && u.enabled) {
-            return Err((403, json!({ "error": "this account is disabled", "reason": "disabled" })));
-        }
-        Ok(claims)
-    }
-
-    /// A valid token, without asking the directory whether its holder is still enabled: for the
-    /// routes that read nothing of the person's, called many times a page (a message's images).
-    fn token(&self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
-        let token = authorization
-            .and_then(|value| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")))
-            .ok_or((401, json!({ "error": "a bearer token is required" })))?;
-        let claims = self.verifier.verify(token.trim(), now).map_err(|rejection| match rejection {
-            Rejection::Invalid(reason) => (401, json!({ "error": format!("token refused: {reason}") })),
-            Rejection::Unavailable(error) => {
-                eprintln!("api: signing keys: {error}");
-                (503, json!({ "error": "the identity provider's keys could not be read" }))
-            }
-        })?;
-        Ok(claims)
+        self.gate.signed_in(authorization, now)
     }
 }
 
@@ -869,11 +792,11 @@ impl Answer {
     }
 }
 
-fn delegates_json(delegates: &[Delegation]) -> Value {
+pub(crate) fn delegates_json(delegates: &[Delegation]) -> Value {
     json!(delegates.iter().map(|d| json!({ "id": d.to, "until": d.until })).collect::<Vec<_>>())
 }
 
-fn provider_failed(error: crate::http::Error) -> Reply {
+pub(crate) fn provider_failed(error: crate::http::Error) -> Reply {
     eprintln!("api: identity provider: {error}");
     (502, json!({ "error": "the identity provider did not answer" }))
 }
@@ -901,7 +824,8 @@ async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) 
     let outbound = api.outbound.clone();
     let server_name = api.domain.clone();
     let calendar = relay.clone().map(crate::calendar::Calendar::new);
-    let shared = Shared { api: Arc::new(Mutex::new(api)), relay, outbound, calendar };
+    let gate = api.gate.clone();
+    let shared = Shared { api: Arc::new(Mutex::new(api)), gate, relay, outbound, calendar };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
     // Amana's own database: the account devices, its tables brought up to date before serving.
     if let Ok(url) = std::env::var("AMANA_DATABASE_URL") {
@@ -919,6 +843,8 @@ async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) 
 #[derive(Clone)]
 struct Shared {
     api: Arc<Mutex<Api>>,
+    /// Answers without the API: tokens, whether their holder is enabled, what everyone reads.
+    gate: Arc<Gate>,
     relay: Option<Relay>,
     outbound: Outbound,
     /// Reads the calendars through the relay, with the person's own token.
@@ -927,8 +853,8 @@ struct Shared {
 
 async fn device_owner(State(shared): State<Shared>, mut request: Request, next: axum::middleware::Next) -> Response {
     let authorization = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let mut api = shared.api.lock_owned().await;
-    let claims = tokio::task::spawn_blocking(move || api.signed_in(authorization.as_deref(), now())).await;
+    let gate = shared.gate.clone();
+    let claims = tokio::task::spawn_blocking(move || gate.signed_in(authorization.as_deref(), now())).await;
     match claims {
         Ok(Ok(claims)) => {
             request.extensions_mut().insert(amana_devices::Subject(claims.subject));
@@ -1000,9 +926,9 @@ async fn outbound(shared: Shared, allowed: Method, request: Request) -> Response
         return response(not_allowed(&[allowed]));
     }
     let authorization = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let api = shared.api.lock_owned().await;
+    let gate = shared.gate.clone();
     // Signing keys may have to be fetched: on a blocking thread.
-    let checked = tokio::task::spawn_blocking(move || api.token(authorization.as_deref(), now()).map(|_| ())).await;
+    let checked = tokio::task::spawn_blocking(move || gate.token(authorization.as_deref(), now()).map(|_| ())).await;
     match checked {
         Ok(Ok(())) => {}
         Ok(Err(denied)) => return response(denied),
@@ -1065,7 +991,7 @@ pub(crate) fn response((status, reply): Reply) -> Response {
     response
 }
 
-fn not_allowed(allowed: &[Method]) -> Reply {
+pub(crate) fn not_allowed(allowed: &[Method]) -> Reply {
     let names: Vec<_> = allowed.iter().map(|m| m.as_str()).collect();
     (405, json!({ "error": format!("only {} is allowed", names.join(" or ")) }))
 }
@@ -1130,6 +1056,7 @@ fn listing(directory: &Directory, domain: &str, mailboxes: &HashMap<String, Mail
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex};
 
@@ -1142,13 +1069,17 @@ mod tests {
 
     /// The directory, or none when the provider is down, and every change asked of it.
     struct Fake {
-        directory: Option<Directory>,
+        /// Shared with the test, which may change it while the API runs.
+        directory: Arc<Mutex<Option<Directory>>>,
         changes: Arc<Mutex<Vec<String>>>,
+        /// How many times the whole directory was read.
+        reads: Arc<AtomicUsize>,
     }
 
     impl DirectoryProvider for Fake {
         fn directory(&mut self) -> Result<Directory> {
-            match &self.directory {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            match &*self.directory.lock().unwrap() {
                 Some(d) => Ok(Directory { users: d.users.clone(), groups: d.groups.clone() }),
                 None => Err("down".into()),
             }
@@ -1163,7 +1094,8 @@ mod tests {
 
     impl Fake {
         fn record(&mut self, change: String) -> Change {
-            let Some(directory) = &self.directory else { return Err(Refusal::Failed("down".into())) };
+            let held = self.directory.lock().unwrap();
+            let Some(directory) = &*held else { return Err(Refusal::Failed("down".into())) };
             let known =
                 |id: &str| directory.users.iter().any(|u| u.id == id) || directory.groups.iter().any(|g| g.id == id);
             if change.split(' ').skip(1).take_while(|w| !w.starts_with('=')).any(|id| !known(id)) {
@@ -1176,7 +1108,13 @@ mod tests {
 
     impl DirectoryAdmin for Fake {
         fn create_user(&mut self, user: &NewUser) -> Change<String> {
-            if self.directory.as_ref().is_some_and(|d| d.users.iter().any(|u| u.username == user.username)) {
+            if self
+                .directory
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|d| d.users.iter().any(|u| u.username == user.username))
+            {
                 return Err(Refusal::Conflict);
             }
             if user.password.len() < 8 {
@@ -1197,6 +1135,11 @@ mod tests {
         }
         fn profile(&mut self, id: &str) -> Change<Value> {
             Ok(json!({ "firstName": id, "lastName": "", "photo": null }))
+        }
+        fn enabled(&mut self, id: &str) -> Change<bool> {
+            let held = self.directory.lock().unwrap();
+            let directory = held.as_ref().ok_or_else(|| Refusal::Failed("down".into()))?;
+            directory.users.iter().find(|u| u.id == id).map(|u| u.enabled).ok_or(Refusal::NotFound)
         }
         fn set_profile(&mut self, id: &str, first: &str, last: &str, photo: Option<&str>) -> Change {
             self.record(format!("profile {id} ={first} {last} photo={}", photo.is_some()))
@@ -1336,6 +1279,9 @@ mod tests {
         signer: Signer,
         changes: Arc<Mutex<Vec<String>>>,
         woken: mpsc::Receiver<()>,
+        /// The provider's directory, to change while the API runs.
+        directory: Arc<Mutex<Option<Directory>>>,
+        reads: Arc<AtomicUsize>,
     }
 
     impl Setup {
@@ -1344,7 +1290,9 @@ mod tests {
             let signer = Signer::new();
             let changes = Arc::new(Mutex::new(Vec::new()));
             let (wake, woken) = mpsc::channel();
-            let fake = Fake { directory, changes: changes.clone() };
+            let directory = Arc::new(Mutex::new(directory));
+            let reads = Arc::new(AtomicUsize::new(0));
+            let fake = Fake { directory: directory.clone(), changes: changes.clone(), reads: reads.clone() };
             let api = Api::new(
                 signer.verifier(ISSUER, "amana-web"),
                 Box::new(fake),
@@ -1353,7 +1301,7 @@ mod tests {
                 Box::new(Mail(directory_up.then(|| changes.clone()))),
                 Box::new(Dns),
             );
-            Self { api, signer, changes, woken }
+            Self { api, signer, changes, woken, directory, reads }
         }
 
         /// As the admin u2.
@@ -1709,6 +1657,56 @@ mod tests {
         assert!(setup.changes().is_empty());
     }
 
+    /// A token of `subject`, with no role.
+    fn bearer_of(signer: &Signer, subject: &str) -> String {
+        let payload = json!({ "iss": ISSUER, "aud": "amana-web", "exp": NOW + 300, "sub": subject });
+        format!("Bearer {}", signer.token(&payload))
+    }
+
+    #[test]
+    fn a_person_disabled_is_refused_at_once_though_the_directory_was_read_before() {
+        let mut setup = Setup::new(Some(directory()));
+        let token = bearer_of(&setup.signer, "u2");
+        assert_eq!(setup.api.respond(&Method::GET, "/api/me", Some(&token), b"", NOW).0, 200);
+        let disable = |setup: &Setup| {
+            let mut held = setup.directory.lock().unwrap();
+            held.as_mut().unwrap().users.iter_mut().find(|u| u.id == "u2").unwrap().enabled = false;
+        };
+        disable(&setup);
+        // The copy of the directory still has them enabled: the provider is asked for them alone.
+        let (status, body) = setup.api.respond(&Method::GET, "/api/me", Some(&token), b"", NOW);
+        assert_eq!((status, &body["reason"]), (403, &json!("disabled")));
+        assert_eq!(setup.api.respond(&Method::GET, "/api/directory", Some(&token), b"", NOW).0, 403);
+    }
+
+    #[test]
+    fn the_directory_is_read_once_for_many_requests_and_again_after_a_change() {
+        let mut setup = Setup::new(Some(directory()));
+        let token = bearer_of(&setup.signer, "u2");
+        for path in ["/api/me", "/api/directory", "/api/me", "/api/directory", "/api/me"] {
+            assert_eq!(setup.api.respond(&Method::GET, path, Some(&token), b"", NOW).0, 200, "{path}");
+        }
+        assert_eq!(setup.reads.load(Ordering::SeqCst), 1);
+        // A change made through the API: read again by the next one asking.
+        assert_eq!(setup.admin(Method::PUT, "/api/me/delegates", json!({ "delegates": [] })).0, 204);
+        let before = setup.reads.load(Ordering::SeqCst);
+        assert_eq!(setup.api.respond(&Method::GET, "/api/me", Some(&token), b"", NOW).0, 200);
+        assert_eq!(setup.reads.load(Ordering::SeqCst), before + 1);
+    }
+
+    #[test]
+    fn someone_the_copy_does_not_have_yet_is_looked_for_again() {
+        let mut setup = Setup::new(Some(directory()));
+        let mine = bearer_of(&setup.signer, "u2");
+        assert_eq!(setup.api.respond(&Method::GET, "/api/me", Some(&mine), b"", NOW).0, 200);
+        setup.directory.lock().unwrap().as_mut().unwrap().users.push(user("u3", "nina", &[]));
+        let theirs = bearer_of(&setup.signer, "u3");
+        // Signed in at once: the provider has them. Listed once the copy is a moment old.
+        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        let (status, me) = setup.api.respond(&Method::GET, "/api/me", Some(&theirs), b"", NOW);
+        assert_eq!((status, &me["id"]), (200, &json!("u3")));
+    }
+
     #[test]
     fn a_disabled_person_s_token_no_longer_acts_while_it_lasts() {
         // u2, an admin, has left: disabled, their token still within its lifetime.
@@ -1844,7 +1842,7 @@ mod tests {
 
         /// Relaying /jmap to the mail server at this base URL, if any.
         fn relaying(mail_server: Option<&str>) -> Self {
-            let Setup { mut api, signer, changes, woken } = Setup::new(Some(directory()));
+            let Setup { mut api, signer, changes, woken, .. } = Setup::new(Some(directory()));
             // Remote servers are stand-ins on the loopback.
             api.outbound = Outbound::unguarded();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

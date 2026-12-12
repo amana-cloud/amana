@@ -16,6 +16,7 @@ mod delegation;
 mod departure;
 mod dns;
 mod event;
+mod gate;
 mod outbound;
 mod plan;
 mod recurrence;
