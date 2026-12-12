@@ -76,16 +76,7 @@ async fn download(app: &Router, path: &str, user: &str) -> (StatusCode, HeaderMa
 #[ignore = "requires an empty, disposable TIMU_TEST_DATABASE_URL"]
 async fn conversations_are_private_to_their_members() {
     let db = PgPool::connect(&env::var("TIMU_TEST_DATABASE_URL").unwrap()).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0001_conversations.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0002_channel_visibility.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0003_notifications.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0004_reactions.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0005_attachments.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0006_calls.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0007_call_invitations.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0008_quoted_replies.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0009_members_start_read_in_timu.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../migrations/0010_ring_in_timu.sql")).execute(&db).await.unwrap();
+    migrations::run(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {

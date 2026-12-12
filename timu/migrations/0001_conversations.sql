@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE TABLE conversation (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     kind text NOT NULL CHECK (kind IN ('channel', 'direct')),
@@ -33,5 +31,3 @@ CREATE TABLE message (
     FOREIGN KEY (conversation_id, parent_id) REFERENCES message (conversation_id, root_id)
 );
 CREATE INDEX message_history ON message (conversation_id, id);
-
-COMMIT;

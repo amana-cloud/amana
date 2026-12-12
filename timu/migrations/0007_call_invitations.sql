@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE TABLE call_invitation (
     call_id uuid NOT NULL REFERENCES active_call(id) ON DELETE CASCADE,
     recipient text NOT NULL,
@@ -8,5 +6,3 @@ CREATE TABLE call_invitation (
     PRIMARY KEY (call_id, recipient)
 );
 CREATE INDEX call_invitation_recipient ON call_invitation(recipient, expires_at);
-
-COMMIT;

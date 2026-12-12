@@ -1,5 +1,3 @@
-BEGIN;
-
 -- The last message a member has read: what comes after it is unread.
 ALTER TABLE conversation_member ADD COLUMN last_read uuid;
 
@@ -35,5 +33,3 @@ CREATE INDEX notification_unread ON notification (recipient, conversation_id) WH
 
 -- A thread: the replies to a message, in order.
 CREATE INDEX message_replies ON message (parent_id, id) WHERE parent_id IS NOT NULL;
-
-COMMIT;
