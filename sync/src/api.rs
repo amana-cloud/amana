@@ -902,8 +902,10 @@ async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) 
     let calendar = relay.clone().map(crate::calendar::Calendar::new);
     let shared = Shared { api: Arc::new(Mutex::new(api)), relay, outbound, calendar };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
-    if let Ok(url) = std::env::var("ACCOUNT_DEVICES_DATABASE_URL") {
+    // Amana's own database: the account devices, its tables brought up to date before serving.
+    if let Ok(url) = std::env::var("AMANA_DATABASE_URL") {
         let db = amana_devices::PgPool::connect_lazy(&url)?;
+        amana_devices::migrate(&db).await?;
         let devices = amana_devices::router(db).route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
         app = app.nest("/api/me", devices);
     }
@@ -1869,7 +1871,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires ACCOUNT_DEVICES_DATABASE_URL with the device schema"]
+    #[ignore = "requires AMANA_DATABASE_URL, a disposable database"]
     fn account_devices_work_without_the_chat_service() {
         let served = Served::start();
         let devices = served.url("/api/me/devices");

@@ -19,8 +19,8 @@ paths = {
         "sync/Dockerfile", "crates/devices/*", "timu/*",
     ),
     "sync": ("sync/*", "crates/identity/*", "crates/devices/*", *rust_workspace),
-    "timu": ("crates/devices/*", "timu/*.rs", "timu/Cargo.toml", "timu/Dockerfile", *rust_workspace),
-    "model": ("crates/devices/migrations/*", "timu/migrations/*", "timu/tests/*.sql", "timu/setup.sql"),
+    "timu": ("timu/*.rs", "timu/Cargo.toml", "timu/Dockerfile", *rust_workspace),
+    "model": ("timu/migrations/*", "timu/tests/*.sql", "timu/setup.sql"),
 }
 workflow = {".github/workflows/ci.yml", ".github/scripts/ci-changes.py"}
 

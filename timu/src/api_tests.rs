@@ -86,12 +86,6 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0008_quoted_replies.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0009_members_start_read_in_timu.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/0010_ring_in_timu.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../../crates/devices/migrations/0001_devices.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../../crates/devices/migrations/0002_identity_keys.sql")).execute(&db).await.unwrap();
-    sqlx::raw_sql(include_str!("../../crates/devices/migrations/0003_no_timestamp_trigger.sql"))
-        .execute(&db)
-        .await
-        .unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -116,40 +110,6 @@ async fn conversations_are_private_to_their_members() {
     let service = Arc::new(calls::LiveKit::new("ws://localhost".into(), &host, "test".into(), "test-secret".into()));
     let app = router(&host, db.clone(), Some(files), hub.clone(), Some(service.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-
-    let devices = "/timu/me/devices";
-    let id = "550e8400-e29b-41d4-a716-446655440000";
-    let device = format!("{devices}/{id}");
-    assert_eq!(request(&app, "PUT", &device, "unknown", json!({"name":"Laptop"})).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(request(&app, "PUT", &device, "alice", json!({"name":" "})).await.0, StatusCode::BAD_REQUEST);
-    for name in ["Laptop", " Laptop "] {
-        assert_eq!(request(&app, "PUT", &device, "alice", json!({ "name": name })).await.0, StatusCode::NO_CONTENT);
-    }
-    let renamed: bool = sqlx::query_scalar("SELECT updated_at > created_at FROM device WHERE subject = 'alice'")
-        .fetch_one(&db)
-        .await
-        .unwrap();
-    assert!(renamed, "a device registered again keeps when it was created and tells when it changed");
-    assert_eq!(request(&app, "GET", devices, "lea", Value::Null).await.1, json!([]));
-    assert_eq!(request(&app, "DELETE", &device, "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([{ "id": id, "name": "Laptop" }]));
-    let keys_path = format!("{device}/keys");
-    let keys = json!({"ed25519": "A".repeat(43), "curve25519": "B".repeat(42) + "A"});
-    for _ in 0..2 {
-        assert_eq!(request(&app, "PUT", &keys_path, "alice", keys.clone()).await.0, StatusCode::NO_CONTENT);
-    }
-    assert_eq!(request(&app, "PUT", &keys_path, "lea", keys.clone()).await.0, StatusCode::NOT_FOUND);
-    let mut invalid = keys.clone();
-    invalid["curve25519"] = json!("invalid");
-    assert_eq!(request(&app, "PUT", &keys_path, "alice", invalid).await.0, StatusCode::BAD_REQUEST);
-    let mut replacement = keys.clone();
-    replacement["ed25519"] = json!("C".repeat(42) + "A");
-    assert_eq!(request(&app, "PUT", &keys_path, "alice", replacement).await.0, StatusCode::CONFLICT);
-    let row = &request(&app, "GET", devices, "alice", Value::Null).await.1[0];
-    assert_eq!(row["curve25519"], keys["curve25519"]);
-    assert_eq!(row["ed25519"], keys["ed25519"]);
-    assert_eq!(request(&app, "DELETE", &device, "alice", Value::Null).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([]));
 
     let path = "/timu/conversations";
     let (a, b) = tokio::join!(
