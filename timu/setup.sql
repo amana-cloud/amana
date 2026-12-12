@@ -54,3 +54,9 @@ SELECT NOT EXISTS (
 \if :needs_device_keys
 \ir ../crates/devices/migrations/0002_identity_keys.sql
 \endif
+SELECT EXISTS (
+    SELECT FROM pg_trigger WHERE tgname='device_set_timestamps'
+) AS needs_no_timestamp_trigger \gset
+\if :needs_no_timestamp_trigger
+\ir ../crates/devices/migrations/0003_no_timestamp_trigger.sql
+\endif

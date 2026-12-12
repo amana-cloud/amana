@@ -87,6 +87,7 @@ async fn conversations_are_private_to_their_members() {
     sqlx::raw_sql(include_str!("../migrations/0009_members_start_read_in_timu.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../../crates/devices/migrations/0001_devices.sql")).execute(&db).await.unwrap();
     sqlx::raw_sql(include_str!("../../crates/devices/migrations/0002_identity_keys.sql")).execute(&db).await.unwrap();
+    sqlx::raw_sql(include_str!("../../crates/devices/migrations/0003_no_timestamp_trigger.sql")).execute(&db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
@@ -120,6 +121,11 @@ async fn conversations_are_private_to_their_members() {
     for name in ["Laptop", " Laptop "] {
         assert_eq!(request(&app, "PUT", &device, "alice", json!({ "name": name })).await.0, StatusCode::NO_CONTENT);
     }
+    let renamed: bool = sqlx::query_scalar("SELECT updated_at > created_at FROM device WHERE subject = 'alice'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(renamed, "a device registered again keeps when it was created and tells when it changed");
     assert_eq!(request(&app, "GET", devices, "lea", Value::Null).await.1, json!([]));
     assert_eq!(request(&app, "DELETE", &device, "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([{ "id": id, "name": "Laptop" }]));

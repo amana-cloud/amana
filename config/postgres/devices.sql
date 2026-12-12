@@ -14,6 +14,12 @@ SELECT NOT EXISTS (
 \if :needs_device_keys
 \ir 0002_identity_keys.sql
 \endif
+SELECT EXISTS (
+    SELECT FROM pg_trigger WHERE tgname='device_set_timestamps'
+) AS needs_no_timestamp_trigger \gset
+\if :needs_no_timestamp_trigger
+\ir 0003_no_timestamp_trigger.sql
+\endif
 SELECT pg_advisory_unlock(18267501);
 RESET ROLE;
 GRANT CONNECT ON DATABASE timu TO account_devices;

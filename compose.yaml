@@ -52,6 +52,7 @@ services:
       - ./config/postgres/devices.sql:/setup.d/timu.sql:ro
       - ./crates/devices/migrations/0001_devices.sql:/setup.d/0001_devices.sql:ro
       - ./crates/devices/migrations/0002_identity_keys.sql:/setup.d/0002_identity_keys.sql:ro
+      - ./crates/devices/migrations/0003_no_timestamp_trigger.sql:/setup.d/0003_no_timestamp_trigger.sql:ro
       - ./config/postgres/stalwart.sql:/setup.d/stalwart.sql:ro
     depends_on:
       postgres:
