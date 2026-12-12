@@ -2,19 +2,24 @@ import { expect, test } from '@playwright/test';
 
 /**
  * Sign-in against a stand-in identity provider (routed in the browser): the
- * real one is covered by e2e/stack. Needs VITE_OIDC_ISSUER (.env.example).
+ * real one is covered by e2e/stack. The app reads which provider and client to
+ * use from the sync service (/api/instance), routed here as well.
  */
 
+const INSTANCE = '**/api/instance';
+/** On the origin the development server's Content-Security-Policy lets the app reach (vite.config.ts). */
+const ISSUER = 'http://issuerd.localhost:8592/realms/amana';
 const DISCOVERY = '**/.well-known/openid-configuration';
 const AUTHORIZE = 'https://provider.example/authorize';
 
 test('a provider that was unreachable is tried again on the next sign-in', async ({ page }) => {
   let up = false;
+  await page.route(INSTANCE, (route) => route.fulfill({ json: { issuer: ISSUER, clientId: 'amana-web' } }));
   await page.route(DISCOVERY, (route) =>
     up
       ? route.fulfill({
           json: {
-            issuer: 'https://provider.example',
+            issuer: ISSUER,
             authorization_endpoint: AUTHORIZE,
             token_endpoint: 'https://provider.example/token',
           },
