@@ -519,5 +519,15 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(download(&app, &elsewhere, "alice").await.0, StatusCode::NOT_FOUND);
     // Nothing at all: refused.
     assert_eq!(request(&app, "POST", &dm_messages, "alice", json!({"body":" "})).await.0, StatusCode::BAD_REQUEST);
+
+    // A reply quotes from where it is posted: in a thread, from the thread; outside, from outside.
+    let (_, question) = request(&app, "POST", &notes_messages, "lea", json!({"body":"Question"})).await;
+    let in_thread = json!({"body":"Réponse","parent_id":question["id"]});
+    let (_, answer) = request(&app, "POST", &notes_messages, "paul", in_thread).await;
+    let from_outside = json!({"body":"Cité","reply_to_id":answer["id"]});
+    assert_eq!(request(&app, "POST", &notes_messages, "alice", from_outside).await.0, StatusCode::NOT_FOUND);
+    let from_inside = json!({"body":"Cité","parent_id":question["id"],"reply_to_id":answer["id"]});
+    let (status, quoting) = request(&app, "POST", &notes_messages, "alice", from_inside).await;
+    assert_eq!((status, &quoting["quote"]["id"]), (StatusCode::CREATED, &answer["id"]));
     server.abort();
 }
