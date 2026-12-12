@@ -49,6 +49,11 @@ fn reload_if_pending(pending: &mut bool, reload: impl FnOnce() -> Result<()>) ->
     Ok(())
 }
 
+/// What the mail server does with a token that carries none of its scopes (`MAIL_SCOPES`, which the
+/// apps ask for): refuses it. Taken as it is, such a token would hold every right of the account,
+/// whatever it was issued or exchanged for.
+const UNSCOPED_TOKENS: &str = "reject";
+
 /// The mail server's OIDC directory for the issuer, as `trust_identity_provider` finds it.
 #[derive(Debug, PartialEq)]
 enum OidcDirectory {
@@ -104,8 +109,7 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
                 "claimUsername": "preferred_username",
                 "usernameDomain": config.domain,
                 "acceptedAudiences": { config.oidc.audience.as_str(): true },
-                // Tokens carry no mail-server-specific scope: the audience is what restricts them.
-                "unscopedTokens": "full",
+                "unscopedTokens": UNSCOPED_TOKENS,
             });
             let results = stalwart
                 .call(json!([["x:Directory/set", { "accountId": account_id, "create": { "oidc": oidc } }, "c"]]))?;
@@ -118,6 +122,16 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
             id
         }
     };
+    // A directory set up before the apps asked for the mail server's scopes took unscoped tokens.
+    let current = directories.iter().find(|d| d["id"] == directory_id.as_str());
+    if current.is_some_and(|d| d["unscopedTokens"] != UNSCOPED_TOKENS) {
+        stalwart.call(json!([["x:Directory/set", {
+            "accountId": account_id,
+            "update": { directory_id.as_str(): { "unscopedTokens": UNSCOPED_TOKENS } },
+        }, "s"]]))?;
+        changed = true;
+        println!("+ mail server: refuses tokens without one of its scopes");
+    }
     let points_to =
         |list: &[serde_json::Value]| list.first().is_some_and(|o| o["directoryId"] == directory_id.as_str());
     if !points_to(&authentication) || !points_to(&domain) {

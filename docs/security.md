@@ -32,6 +32,11 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   expires.
 - The mail server checks the same token on its own, and the sync service blocks sign-in on a
   disabled person's mail account.
+- Tokens carry the mail server's own scopes (`urn:ietf:params:oauth:scope:mail`, `…:calendars`,
+  `…:contacts`), which the apps ask for and the sync service gives the web app's client. The mail
+  server refuses a token without one of them, and opens no more than they allow: a token for the
+  calendars alone reaches neither the mail nor IMAP and SMTP. A token without them would otherwise
+  hold every right of the account, over JMAP, IMAP and SMTP submission alike.
 
 ## Browser device identities
 
