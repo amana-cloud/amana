@@ -61,6 +61,25 @@ pub(crate) fn may_quote(posted_in: Option<Uuid>, quoted: Uuid, quoted_thread: Op
     quoted_thread == posted_in || Some(quoted) == posted_in
 }
 
+/// Where the read marker goes once a member has seen a message: forward to it, never back.
+pub(crate) fn advance(marker: Option<Uuid>, seen: Uuid) -> Option<Uuid> {
+    marker.is_none_or(|marker| marker < seen).then_some(seen)
+}
+
+/// A notification not read yet, and where its message is.
+pub(crate) struct Waiting {
+    pub(crate) id: Uuid,
+    pub(crate) message: Uuid,
+    /// The thread the message is a reply in, if it is one.
+    pub(crate) thread: Option<Uuid>,
+}
+
+/// The notifications read once a member has seen the conversation up to a message: those of the
+/// messages up to it. A thread's replies are read in the thread, not here.
+pub(crate) fn read_up_to(waiting: &[Waiting], seen: Uuid) -> Vec<Uuid> {
+    waiting.iter().filter(|w| w.thread.is_none() && w.message <= seen).map(|w| w.id).collect()
+}
+
 /// A file sent to a conversation, as far as who may use it goes.
 pub(crate) struct File<'a> {
     pub(crate) uploader: &'a str,
@@ -112,6 +131,26 @@ mod tests {
         // Outside threads: another message outside threads.
         assert!(may_quote(None, other, None));
         assert!(!may_quote(None, reply, Some(root)));
+    }
+
+    #[test]
+    fn the_read_marker_only_moves_forward() {
+        let (earlier, later) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(advance(None, earlier), Some(earlier));
+        assert_eq!(advance(Some(earlier), later), Some(later));
+        assert_eq!(advance(Some(later), earlier), None);
+        assert_eq!(advance(Some(later), later), None);
+    }
+
+    #[test]
+    fn reading_a_conversation_leaves_thread_replies_unread() {
+        let waiting = [
+            Waiting { id: Uuid::from_u128(10), message: Uuid::from_u128(1), thread: None },
+            Waiting { id: Uuid::from_u128(11), message: Uuid::from_u128(2), thread: Some(Uuid::from_u128(1)) },
+            Waiting { id: Uuid::from_u128(12), message: Uuid::from_u128(3), thread: None },
+            Waiting { id: Uuid::from_u128(13), message: Uuid::from_u128(4), thread: None },
+        ];
+        assert_eq!(read_up_to(&waiting, Uuid::from_u128(3)), [Uuid::from_u128(10), Uuid::from_u128(12)]);
     }
 
     #[test]
