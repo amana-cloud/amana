@@ -100,10 +100,14 @@ function discover(): Promise<Metadata> {
       return res.json();
     })
     .then(async ({ issuer, clientId: configuredClientId }: { issuer: string; clientId: string }) => {
-      if (!issuer || !configuredClientId) throw new Error('Sync returned incomplete sign-in configuration');
+      if (!issuer || !configuredClientId) {
+        throw new Error('Sync returned incomplete sign-in configuration');
+      }
       clientId = configuredClientId;
       const res = await fetch(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`);
-      if (!res.ok) throw new Error(`OIDC discovery: ${res.status}`);
+      if (!res.ok) {
+        throw new Error(`OIDC discovery: ${res.status}`);
+      }
       return res.json() as Promise<Metadata>;
     })
     .catch((error) => {
