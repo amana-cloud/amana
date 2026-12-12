@@ -43,6 +43,9 @@ impl LiveKit {
     }
 }
 
+/// How long the other members are called before the invitation lapses.
+const RING: Duration = Duration::from_secs(30);
+
 fn room_name(id: Uuid) -> String {
     format!("timu-{id}")
 }
@@ -106,12 +109,14 @@ pub(crate) async fn start(person: Person, State(app): State<App>, Path(id): Path
         .await
         .map_err(unavailable)?;
     sqlx::query(
-        "INSERT INTO call_invitation(call_id, recipient, caller)
-        SELECT $1, subject, $3 FROM conversation_member WHERE conversation_id=$2 AND subject<>$3",
+        "INSERT INTO call_invitation(call_id, recipient, caller, expires_at)
+        SELECT $1, subject, $3, now() + make_interval(secs => $4)
+        FROM conversation_member WHERE conversation_id=$2 AND subject<>$3",
     )
     .bind(call)
     .bind(id)
     .bind(&person.id)
+    .bind(RING.as_secs_f64())
     .execute(&mut *tx)
     .await?;
     events::publish(&mut *tx, events::Event::call(id)).await?;

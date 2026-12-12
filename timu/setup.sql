@@ -44,6 +44,13 @@ SELECT EXISTS (
 \if :needs_members_start_read_in_timu
 \ir migrations/0009_members_start_read_in_timu.sql
 \endif
+SELECT EXISTS (
+    SELECT FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='call_invitation' AND column_name='expires_at' AND column_default IS NOT NULL
+) AS needs_ring_in_timu \gset
+\if :needs_ring_in_timu
+\ir migrations/0010_ring_in_timu.sql
+\endif
 SELECT to_regclass('public.device') IS NULL AS needs_devices \gset
 \if :needs_devices
 \ir ../crates/devices/migrations/0001_devices.sql
