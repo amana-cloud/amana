@@ -803,6 +803,10 @@ impl Api {
     /// Lets through a valid token carrying the admin role, from someone still enabled.
     fn admin(&mut self, authorization: Option<&str>, now: u64) -> std::result::Result<Claims, Reply> {
         let claims = self.signed_in(authorization, now)?;
+        // An agent acts with the person's rights, but never administers: not even for an admin.
+        if claims.agent {
+            return Err((403, json!({ "error": "agents may not administer", "reason": "agent" })));
+        }
         if !claims.roles.iter().any(|role| role == ADMIN_ROLE) {
             return Err((403, json!({ "error": format!("the {ADMIN_ROLE} role is required") })));
         }
@@ -1342,7 +1346,7 @@ mod tests {
             let (wake, woken) = mpsc::channel();
             let fake = Fake { directory, changes: changes.clone() };
             let api = Api::new(
-                signer.verifier(ISSUER, "amana-web"),
+                signer.verifier(ISSUER, "amana-web").with_agent_audience(Some("amana-mcp".into())),
                 Box::new(fake),
                 "amana.test".into(),
                 Some(wake),
@@ -1401,6 +1405,19 @@ mod tests {
                 "storage": { "used": 20, "limit": null }, "aliases": [],
             })
         );
+    }
+
+    #[test]
+    fn an_agent_acts_for_the_person_but_never_administers() {
+        let mut setup = Setup::new(Some(directory()));
+        let payload = json!({
+            "iss": ISSUER, "aud": "amana-mcp", "exp": NOW + 300, "sub": "u2",
+            "realm_access": { "roles": ["amana-admin"] }
+        });
+        let agent = format!("Bearer {}", setup.signer.token(&payload));
+        let (status, body) = setup.api.respond(&Method::GET, "/api/admin/directory", Some(&agent), b"", NOW);
+        assert_eq!((status, body["reason"].as_str()), (403, Some("agent")));
+        assert_eq!(setup.api.respond(&Method::GET, "/api/me", Some(&agent), b"", NOW).0, 200);
     }
 
     #[test]

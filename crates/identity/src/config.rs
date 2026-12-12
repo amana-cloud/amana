@@ -60,6 +60,9 @@ pub struct OidcConfig {
     pub issuer: String,
     /// Client the web app signs in with: the mail server only accepts tokens issued to it.
     pub audience: String,
+    /// Client agents act through (the MCP server's), when agents are let in: its tokens are
+    /// accepted as well, and kept out of the administration.
+    pub agent_audience: Option<String>,
     /// The provider's signing keys, as reachable from this service.
     pub jwks_url: String,
 }
@@ -71,6 +74,7 @@ impl OidcConfig {
         Ok(OidcConfig {
             issuer: optional("OIDC_ISSUER").unwrap_or_else(|| format!("{url}/realms/{realm}")),
             audience: required("OIDC_AUDIENCE")?,
+            agent_audience: optional("OIDC_AGENT_AUDIENCE"),
             jwks_url: optional("OIDC_JWKS_URL")
                 .unwrap_or_else(|| format!("{url}/realms/{realm}/protocol/openid-connect/certs")),
         })

@@ -20,6 +20,7 @@ issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not
 | `ISSUERD_SYNC_CLIENT_SECRET` / `KEYCLOAK_SYNC_CLIENT_SECRET` | yes | Its secret. |
 | `OIDC_ISSUER` | no | The issuer as people's browsers see it, written in their tokens. Defaults to the provider's URL followed by `/realms/` and the realm; set it when browsers reach the provider at another address. |
 | `OIDC_AUDIENCE` | yes | The audience a token must carry to be accepted: the web app's client id. |
+| `OIDC_AGENT_AUDIENCE` | no | The client agents act through (the MCP server's, `amana-mcp`). Its tokens are accepted too, with the person's rights, but never for the administration (403), even for an admin. Unset, only `OIDC_AUDIENCE` is accepted. |
 | `OIDC_JWKS_URL` | no | Where the signing keys are read. Defaults to the realm's `protocol/openid-connect/certs`. |
 
 ### Mail server

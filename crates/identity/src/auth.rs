@@ -30,6 +30,9 @@ pub struct Claims {
     pub username: Option<String>,
     /// Realm roles (`realm_access.roles`).
     pub roles: Vec<String>,
+    /// Issued to an agent (`agent_audience`), not to an app the person uses: kept out of what only
+    /// the person does themselves, the administration first.
+    pub agent: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -50,6 +53,8 @@ pub struct Verifier {
     jwks_url: String,
     issuer: String,
     audience: String,
+    /// The client agents act through (the MCP server's), when agents are let in.
+    agent_audience: Option<String>,
     agent: Agent,
     keys: Mutex<KeyCache>,
 }
@@ -93,7 +98,13 @@ struct RealmAccess {
 
 impl Verifier {
     pub fn new(jwks_url: String, issuer: String, audience: String) -> Self {
-        Self { jwks_url, issuer, audience, agent: http::agent(), keys: Mutex::default() }
+        Self { jwks_url, issuer, audience, agent_audience: None, agent: http::agent(), keys: Mutex::default() }
+    }
+
+    /// Also accepts tokens issued to agents' client, marked as such (`Claims::agent`).
+    pub fn with_agent_audience(mut self, audience: Option<String>) -> Self {
+        self.agent_audience = audience;
+        self
     }
 
     /// The issuer tokens must come from.
@@ -132,15 +143,17 @@ impl Verifier {
             return Err(Rejection::Invalid("bad signature"));
         }
         let payload: Payload = decode_json(payload)?;
-        self.check(&payload, now)?;
+        let agent = self.check(&payload, now)?;
         Ok(Claims {
             subject: payload.sub,
             username: payload.preferred_username,
             roles: payload.realm_access.map(|r| r.roles).unwrap_or_default(),
+            agent,
         })
     }
 
-    fn check(&self, payload: &Payload, now: u64) -> std::result::Result<(), Rejection> {
+    /// Whether the token was issued to an agent, once it is known to be one this service accepts.
+    fn check(&self, payload: &Payload, now: u64) -> std::result::Result<bool, Rejection> {
         if payload.iss != self.issuer {
             return Err(Rejection::Invalid("issued by someone else"));
         }
@@ -149,7 +162,9 @@ impl Verifier {
             Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
             _ => vec![],
         };
-        if !audiences.contains(&self.audience.as_str()) {
+        // A token for both the apps and agents is taken as an agent's: the narrower of the two.
+        let agent = self.agent_audience.as_deref().is_some_and(|agent| audiences.contains(&agent));
+        if !agent && !audiences.contains(&self.audience.as_str()) {
             return Err(Rejection::Invalid("issued to another client"));
         }
         // An ID token is issued to the same client with the same roles, but it proves who signed in
@@ -164,7 +179,7 @@ impl Verifier {
         if payload.nbf.is_some_and(|nbf| nbf > now + LEEWAY_SECS) {
             return Err(Rejection::Invalid("not valid yet"));
         }
-        Ok(())
+        Ok(agent)
     }
 
     /// The key of that id, reading the provider's keys again when they are old or it is unknown
@@ -275,7 +290,36 @@ mod tests {
         let claims = verifier(&pair).verify(&token(&pair, header(), payload()), NOW).unwrap();
         assert_eq!(
             claims,
-            Claims { subject: "u1".into(), username: Some("moi".into()), roles: vec!["amana-admin".into()] }
+            Claims {
+                subject: "u1".into(),
+                username: Some("moi".into()),
+                roles: vec!["amana-admin".into()],
+                agent: false
+            }
+        );
+    }
+
+    #[test]
+    fn tells_an_agents_token_apart_and_takes_it_only_when_agents_are_let_in() {
+        let pair = key_pair();
+        let with_audience = |aud: Value| {
+            let mut payload = payload();
+            payload["aud"] = aud;
+            token(&pair, header(), payload)
+        };
+        let agents = verifier(&pair).with_agent_audience(Some("amana-mcp".into()));
+        assert!(!agents.verify(&with_audience(json!("amana-web")), NOW).unwrap().agent);
+        assert!(agents.verify(&with_audience(json!("amana-mcp")), NOW).unwrap().agent);
+        // Both audiences: the narrower, an agent's.
+        assert!(agents.verify(&with_audience(json!(["amana-web", "amana-mcp"])), NOW).unwrap().agent);
+        assert_eq!(
+            agents.verify(&with_audience(json!("other")), NOW),
+            Err(Rejection::Invalid("issued to another client"))
+        );
+        // Agents not let in: their token is another client's.
+        assert_eq!(
+            verifier(&pair).verify(&with_audience(json!("amana-mcp")), NOW),
+            Err(Rejection::Invalid("issued to another client"))
         );
     }
 

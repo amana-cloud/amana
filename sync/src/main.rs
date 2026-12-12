@@ -161,7 +161,8 @@ fn main() -> ExitCode {
     }
     if let Some(api) = &sync.config.api {
         let oidc = &sync.config.oidc;
-        let verifier = auth::Verifier::new(oidc.jwks_url.clone(), oidc.issuer.clone(), oidc.audience.clone());
+        let verifier = auth::Verifier::new(oidc.jwks_url.clone(), oidc.issuer.clone(), oidc.audience.clone())
+            .with_agent_audience(oidc.agent_audience.clone());
         // Its own connection to the provider: the API answers while a sync runs.
         let directory = provider(&sync.config.provider);
         let mail = Box::new(Stalwart::new(sync.config.stalwart.clone()));
