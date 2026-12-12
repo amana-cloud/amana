@@ -1,12 +1,15 @@
 # Continuous integration only, over compose.yaml: the development stack without the
 # antivirus, whose signatures (about 300 MB) would be downloaded on every run. No stack test
-# depends on it.
+# depends on it. The images of the Rust services are built once by the images job of the
+# workflow, under these names, and loaded by the jobs that start the stack.
 services:
   clamav:
     profiles: [antivirus]
   sync:
+    image: amana-sync:ci
     environment:
       MILTER: ""
   timu:
+    image: amana-timu:ci
     environment:
       TIMU_CLAMD: ""
