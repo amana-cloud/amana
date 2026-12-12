@@ -112,7 +112,7 @@ mod tests {
     #[ignore = "requires a disposable TIMU_TEST_DATABASE_URL"]
     async fn a_database_made_by_the_former_script_is_taken_over_without_running_anything_again() {
         let all: Vec<i64> = MIGRATOR.iter().map(|m| m.version).collect();
-        assert_eq!(all, (1..=10).collect::<Vec<_>>(), "a new migration needs no entry in PRESENT");
+        assert_eq!(PRESENT.map(|(version, _)| version), all[..10], "the former script knew these, in this order");
         for done in [8, 10] {
             let db = schema(&format!("adopt_{done}")).await;
             // What the former script left: the first migrations, run as plain SQL.
@@ -120,6 +120,14 @@ mod tests {
                 sqlx::raw_sql(&migration.sql).execute(&db).await.unwrap();
             }
             sqlx::query("INSERT INTO conversation (kind) VALUES ('direct')").execute(&db).await.unwrap();
+            // The device table the former script also made, and a table of another branch pointing to it.
+            sqlx::raw_sql(
+                "CREATE TABLE device (subject text, id uuid, PRIMARY KEY (subject, id));
+                 CREATE TABLE one_time_key (subject text, device_id uuid, FOREIGN KEY (subject, device_id) REFERENCES device);",
+            )
+            .execute(&db)
+            .await
+            .unwrap();
             run(&db).await.unwrap();
             assert_eq!(recorded(&db).await, all);
             let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM conversation").fetch_one(&db).await.unwrap();
@@ -132,6 +140,9 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(triggers, 0);
+            let device: Option<String> =
+                sqlx::query_scalar("SELECT to_regclass('device')::text").fetch_one(&db).await.unwrap();
+            assert_eq!(device, None);
         }
         // A new database gets everything, and a second start has nothing to do.
         let db = schema("adopt_new").await;
