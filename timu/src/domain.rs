@@ -4,7 +4,23 @@
 
 use uuid::Uuid;
 
-use crate::conversations::Kind;
+use crate::conversations::{Kind, Visibility};
+
+/// The direct conversation already open between exactly these people, if any: the first of
+/// them, should there be more. `people` is sorted; so is each candidate's members.
+pub(crate) fn already_open(candidates: &[(Uuid, Vec<String>)], people: &[String]) -> Option<Uuid> {
+    candidates.iter().filter(|(_, members)| members == people).map(|(id, _)| *id).min()
+}
+
+/// Anyone joins a public channel; a private conversation is joined only by being added.
+pub(crate) fn may_join(visibility: Visibility) -> bool {
+    visibility == Visibility::Public
+}
+
+/// A channel is managed by its owner; a direct conversation by nobody.
+pub(crate) fn may_manage(person: &str, kind: Kind, owner: Option<&str>) -> bool {
+    kind == Kind::Channel && owner == Some(person)
+}
 
 /// Why a member hears of a new message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +119,23 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_same_people_find_their_direct_conversation_again() {
+        let (first, second, other) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let people = names(&["alice", "lea"]);
+        let candidates = [(second, people.clone()), (other, names(&["alice", "lea", "paul"])), (first, people.clone())];
+        assert_eq!(already_open(&candidates, &people), Some(first));
+        assert_eq!(already_open(&candidates, &names(&["alice", "paul"])), None);
+    }
+
+    #[test]
+    fn only_a_public_channel_is_joined_and_only_its_owner_manages_a_channel() {
+        assert!(may_join(Visibility::Public) && !may_join(Visibility::Private));
+        assert!(may_manage("alice", Kind::Channel, Some("alice")));
+        assert!(!may_manage("lea", Kind::Channel, Some("alice")));
+        assert!(!may_manage("alice", Kind::Direct, None));
     }
 
     #[test]

@@ -4,11 +4,12 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgExecutor};
 use uuid::Uuid;
 
+use crate::domain;
 use crate::error::Error;
 use crate::events::{self, Event};
 use crate::{App, Person};
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize, sqlx::Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub(crate) enum Visibility {
@@ -113,13 +114,18 @@ pub(crate) async fn open(
             .bind(&members)
             .execute(&mut *tx)
             .await?;
-        let existing = sqlx::query_scalar(
-            "SELECT c.id FROM conversation c JOIN conversation_member mine ON mine.conversation_id=c.id
-             WHERE mine.subject=$1 AND c.kind='direct'
-               AND ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\")=$2
-             ORDER BY c.id LIMIT 1"
-        ).bind(&person.id).bind(&members).fetch_optional(&mut *tx).await?;
-        if let Some(id) = existing {
+        // The person's direct conversations, each with its members.
+        let mut candidates: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
+            "SELECT c.id, array_agg(m.subject) FROM conversation c
+             JOIN conversation_member mine ON mine.conversation_id=c.id
+             JOIN conversation_member m ON m.conversation_id=c.id
+             WHERE mine.subject=$1 AND c.kind='direct' GROUP BY c.id",
+        )
+        .bind(&person.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        candidates.iter_mut().for_each(|(_, members)| members.sort());
+        if let Some(id) = domain::already_open(&candidates, &members) {
             let row = conversation(&mut tx, id).await?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(row)));
@@ -206,11 +212,13 @@ pub(crate) async fn join(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Conversation>, Error> {
     let mut tx = state.db.begin().await?;
-    sqlx::query("SELECT id FROM conversation WHERE id=$1 AND visibility='public' FOR UPDATE")
+    let visibility = sqlx::query_scalar("SELECT visibility FROM conversation WHERE id=$1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(StatusCode::NOT_FOUND)?;
+        .await?;
+    if !visibility.is_some_and(domain::may_join) {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
     if add_members(&mut tx, id, &[person.id]).await? > 0 {
         events::publish(&mut *tx, Event::conversation(id)).await?;
     }
@@ -235,15 +243,21 @@ pub(crate) async fn manage(
 ) -> Result<Json<Conversation>, Error> {
     validate_members(&person, &input.add_members)?;
     let mut tx = state.db.begin().await?;
-    sqlx::query(
-        "UPDATE conversation SET visibility=coalesce($3, visibility) WHERE id=$1 AND kind='channel' AND owner_subject=$2 RETURNING id",
-    )
-    .bind(id)
-    .bind(person.id)
-    .bind(input.visibility)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(StatusCode::NOT_FOUND)?;
+    let found: Option<(Kind, Option<String>)> =
+        sqlx::query_as("SELECT kind, owner_subject FROM conversation WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if !found.is_some_and(|(kind, owner)| domain::may_manage(&person.id, kind, owner.as_deref())) {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    if let Some(visibility) = input.visibility {
+        sqlx::query("UPDATE conversation SET visibility=$2 WHERE id=$1")
+            .bind(id)
+            .bind(visibility)
+            .execute(&mut *tx)
+            .await?;
+    }
     add_members(&mut tx, id, &input.add_members).await?;
     events::publish(&mut *tx, Event::conversation(id)).await?;
     let row = conversation(&mut tx, id).await?;
