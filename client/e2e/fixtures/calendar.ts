@@ -1,4 +1,4 @@
-import { api, JMAP_URL, token } from '../stack/stack';
+import { JMAP_URL, token } from '../stack/stack';
 import { ensurePerson, type Person } from './load';
 
 /**
@@ -6,8 +6,9 @@ import { ensurePerson, type Person } from './load';
  * with them to read only), with their events of this week, as other calendar apps would leave
  * them. Loaded through JMAP for Calendars before each calendar test, over what the last one left.
  *
- * The team is an account of its own next to the test account (`<username>-team`): a group's
- * calendar is one its members may change, where this one is only theirs to read.
+ * The team is an account of its own (`teamOf`): a group's calendar is one its members may change,
+ * where this one is only theirs to read. A worker's tests share it, as its calendar is made anew
+ * for each, and it shares nothing else.
  */
 
 const ZONE = 'Europe/Paris';
@@ -197,59 +198,14 @@ export async function shareCalendar(owner: string, reader: string, name: string,
   return (made.created as Record<string, { id: string }>).c.id;
 }
 
-/**
- * `owner`'s mailbox delegated to `delegate` through Amana's API, as a person does it, once the sync
- * service shared it: the delegate's session reads it.
- */
-async function delegateMail(owner: Person, delegate: Person) {
-  const reads = async () => {
-    const { authorization } = await sessionOf(delegate.username);
-    const session = await (await fetch(`${JMAP_URL}/session`, { headers: { authorization } })).json();
-    const account = Object.entries(session.accounts as Record<string, { name: string }>).find(
-      ([, a]) => a.name === owner.email,
-    )?.[0];
-    if (!account) {
-      return false;
-    }
-    const response = await fetch(`${JMAP_URL}/`, {
-      method: 'POST',
-      headers: { authorization, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
-        methodCalls: [['Mailbox/get', { accountId: account, properties: ['name'] }, 'm']],
-      }),
-    });
-    return (await response.json()).methodResponses[0][0] === 'Mailbox/get';
-  };
-  if (await reads()) {
-    return;
-  }
-  const { colleagues } = (await api(owner.username, '/api/me')).body as {
-    colleagues: { id: string; username: string }[];
-  };
-  const id = colleagues.find((c) => c.username === delegate.username)?.id;
-  if (!id) {
-    throw new Error(`${delegate.username} is not among ${owner.username}'s colleagues`);
-  }
-  const set = await api(owner.username, '/api/me/delegates', {
-    method: 'PUT',
-    body: { delegates: [{ id, until: null }] },
-  });
-  if (set.status >= 300) {
-    throw new Error(`Delegation of ${owner.username} to ${delegate.username}: ${set.status}`);
-  }
-  for (let tries = 0; tries < 60; tries++) {
-    if (await reads()) {
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  throw new Error(`The sync service did not share ${owner.username}'s mailbox with ${delegate.username}`);
+/** The account of the team whose calendar the person reads: the worker's, or the person's own. */
+export function teamOf(person: Person): string {
+  return `${person.worker ?? person.username}-team`;
 }
 
 /** The person's calendars and the team's, emptied, then filled with the fixture events. */
 export async function loadCalendars(person: Person) {
-  const teamName = `${person.username}-team`;
+  const teamName = teamOf(person);
   const team = teams.get(teamName) ?? (await ensurePerson(teamName, 'Équipe'));
   const own = await calendarsOf(person.username);
   const shared = await calendarsOf(team.username);
@@ -284,10 +240,6 @@ export async function loadCalendars(person: Person) {
   // The team's, shared with the person to read only.
   await emptied(shared.jmap);
   const teamCalendar = await shareCalendar(team.username, person.username, 'Équipe', '#ea580c');
-  // Its mail too: the app does not open for someone with a mailbox account they may not read
-  // (calendars.spec.ts, "a calendar shared alone"). The sync service owns the sharing of mailboxes
-  // and takes away any share it did not plan: the team delegates its mailbox to the person.
-  await delegateMail(team, person);
   teams.set(teamName, team);
 
   const day = dayOf;
