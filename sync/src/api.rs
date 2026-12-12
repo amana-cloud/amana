@@ -899,6 +899,7 @@ fn is_domain_name(name: &str) -> bool {
 async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) -> Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let outbound = api.outbound.clone();
+    let server_name = api.domain.clone();
     let calendar = relay.clone().map(crate::calendar::Calendar::new);
     let shared = Shared { api: Arc::new(Mutex::new(api)), relay, outbound, calendar };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
@@ -906,7 +907,8 @@ async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) 
     if let Ok(url) = std::env::var("AMANA_DATABASE_URL") {
         let db = amana_devices::PgPool::connect_lazy(&url)?;
         amana_devices::migrate(&db).await?;
-        let devices = amana_devices::router(db).route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
+        let devices = amana_devices::router(db, Some(server_name))
+            .route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
         app = app.nest("/api/me", devices);
     }
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
@@ -1889,6 +1891,67 @@ mod tests {
             served.agent.get(served.url("/api/me")).header("Authorization", &token).call().unwrap().status(),
             200
         );
+    }
+
+    #[test]
+    #[ignore = "requires AMANA_DATABASE_URL, a disposable database"]
+    fn a_device_publishes_its_keys_under_the_account_s_crypto_identity_until_forgotten() {
+        let served = Served::start();
+        let token = served.token(&[]);
+        let (status, _, identity) =
+            read(served.agent.get(served.url("/api/me/crypto")).header("Authorization", &token).call().unwrap());
+        assert_eq!(status, 200);
+        let digest = ring::digest::digest(&ring::digest::SHA256, b"u2");
+        let localpart: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+        let user_id = identity["user_id"].as_str().unwrap();
+        // Kept from the first use of the database: the mail domain, unless another one came first.
+        assert!(user_id.starts_with(&format!("@{localpart}:")), "{user_id}");
+
+        // A device of its own each run: a forgotten one never comes back.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let id = format!("{:08x}-0000-4000-8000-{:012x}", nanos >> 48 & 0xffff_ffff, nanos & 0xffff_ffff_ffff);
+        let device = served.url(&format!("/api/me/devices/{id}"));
+        let keys = served.url(&format!("/api/me/devices/{id}/keys"));
+        let put = |url: &str, body: Value| {
+            read(served.agent.put(url).header("Authorization", &token).send_json(body).unwrap())
+        };
+        let upload = |user: &str, device_id: &str, ed25519: &str| {
+            json!({
+                "device_keys": {
+                    "user_id": user,
+                    "device_id": device_id,
+                    "algorithms": ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"],
+                    "keys": { format!("ed25519:{device_id}"): ed25519, format!("curve25519:{device_id}"): "B".repeat(42) + "A" },
+                    "signatures": { user: { format!("ed25519:{device_id}"): "signature" } },
+                },
+                "one_time_keys": { "signed_curve25519:AAAAAQ": { "key": "C".repeat(42) + "A", "signatures": {} } },
+                "fallback_keys": {
+                    "signed_curve25519:AAAAAg": { "key": "D".repeat(42) + "A", "fallback": true, "signatures": {} },
+                },
+            })
+        };
+        let ed25519 = "A".repeat(43);
+        // Keys of a device the account has not registered: another account's, or none.
+        assert_eq!(put(&keys, upload(user_id, &id, &ed25519)).0, 404);
+        assert_eq!(put(&device, json!({"name":"Laptop"})).0, 204);
+        assert_eq!(put(&keys, upload("@someone:amana.test", &id, &ed25519)).0, 400);
+        assert_eq!(put(&keys, upload(user_id, "550e8400-e29b-41d4-a716-446655440000", &ed25519)).0, 400);
+        assert_eq!(put(&keys, json!({ "one_time_keys": upload(user_id, &id, &ed25519)["one_time_keys"] })).0, 409);
+        for _ in 0..2 {
+            let (status, _, counts) = put(&keys, upload(user_id, &id, &ed25519));
+            assert_eq!((status, counts), (200, json!({ "one_time_key_counts": { "signed_curve25519": 1 } })));
+        }
+        let more = json!({ "one_time_keys": { "signed_curve25519:AAAAAw": { "key": "E".repeat(42) + "A", "signatures": {} } } });
+        assert_eq!(put(&keys, more).2, json!({ "one_time_key_counts": { "signed_curve25519": 2 } }));
+        assert_eq!(put(&keys, upload(user_id, &id, &("F".repeat(42) + "A"))).0, 409);
+        let (_, _, rows) =
+            read(served.agent.get(served.url("/api/me/devices")).header("Authorization", &token).call().unwrap());
+        let row = rows.as_array().unwrap().iter().find(|row| row["id"] == json!(id)).unwrap().clone();
+        assert_eq!(row, json!({ "id": id, "name": "Laptop", "ed25519": ed25519, "curve25519": "B".repeat(42) + "A" }));
+
+        assert_eq!(served.agent.delete(&device).header("Authorization", &token).call().unwrap().status(), 204);
+        assert_eq!(put(&device, json!({"name":"Laptop"})).0, 410);
+        assert_eq!(put(&keys, upload(user_id, &id, &ed25519)).0, 410);
     }
 
     #[test]

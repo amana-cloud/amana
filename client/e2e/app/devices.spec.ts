@@ -8,12 +8,10 @@ test('mail and calendar manage the same account devices when Timu is offline', a
   const name = `Portable ${Date.now()}`;
   // Registration happens in the mail before the device page is ever opened.
   await expect
-    .poll(() =>
-      page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.registered.'))),
-    )
+    .poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.v2.'))))
     .toBe(true);
   const fingerprint = await page.evaluate(() => {
-    const marker = Object.keys(localStorage).find((key) => key.startsWith('amana.device.registered.'));
+    const marker = Object.keys(localStorage).find((key) => key.startsWith('amana.device.v2.'));
     return marker && localStorage.getItem(marker);
   });
   expect(fingerprint).toMatch(/^[A-Za-z0-9+/]{43}$/);

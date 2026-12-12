@@ -33,34 +33,68 @@ test('an existing Timu browser is recognized by the account registry', async ({ 
   expect(await identifier(page, 'lea')).not.toBe(id);
 });
 
-type Row = { id: string; name: string; ed25519?: string; curve25519?: string };
+type Row = { id: string; name: string; ed25519?: string; curve25519?: string; userId?: string; oneTimeKeys?: number };
 
-function enrollment(registry: Map<string, Row>, subject = 'alice') {
-  return async (tab: Page) => {
+const USER_ID = '@2bd806c97f0e00af1a1fc3328fa763a9269723c8db8fac4f93af71db186d6e90:amana.test';
+
+/** Registers the page's browser against a registry kept here, which refuses forgotten IDs. */
+function enrollment(registry: Map<string, Row>, subject = 'alice', forgotten = new Set<string>()) {
+  return async (tab: Page, signedIn = false) => {
     await tab.route('**/registry', async (route) => {
       const request = route.request();
-      if (request.method() === 'PUT') {
-        const { id, ...fields } = request.postDataJSON();
-        registry.set(id, { ...registry.get(id), ...fields, id });
+      if (request.method() !== 'PUT') {
+        return route.fulfill({ json: [...registry.values()] });
       }
-      await route.fulfill({ json: [...registry.values()] });
+      const { id, name, upload } = request.postDataJSON();
+      if (forgotten.has(id)) {
+        return route.fulfill({ status: 410, json: {} });
+      }
+      const row: Row = { ...registry.get(id), id, ...(name && { name }) } as Row;
+      if (upload?.device_keys) {
+        const { keys, user_id } = upload.device_keys;
+        Object.assign(row, { ed25519: keys[`ed25519:${id}`], curve25519: keys[`curve25519:${id}`], userId: user_id });
+      }
+      if (upload) {
+        row.oneTimeKeys = (row.oneTimeKeys ?? 0) + Object.keys(upload.one_time_keys ?? {}).length;
+      }
+      registry.set(id, row);
+      await route.fulfill({ json: { one_time_key_counts: { signed_curve25519: row.oneTimeKeys ?? 0 } } });
     });
-    return tab.evaluate(async (subject) => {
-      const path = '/src/account/registerBrowser.ts';
-      const { registerBrowser } = await import(/* @vite-ignore */ path);
-      const put = (data: unknown) => fetch('/registry', { method: 'PUT', body: JSON.stringify(data) });
-      return registerBrowser(
-        {
-          settings: () => ({ id: subject }),
-          devices: () => fetch('/registry').then((r) => r.json()),
-          registerDevice: (id: string, name: string) => put({ id, name }),
-          publishDeviceKeys: (id: string, keys: object) => put({ id, ...keys }),
-        },
-        'Browser',
-      );
-    }, subject);
+    return tab.evaluate(
+      async ({ subject, signedIn, userId }) => {
+        const modules = ['/src/account/registerBrowser.ts', '/src/mail/source.ts'];
+        const [{ registerBrowser }, { AdminError }] = await Promise.all(
+          modules.map((path) => import(/* @vite-ignore */ path)),
+        );
+        const put = async (data: unknown) => {
+          const response = await fetch('/registry', { method: 'PUT', body: JSON.stringify(data) });
+          if (response.status === 410) {
+            throw new AdminError('gone', 'forgotten');
+          }
+          return response.json();
+        };
+        return registerBrowser(
+          {
+            settings: () => ({ id: subject }),
+            cryptoIdentity: async () => ({ user_id: userId }),
+            devices: () => fetch('/registry').then((r) => r.json()),
+            registerDevice: (id: string, name: string) => put({ id, name }),
+            publishDeviceKeys: (id: string, upload: unknown) => put({ id, upload }),
+          },
+          'Browser',
+          signedIn,
+        );
+      },
+      { subject, signedIn, userId: USER_ID },
+    );
   };
 }
+
+const marker = (page: Page, id: string) =>
+  page.evaluate((id) => localStorage.getItem(`amana.device.v2.alice.${id}`), id);
+
+const stores = (page: Page) =>
+  page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name ?? '').filter(Boolean));
 
 test('a browser that cannot run the crypto SDK is registered without keys', async ({ page }) => {
   const registry = new Map<string, Row>();
@@ -69,11 +103,12 @@ test('a browser that cannot run the crypto SDK is registered without keys', asyn
   await page.goto('/');
   const id = await enroll(page);
   expect(registry.get(id)).toEqual({ id, name: expect.any(String) });
-  expect(await page.evaluate((id) => localStorage.getItem(`amana.device.registered.alice.${id}`), id)).toBe('1');
+  expect(await marker(page, id)).toBe('1');
   await page.unroute('**/*.wasm');
   await page.reload();
   expect(await enroll(page)).toBe(id);
-  expect(registry.get(id)?.ed25519).toMatch(/^.{43}$/);
+  expect(registry.get(id)).toMatchObject({ ed25519: expect.stringMatching(/^.{43}$/), userId: USER_ID });
+  expect(registry.get(id)?.oneTimeKeys).toBeGreaterThan(0);
 });
 
 test('device keys survive a reload, upgrade a legacy device and rotate its ID after key loss', async ({
@@ -84,11 +119,23 @@ test('device keys survive a reload, upgrade a legacy device and rotate its ID af
   const registry = new Map<string, Row>([[legacy, { id: legacy, name: 'Portable' }]]);
   const enroll = enrollment(registry);
   await page.goto('/');
-  await page.evaluate((id) => {
+  // Registered under the former crypto user ID, with its store.
+  await page.evaluate(async (id) => {
     localStorage.setItem('amana.device.alice', id);
     localStorage.setItem(`amana.device.registered.alice.${id}`, '1');
+    await new Promise<void>((resolve, reject) => {
+      const opening = indexedDB.open(`amana.crypto.alice.${id}::matrix-sdk-crypto`);
+      opening.onsuccess = () => {
+        opening.result.close();
+        resolve();
+      };
+      opening.onerror = () => reject(opening.error);
+    });
   }, legacy);
   expect(await enroll(page)).toBe(legacy);
+  expect(await stores(page)).not.toContain(`amana.crypto.alice.${legacy}::matrix-sdk-crypto`);
+  expect(await stores(page)).toContain(`amana.crypto.v2.alice.${legacy}::matrix-sdk-crypto`);
+  expect(await page.evaluate((id) => localStorage.getItem(`amana.device.registered.alice.${id}`), legacy)).toBeNull();
   const original = { ...registry.get(legacy) };
   expect(original).toMatchObject({
     name: 'Portable',
@@ -123,7 +170,33 @@ test('device keys survive a reload, upgrade a legacy device and rotate its ID af
   expect(replacement).not.toBe(legacy);
   expect(registry.get(replacement)?.ed25519).not.toBe(original.ed25519);
   expect(registry.get(legacy)).toEqual(original);
-  const stores = await page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name));
-  expect(stores.filter((name) => name?.includes(legacy))).toEqual([]);
-  expect(await page.evaluate((id) => localStorage.getItem(`amana.device.registered.alice.${id}`), legacy)).toBeNull();
+  expect((await stores(page)).filter((name) => name.includes(legacy))).toEqual([]);
+  expect(await marker(page, legacy)).toBeNull();
+});
+
+test('a forgotten browser stays forgotten, then comes back as a new device with a new store at sign-in', async ({
+  page,
+}) => {
+  const registry = new Map<string, Row>();
+  const forgotten = new Set<string>();
+  const enroll = enrollment(registry, 'alice', forgotten);
+  await page.goto('/');
+  const id = await enroll(page);
+  const original = { ...registry.get(id) };
+  expect(original.ed25519).toMatch(/^.{43}$/);
+  registry.delete(id);
+  forgotten.add(id);
+  expect(await enroll(page)).toBe(id);
+  expect(registry.size).toBe(0);
+  // The server refuses the forgotten ID: a new one, with new keys in a new store.
+  const renewed = await enroll(page, true);
+  expect(renewed).not.toBe(id);
+  expect(registry.get(renewed)).toMatchObject({ name: expect.any(String), userId: USER_ID });
+  expect(registry.get(renewed)?.ed25519).not.toBe(original.ed25519);
+  const names = await stores(page);
+  expect(names.filter((name) => name.includes(id))).toEqual([]);
+  expect(names).toContain(`amana.crypto.v2.alice.${renewed}::matrix-sdk-crypto`);
+  expect(await marker(page, id)).toBeNull();
+  expect(await marker(page, renewed)).toBe(registry.get(renewed)?.ed25519);
+  expect(await page.evaluate(() => localStorage.getItem('amana.device.alice'))).toBe(renewed);
 });
