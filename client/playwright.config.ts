@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
  *   e2e/browser: what runs in the page alone (the HTML sanitizer, time zones, files read), no server
  *                needed; every browser.
  *   e2e/app:     the app against the real stack (root compose.yaml) on the fixtures (e2e/fixtures),
- *                an account per worker.
+ *                an account per test.
  *   e2e/stack:   the app against the real stack, on the development accounts, one test at a time.
  *   e2e/site:    the presentation site's screenshots (website/), from the stack; not a test.
  *
@@ -15,6 +15,9 @@ import { defineConfig, devices } from '@playwright/test';
  *   bun run site:screenshots               (the site's images, written to website/dist/assets)
  */
 const CI = !!process.env.CI;
+// One name for the run, shared by its workers (they inherit the environment): the app tests' accounts
+// carry it, and a run removes those that earlier runs left.
+process.env.E2E_RUN ??= Date.now().toString(36);
 
 /**
  * The stack's identity provider moved off 8592 (ISSUERD_PORT), or Keycloak in its place
@@ -54,7 +57,7 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
     { name: 'site-mobile', testDir: 'e2e/site', use: { ...devices['Pixel 7'] } },
-    // The app on the fixtures, in the real stack: an account per worker, side by side.
+    // The app on the fixtures, in the real stack: an account per test, side by side.
     { name: 'app', testDir: 'e2e/app', use: { ...devices['Desktop Chrome'], ...french } },
     { name: 'app-mobile', testDir: 'e2e/app', use: { ...devices['Pixel 7'], ...french } },
     // Real accounts share one mailbox server: one test at a time, the files in turn too
