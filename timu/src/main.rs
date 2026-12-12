@@ -1,6 +1,7 @@
 mod attachments;
 mod calls;
 mod conversations;
+mod error;
 mod events;
 mod messages;
 

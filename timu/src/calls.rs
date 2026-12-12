@@ -15,7 +15,7 @@ use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{App, Person, conversations::db_error, events};
+use crate::{App, Person, error::Error, events};
 
 pub(crate) struct LiveKit {
     public_url: String,
@@ -51,10 +51,10 @@ fn unavailable(error: impl std::fmt::Display) -> StatusCode {
     StatusCode::SERVICE_UNAVAILABLE
 }
 
-async fn direct(db: &PgPool, id: Uuid, person: &Person) -> Result<(), StatusCode> {
+async fn direct(db: &PgPool, id: Uuid, person: &Person) -> Result<(), Error> {
     let member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation c JOIN conversation_member m ON m.conversation_id=c.id WHERE c.id=$1 AND c.kind='direct' AND m.subject=$2)")
-        .bind(id).bind(&person.id).fetch_one(db).await.map_err(db_error)?;
-    member.then_some(()).ok_or(StatusCode::NOT_FOUND)
+        .bind(id).bind(&person.id).fetch_one(db).await?;
+    Ok(member.then_some(()).ok_or(StatusCode::NOT_FOUND)?)
 }
 
 #[derive(Serialize)]
@@ -67,43 +67,32 @@ pub(crate) async fn current(
     person: Person,
     State(app): State<App>,
     Path(id): Path<Uuid>,
-) -> Result<Json<CallState>, StatusCode> {
+) -> Result<Json<CallState>, Error> {
     direct(&app.db, id, &person).await?;
     let call = sqlx::query_scalar("SELECT id FROM active_call WHERE conversation_id=$1")
         .bind(id)
         .fetch_optional(&app.db)
-        .await
-        .map_err(db_error)?;
+        .await?;
     Ok(Json(CallState { enabled: app.calls.is_some(), id: call }))
 }
 
-pub(crate) async fn start(
-    person: Person,
-    State(app): State<App>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Uuid>, StatusCode> {
+pub(crate) async fn start(person: Person, State(app): State<App>, Path(id): Path<Uuid>) -> Result<Json<Uuid>, Error> {
     direct(&app.db, id, &person).await?;
     let service = app.calls.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let mut tx = app.db.begin().await.map_err(db_error)?;
+    let mut tx = app.db.begin().await?;
     // Serialize competing starts even before there is an active_call row to lock.
-    sqlx::query("SELECT id FROM conversation WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
+    sqlx::query("SELECT id FROM conversation WHERE id=$1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
     let existing = sqlx::query_scalar("SELECT id FROM active_call WHERE conversation_id=$1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?;
+        .await?;
     if let Some(call) = existing {
         return Ok(Json(call));
     }
     let call = sqlx::query_scalar("INSERT INTO active_call (conversation_id) VALUES ($1) RETURNING id")
         .bind(id)
         .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
+        .await?;
     // A room left behind by a failed commit expires without admitting anyone.
     service
         .rooms
@@ -121,10 +110,9 @@ pub(crate) async fn start(
     .bind(id)
     .bind(&person.id)
     .execute(&mut *tx)
-    .await
-    .map_err(db_error)?;
-    events::publish(&mut *tx, events::Event::call(id)).await.map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
+    .await?;
+    events::publish(&mut *tx, events::Event::call(id)).await?;
+    tx.commit().await?;
     Ok(Json(call))
 }
 
@@ -138,15 +126,14 @@ pub(crate) async fn join(
     person: Person,
     State(app): State<App>,
     Path((id, call)): Path<(Uuid, Uuid)>,
-) -> Result<([(header::HeaderName, &'static str); 1], Json<Admission>), StatusCode> {
+) -> Result<([(header::HeaderName, &'static str); 1], Json<Admission>), Error> {
     direct(&app.db, id, &person).await?;
     let service = app.calls.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     sqlx::query("SELECT FROM active_call WHERE conversation_id=$1 AND id=$2")
         .bind(id)
         .bind(call)
         .fetch_optional(&app.db)
-        .await
-        .map_err(db_error)?
+        .await?
         .ok_or(StatusCode::NOT_FOUND)?;
     let token = AccessToken::with_api_key(&service.key, &service.secret)
         .with_identity(&person.id)
@@ -160,7 +147,7 @@ pub(crate) async fn join(
         })
         .to_jwt()
         .map_err(unavailable)?;
-    clear_invitation(&app.db, call, &person.id).await.map_err(db_error)?;
+    clear_invitation(&app.db, call, &person.id).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(Admission { url: service.public_url.clone(), token })))
 }
 
@@ -176,11 +163,7 @@ async fn finish(db: &PgPool, call: Uuid) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
-pub(crate) async fn webhook(
-    State(app): State<App>,
-    headers: HeaderMap,
-    body: String,
-) -> Result<StatusCode, StatusCode> {
+pub(crate) async fn webhook(State(app): State<App>, headers: HeaderMap, body: String) -> Result<StatusCode, Error> {
     let service = app.calls.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).ok_or(StatusCode::UNAUTHORIZED)?;
     let event = WebhookReceiver::new(TokenVerifier::with_api_key(&service.key, &service.secret))
@@ -189,20 +172,20 @@ pub(crate) async fn webhook(
     if event.event == "room_finished"
         && let Some(id) = event.room.and_then(|r| r.name.strip_prefix("timu-")?.parse().ok())
     {
-        finish(&app.db, id).await.map_err(db_error)?;
+        finish(&app.db, id).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(crate) async fn reconcile(db: &PgPool, service: &LiveKit) -> Result<(), StatusCode> {
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM active_call").fetch_all(db).await.map_err(db_error)?;
+pub(crate) async fn reconcile(db: &PgPool, service: &LiveKit) -> Result<(), Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM active_call").fetch_all(db).await?;
     for batch in ids.chunks(100) {
         let rooms =
             service.rooms.list_rooms(batch.iter().copied().map(room_name).collect()).await.map_err(unavailable)?;
         let live: HashSet<_> = rooms.into_iter().map(|r| r.name).collect();
         for id in batch {
             if !live.contains(&room_name(*id)) {
-                finish(db, *id).await.map_err(db_error)?;
+                finish(db, *id).await?;
             }
         }
     }
@@ -224,7 +207,7 @@ pub(crate) struct Invitation {
     expires_at_ms: i64,
 }
 
-pub(crate) async fn incoming(person: Person, State(app): State<App>) -> Result<Json<Vec<Invitation>>, StatusCode> {
+pub(crate) async fn incoming(person: Person, State(app): State<App>) -> Result<Json<Vec<Invitation>>, Error> {
     let rows = sqlx::query_as(
         "SELECT c.id, c.conversation_id, i.caller, (extract(epoch from i.expires_at)*1000)::bigint AS expires_at_ms
         FROM call_invitation i JOIN active_call c ON c.id=i.call_id
@@ -233,8 +216,7 @@ pub(crate) async fn incoming(person: Person, State(app): State<App>) -> Result<J
     )
     .bind(person.id)
     .fetch_all(&app.db)
-    .await
-    .map_err(db_error)?;
+    .await?;
     Ok(Json(rows))
 }
 
@@ -258,7 +240,7 @@ pub(crate) async fn dismiss(
     person: Person,
     State(app): State<App>,
     Path(call): Path<Uuid>,
-) -> Result<StatusCode, StatusCode> {
-    clear_invitation(&app.db, call, &person.id).await.map_err(db_error)?;
+) -> Result<StatusCode, Error> {
+    clear_invitation(&app.db, call, &person.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
