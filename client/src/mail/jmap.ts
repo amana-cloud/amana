@@ -1225,8 +1225,9 @@ export async function connectJmap(auth: AuthSession, openAccountId?: string): Pr
         return { admin: false };
       }),
       hasQuota
-        ? // The person's own storage, whichever mailbox is open.
-          request([QUOTA], [['Quota/get', { accountId: ownId }, 'q']])
+        ? // The person's own storage, whichever mailbox is open. The mail server lists only the
+          // quotas of the capabilities named in the request: the mail's, here.
+          request([QUOTA, MAIL], [['Quota/get', { accountId: ownId }, 'q']])
             .then(([result]) => storageOf(result.list as JmapQuota[]))
             .catch((error) => {
               console.warn('Storage quota unavailable', error);
