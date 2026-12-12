@@ -17,6 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
 
+use crate::conversations::member_of;
 use crate::error::Error;
 use crate::{App, Person};
 
@@ -63,15 +64,7 @@ pub(crate) async fn upload(
     if body.is_empty() {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    let member: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
-            .bind(id)
-            .bind(&person.id)
-            .fetch_one(&state.db)
-            .await?;
-    if !member {
-        return Err(StatusCode::NOT_FOUND.into());
-    }
+    member_of(&state.db, id, &person.id).await?;
     if let Some(clamd) = &files.clamd {
         match scan(clamd, &body).await {
             Ok(Verdict::Clean) => {}

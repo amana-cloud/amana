@@ -5,7 +5,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
-use crate::conversations::Page;
+use crate::conversations::{Page, member_of};
 use crate::error::Error;
 use crate::events::{self, Event};
 use crate::{App, Person};
@@ -209,30 +209,17 @@ pub(crate) async fn history(
     Path(id): Path<Uuid>,
     Query(page): Query<Page>,
 ) -> Result<Json<Vec<Message>>, Error> {
+    member_of(&state.db, id, &person.id).await?;
     // The conversation itself: replies stay in their threads, counted on the message they answer.
     let rows = sqlx::query_as(&format!(
-        "SELECT {MESSAGE}
-         FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id
-         WHERE cm.subject=$1 AND m.conversation_id=$2 AND m.parent_id IS NULL AND ($3::uuid IS NULL OR m.id < $3)
+        "SELECT {MESSAGE} FROM message m
+         WHERE m.conversation_id=$1 AND m.parent_id IS NULL AND ($2::uuid IS NULL OR m.id < $2)
          ORDER BY m.id DESC LIMIT 50"
     ))
-    .bind(&person.id)
     .bind(id)
     .bind(page.before)
     .fetch_all(&state.db)
     .await?;
-    if rows.is_empty() {
-        let member: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)",
-        )
-        .bind(id)
-        .bind(person.id)
-        .fetch_one(&state.db)
-        .await?;
-        if !member {
-            return Err(StatusCode::NOT_FOUND.into());
-        }
-    }
     Ok(Json(rows))
 }
 
@@ -383,14 +370,13 @@ pub(crate) async fn replies(
     Path((id, root)): Path<(Uuid, Uuid)>,
     Query(window): Query<ThreadWindow>,
 ) -> Result<Json<Vec<Message>>, Error> {
+    member_of(&state.db, id, &person.id).await?;
     let rows: Vec<Message> = sqlx::query_as(&format!(
-        "SELECT {MESSAGE}
-         FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id AND cm.subject=$1
-         WHERE m.conversation_id=$2 AND (m.id=$3 OR (m.parent_id=$3 AND ($4::uuid IS NULL OR m.id >= $4)))
-           AND EXISTS (SELECT FROM message WHERE id=$3 AND conversation_id=$2 AND parent_id IS NULL)
+        "SELECT {MESSAGE} FROM message m
+         WHERE m.conversation_id=$1 AND (m.id=$2 OR (m.parent_id=$2 AND ($3::uuid IS NULL OR m.id >= $3)))
+           AND EXISTS (SELECT FROM message WHERE id=$2 AND conversation_id=$1 AND parent_id IS NULL)
          ORDER BY m.id LIMIT 500"
     ))
-    .bind(person.id)
     .bind(id)
     .bind(root)
     .bind(window.from)
@@ -408,15 +394,7 @@ pub(crate) async fn read_thread(
     State(state): State<App>,
     Path((id, root)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, Error> {
-    let member: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
-            .bind(id)
-            .bind(&person.id)
-            .fetch_one(&state.db)
-            .await?;
-    if !member {
-        return Err(StatusCode::NOT_FOUND.into());
-    }
+    member_of(&state.db, id, &person.id).await?;
     sqlx::query(
         "UPDATE notification SET read_at = now()
          WHERE recipient=$1 AND conversation_id=$2 AND read_at IS NULL
@@ -450,17 +428,13 @@ pub(crate) async fn react(
     if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(char::is_whitespace) {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    let allowed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-             SELECT FROM message m JOIN conversation_member cm ON cm.conversation_id = m.conversation_id
-             WHERE m.id = $1 AND m.conversation_id = $2 AND cm.subject = $3)",
-    )
-    .bind(message)
-    .bind(id)
-    .bind(&person.id)
-    .fetch_one(&state.db)
-    .await?;
-    if !allowed {
+    member_of(&state.db, id, &person.id).await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM message WHERE id = $1 AND conversation_id = $2)")
+        .bind(message)
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?;
+    if !exists {
         return Err(StatusCode::NOT_FOUND.into());
     }
     let query = if input.active {
