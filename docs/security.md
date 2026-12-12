@@ -41,10 +41,17 @@ the code as they are, including what is not covered yet. To report a vulnerabili
 ## Browser device identities
 
 Each account in a browser profile has its own Matrix Olm identity. The Matrix Rust SDK keeps
-the private keys in that origin's IndexedDB. Amana publishes the public Ed25519 signing key and
-Curve25519 agreement key to the authenticated account's device registry. Once attached, those
-keys stay bound to the registration. Losing the local keys creates a new device on enrollment.
-A registration identifies a browser profile. Verification by another device is a separate step.
+the private keys in that origin's IndexedDB. The account's crypto user ID is
+`@<SHA-256 of the subject>:<server name>`, the server name being the deployment's mail domain as it
+was when a device first asked for it: changing `MAIL_DOMAIN` later keeps every identity.
+
+Amana publishes the signed device keys (Ed25519 signing key, Curve25519 agreement key), one-time
+keys and a fallback key to the authenticated account's device registry. The server checks only
+that they belong to the account and to the device: their signatures are for the other devices to
+check. Once attached, the device keys stay bound to the registration. Losing the local keys creates
+a new device on enrollment. Forgetting a device keeps a record of it: its ID is refused from then
+on, so a stolen session cannot bring back a device others trusted, only enroll a new, unverified
+one. A registration identifies a browser profile. Verification by another device is a separate step.
 
 The SDK's store is not encrypted with a passphrase: a passphrase would have to be kept in the
 same browser profile, where it protects nothing a script running on the origin cannot reach.

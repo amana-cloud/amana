@@ -1,5 +1,9 @@
+use std::collections::BTreeMap;
+
 use axum::extract::{Path, State};
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use axum::{
@@ -19,12 +23,23 @@ pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     sqlx::migrate!("./migrations").run(db).await
 }
 
-pub fn router(db: PgPool) -> Router {
-    Router::new()
-        .route("/devices", get(list))
-        .route("/devices/{id}", put(register).delete(forget))
-        .route("/devices/{id}/keys", put(publish_keys))
-        .with_state(db)
+/// The account's devices. With a server name (the deployment's mail domain, kept from its first
+/// use), also their crypto identity and the publication of their keys.
+pub fn router(db: PgPool, server_name: Option<String>) -> Router {
+    let crypto = server_name.is_some();
+    let router = Router::new().route("/devices", get(list)).route("/devices/{id}", put(register).delete(forget));
+    let router = if crypto {
+        router.route("/crypto", get(identity)).route("/devices/{id}/keys", put(publish_keys))
+    } else {
+        router
+    };
+    router.with_state(Devices { db, server_name: server_name.unwrap_or_default() })
+}
+
+#[derive(Clone)]
+struct Devices {
+    db: PgPool,
+    server_name: String,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -42,20 +57,45 @@ struct Registration {
     name: String,
 }
 
+fn failed(error: sqlx::Error) -> StatusCode {
+    eprintln!("devices: {error}");
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+/// Serializes the changes to one device, so that a device being forgotten cannot come back.
+async fn lock(tx: &mut sqlx::PgConnection, subject: &str, id: Uuid) -> Result<(), StatusCode> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2::text, 18267501))")
+        .bind(subject)
+        .bind(id)
+        .execute(tx)
+        .await
+        .map(drop)
+        .map_err(failed)
+}
+
+async fn forgotten(tx: &mut sqlx::PgConnection, subject: &str, id: Uuid) -> Result<bool, StatusCode> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM forgotten_device WHERE subject = $1 AND id = $2)")
+        .bind(subject)
+        .bind(id)
+        .fetch_one(tx)
+        .await
+        .map_err(failed)
+}
+
 async fn list(
-    State(db): State<PgPool>,
+    State(devices): State<Devices>,
     Extension(Subject(subject)): Extension<Subject>,
 ) -> Result<Json<Vec<Device>>, StatusCode> {
     sqlx::query_as("SELECT id, name, ed25519, curve25519 FROM device WHERE subject = $1 ORDER BY created_at, id")
         .bind(subject)
-        .fetch_all(&db)
+        .fetch_all(&devices.db)
         .await
         .map(Json)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(failed)
 }
 
 async fn register(
-    State(db): State<PgPool>,
+    State(devices): State<Devices>,
     Extension(Subject(subject)): Extension<Subject>,
     Path(id): Path<Uuid>,
     Json(input): Json<Registration>,
@@ -64,76 +104,223 @@ async fn register(
     if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let mut tx = devices.db.begin().await.map_err(failed)?;
+    lock(&mut tx, &subject, id).await?;
+    if forgotten(&mut tx, &subject, id).await? {
+        return Err(StatusCode::GONE);
+    }
     sqlx::query("INSERT INTO device (subject, id, name) VALUES ($1, $2, $3) ON CONFLICT (subject, id) DO UPDATE SET name = EXCLUDED.name, updated_at = now()")
-        .bind(subject)
+        .bind(&subject)
         .bind(id)
         .bind(name)
-        .execute(&db)
+        .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(failed)?;
+    tx.commit().await.map_err(failed)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn forget(
-    State(db): State<PgPool>,
+    State(devices): State<Devices>,
     Extension(Subject(subject)): Extension<Subject>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, StatusCode> {
-    sqlx::query("DELETE FROM device WHERE subject = $1 AND id = $2")
-        .bind(subject)
+    let mut tx = devices.db.begin().await.map_err(failed)?;
+    lock(&mut tx, &subject, id).await?;
+    let deleted = sqlx::query("DELETE FROM device WHERE subject = $1 AND id = $2")
+        .bind(&subject)
         .bind(id)
-        .execute(&db)
+        .execute(&mut *tx)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(failed)?;
+    // Only a device of the account: an unknown ID stays free for whoever it belongs to.
+    if deleted.rows_affected() > 0 {
+        sqlx::query("INSERT INTO forgotten_device (subject, id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(&subject)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+    }
+    tx.commit().await.map_err(failed)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct IdentityKeys {
-    ed25519: String,
-    curve25519: String,
+/// The account's crypto user ID: a digest keeps it within Matrix's 255 bytes whatever the subject.
+async fn user_id(devices: &Devices, subject: &str) -> Result<String, StatusCode> {
+    let name: String = sqlx::query_scalar(
+        "WITH first AS (INSERT INTO server_name (name) VALUES ($1) ON CONFLICT DO NOTHING RETURNING name)
+        SELECT name FROM first UNION ALL SELECT name FROM server_name LIMIT 1",
+    )
+    .bind(&devices.server_name)
+    .fetch_one(&devices.db)
+    .await
+    .map_err(failed)?;
+    let digest = Sha256::digest(subject.as_bytes());
+    let localpart: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("@{localpart}:{name}"))
 }
 
+async fn identity(
+    State(devices): State<Devices>,
+    Extension(Subject(subject)): Extension<Subject>,
+) -> Result<Json<Value>, StatusCode> {
+    Ok(Json(json!({ "user_id": user_id(&devices, &subject).await? })))
+}
+
+/// What a device publishes, as the crypto SDK's key upload request has it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeysUpload {
+    device_keys: Option<Value>,
+    #[serde(default)]
+    one_time_keys: BTreeMap<String, Value>,
+    #[serde(default)]
+    fallback_keys: BTreeMap<String, Value>,
+}
+
+/// One-time keys a device may hold here: the SDK keeps about 50 published.
+const MAX_ONE_TIME_KEYS: i64 = 100;
+const ALGORITHM: &str = "signed_curve25519";
+
+fn is_key(key: &str) -> bool {
+    key.len() == 43 && STANDARD_NO_PAD.decode(key).is_ok_and(|bytes| bytes.len() == 32)
+}
+
+/// A signed Curve25519 key under `signed_curve25519:<id>`: its signatures are the devices' to check.
+fn signed_key(key_id: &str, key: &Value, fallback: bool) -> bool {
+    let id_ok = key_id.strip_prefix(ALGORITHM).and_then(|rest| rest.strip_prefix(':')).is_some_and(|id| {
+        !id.is_empty() && id.len() <= 32 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
+    });
+    let fields_ok = key.as_object().is_some_and(|fields| {
+        fields.keys().all(|name| ["key", "signatures", "fallback"].contains(&name.as_str()))
+            && fields.get("key").and_then(Value::as_str).is_some_and(is_key)
+            && fields.get("signatures").is_some_and(Value::is_object)
+            && fields.get("fallback").is_none_or(|flag| fallback && flag == &Value::Bool(true))
+    });
+    id_ok && fields_ok && key.to_string().len() <= 1024
+}
+
+/// The device's ed25519 and curve25519 keys, when the device keys are its own.
+fn identity_keys(keys: &Value, user_id: &str, device_id: &str) -> Option<(String, String)> {
+    let fields = keys.as_object()?;
+    let known = ["user_id", "device_id", "algorithms", "keys", "signatures"];
+    if !fields.keys().all(|name| known.contains(&name.as_str()))
+        || fields.get("user_id")?.as_str()? != user_id
+        || fields.get("device_id")?.as_str()? != device_id
+        || !fields.get("algorithms")?.as_array()?.iter().all(Value::is_string)
+        || !fields.get("signatures")?.is_object()
+        || keys.to_string().len() > 4096
+    {
+        return None;
+    }
+    let published = fields.get("keys")?.as_object()?;
+    let key = |algorithm: &str| {
+        let key = published.get(&format!("{algorithm}:{device_id}"))?.as_str()?;
+        is_key(key).then(|| key.to_owned())
+    };
+    (published.len() == 2).then_some(())?;
+    Some((key("ed25519")?, key("curve25519")?))
+}
+
+/// Answers as the SDK expects: the one-time keys the server holds for the device.
 async fn publish_keys(
-    State(db): State<PgPool>,
+    State(devices): State<Devices>,
     Extension(Subject(subject)): Extension<Subject>,
     Path(id): Path<Uuid>,
-    Json(keys): Json<IdentityKeys>,
-) -> Result<StatusCode, StatusCode> {
-    for key in [&keys.ed25519, &keys.curve25519] {
-        if key.len() != 43 || STANDARD_NO_PAD.decode(key).map_or(true, |bytes| bytes.len() != 32) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
+    Json(upload): Json<KeysUpload>,
+) -> Result<Json<Value>, StatusCode> {
+    let user_id = user_id(&devices, &subject).await?;
+    let device_id = id.to_string();
+    let identity = match &upload.device_keys {
+        Some(keys) => Some(identity_keys(keys, &user_id, &device_id).ok_or(StatusCode::BAD_REQUEST)?),
+        None => None,
+    };
+    let fallback = upload.fallback_keys.iter().all(|(key_id, key)| signed_key(key_id, key, true));
+    let one_time = upload.one_time_keys.iter().all(|(key_id, key)| signed_key(key_id, key, false));
+    if !fallback || !one_time || upload.fallback_keys.len() > 1 || upload.one_time_keys.len() as i64 > MAX_ONE_TIME_KEYS
+    {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    let mut tx = db.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    let mut tx = devices.db.begin().await.map_err(failed)?;
+    lock(&mut tx, &subject, id).await?;
+    if forgotten(&mut tx, &subject, id).await? {
+        return Err(StatusCode::GONE);
+    }
     let published: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT ed25519, curve25519 FROM device WHERE subject = $1 AND id = $2 FOR UPDATE")
             .bind(&subject)
             .bind(id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    // Told apart so that a client can re-register a forgotten device instead of rotating.
+            .map_err(failed)?;
     let (ed25519, curve25519) = published.ok_or(StatusCode::NOT_FOUND)?;
-    match publication(ed25519.as_deref().zip(curve25519.as_deref()), &keys) {
-        Publication::Same => {}
-        Publication::Other => return Err(StatusCode::CONFLICT),
-        Publication::First => {
-            sqlx::query(
-                "UPDATE device SET ed25519 = $3, curve25519 = $4, updated_at = now() WHERE subject = $1 AND id = $2",
-            )
-            .bind(&subject)
-            .bind(id)
-            .bind(&keys.ed25519)
-            .bind(&keys.curve25519)
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let current = ed25519.as_deref().zip(curve25519.as_deref());
+    match (identity, &upload.device_keys) {
+        (Some((ed25519, curve25519)), Some(keys)) => match publication(current, &ed25519, &curve25519) {
+            Publication::Other => return Err(StatusCode::CONFLICT),
+            // Its keys for the first time, or again: kept as the device signed them.
+            Publication::First | Publication::Same => {
+                sqlx::query(
+                    "UPDATE device SET ed25519 = $3, curve25519 = $4, keys = $5, updated_at = now()
+                    WHERE subject = $1 AND id = $2",
+                )
+                .bind(&subject)
+                .bind(id)
+                .bind(ed25519)
+                .bind(curve25519)
+                .bind(keys)
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+            }
+        },
+        // Keys signed by a device nobody can look up yet.
+        _ if current.is_none() && !(upload.one_time_keys.is_empty() && upload.fallback_keys.is_empty()) => {
+            return Err(StatusCode::CONFLICT);
         }
+        _ => {}
     }
-    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(StatusCode::NO_CONTENT)
+    for (key_id, key) in &upload.one_time_keys {
+        // The same key again, from an upload whose answer was lost, changes nothing.
+        sqlx::query(
+            "INSERT INTO one_time_key (subject, device_id, key_id, key) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(&subject)
+        .bind(id)
+        .bind(key_id)
+        .bind(key)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+    }
+    for (key_id, key) in &upload.fallback_keys {
+        sqlx::query(
+            "INSERT INTO fallback_key (subject, device_id, algorithm, key_id, key) VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (subject, device_id, algorithm) DO UPDATE SET key_id = EXCLUDED.key_id, key = EXCLUDED.key,
+                used = fallback_key.used AND fallback_key.key_id = EXCLUDED.key_id",
+        )
+        .bind(&subject)
+        .bind(id)
+        .bind(ALGORITHM)
+        .bind(key_id)
+        .bind(key)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM one_time_key WHERE subject = $1 AND device_id = $2")
+        .bind(&subject)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(failed)?;
+    if count > MAX_ONE_TIME_KEYS {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    tx.commit().await.map_err(failed)?;
+    Ok(Json(json!({ "one_time_key_counts": { ALGORITHM: count } })))
 }
 
 /// What publishing identity keys does to a device.
@@ -147,10 +334,11 @@ enum Publication {
     Other,
 }
 
-fn publication(published: Option<(&str, &str)>, keys: &IdentityKeys) -> Publication {
+/// A device's identity keys never change: new keys make a new device.
+fn publication(published: Option<(&str, &str)>, ed25519: &str, curve25519: &str) -> Publication {
     match published {
         None => Publication::First,
-        Some((ed25519, curve25519)) if ed25519 == keys.ed25519 && curve25519 == keys.curve25519 => Publication::Same,
+        Some(keys) if keys == (ed25519, curve25519) => Publication::Same,
         Some(_) => Publication::Other,
     }
 }
@@ -164,9 +352,9 @@ mod tests {
 
     use super::*;
 
-    /// The device API as the host serves it, the person named by a test header.
+    /// The device API as the host serves it, without crypto, the person named by a test header.
     fn app(db: PgPool) -> Router {
-        router(db).layer(axum::middleware::from_fn(|mut request: Request<Body>, next: axum::middleware::Next| {
+        router(db, None).layer(axum::middleware::from_fn(|mut request: Request<Body>, next: axum::middleware::Next| {
             let subject = request.headers()["x-subject"].to_str().unwrap().to_owned();
             request.extensions_mut().insert(Subject(subject));
             next.run(request)
@@ -213,31 +401,17 @@ mod tests {
             request(&app, "GET", devices, "alice", Value::Null).await.1,
             json!([{ "id": id, "name": "Laptop" }])
         );
-        let keys_path = format!("{device}/keys");
-        let keys = json!({"ed25519": "A".repeat(43), "curve25519": "B".repeat(42) + "A"});
-        for _ in 0..2 {
-            assert_eq!(request(&app, "PUT", &keys_path, "alice", keys.clone()).await.0, StatusCode::NO_CONTENT);
-        }
-        assert_eq!(request(&app, "PUT", &keys_path, "lea", keys.clone()).await.0, StatusCode::NOT_FOUND);
-        let mut invalid = keys.clone();
-        invalid["curve25519"] = json!("invalid");
-        assert_eq!(request(&app, "PUT", &keys_path, "alice", invalid).await.0, StatusCode::BAD_REQUEST);
-        let mut replacement = keys.clone();
-        replacement["ed25519"] = json!("C".repeat(42) + "A");
-        assert_eq!(request(&app, "PUT", &keys_path, "alice", replacement).await.0, StatusCode::CONFLICT);
-        let row = &request(&app, "GET", devices, "alice", Value::Null).await.1[0];
-        assert_eq!(row["curve25519"], keys["curve25519"]);
-        assert_eq!(row["ed25519"], keys["ed25519"]);
         assert_eq!(request(&app, "DELETE", &device, "alice", Value::Null).await.0, StatusCode::NO_CONTENT);
         assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([]));
+        // A forgotten device does not come back under its ID.
+        assert_eq!(request(&app, "PUT", &device, "alice", json!({"name":"Laptop"})).await.0, StatusCode::GONE);
     }
 
     #[test]
     fn a_device_keeps_the_first_keys_it_publishes() {
-        let keys = IdentityKeys { ed25519: "E".into(), curve25519: "C".into() };
-        assert_eq!(publication(None, &keys), Publication::First);
-        assert_eq!(publication(Some(("E", "C")), &keys), Publication::Same);
-        assert_eq!(publication(Some(("E", "X")), &keys), Publication::Other);
-        assert_eq!(publication(Some(("X", "C")), &keys), Publication::Other);
+        assert_eq!(publication(None, "E", "C"), Publication::First);
+        assert_eq!(publication(Some(("E", "C")), "E", "C"), Publication::Same);
+        assert_eq!(publication(Some(("E", "X")), "E", "C"), Publication::Other);
+        assert_eq!(publication(Some(("X", "C")), "E", "C"), Publication::Other);
     }
 }

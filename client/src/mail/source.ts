@@ -319,7 +319,10 @@ export interface Profile {
 }
 export interface PersonalApi {
   devices(): Promise<{ id: string; name: string; ed25519?: string; curve25519?: string }[]>;
-  publishDeviceKeys(id: string, keys: { ed25519: string; curve25519: string }): Promise<void>;
+  /** The account's crypto user ID, under which its devices publish their keys. */
+  cryptoIdentity(): Promise<{ user_id: string }>;
+  /** A key upload of the crypto SDK, answered with the one-time keys the server holds. */
+  publishDeviceKeys(id: string, upload: unknown): Promise<unknown>;
   registerDevice(id: string, name: string): Promise<void>;
   forgetDevice(id: string): Promise<void>;
   profile(id?: string): Promise<Profile>;
@@ -330,7 +333,8 @@ export interface PersonalApi {
 
 /** Why the directory turned a change down, as Amana's backend tells it. */
 /** `kept`: the mail server still holds a mailbox at that address, from a deleted group. */
-export type AdminRefusal = 'taken' | 'kept' | 'self' | 'invalid' | 'missing' | 'primary' | 'in-use' | 'failed';
+/** `gone`: a forgotten device, whose ID the server refuses from then on. */
+export type AdminRefusal = 'taken' | 'kept' | 'self' | 'invalid' | 'missing' | 'primary' | 'in-use' | 'gone' | 'failed';
 
 export class AdminError extends Error {
   constructor(

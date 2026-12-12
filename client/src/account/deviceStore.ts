@@ -1,23 +1,31 @@
 // Kept apart from deviceKeys so that checking for a store does not load the crypto SDK.
 
+/** v2: the crypto user ID names the deployment's server name, no longer the page's host. */
 export function deviceStoreName(subject: string, id: string) {
-  return `amana.crypto.${subject}.${id}`;
+  return `amana.crypto.v2.${subject}.${id}`;
 }
 
-const databases = (subject: string, id: string) =>
-  ['::matrix-sdk-crypto', '::matrix-sdk-crypto-meta'].map((suffix) => deviceStoreName(subject, id) + suffix);
+const databases = (store: string) =>
+  ['::matrix-sdk-crypto', '::matrix-sdk-crypto-meta'].map((suffix) => store + suffix);
 
 /** Undefined when the browser cannot list its databases. */
 export async function hasDeviceStore(subject: string, id: string) {
   if (!indexedDB.databases) {
     return undefined;
   }
-  const [store] = databases(subject, id);
+  const [store] = databases(deviceStoreName(subject, id));
   return (await indexedDB.databases()).some(({ name }) => name === store);
 }
 
 export function deleteDeviceStore(subject: string, id: string) {
-  for (const name of databases(subject, id)) {
+  for (const name of databases(deviceStoreName(subject, id))) {
+    indexedDB.deleteDatabase(name);
+  }
+}
+
+/** The store of the former crypto user ID, whose keys served no exchange. */
+export function deleteLegacyDeviceStore(subject: string, id: string) {
+  for (const name of databases(`amana.crypto.${subject}.${id}`)) {
     indexedDB.deleteDatabase(name);
   }
 }

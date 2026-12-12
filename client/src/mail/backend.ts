@@ -35,7 +35,9 @@ export function backendOf(authFetch: JmapClient['authFetch']): Backend {
             ? 'invalid'
             : res.status === 404
               ? 'missing'
-              : 'failed';
+              : res.status === 410
+                ? 'gone'
+                : 'failed';
     throw new AdminError(refusal, detail || `Backend ${res.status}`);
   };
 }
@@ -75,8 +77,9 @@ export function personalApi(backend: Backend): PersonalApi {
   return {
     devices: async () => (await backend('GET', '/me/devices')).json(),
     registerDevice: async (id, name) => void (await backend('PUT', `/me/devices/${encodeURIComponent(id)}`, { name })),
-    publishDeviceKeys: async (id, keys) =>
-      void (await backend('PUT', `/me/devices/${encodeURIComponent(id)}/keys`, keys)),
+    cryptoIdentity: async () => (await backend('GET', '/me/crypto')).json(),
+    publishDeviceKeys: async (id, upload) =>
+      (await backend('PUT', `/me/devices/${encodeURIComponent(id)}/keys`, upload)).json(),
     forgetDevice: async (id) => void (await backend('DELETE', `/me/devices/${encodeURIComponent(id)}`)),
     profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
     saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),
