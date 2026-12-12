@@ -273,6 +273,13 @@ test('a discarded draft comes back with "Undo"', async ({ mailbox }) => {
 });
 
 test('a message replied to or forwarded says so in the list, once the reply has left', async ({ mailbox, page }) => {
+  // The delay, as it is by default: the tests sign in without it, and the reply would leave at once.
+  await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem('amana-settings') ?? '{}');
+    localStorage.setItem('amana-settings', JSON.stringify({ ...settings, undoSend: 5 }));
+  });
+  await page.reload();
+  await expect(mailbox.list.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
   const row = mailbox.row(TEAM_MEETING);
   await mailbox.openConversation(TEAM_MEETING);
   await mailbox.reader.getByRole('button', { name: /^Répondre à/ }).click();
