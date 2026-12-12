@@ -26,6 +26,7 @@ pub fn set_up(
         println!("+ identity provider: user attribute {name}");
     }
     *reload_pending |= trust_identity_provider(stalwart, config, domain_id)?;
+    *reload_pending |= forget_unused_oidc_directories(stalwart, config)?;
     if let Some(milter) = &config.milter {
         *reload_pending |= scan_with_antivirus(stalwart, milter)?;
     }
@@ -143,6 +144,43 @@ fn trust_identity_provider(stalwart: &mut Stalwart, config: &Config, domain_id: 
         println!("+ mail server: authenticates with the identity provider");
     }
     Ok(changed)
+}
+
+/// Removes the OIDC directories for the mail domain that neither authentication nor any domain
+/// uses: ones an earlier issuer address left behind, from before `OidcDirectory::Moved`. The mail
+/// server fetches every directory's issuer metadata before it opens its ports, waiting 30 seconds
+/// on each issuer it cannot reach.
+fn forget_unused_oidc_directories(stalwart: &mut Stalwart, config: &Config) -> Result<bool> {
+    let directories = stalwart.get("Directory", None, None)?;
+    let authentication = stalwart.get("Authentication", Some(&["singleton"]), Some(&["directoryId"]))?;
+    let domains = stalwart.get("Domain", None, Some(&["directoryId"]))?;
+    let unused = unused_oidc_directories(&directories, &authentication, &domains, &config.domain);
+    if unused.is_empty() {
+        return Ok(false);
+    }
+    let account_id = stalwart.account_id()?;
+    stalwart.call(json!([["x:Directory/set", { "accountId": account_id, "destroy": unused }, "x"]]))?;
+    for directory in directories.iter().filter(|d| d["id"].as_str().is_some_and(|id| unused.iter().any(|u| u == id))) {
+        println!("- mail server: unused OIDC directory for {}", directory["issuerUrl"].as_str().unwrap_or("?"));
+    }
+    Ok(true)
+}
+
+/// Ids of the OIDC directories for the mail domain that no authentication or domain points to.
+fn unused_oidc_directories(
+    directories: &[Value],
+    authentication: &[Value],
+    domains: &[Value],
+    mail_domain: &str,
+) -> Vec<String> {
+    let used = |id: &str| authentication.iter().chain(domains).any(|o| o["directoryId"] == id);
+    directories
+        .iter()
+        .filter(|d| d["@type"] == "Oidc" && d["usernameDomain"] == mail_domain)
+        .filter_map(|d| d["id"].as_str())
+        .filter(|id| !used(id))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The web app reaches the mail server through this service's relay (relay.rs), which names the
@@ -282,6 +320,24 @@ mod tests {
             OidcDirectory::Missing
         );
         assert_eq!(oidc_directory(&[], &[], "http://idp:8592/realms/amana"), OidcDirectory::Missing);
+    }
+
+    #[test]
+    fn oidc_directories_for_the_mail_domain_that_nothing_uses_are_forgotten() {
+        let ours = |id: &str, port: u16| json!({ "@type": "Oidc", "id": id, "issuerUrl": format!("http://idp:{port}/realms/amana"), "usernameDomain": "amana.test" });
+        let directories = [
+            json!({ "@type": "Internal", "id": "i" }),
+            ours("old", 18080),
+            ours("older", 8080),
+            ours("current", 8592),
+            ours("other-domain", 9000),
+            json!({ "@type": "Oidc", "id": "elsewhere", "usernameDomain": "other.test" }),
+        ];
+        let authentication = [json!({ "directoryId": "current" })];
+        let domains = [json!({ "directoryId": "current" }), json!({ "directoryId": "other-domain" })];
+        assert_eq!(unused_oidc_directories(&directories, &authentication, &domains, "amana.test"), ["old", "older"]);
+        // Nothing left over: nothing removed.
+        assert!(unused_oidc_directories(&directories[3..4], &authentication, &domains, "amana.test").is_empty());
     }
 
     #[test]
