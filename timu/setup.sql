@@ -51,19 +51,3 @@ SELECT EXISTS (
 \if :needs_ring_in_timu
 \ir migrations/0010_ring_in_timu.sql
 \endif
-SELECT to_regclass('public.device') IS NULL AS needs_devices \gset
-\if :needs_devices
-\ir ../crates/devices/migrations/0001_devices.sql
-\endif
-SELECT NOT EXISTS (
-    SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='device' AND column_name='ed25519'
-) AS needs_device_keys \gset
-\if :needs_device_keys
-\ir ../crates/devices/migrations/0002_identity_keys.sql
-\endif
-SELECT EXISTS (
-    SELECT FROM pg_trigger WHERE tgname='device_set_timestamps'
-) AS needs_no_timestamp_trigger \gset
-\if :needs_no_timestamp_trigger
-\ir ../crates/devices/migrations/0003_no_timestamp_trigger.sql
-\endif

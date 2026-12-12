@@ -14,6 +14,11 @@ pub use sqlx::PgPool;
 #[derive(Clone)]
 pub struct Subject(pub String);
 
+/// Brings the device tables of this database up to date: once each, in order, whatever ran before.
+pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    sqlx::migrate!("./migrations").run(db).await
+}
+
 pub fn router(db: PgPool) -> Router {
     Router::new()
         .route("/devices", get(list))
@@ -152,7 +157,80 @@ fn publication(published: Option<(&str, &str)>, keys: &IdentityKeys) -> Publicat
 
 #[cfg(test)]
 mod tests {
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
     use super::*;
+
+    /// The device API as the host serves it, the person named by a test header.
+    fn app(db: PgPool) -> Router {
+        router(db).layer(axum::middleware::from_fn(|mut request: Request<Body>, next: axum::middleware::Next| {
+            let subject = request.headers()["x-subject"].to_str().unwrap().to_owned();
+            request.extensions_mut().insert(Subject(subject));
+            next.run(request)
+        }))
+    }
+
+    async fn request(app: &Router, method: &str, path: &str, subject: &str, input: Value) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-subject", subject)
+            .header("content-type", "application/json")
+            .body(Body::from(input.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn each_account_manages_its_own_devices() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        // Again: nothing to do.
+        migrate(&db).await.unwrap();
+        let app = app(db.clone());
+        let devices = "/devices";
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        let device = format!("{devices}/{id}");
+        assert_eq!(request(&app, "PUT", &device, "alice", json!({"name":" "})).await.0, StatusCode::BAD_REQUEST);
+        for name in ["Laptop", " Laptop "] {
+            assert_eq!(request(&app, "PUT", &device, "alice", json!({ "name": name })).await.0, StatusCode::NO_CONTENT);
+        }
+        let renamed: bool = sqlx::query_scalar("SELECT updated_at > created_at FROM device WHERE subject = 'alice'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert!(renamed, "a device registered again keeps when it was created and tells when it changed");
+        assert_eq!(request(&app, "GET", devices, "lea", Value::Null).await.1, json!([]));
+        assert_eq!(request(&app, "DELETE", &device, "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(
+            request(&app, "GET", devices, "alice", Value::Null).await.1,
+            json!([{ "id": id, "name": "Laptop" }])
+        );
+        let keys_path = format!("{device}/keys");
+        let keys = json!({"ed25519": "A".repeat(43), "curve25519": "B".repeat(42) + "A"});
+        for _ in 0..2 {
+            assert_eq!(request(&app, "PUT", &keys_path, "alice", keys.clone()).await.0, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(request(&app, "PUT", &keys_path, "lea", keys.clone()).await.0, StatusCode::NOT_FOUND);
+        let mut invalid = keys.clone();
+        invalid["curve25519"] = json!("invalid");
+        assert_eq!(request(&app, "PUT", &keys_path, "alice", invalid).await.0, StatusCode::BAD_REQUEST);
+        let mut replacement = keys.clone();
+        replacement["ed25519"] = json!("C".repeat(42) + "A");
+        assert_eq!(request(&app, "PUT", &keys_path, "alice", replacement).await.0, StatusCode::CONFLICT);
+        let row = &request(&app, "GET", devices, "alice", Value::Null).await.1[0];
+        assert_eq!(row["curve25519"], keys["curve25519"]);
+        assert_eq!(row["ed25519"], keys["ed25519"]);
+        assert_eq!(request(&app, "DELETE", &device, "alice", Value::Null).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(request(&app, "GET", devices, "alice", Value::Null).await.1, json!([]));
+    }
 
     #[test]
     fn a_device_keeps_the_first_keys_it_publishes() {
