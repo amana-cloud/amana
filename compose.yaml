@@ -256,6 +256,8 @@ services:
       # Issuer as the browser sees it: tokens name it, the mail server checks it.
       OIDC_ISSUER: http://issuerd.localhost:${ISSUERD_PORT:-8592}/realms/amana
       OIDC_AUDIENCE: amana-web
+      # The MCP server's client (config/issuerd/provision.yaml): agents act for a person through it.
+      OIDC_AGENT_AUDIENCE: amana-mcp
       MILTER: clamav:7357
       # The end-to-end tests send much more than a person does: well above the default 100 an hour.
       SEND_LIMIT: 2000

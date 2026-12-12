@@ -3,7 +3,7 @@
 # issuerd applies this file once per marker. Bump the marker to apply new
 # objects to an existing database: objects that already exist are skipped,
 # including their group memberships (set those through the admin console).
-marker: amana-6
+marker: amana-7
 
 realms:
   # issuerd's own administration (admin console, admin API). Its storage is PostgreSQL, which, unlike
@@ -55,6 +55,20 @@ clients:
       logo_uri: http://127.0.0.1:5317/amana.svg
       # Where signing out of the provider returns to (end_session_endpoint).
       post_logout_redirect_uris: '["http://127.0.0.1:5317/"]'
+
+  # The MCP server, through which agents act for a person: confidential, authorization code + PKCE.
+  # The person grants it scopes on its own consent page, not the provider's. The sync service gives
+  # it the mail server's scopes as optional ones (OIDC_AGENT_AUDIENCE), never token exchange.
+  - realm: amana
+    client_id: amana-mcp
+    name: Amana MCP
+    public_client: false
+    secret: amana-dev-mcp-secret
+    redirect_uris:
+      - http://127.0.0.1:8594/oauth/callback
+    default_scopes: [openid, profile]
+    optional_scopes: [offline_access]
+    consent_required: false
 
   # Directory sync service and Amana's backend (sync/), through its service
   # account. Admin roles only take effect in the master realm.

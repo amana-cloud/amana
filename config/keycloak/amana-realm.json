@@ -73,6 +73,28 @@
       }
     },
     {
+      "clientId": "amana-mcp",
+      "name": "Amana MCP",
+      "publicClient": false,
+      "secret": "amana-dev-mcp-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "consentRequired": false,
+      "redirectUris": [
+        "http://127.0.0.1:8594/oauth/callback"
+      ],
+      "defaultClientScopes": [
+        "basic",
+        "profile"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    },
+    {
       "clientId": "amana-sync",
       "name": "Amana directory sync",
       "publicClient": false,
