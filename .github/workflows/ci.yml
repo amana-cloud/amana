@@ -144,7 +144,11 @@ jobs:
       - name: Check the Timu data model
         env:
           PGPASSWORD: model-test
-        run: psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f timu/setup.sql -f timu/setup.sql -f timu/tests/model.sql
+        run: |
+          for migration in timu/migrations/*.sql; do
+            psql -h localhost -U postgres -v ON_ERROR_STOP=1 -1 -f "$migration"
+          done
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f timu/tests/model.sql
 
   # One job per service, side by side: the end-to-end jobs wait for the slower of the two.
   images:

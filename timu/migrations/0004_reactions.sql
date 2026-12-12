@@ -1,5 +1,3 @@
-BEGIN;
-
 -- An emoji someone put on a message: once each per person and emoji.
 CREATE TABLE reaction (
     message_id uuid NOT NULL REFERENCES message (id),
@@ -8,5 +6,3 @@ CREATE TABLE reaction (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (message_id, emoji, subject)
 );
-
-COMMIT;

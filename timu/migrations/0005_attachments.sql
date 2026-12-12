@@ -1,5 +1,3 @@
-BEGIN;
-
 -- A file sent to a conversation. Its content is in object storage, under the attachment's id. It
 -- belongs to a message once sent with one; until then only its uploader sees it, for a day.
 CREATE TABLE attachment (
@@ -14,5 +12,3 @@ CREATE TABLE attachment (
 );
 CREATE INDEX attachment_by_message ON attachment (message_id, id) WHERE message_id IS NOT NULL;
 CREATE INDEX attachment_unsent ON attachment (created_at) WHERE message_id IS NULL;
-
-COMMIT;

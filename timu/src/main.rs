@@ -5,6 +5,7 @@ mod domain;
 mod error;
 mod events;
 mod messages;
+mod migrations;
 mod view;
 
 use std::{env, sync::Arc, time::Duration};
@@ -132,6 +133,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sync = env::var("SYNC_URL").unwrap_or_else(|_| "http://127.0.0.1:8590".into());
     let url = env::var("TIMU_DATABASE_URL").unwrap_or_else(|_| "postgresql:///timu?user=timu".into());
     let db = PgPoolOptions::new().connect_lazy(&url)?;
+    migrations::run(&db).await?;
     let files = files()?;
     if let Some(files) = &files {
         tokio::spawn(attachments::remove_unsent(db.clone(), files.clone()));
