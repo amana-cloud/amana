@@ -126,9 +126,9 @@ script makes every language split words the same way, without stemming, so that 
 words of a message whatever its language. A prefix search (`messag*`) finds the other forms of a
 word.
 
-An address is one word to PostgreSQL: a search finds it by the full address
-(`from:camille@amana.test`) or by a word of the name shown with it (`from:camille`), not by a part
-such as its domain (`from:amana.test`).
+A search finds an address by the full address (`from:camille@amana.test`), by a part of it such
+as its domain (`from:amana.test`, since the mail server's version 1.2.2), or by a word of the name
+shown with it (`from:camille`).
 
 ## Identity provider
 
