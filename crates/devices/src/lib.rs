@@ -101,26 +101,65 @@ async fn publish_keys(
             return Err(StatusCode::BAD_REQUEST);
         }
     }
-    let written = sqlx::query(
-        "UPDATE device SET ed25519 = $3, curve25519 = $4, updated_at = now()
-        WHERE subject = $1 AND id = $2 AND (ed25519 IS NULL OR (ed25519 = $3 AND curve25519 = $4))",
-    )
-    .bind(&subject)
-    .bind(id)
-    .bind(keys.ed25519)
-    .bind(keys.curve25519)
-    .execute(&db)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if written.rows_affected() == 0 {
-        // Told apart so that a client can re-register a forgotten device instead of rotating.
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM device WHERE subject = $1 AND id = $2)")
-            .bind(subject)
+    let mut tx = db.begin().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let published: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT ed25519, curve25519 FROM device WHERE subject = $1 AND id = $2 FOR UPDATE")
+            .bind(&subject)
             .bind(id)
-            .fetch_one(&db)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        return Err(if exists { StatusCode::CONFLICT } else { StatusCode::NOT_FOUND });
+    // Told apart so that a client can re-register a forgotten device instead of rotating.
+    let (ed25519, curve25519) = published.ok_or(StatusCode::NOT_FOUND)?;
+    match publication(ed25519.as_deref().zip(curve25519.as_deref()), &keys) {
+        Publication::Same => {}
+        Publication::Other => return Err(StatusCode::CONFLICT),
+        Publication::First => {
+            sqlx::query(
+                "UPDATE device SET ed25519 = $3, curve25519 = $4, updated_at = now() WHERE subject = $1 AND id = $2",
+            )
+            .bind(&subject)
+            .bind(id)
+            .bind(&keys.ed25519)
+            .bind(&keys.curve25519)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
     }
+    tx.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What publishing identity keys does to a device.
+#[derive(Debug, PartialEq)]
+enum Publication {
+    /// It had none: they become its keys.
+    First,
+    /// It has these already: nothing changes.
+    Same,
+    /// It has others: a device's keys are never replaced.
+    Other,
+}
+
+fn publication(published: Option<(&str, &str)>, keys: &IdentityKeys) -> Publication {
+    match published {
+        None => Publication::First,
+        Some((ed25519, curve25519)) if ed25519 == keys.ed25519 && curve25519 == keys.curve25519 => Publication::Same,
+        Some(_) => Publication::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_keeps_the_first_keys_it_publishes() {
+        let keys = IdentityKeys { ed25519: "E".into(), curve25519: "C".into() };
+        assert_eq!(publication(None, &keys), Publication::First);
+        assert_eq!(publication(Some(("E", "C")), &keys), Publication::Same);
+        assert_eq!(publication(Some(("E", "X")), &keys), Publication::Other);
+        assert_eq!(publication(Some(("X", "C")), &keys), Publication::Other);
+    }
 }
