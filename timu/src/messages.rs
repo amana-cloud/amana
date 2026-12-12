@@ -1,11 +1,14 @@
+use std::collections::HashMap;
+
 use axum::extract::{Path, Query, State};
 use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
-use crate::conversations::{Page, member_of};
+use crate::conversations::{Page, Visibility, member_of};
 use crate::error::Error;
 use crate::events::{self, Event};
 use crate::view::{self, COLUMNS, Message, Row};
@@ -132,35 +135,83 @@ pub(crate) struct SearchHit {
     id: Uuid,
     parent_id: Option<Uuid>,
     author_subject: String,
-    created_at_ms: i64,
+    #[serde(rename = "created_at_ms", serialize_with = "view::as_millis")]
+    created_at: OffsetDateTime,
+    #[serde(skip)]
+    conversation_id: Uuid,
+    #[serde(skip)]
+    body: Vec<u8>,
+}
+
+/// A search result as the API shows it: the message, the text around what was found, and its conversation.
+#[derive(Serialize)]
+pub(crate) struct Found {
+    #[serde(flatten)]
+    hit: SearchHit,
     snippet: String,
-    conversation: serde_json::Value,
+    conversation: Option<FoundIn>,
+}
+
+#[derive(Clone, Serialize, FromRow)]
+pub(crate) struct FoundIn {
+    id: Uuid,
+    name: Option<String>,
+    owner_subject: Option<String>,
+    visibility: Visibility,
+    #[sqlx(skip)]
+    members: Vec<String>,
 }
 
 pub(crate) async fn search(
     person: Person,
     State(state): State<App>,
     Query(input): Query<Search>,
-) -> Result<Json<Vec<SearchHit>>, Error> {
+) -> Result<Json<Vec<Found>>, Error> {
     let q = input.q.trim();
     if q.is_empty() || q.chars().count() > 200 || q.contains('\0') {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    let rows = sqlx::query_as(
-        "SELECT m.id, m.parent_id, m.author_subject,
-          floor(extract(epoch FROM m.created_at)*1000)::bigint AS created_at_ms,
-          substring(txt.body FROM greatest(1, hit.pos-45) FOR 240) AS snippet,
-          jsonb_build_object('id',c.id,'name',c.name,'owner_subject',c.owner_subject,'visibility',c.visibility,
-            'members', ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject)) AS conversation
-         FROM conversation_member cm
-         JOIN conversation c ON c.id=cm.conversation_id
-         JOIN message m ON m.conversation_id=c.id
-         CROSS JOIN LATERAL (SELECT convert_from(m.body,'UTF8') AS body) txt
-         CROSS JOIN LATERAL (SELECT strpos(lower(txt.body),lower($2)) AS pos) hit
-         WHERE cm.subject=$1 AND hit.pos>0 AND ($3::uuid IS NULL OR m.id<$3)
-         ORDER BY m.id DESC LIMIT 25"
-    ).bind(person.id).bind(q).bind(input.before).fetch_all(&state.db).await?;
-    Ok(Json(rows))
+    let hits: Vec<SearchHit> = sqlx::query_as(
+        "SELECT m.id, m.parent_id, m.author_subject, m.created_at, m.conversation_id, m.body
+         FROM conversation_member cm JOIN message m ON m.conversation_id=cm.conversation_id
+         WHERE cm.subject=$1 AND strpos(lower(convert_from(m.body,'UTF8')), lower($2)) > 0
+           AND ($3::uuid IS NULL OR m.id<$3)
+         ORDER BY m.id DESC LIMIT 25",
+    )
+    .bind(&person.id)
+    .bind(q)
+    .bind(input.before)
+    .fetch_all(&state.db)
+    .await?;
+    let ids: Vec<Uuid> = hits.iter().map(|hit| hit.conversation_id).collect();
+    let mut conversations: HashMap<Uuid, FoundIn> =
+        sqlx::query_as::<_, FoundIn>("SELECT id, name, owner_subject, visibility FROM conversation WHERE id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .map(|c| (c.id, c))
+            .collect();
+    let members: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT conversation_id, subject FROM conversation_member WHERE conversation_id = ANY($1) ORDER BY subject",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await?;
+    for (id, subject) in members {
+        if let Some(conversation) = conversations.get_mut(&id) {
+            conversation.members.push(subject);
+        }
+    }
+    let found = hits
+        .into_iter()
+        .map(|hit| Found {
+            snippet: view::snippet(&hit.body, q),
+            conversation: conversations.get(&hit.conversation_id).cloned(),
+            hit,
+        })
+        .collect();
+    Ok(Json(found))
 }
 
 pub(crate) async fn history(
@@ -263,9 +314,15 @@ pub(crate) struct Notification {
     thread_id: Option<Uuid>,
     author_subject: String,
     /// The start of the message, enough to show.
-    body: String,
-    created_at_ms: i64,
+    #[serde(serialize_with = "preview")]
+    body: Vec<u8>,
+    #[serde(rename = "created_at_ms", serialize_with = "view::as_millis")]
+    created_at: OffsetDateTime,
     read: bool,
+}
+
+fn preview<S: serde::Serializer>(body: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&view::preview(body))
 }
 
 /// The caller's notifications, newest first, read ones included for the history.
@@ -276,8 +333,7 @@ pub(crate) async fn notifications(
 ) -> Result<Json<Vec<Notification>>, Error> {
     let rows = sqlx::query_as(
         "SELECT n.id, n.kind, n.conversation_id, c.kind AS conversation_kind, c.name, n.message_id,
-                m.parent_id AS thread_id, m.author_subject, left(convert_from(m.body, 'UTF8'), 200) AS body,
-                floor(extract(epoch FROM m.created_at) * 1000)::bigint AS created_at_ms,
+                m.parent_id AS thread_id, m.author_subject, m.body, m.created_at,
                 n.read_at IS NOT NULL AS read
          FROM notification n
          JOIN message m ON m.id = n.message_id

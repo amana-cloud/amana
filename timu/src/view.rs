@@ -16,6 +16,11 @@ pub(crate) const COLUMNS: &str = "id, conversation_id, author_subject, body, par
 
 /// How many characters of the message it quotes a reply shows.
 const EXCERPT: usize = 160;
+/// How many characters of its message a notification shows.
+const PREVIEW: usize = 200;
+/// A search result shows this many characters of the message, starting a little before what was found.
+const SNIPPET: usize = 240;
+const SNIPPET_BEFORE: usize = 45;
 
 /// A message as it is kept.
 #[derive(Clone, FromRow)]
@@ -171,6 +176,20 @@ fn group_reactions(put: Vec<(String, String)>) -> Vec<Reaction> {
     grouped
 }
 
+/// What a notification shows of its message: the start of its text.
+pub(crate) fn preview(body: &[u8]) -> String {
+    text(body).chars().take(PREVIEW).collect()
+}
+
+/// What a search result shows of its message: the text around the first place the search is
+/// found, whatever the case.
+pub(crate) fn snippet(body: &[u8], search: &str) -> String {
+    let body = text(body);
+    let lowered = body.to_lowercase();
+    let found = lowered.find(&search.to_lowercase()).map_or(0, |at| lowered[..at].chars().count());
+    body.chars().skip(found.saturating_sub(SNIPPET_BEFORE)).take(SNIPPET).collect()
+}
+
 /// A message's body, kept as UTF-8 bytes.
 fn text(body: &[u8]) -> String {
     String::from_utf8_lossy(body).into_owned()
@@ -179,6 +198,11 @@ fn text(body: &[u8]) -> String {
 /// Milliseconds since the Unix epoch, rounded down.
 fn millis(at: OffsetDateTime) -> i64 {
     at.unix_timestamp_nanos().div_euclid(1_000_000) as i64
+}
+
+/// A time as the API gives it: milliseconds since the Unix epoch. For `serialize_with`.
+pub(crate) fn as_millis<S: serde::Serializer>(at: &OffsetDateTime, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_i64(millis(*at))
 }
 
 #[cfg(test)]
@@ -228,6 +252,21 @@ mod tests {
                 Reaction { emoji: "❤️".into(), subjects: vec!["paul".into()] },
             ]
         );
+    }
+
+    #[test]
+    fn a_notification_shows_the_start_of_its_message() {
+        assert_eq!(preview("é".repeat(300).as_bytes()).chars().count(), 200);
+        assert_eq!(preview(b"Salut"), "Salut");
+    }
+
+    #[test]
+    fn a_search_result_shows_the_text_around_what_was_found() {
+        let body = format!("{}Rendez-vous{}", "a".repeat(100), "b".repeat(300));
+        let shown = snippet(body.as_bytes(), "RENDEZ");
+        assert!(shown.starts_with(&format!("{}Rendez-vous", "a".repeat(45))), "{shown}");
+        assert_eq!(shown.chars().count(), 240);
+        assert_eq!(snippet("Où est Léa ?".as_bytes(), "léa"), "Où est Léa ?");
     }
 
     #[test]
