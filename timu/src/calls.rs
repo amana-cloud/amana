@@ -15,6 +15,7 @@ use serde::Serialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::conversations::{Kind, member_of};
 use crate::{App, Person, error::Error, events};
 
 pub(crate) struct LiveKit {
@@ -51,10 +52,12 @@ fn unavailable(error: impl std::fmt::Display) -> StatusCode {
     StatusCode::SERVICE_UNAVAILABLE
 }
 
+/// Calls are between the members of a direct conversation.
 async fn direct(db: &PgPool, id: Uuid, person: &Person) -> Result<(), Error> {
-    let member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation c JOIN conversation_member m ON m.conversation_id=c.id WHERE c.id=$1 AND c.kind='direct' AND m.subject=$2)")
-        .bind(id).bind(&person.id).fetch_one(db).await?;
-    Ok(member.then_some(()).ok_or(StatusCode::NOT_FOUND)?)
+    match member_of(db, id, &person.id).await? {
+        Kind::Direct => Ok(()),
+        Kind::Channel => Err(StatusCode::NOT_FOUND.into()),
+    }
 }
 
 #[derive(Serialize)]

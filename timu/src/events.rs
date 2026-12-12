@@ -134,15 +134,7 @@ pub(crate) async fn typing(
     axum::Json(input): axum::Json<Typing>,
 ) -> Result<axum::http::StatusCode, crate::error::Error> {
     use axum::http::StatusCode;
-    let member: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
-            .bind(id)
-            .bind(&person.id)
-            .fetch_one(&state.db)
-            .await?;
-    if !member {
-        return Err(StatusCode::NOT_FOUND.into());
-    }
+    crate::conversations::member_of(&state.db, id, &person.id).await?;
     publish(
         &state.db,
         Event {

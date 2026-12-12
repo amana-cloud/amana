@@ -1,7 +1,7 @@
 use axum::extract::{Path, Query, State};
 use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{FromRow, PgConnection, PgExecutor};
 use uuid::Uuid;
 
 use crate::error::Error;
@@ -15,6 +15,14 @@ pub(crate) enum Visibility {
     #[default]
     Private,
     Public,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub(crate) enum Kind {
+    Direct,
+    Channel,
 }
 
 #[derive(Deserialize)]
@@ -35,7 +43,7 @@ pub(crate) enum Open {
 #[derive(Serialize, FromRow)]
 pub(crate) struct Conversation {
     id: Uuid,
-    kind: String,
+    kind: Kind,
     name: Option<String>,
     directory_group_id: Option<String>,
     visibility: Visibility,
@@ -46,6 +54,19 @@ pub(crate) struct Conversation {
 #[derive(Deserialize)]
 pub(crate) struct Page {
     pub before: Option<Uuid>,
+}
+
+/// The kind of a conversation the person is a member of. To anyone else, it is not found.
+pub(crate) async fn member_of<'e>(db: impl PgExecutor<'e>, id: Uuid, subject: &str) -> Result<Kind, Error> {
+    let kind = sqlx::query_scalar(
+        "SELECT c.kind FROM conversation c JOIN conversation_member m ON m.conversation_id = c.id
+         WHERE c.id = $1 AND m.subject = $2",
+    )
+    .bind(id)
+    .bind(subject)
+    .fetch_optional(db)
+    .await?;
+    Ok(kind.ok_or(StatusCode::NOT_FOUND)?)
 }
 
 pub(crate) async fn list(
@@ -68,25 +89,25 @@ pub(crate) async fn open(
     Json(input): Json<Open>,
 ) -> Result<(StatusCode, Json<Conversation>), Error> {
     let (kind, name, visibility, owner_subject, mut members) = match input {
-        Open::Direct { members } => ("direct", None, Visibility::Private, None, members),
+        Open::Direct { members } => (Kind::Direct, None, Visibility::Private, None, members),
         Open::Channel { name, visibility, members } => {
             let name = name.trim();
             if name.is_empty() || name.len() > 255 || name.contains('\0') {
                 return Err(StatusCode::BAD_REQUEST.into());
             }
-            ("channel", Some(name.to_owned()), visibility, Some(person.id.clone()), members)
+            (Kind::Channel, Some(name.to_owned()), visibility, Some(person.id.clone()), members)
         }
     };
     members.push(person.id.clone());
     members.sort();
     members.dedup();
-    if kind == "direct" && members.len() < 2 {
+    if kind == Kind::Direct && members.len() < 2 {
         return Err(StatusCode::BAD_REQUEST.into());
     }
     validate_members(&person, &members)?;
 
     let mut tx = state.db.begin().await?;
-    if kind == "direct" {
+    if kind == Kind::Direct {
         // Serialize opens of the same participant set, including simultaneous opens by different people.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(array_to_json($1::text[])::text, 0))")
             .bind(&members)
