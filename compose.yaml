@@ -14,7 +14,7 @@
 #               made by rustfs-setup at each start (see docs/configuration.md#object-storage)
 services:
   certs:
-    image: alpine:3.22
+    image: alpine:3.25
     command: ["/generate.sh"]
     volumes:
       - ./script/generate-certs.sh:/generate.sh:ro
@@ -78,7 +78,7 @@ services:
 
   # One bucket per service that stores objects, created when missing.
   rustfs-setup:
-    image: curlimages/curl:8.17.0
+    image: curlimages/curl:8.24.0
     environment:
       S3_URL: http://rustfs:9000
       S3_ACCESS_KEY: amana-dev
@@ -93,7 +93,7 @@ services:
 
   # Points the mail server's blob store at its bucket before it starts (script/setup-stalwart.sh).
   stalwart-setup:
-    image: stalwartlabs/stalwart:v1.2.2 # the same as the mail server
+    image: stalwartlabs/stalwart:v1.2.4 # the same as the mail server
     entrypoint: ["/setup.sh"]
     environment:
       S3_URL: http://rustfs:9000
@@ -109,7 +109,7 @@ services:
         condition: service_completed_successfully
 
   stalwart:
-    image: stalwartlabs/stalwart:v1.2.2
+    image: stalwartlabs/stalwart:v1.2.4
     # The name the domains' MX records point to (otherwise the container's random id).
     hostname: mail.amana.test
     restart: unless-stopped
@@ -134,7 +134,7 @@ services:
         condition: service_completed_successfully
 
   clamav:
-    image: clamav/clamav:1.4
+    image: clamav/clamav:1.5
     restart: unless-stopped
     environment:
       CLAMAV_NO_MILTERD: "false"
@@ -151,7 +151,7 @@ services:
       start_period: 5m
 
   issuerd:
-    image: issuerd/issuerd:0.3.1
+    image: issuerd/issuerd:0.4.0
     restart: unless-stopped
     environment:
       # The usual roots plus the development CA that signed the sync service's certificate.
@@ -198,7 +198,7 @@ services:
         condition: service_completed_successfully
 
   livekit:
-    image: livekit/livekit-server:v1.13.11
+    image: livekit/livekit-server:v1.14.0
     command: ["--config", "/etc/livekit.yaml"]
     volumes:
       - ./config/livekit/dev.yaml:/etc/livekit.yaml:ro

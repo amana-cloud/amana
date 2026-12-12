@@ -1,4 +1,4 @@
-FROM rust:1.99-alpine AS build
+FROM rust:1.100-alpine AS build
 # The certificate authorities the S3 client trusts, copied into the final image.
 RUN apk add --no-cache ca-certificates
 WORKDIR /src

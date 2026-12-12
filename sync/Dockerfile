@@ -1,5 +1,5 @@
 # Built from the repository root (the Rust workspace): docker build -f sync/Dockerfile .
-FROM rust:1.99-alpine AS build
+FROM rust:1.100-alpine AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
