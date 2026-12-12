@@ -68,9 +68,9 @@ export async function ensurePerson(username: string, name = 'Moi'): Promise<Pers
   throw new Error(`No mailbox for ${username}: is the sync service running?`);
 }
 
-/** The date of Monday of this week plus `n` days, in the zone, as YYYYMMDD. */
-function dayOf(n: number): string {
-  const today = new Date(new Date().toLocaleString('en-US', { timeZone: ZONE }));
+/** The date of Monday of this week (or of the week of `at`) plus `n` days, in the zone, as YYYYMMDD. */
+function dayOf(n: number, at = new Date()): string {
+  const today = new Date(at.toLocaleString('en-US', { timeZone: ZONE }));
   const monday = new Date(today);
   monday.setDate(today.getDate() - ((today.getDay() + 6) % 7) + n);
   return `${monday.getFullYear()}${String(monday.getMonth() + 1).padStart(2, '0')}${String(monday.getDate()).padStart(2, '0')}`;
@@ -103,7 +103,8 @@ function session(person: Person): ReturnType<typeof asUser> {
  * The fixture files already sent to an account, by file. The mail server takes 1,000 uploads an
  * hour from one, and lets a blob go once no message holds it: `refillMail` imports the fixtures
  * again from the blobs of the messages still there before removing those, so an account sends
- * each file once in its life.
+ * each file once in its life, or once a week for those dated from the week ({{day+N}}): sent a
+ * week before, they would name days the calendar fixtures, made anew for each test, no longer have.
  */
 const blobs = new Map<string, string>();
 
@@ -117,6 +118,9 @@ async function current(person: Person): Promise<string[]> {
   const { accountId, jmap } = await session(person);
   const index = JSON.parse(readFileSync(join(MAIL, 'index.json'), 'utf8')) as Index;
   const files = new Map(index.messages.map((m) => [messageIdIn(m.file), m.file]));
+  const dated = new Set(
+    index.messages.map((m) => m.file).filter((f) => readFileSync(join(MAIL, f), 'utf8').includes('{{day+')),
+  );
   const ids: string[] = [];
   for (let position = 0; ; position += 500) {
     const [[, query], [, got]] = await jmap([
@@ -126,15 +130,16 @@ async function current(person: Person): Promise<string[]> {
         {
           accountId,
           '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-          properties: ['blobId', 'messageId'],
+          properties: ['blobId', 'messageId', 'sentAt'],
         },
         'g',
       ],
     ]);
-    for (const e of got.list as { id: string; blobId: string; messageId: string[] | null }[]) {
+    for (const e of got.list as { id: string; blobId: string; messageId: string[] | null; sentAt: string | null }[]) {
       ids.push(e.id);
       const file = files.get(e.messageId?.[0]);
-      if (file) {
+      const stale = file && dated.has(file) && (!e.sentAt || dayOf(0, new Date(e.sentAt)) !== dayOf(0));
+      if (file && !stale) {
         blobs.set(`${person.username}\0${file}`, e.blobId);
       }
     }
