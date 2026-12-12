@@ -19,6 +19,8 @@ export interface Person {
   username: string;
   email: string;
   name: string;
+  /** The worker whose test the account is for: its helper accounts, reset by their fixtures, are its. */
+  worker?: string;
 }
 
 interface Index {

@@ -5,8 +5,8 @@ import { removeLeftovers, removeUserAndTheirs, signIn } from '../stack/stack';
 /**
  * The app against the real stack, on the fixtures (e2e/fixtures): each test has a test account of
  * its own, made for it and removed after it with the accounts it made, so that nothing a test does,
- * nor anything still on its way when it ends, reaches another. A worker makes the account of its
- * next test while the current one runs. E2E_ACCOUNTS starts their names (`e2e` by default), for
+ * nor anything still on its way when it ends, reaches another. A worker makes the accounts of its
+ * next tests while the current one runs. E2E_ACCOUNTS starts their names (`e2e` by default), for
  * runs that share a stack.
  */
 
@@ -16,38 +16,44 @@ const RUN = process.env.E2E_RUN ?? Date.now().toString(36);
 /** Starts a new name for each start of a worker in the run, a retry's included. */
 const START = Date.now().toString(36);
 
-/** The accounts of one worker's tests, each made while the test before runs. */
+/**
+ * The accounts of one worker's tests, each made while the tests before run: a few ahead, as making
+ * one takes longer than many tests.
+ */
 class Accounts {
+  private static readonly AHEAD = 2;
   private made = 0;
-  private next: Promise<Person> | null = null;
+  private readonly next: Promise<Person>[] = [];
 
   constructor(private readonly prefix: string) {}
 
-  /** An account for the test starting, and the next one begun. */
+  /** An account for the test starting, those of the next tests begun. */
   take(): Promise<Person> {
-    const taken = this.next ?? this.make();
-    this.next = this.make();
-    return taken;
+    while (this.next.length <= Accounts.AHEAD) {
+      this.next.push(this.make());
+    }
+    return this.next.shift() as Promise<Person>;
   }
 
-  /** The account made for a test that did not come. */
+  /** The accounts made for tests that did not come. */
   async close() {
-    const left = await this.next?.catch(() => null);
-    this.next = null;
-    if (left) {
-      await removeUserAndTheirs(left.username);
+    const left = this.next.splice(0);
+    for (const person of await Promise.all(left.map((p) => p.catch(() => null)))) {
+      if (person) {
+        await removeUserAndTheirs(person.username);
+      }
     }
   }
 
   private make(): Promise<Person> {
-    const made = ensurePerson(`${this.prefix}-${this.made++}`);
+    const made = ensurePerson(`${this.prefix}-${this.made++}`).then((person) => ({ ...person, worker: this.prefix }));
     // Awaited by the test that takes it, or by close.
     made.catch(() => {});
     return made;
   }
 }
 
-/** The app, signed in as the worker's account, on its fixture mailbox. */
+/** The app, signed in as the test's account, on its fixture mailbox. */
 export class Mailbox {
   readonly search: Locator;
   readonly list: Locator;

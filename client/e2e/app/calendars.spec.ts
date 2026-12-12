@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { shareCalendar } from '../fixtures/calendar';
+import { shareCalendar, teamOf } from '../fixtures/calendar';
 import { ensurePerson } from '../fixtures/load';
 import { signedIn } from '../stack/stack';
 import { expect, test } from './calendar';
@@ -69,7 +69,7 @@ test('a calendar is created, then renamed', async ({ page }) => {
 // opens all the same, without that account among the mailboxes.
 test('a calendar shared alone, without any mail, is listed with the others', async ({ browser, person }) => {
   const reader = await ensurePerson(`${person.username}-reader`);
-  await shareCalendar(`${person.username}-team`, reader.username, 'Équipe', '#ea580c');
+  await shareCalendar(teamOf(person), reader.username, 'Équipe', '#ea580c');
   const page = await signedIn(browser, reader.username);
   await page.getByRole('button', { name: 'Applications' }).filter({ visible: true }).click();
   await page.getByRole('dialog', { name: 'Applications' }).getByRole('link', { name: 'Agenda' }).click();
