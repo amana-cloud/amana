@@ -284,6 +284,8 @@ pub trait DirectoryAdmin {
     fn create_user(&mut self, user: &NewUser) -> Change<String>;
     /// Display names and photo visible to signed-in colleagues.
     fn profile(&mut self, user_id: &str) -> Change<serde_json::Value>;
+    /// Whether the user may sign in now, read from the provider for them alone.
+    fn enabled(&mut self, user_id: &str) -> Change<bool>;
     fn set_profile(&mut self, user_id: &str, first: &str, last: &str, photo: Option<&str>) -> Change;
     /// Signing in is refused to a disabled user; their mail and data stay.
     fn set_enabled(&mut self, user_id: &str, enabled: bool) -> Change;

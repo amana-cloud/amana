@@ -162,6 +162,11 @@ impl DirectoryAdmin for Issuerd {
         Ok(id)
     }
 
+    fn enabled(&mut self, user_id: &str) -> Change<bool> {
+        let user = self.change(Verb::Get, &format!("users/{}", segment(user_id)?), None)?;
+        Ok(user["enabled"] == true)
+    }
+
     fn profile(&mut self, user_id: &str) -> Change<Value> {
         let user = self.change(Verb::Get, &format!("users/{}", segment(user_id)?), None)?;
         if user["enabled"] == false {

@@ -134,6 +134,9 @@ mod tests {
         fn create_user(&mut self, _: &NewUser) -> Change<String> {
             unimplemented!()
         }
+        fn enabled(&mut self, _: &str) -> Change<bool> {
+            unimplemented!()
+        }
         fn set_enabled(&mut self, _: &str, _: bool) -> Change {
             unimplemented!()
         }
