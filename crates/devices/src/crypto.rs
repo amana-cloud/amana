@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{ALGORITHM, Devices, enabled_among, failed, lock};
+use crate::{ALGORITHM, Devices, enabled_among, failed};
 
 /// The most people one request asks about, and the most devices of each.
 const MAX_PEOPLE: usize = 1000;
@@ -114,6 +114,26 @@ pub(crate) fn asked(claim: &BTreeMap<String, BTreeMap<String, String>>) -> Optio
     (asked.len() <= MAX_PEOPLE * MAX_DEVICES / 10).then_some(asked)
 }
 
+/// The devices asked for that an enabled person owns, as `(owner, device, crypto user ID)`, in the
+/// order every sending locks devices: by owner, then device.
+pub(crate) fn claim_order<'a>(
+    asked: &BTreeSet<(&'a str, Uuid)>,
+    owners: &'a [(Uuid, String, String)],
+    enabled: &BTreeSet<String>,
+) -> Vec<(&'a str, Uuid, &'a str)> {
+    let owner_of: BTreeMap<(&str, Uuid), &str> =
+        owners.iter().map(|(id, user_id, subject)| ((user_id.as_str(), *id), subject.as_str())).collect();
+    let mut targets: Vec<(&str, Uuid, &str)> = asked
+        .iter()
+        .filter_map(|&(person, id)| {
+            let owner = *owner_of.get(&(person, id))?;
+            enabled.contains(owner).then_some((owner, id, person))
+        })
+        .collect();
+    targets.sort();
+    targets
+}
+
 /// For each device asked for, one of its one-time keys, or its fallback key when it has none left.
 /// Two claims at once never get the same one-time key. A disabled person's devices hand out none.
 pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Claim>) -> Result<Json<Value>, StatusCode> {
@@ -128,13 +148,24 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
     .await
     .map_err(failed)?;
     let enabled = enabled_among(&devices, owners.iter().map(|(_, _, subject)| subject.as_str())).await?;
+    let targets = claim_order(&asked, &owners, &enabled);
     let mut handed = Map::new();
     let mut tx = devices.db.begin().await.map_err(failed)?;
-    for (person, id) in asked {
-        let owner = owners.iter().find(|(device, user_id, _)| *device == id && user_id == person);
-        let Some((_, _, owner)) = owner.filter(|(_, _, subject)| enabled.contains(subject)) else { continue };
-        // As a key upload does: one sent again cannot bring back a key handed out meanwhile.
-        lock(&mut tx, owner, id).await?;
+    // Shared locks on their devices, taken in one statement and in the order every sending locks
+    // devices: a key upload, which locks its device for update, cannot bring back a key handed out
+    // meanwhile.
+    let subjects: Vec<&str> = targets.iter().map(|(subject, _, _)| *subject).collect();
+    let target_ids: Vec<Uuid> = targets.iter().map(|(_, id, _)| *id).collect();
+    sqlx::query(
+        "SELECT 1 FROM device JOIN unnest($1::text[], $2::uuid[]) AS m(s, d) ON device.subject = m.s AND device.id = m.d
+         ORDER BY device.subject, device.id FOR SHARE OF device",
+    )
+    .bind(&subjects)
+    .bind(&target_ids)
+    .execute(&mut *tx)
+    .await
+    .map_err(failed)?;
+    for (owner, id, person) in targets {
         let one_time: Option<(String, Value)> = sqlx::query_as(
             "SELECT key_id, key FROM one_time_key WHERE subject = $1 AND device_id = $2
              ORDER BY key_id LIMIT 1 FOR UPDATE SKIP LOCKED",
@@ -211,6 +242,20 @@ mod tests {
         let many: BTreeMap<String, String> =
             (0..=MAX_DEVICES as u128).map(|n| (Uuid::from_u128(n).to_string(), ALGORITHM.to_owned())).collect();
         assert_eq!(asked(&BTreeMap::from([("@alice:x".to_owned(), many)])), None, "too many devices of one person");
+    }
+
+    #[test]
+    fn a_claim_goes_through_enabled_owners_devices_in_the_order_sendings_lock_them() {
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        // Crypto user IDs sort the other way from their subjects.
+        let owners = vec![
+            (a, "@a:x".to_owned(), "zoe".to_owned()),
+            (b, "@b:x".to_owned(), "amy".to_owned()),
+            (c, "@c:x".to_owned(), "off".to_owned()),
+        ];
+        let asked = BTreeSet::from([("@a:x", a), ("@b:x", b), ("@c:x", c), ("@b:x", a)]);
+        let enabled = BTreeSet::from(["zoe".to_owned(), "amy".to_owned()]);
+        assert_eq!(claim_order(&asked, &owners, &enabled), [("amy", b, "@b:x"), ("zoe", a, "@a:x")]);
     }
 
     #[test]
