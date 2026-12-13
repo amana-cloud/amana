@@ -268,8 +268,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "anyrender"
 version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47168b0b0e956ae636a62e1637622d425a846b24dfa941d36e93332e335fadf9"
+source = "git+https://github.com/Shine-neko/anyrender?rev=da1e72422aded922066348eacc36ea5661c29390#da1e72422aded922066348eacc36ea5661c29390"
 dependencies = [
  "image_filters_types",
  "kurbo",
@@ -281,8 +280,7 @@ dependencies = [
 [[package]]
 name = "anyrender_svg"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d548104856232922435812de8ad889d44494c6d076ae06704f9bdd451edeea74"
+source = "git+https://github.com/Shine-neko/anyrender?rev=da1e72422aded922066348eacc36ea5661c29390#da1e72422aded922066348eacc36ea5661c29390"
 dependencies = [
  "anyrender",
  "image",
@@ -294,8 +292,7 @@ dependencies = [
 [[package]]
 name = "anyrender_vello_cpu"
 version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d67fb8c73caa477541d7a52914bc534feca89d8c20f8a09c9ebe5d32646f8f7"
+source = "git+https://github.com/Shine-neko/anyrender?rev=da1e72422aded922066348eacc36ea5661c29390#da1e72422aded922066348eacc36ea5661c29390"
 dependencies = [
  "anyrender",
  "bytemuck",
@@ -312,8 +309,7 @@ dependencies = [
 [[package]]
 name = "anyrender_vello_gpu"
 version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f7023e8d45673c4cef4971b0d6b9c53aefb88015c878d723207215169404f51"
+source = "git+https://github.com/Shine-neko/anyrender?rev=da1e72422aded922066348eacc36ea5661c29390#da1e72422aded922066348eacc36ea5661c29390"
 dependencies = [
  "anyrender",
  "debug_timer",
@@ -324,6 +320,7 @@ dependencies = [
  "pollster 1.0.3",
  "raw-window-handle",
  "rustc-hash 2.1.4",
+ "skrifa",
  "vello_common",
  "vello_gpu",
  "wasm-bindgen",
@@ -2650,8 +2647,7 @@ dependencies = [
 [[package]]
 name = "image_filters_types"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9184827780888f6c0f664837d309ac0d2f0adb05f313ab9fed8a00c0bb042f21"
+source = "git+https://github.com/Shine-neko/anyrender?rev=da1e72422aded922066348eacc36ea5661c29390#da1e72422aded922066348eacc36ea5661c29390"
 dependencies = [
  "kurbo",
  "peniko",
@@ -4088,8 +4084,7 @@ dependencies = [
 [[package]]
 name = "pixels_window_renderer"
 version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ef9aa28c424400987095646b84e4cea94493d885b38276a800f136557391c01"
+source = "git+https://github.com/Shine-neko/anyrender?rev=da1e72422aded922066348eacc36ea5661c29390#da1e72422aded922066348eacc36ea5661c29390"
 dependencies = [
  "anyrender",
  "debug_timer",
@@ -6439,8 +6434,7 @@ dependencies = [
 [[package]]
 name = "wgpu_context"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "838a8b69a04e949176956b4afa8d13c28f0ce64ce184aa6aa6cd4950834617ea"
+source = "git+https://github.com/Shine-neko/anyrender?rev=da1e72422aded922066348eacc36ea5661c29390#da1e72422aded922066348eacc36ea5661c29390"
 dependencies = [
  "futures-intrusive",
  "objc2-core-graphics",
