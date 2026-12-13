@@ -24,6 +24,7 @@
     "@livekit/react-native-expo-plugin": "^1.2.0",
     "@livekit/react-native-webrtc": "^150.2.0",
     "domhandler": "^6.0.1",
+    "emojibase-data": "16",
     "expo": "~58.1.1",
     "expo-auth-session": "~58.0.20",
     "expo-constants": "~58.0.16",

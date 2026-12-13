@@ -18,6 +18,7 @@ import { c, themed } from '../shared/theme';
 import { Action, Avatar, errorText, Icon, IconButton } from '../shared/ui';
 import { ChannelDetails } from './ChannelDetails';
 import { callsSupported } from './call/platform';
+import { EmojiPicker } from './EmojiPicker';
 import { Hearing } from './Hearing';
 import { plain as plainText } from './markup';
 import { RichText } from './RichText';
@@ -224,6 +225,37 @@ export function ConversationView({
     typingEnd.current = setTimeout(stopTyping, TYPING_EVERY + 1000);
   }
 
+  /** Puts an emoji on a message or takes the person's off, then reads the messages again. */
+  async function react(messageId: string, emoji: string, active: boolean) {
+    setActing(null);
+    try {
+      await source.react(id, messageId, emoji, active);
+      setMessages(
+        (shown) =>
+          shown?.map((m) => {
+            if (m.id !== messageId) {
+              return m;
+            }
+            const others = (m.reactions ?? []).map((r) =>
+              r.emoji === emoji
+                ? {
+                    ...r,
+                    subjects: active
+                      ? [...r.subjects.filter((s) => s !== source.me), source.me]
+                      : r.subjects.filter((s) => s !== source.me),
+                  }
+                : r,
+            );
+            const withIt =
+              others.some((r) => r.emoji === emoji) || !active ? others : [...others, { emoji, subjects: [source.me] }];
+            return { ...m, reactions: withIt.filter((r) => r.subjects.length > 0) };
+          }) ?? shown,
+      );
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   /** Saves the message being changed with the composer's text. */
   async function saveEdit(body: string) {
     if (!editing) {
@@ -306,7 +338,22 @@ export function ConversationView({
   const title = source.titleOf(conversation);
   const channel = !!conversation.name;
   const [details, setDetails] = useState(false);
+  /** The message every emoji is offered for, as a reaction. */
+  const [reactingTo, setReactingTo] = useState<string | null>(null);
   const [hearing, setHearing] = useState(false);
+  if (reactingTo) {
+    return (
+      <EmojiPicker
+        back={() => setReactingTo(null)}
+        pick={(emoji) => {
+          const message = messages?.find((m) => m.id === reactingTo);
+          const mine = !!message?.reactions?.some((r) => r.emoji === emoji && r.subjects.includes(source.me));
+          void react(reactingTo, emoji, !mine);
+          setReactingTo(null);
+        }}
+      />
+    );
+  }
   if (hearing) {
     return (
       <Hearing
@@ -449,11 +496,14 @@ export function ConversationView({
               retry={failed ? () => void send(item.message.body, item.message as Pending) : undefined}
               reply={'pending' in item.message ? undefined : () => setReplyTo(item.message)}
               act={
-                'pending' in item.message ||
-                item.message.deleted ||
-                !(item.message.author_subject === source.me || (source.admin && channel))
+                'pending' in item.message || item.message.deleted || conversation.archived
                   ? undefined
                   : () => setActing({ message: item.message, confirming: false })
+              }
+              toggle={
+                'pending' in item.message || conversation.archived
+                  ? undefined
+                  : (emoji, mine) => void react(item.message.id, emoji, !mine)
               }
             />
           );
@@ -487,13 +537,38 @@ export function ConversationView({
                 </>
               ) : (
                 <>
-                  <Text numberOfLines={1} style={[styles.quoteText, { flex: 1 }]}>
-                    {acting.message.body}
-                  </Text>
+                  <View style={{ flex: 1, flexDirection: 'row', gap: 2 }}>
+                    {QUICK.map((emoji) => (
+                      <Pressable
+                        key={emoji}
+                        accessibilityRole="button"
+                        accessibilityLabel={t.reactWith(emoji)}
+                        onPress={() => {
+                          const mine = !!acting.message.reactions?.some(
+                            (r) => r.emoji === emoji && r.subjects.includes(source.me),
+                          );
+                          void react(acting.message.id, emoji, !mine);
+                        }}
+                        style={({ pressed }) => [styles.quick, pressed && { backgroundColor: c.fill }]}
+                      >
+                        <Text style={{ fontSize: 20 }}>{emoji}</Text>
+                      </Pressable>
+                    ))}
+                    <IconButton
+                      label={t.emojiMore}
+                      icon="plus"
+                      color={c.muted}
+                      onPress={() => {
+                        setReactingTo(acting.message.id);
+                        setActing(null);
+                      }}
+                    />
+                  </View>
                   {acting.message.author_subject === source.me && (
-                    <Action
+                    <IconButton
                       label={t.messageEdit}
                       icon="edit-2"
+                      color={c.accentText}
                       onPress={() => {
                         setEditing(acting.message);
                         setText(acting.message.body);
@@ -501,12 +576,14 @@ export function ConversationView({
                       }}
                     />
                   )}
-                  <Action
-                    label={t.messageDelete}
-                    icon="trash-2"
-                    danger
-                    onPress={() => setActing({ ...acting, confirming: true })}
-                  />
+                  {(acting.message.author_subject === source.me || (source.admin && channel)) && (
+                    <IconButton
+                      label={t.messageDelete}
+                      icon="trash-2"
+                      color={c.danger}
+                      onPress={() => setActing({ ...acting, confirming: true })}
+                    />
+                  )}
                   <IconButton label={t.cancel} icon="x" color={c.muted} onPress={() => setActing(null)} />
                 </>
               )}
@@ -577,6 +654,9 @@ export function ConversationView({
   );
 }
 
+/** The reactions a long press offers first. */
+const QUICK = ['👍', '❤️', '😂', '🎉', '👀', '🙏'];
+
 function MessageRow({
   message: m,
   first,
@@ -587,6 +667,7 @@ function MessageRow({
   retry,
   reply,
   act,
+  toggle,
 }: {
   message: Message | Pending;
   /** The first of its group: it shows who wrote it and when. */
@@ -599,8 +680,10 @@ function MessageRow({
   retry?: () => void;
   /** Answers it: swiped to the right, or asked by a screen reader. */
   reply?: () => void;
-  /** Its actions (edit, delete), on a long press, for its author or a channel's administrator. */
+  /** Its actions (reactions, and for its author or a channel's administrator edit and delete), on a long press. */
   act?: () => void;
+  /** Puts an emoji on it, or takes the person's off: a tap on a reaction. */
+  toggle?: (emoji: string, mine: boolean) => void;
 }) {
   const pending = 'pending' in m;
   const deleted = !pending && !!m.deleted;
@@ -658,17 +741,20 @@ function MessageRow({
               {(m.reactions ?? []).map((r) => {
                 const mine = r.subjects.includes(me);
                 return (
-                  <View
+                  <Pressable
                     key={r.emoji}
-                    accessible
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: mine }}
                     accessibilityLabel={`${r.emoji} ${r.subjects.map(nameOf).join(', ')}`}
+                    disabled={!toggle}
+                    onPress={() => toggle?.(r.emoji, mine)}
                     style={[styles.reaction, mine && { borderColor: c.accent, backgroundColor: c.accentSoft }]}
                   >
                     <Text style={{ fontSize: 14 }}>{r.emoji}</Text>
                     <Text style={[styles.time, { fontWeight: '700', color: mine ? c.accent : c.soft }]}>
                       {r.subjects.length}
                     </Text>
-                  </View>
+                  </Pressable>
                 );
               })}
             </View>
@@ -839,6 +925,7 @@ const styles = themed(() => ({
     borderColor: c.line,
     backgroundColor: c.canvas,
   },
+  quick: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   archived: {
     flexDirection: 'row',
     alignItems: 'center',

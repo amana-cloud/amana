@@ -16,6 +16,7 @@ import {
   MessageSquareText,
   Paperclip,
   Pencil,
+  Plus,
   Reply,
   Send,
   Smile,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Modal, ModalHeader } from '../components/Modal';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { Contact } from '../types';
@@ -40,6 +42,7 @@ import {
   type TimuApi,
   UploadError,
 } from './api';
+import { EmojiPicker } from './EmojiPicker';
 import { type Edit, fence, prefix, wrap } from './format';
 import { Markup } from './Markup';
 import { plain } from './markup';
@@ -222,6 +225,8 @@ export function ChatHistory({
     onSuccess: () => setConfirming(null),
     onSettled: refresh,
   });
+  /** The message every emoji is offered for, as a reaction. */
+  const [reactingTo, setReactingTo] = useState<string | null>(null);
   const toggle = (message: string, emoji: string, mine: boolean) => {
     setPicking(null);
     react.mutate({ message, emoji, active: !mine });
@@ -495,6 +500,20 @@ export function ChatHistory({
                             </button>
                           );
                         })}
+                      {!m.deleted && picking === m.id && (
+                        <button
+                          type="button"
+                          className="timu-quick-reaction"
+                          aria-label={t.timuMoreEmoji}
+                          title={t.timuMoreEmoji}
+                          onClick={() => {
+                            setPicking(null);
+                            setReactingTo(m.id);
+                          }}
+                        >
+                          <Plus size={15} aria-hidden="true" />
+                        </button>
+                      )}
                       {!m.deleted && (
                         <button
                           type="button"
@@ -757,6 +776,21 @@ export function ChatHistory({
           </ol>
         </div>
       </div>
+      {reactingTo && (
+        <Modal label={t.timuReact} onClose={() => setReactingTo(null)}>
+          <ModalHeader title={t.timuReact} onClose={() => setReactingTo(null)} />
+          <div className="px-4 pb-4">
+            <EmojiPicker
+              onPick={(emoji) => {
+                const message = messages.find((x) => x.id === reactingTo);
+                const mine = !!message?.reactions?.some((r) => r.emoji === emoji && r.subjects.includes(me?.id ?? ''));
+                toggle(reactingTo, emoji, mine);
+                setReactingTo(null);
+              }}
+            />
+          </div>
+        </Modal>
+      )}
       <p className="text-fg-muted min-h-5 px-4 text-xs" role="status">
         {typing.typing.length > 0 &&
           `${typing.typing.map((subject) => person(subject).name).join(', ')} ${typing.typing.length === 1 ? t.typingOne : t.typingMany}`}
@@ -991,27 +1025,19 @@ export function ChatHistory({
                   className="timu-emoji-menu"
                   aria-label={t.timuEmoji}
                 >
-                  {['🙂', '👍', '❤️', '🎉', '👋', '🙌', '💡', '✅'].map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => {
-                        const field = input.current;
-                        if (!field) {
-                          return;
-                        }
-                        const start = field.selectionStart;
-                        setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
-                        emojiMenu.current?.hidePopover();
-                        field.focus();
-                        requestAnimationFrame(() =>
-                          field.setSelectionRange(start + emoji.length, start + emoji.length),
-                        );
-                      }}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
+                  <EmojiPicker
+                    onPick={(emoji) => {
+                      const field = input.current;
+                      if (!field) {
+                        return;
+                      }
+                      const start = field.selectionStart;
+                      setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
+                      emojiMenu.current?.hidePopover();
+                      field.focus();
+                      requestAnimationFrame(() => field.setSelectionRange(start + emoji.length, start + emoji.length));
+                    }}
+                  />
                 </fieldset>
               </div>
               <button type="submit" className="timu-send" aria-label={t.send} disabled={!sendable}>

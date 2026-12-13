@@ -580,6 +580,29 @@ test('a Timu message is formatted from the toolbar and as typed, its link clicka
   await expect(said.locator('img')).toHaveCount(0);
 });
 
+test('a Timu emoji is found by its French name, for a message and for a reaction', async ({ mailbox, page }) => {
+  const fusees = unique('Fusées');
+  const channel = await timu(mailbox.person.username, '/conversations', { kind: 'channel', name: fusees });
+  await page.goto(`/chat/${channel.id}`);
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.fill('Décollage ');
+  await page.getByRole('button', { name: 'Ajouter un émoji' }).click();
+  const menu = page.getByRole('group', { name: 'Ajouter un émoji' });
+  await menu.getByRole('searchbox', { name: 'Rechercher un emoji' }).fill('fusée');
+  await menu.getByRole('button', { name: 'fusée' }).click();
+  await expect(input).toHaveValue('Décollage 🚀');
+  await input.press('Enter');
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  const said = history.getByRole('listitem').filter({ hasText: 'Décollage 🚀' });
+  await said.hover();
+  await said.getByRole('button', { name: 'Réagir' }).first().click();
+  await said.getByRole('button', { name: 'Plus d’emojis' }).click();
+  const picker = page.getByRole('dialog', { name: 'Réagir' });
+  await picker.getByRole('searchbox', { name: 'Rechercher un emoji' }).fill('licorne');
+  await picker.getByRole('button', { name: 'licorne' }).click();
+  await expect(said.getByRole('button', { name: /🦄/ })).toBeVisible();
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,

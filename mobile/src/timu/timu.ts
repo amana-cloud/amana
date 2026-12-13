@@ -283,6 +283,9 @@ export async function connectTimu(session: Session) {
     /** Its author deletes a message, or an administrator in a channel. */
     deleteMessage: (id: string, messageId: string) =>
       call<void>(`${room(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' }),
+    /** Puts an emoji on a message, or takes the person's off. */
+    react: (id: string, messageId: string, emoji: string, active: boolean) =>
+      post<void>(`${room(id)}/messages/${encodeURIComponent(messageId)}/reactions`, { emoji, active }),
     markRead: (id: string, messageId: string) => post<void>(`${room(id)}/read`, { message_id: messageId }),
     typing: (id: string, active: boolean) => post<void>(`${room(id)}/typing`, { active }),
     unread: () => call<Unread[]>('/unread'),
