@@ -22,6 +22,7 @@ export const en: Messages = {
     'Your account needs one more step, such as changing a temporary password. Continue in the browser.',
   browserNeededProvider: 'Your organization asks you to sign in in the browser.',
   signInRefused: 'Sign-in was refused.',
+  tooManyAttempts: 'Too many attempts. Wait a minute and try again.',
   sessionExpired: 'Session expired. Sign in again.',
   sessionRefused: 'Session refused. Sign in again.',
   openFromExpoGo: 'Open the project from the Expo Go QR code.',

@@ -11,6 +11,7 @@ import {
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 import { lang, t } from '../i18n';
+import { apiOrigin } from './api';
 import { deviceEndpoints, inExpoGo } from './expoGo';
 import { instance } from './instance';
 import { relayed, throughRelay } from './relay';
@@ -41,10 +42,13 @@ export const forgetAccountSession = (id: string) => store.remove(sessionKey(id))
 
 /**
  * How the session was opened: in the browser (OIDC), with the password typed in the app, or with a
- * code typed on a computer (Expo Go).
+ * code typed on a computer (Expo Go); `sync`: with the password typed in the app, through Amana's
+ * sync service, which keeps the provider's tokens and gave a session token.
  */
 export type Origin = 'browser' | 'password' | 'device' | 'relay';
-type Stored = { issuer: string; origin: Origin; refreshToken: string };
+type Stored =
+  | { issuer: string; origin: Origin; refreshToken: string }
+  | { issuer: string; origin: 'sync'; through: string; sessionToken: string };
 type Endpoints = Pick<DiscoveryDocument, 'tokenEndpoint' | 'revocationEndpoint'>;
 
 export interface Session {
@@ -123,6 +127,10 @@ const SCOPES = [
  * password to change, a second factor to set up): the provider's own pages handle those.
  */
 export async function signInWithPassword(username: string, password: string): Promise<Session> {
+  const through = await passwordSignIn();
+  if (through) {
+    return signInThroughSync(through, username, password);
+  }
   // Expo Go reaches the local provider through Metro, which relays the grant (dev/deviceAuth.js);
   // the web app and Expo Go reach another instance's provider through Metro's relay.
   let discovery: Endpoints;
@@ -184,6 +192,76 @@ export async function signInWithPassword(username: string, password: string): Pr
   );
 }
 
+/**
+ * Where Amana's sync service signs people in with a password, when it does (`signIn` in
+ * /api/instance, the version this app speaks); null when it does not, or can't say.
+ */
+async function passwordSignIn(): Promise<string | null> {
+  const origin = apiOrigin();
+  try {
+    const res = await fetch(`${origin}/api/instance`, { headers: { accept: 'application/json' } });
+    const signIn = res.ok ? (await res.json())?.signIn : null;
+    const offered =
+      signIn?.version === 1 &&
+      signIn.password === true &&
+      typeof signIn.path === 'string' &&
+      signIn.path.startsWith('/');
+    return offered ? origin + signIn.path : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signs in with the password through the sync service: it asks the provider and gives a session
+ * token, which this app sends as its bearer token and never renews. The provider's tokens stay there.
+ */
+async function signInThroughSync(through: string, username: string, password: string): Promise<Session> {
+  let res: Response;
+  try {
+    res = await fetch(`${through}/password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams({ username, password, app: 'mobile' }).toString(),
+    });
+  } catch {
+    throw new Error(t.signInUnreachable);
+  }
+  const body = await res.json().catch(() => ({}));
+  if (res.ok && typeof body.access_token === 'string' && body.access_token) {
+    await signedIn();
+    return syncSession(through, body.access_token);
+  }
+  switch (body.error) {
+    case 'invalid_grant':
+      throw new Error(t.wrongCredentials);
+    case 'account_disabled':
+      throw new Error(t.accountDisabled);
+    case 'interaction_required':
+      throw new BrowserNeeded(t.browserNeededAccount);
+    case 'unsupported_grant_type':
+      throw new BrowserNeeded(t.browserNeededProvider);
+    case 'slow_down':
+      throw new Error(t.tooManyAttempts);
+    case 'temporarily_unavailable':
+      throw new Error(t.signInUnreachable);
+  }
+  throw new Error(t.signInRefused);
+}
+
+/** A session the sync service keeps: kept between launches, it lasts until the service ends it. */
+function syncSession(through: string, sessionToken: string): Session {
+  const stored: Stored = { issuer: issuer(), origin: 'sync', through, sessionToken };
+  void store.set(sessionKey(), JSON.stringify(stored)).catch(() => undefined);
+  const authorization = `Bearer ${sessionToken}`;
+  return {
+    authorization: async () => authorization,
+    async close() {
+      await fetch(`${through}/logout`, { method: 'POST', headers: { authorization } });
+    },
+  };
+}
+
 /** The provider of the instance in use, its endpoints reached through Metro's relay. */
 async function relayEndpoints(): Promise<Endpoints> {
   let found: { issuer?: string; token_endpoint?: string; revocation_endpoint?: string };
@@ -225,7 +303,21 @@ export async function restoreSession(): Promise<Session | null> {
   } catch {
     stored = null as unknown as Stored;
   }
-  if (!stored?.refreshToken || stored.issuer !== issuer()) {
+  if (stored?.origin === 'sync' && stored.issuer === issuer()) {
+    // Still open, as the sync service says; unreachable, it stays for the next try.
+    const res = await fetch(`${stored.through}/session`, {
+      headers: { authorization: `Bearer ${stored.sessionToken}` },
+    });
+    if (res.status === 401) {
+      await store.remove(sessionKey());
+      return null;
+    }
+    if (!res.ok) {
+      throw new Error(t.unavailable(t.server, res.status));
+    }
+    return syncSession(stored.through, stored.sessionToken);
+  }
+  if (!stored || stored.origin === 'sync' || !stored.refreshToken || stored.issuer !== issuer()) {
     if (stored) {
       await store.remove(sessionKey());
     }
