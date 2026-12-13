@@ -26,6 +26,26 @@ Amana's own services are the web application (`client/`), the `sync` backend, an
 
 The development stack has setup jobs for database roles and databases, object storage buckets, the Stalwart blob store, and Timu migrations. A Kubernetes deployment must define how these run, how retries work, and how application pods wait for the required setup to finish.
 
+### An instance with Timu alone
+
+Mail is optional. An instance can offer Timu without the mail server: the web, mobile and desktop
+apps then show Timu alone, as `/api/instance` lists it in `modules`. It needs:
+
+| Service | Needed | Notes |
+| --- | --- | --- |
+| Web application | yes | Opens no JMAP session: Timu, the devices and the administration. |
+| `sync` | yes | Without `STALWART_URL`, `STALWART_ADMIN` and `MILTER`. With `TIMU_URL`, so that it offers Timu. It keeps signing in, the directory, people and groups. |
+| `timu` | yes | As in the full deployment. |
+| Issuerd or Keycloak | yes | |
+| PostgreSQL | yes | No database for the mail server. |
+| S3-compatible storage | yes | Timu's bucket only. |
+| ClamAV | recommended | Scans Timu's attachments (`TIMU_CLAMD`); no milter. |
+| LiveKit | for calls | |
+| Stalwart | no | |
+
+`MAIL_DOMAIN` stays required: it makes everyone's address in the directory. The development stack
+runs this way with `docker-compose.timu-only.yml` (see the [README](../README.md)).
+
 ## Network and public endpoints
 
 In production, terminate TLS at an ingress or reverse proxy. The web application and the identity provider need public HTTPS addresses. The web application calls `/api` and `/jmap` on its own origin, so route both paths to `sync`. Keep the sync webhook listener and Stalwart's HTTP management and JMAP endpoint on the private network. The sync service relays `/jmap` to Stalwart and refuses password authentication.

@@ -1,0 +1,28 @@
+# The local stack as an instance offering Timu alone, without the mail server:
+#
+#   docker compose stop     # the full stack, if it runs: both use the same ports
+#   docker compose -f compose.yaml -f docker-compose.timu-only.yml up -d
+#
+# The sync service runs without STALWART_URL: it keeps the identity (signing in, the directory,
+# people and groups), serves nothing about mailboxes, and /api/instance offers ["timu"]. The web
+# and mobile apps then show Timu alone. A project of its own, with its own data.
+name: amana-timu-only
+
+services:
+  # Left out: started only with --profile mail.
+  stalwart-setup:
+    profiles: [mail]
+  stalwart:
+    profiles: [mail]
+
+  sync:
+    environment:
+      # Empty is unset: no mail server, and no antivirus milter, which scans the mail.
+      STALWART_URL: ""
+      STALWART_ADMIN: ""
+      MILTER: ""
+    depends_on: !override
+      postgres-setup:
+        condition: service_completed_successfully
+      issuerd:
+        condition: service_healthy

@@ -88,6 +88,14 @@ bun script/seed-mail.ts
 cd client && bun run test:e2e:stack   # starts the app with the matching issuer
 ```
 
+To run the stack as an instance offering Timu alone, without the mail server, add its compose
+file. The sync service then keeps the identity only, and the apps show Timu alone:
+
+```sh
+docker compose stop    # the full stack, if it runs: both use the same ports
+docker compose -f compose.yaml -f docker-compose.timu-only.yml up -d
+```
+
 To run the stack on Keycloak instead of issuerd, add its compose file, and point the app at it
 (`VITE_OIDC_ISSUER=http://keycloak.localhost:8592/realms/amana`):
 
