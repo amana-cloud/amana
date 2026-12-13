@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
-import { Monitor } from 'lucide-react';
+import { Monitor, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { PersonalApi } from '../mail/source';
 import { browserId } from './browserId';
-import { IdentityPanel } from './IdentityPanel';
+import { IdentityPanel, useIdentity } from './IdentityPanel';
 import { ENROLLED } from './registerBrowser';
 
 interface Props {
@@ -22,6 +22,8 @@ export default function DevicesPage(props: Props) {
 
 function Devices({ api }: Props) {
   const { t } = useI18n();
+  // Those the account's identity signed: its other devices and contacts trust them.
+  const verified = useIdentity(api).identity.data?.verified ?? [];
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const previous = document.title;
@@ -107,6 +109,12 @@ function Devices({ api }: Props) {
               <span className="flex min-w-0 flex-wrap items-center gap-2 break-all">
                 <Monitor size={18} aria-hidden="true" />
                 {device.name} {device.id === devices.data?.id && <small>({t.thisBrowser})</small>}
+                {verified.includes(device.id) && (
+                  <small className="flex items-center gap-1">
+                    <ShieldCheck size={14} aria-hidden="true" />
+                    {t.deviceVerified}
+                  </small>
+                )}
               </span>
               {device.id === devices.data?.id && !editing && (
                 <button

@@ -3,7 +3,17 @@ import type { JmapClient } from './jmapClient';
 import { type AdminApi, AdminError, type AdminRefusal, ForbiddenError, type PersonalApi } from './source';
 
 /** Refusals the backend names (`reason`). */
-const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use'];
+const REFUSALS: AdminRefusal[] = [
+  'taken',
+  'kept',
+  'invalid',
+  'primary',
+  'in-use',
+  'password-needed',
+  'password-wrong',
+  'password-unavailable',
+  'too-many',
+];
 
 /** A request to Amana's backend, the answer when it is a success. */
 export type Backend = (
@@ -138,11 +148,11 @@ export function personalApi(backend: Backend): PersonalApi {
         throw error;
       }
     },
-    keepAccountData: async (id, secret, type, content) =>
+    keepAccountData: async (id, secret, type, content, auth) =>
       void (await backend(
         'PUT',
         `/me/crypto/account_data/${encodeURIComponent(type)}`,
-        { content },
+        { content, ...(auth !== undefined && { auth }) },
         {
           'x-amana-device': `${id} ${secret}`,
         },
