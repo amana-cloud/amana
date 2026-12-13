@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use amana_desktop::core::events::Event;
-use amana_desktop::core::timu::{Conversation, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility};
+use amana_desktop::core::timu::{Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility};
 use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
 
@@ -433,7 +433,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     // Sends what is written in the conversation, with its quote and the files Timu took.
     let send_now = use_callback(move |conversation: String| {
         let Load::Ready(it) = opened() else { return };
-        let Some(members) = it.conversations.iter().find(|c| c.id == conversation).map(|c| c.members.clone()) else {
+        let Some(open) = it.conversations.iter().find(|c| c.id == conversation).cloned() else {
             return;
         };
         let body = drafts().get(&conversation).cloned().unwrap_or_default();
@@ -441,8 +441,11 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         if !sendable(&body, &files) {
             return;
         }
+        let beyond = it.people.named_beyond(&body, &open);
         let message = NewMessage {
-            mentions: it.people.mentioned(&body, &members),
+            mentions: it.people.mentioned(&body, &open),
+            groups: beyond.groups,
+            broadcast: beyond.broadcast,
             reply_to_id: quotes().get(&conversation).map(|quote| quote.id.clone()),
             body,
             attachments: files
@@ -727,6 +730,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         }
                         Messages {
                             messages: shown.messages.clone(),
+                            conversation: conversation.clone(),
                             me: it.me.clone(),
                             people: it.people.clone(),
                             on_reply: {
@@ -757,7 +761,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             drafts.write().insert(id.clone(), text);
                         }
                     },
-                    members: mentionable(conversation, &it.me, &it.people),
+                    members: mentionable(t, conversation, &it.me, &it.people),
                     quote: quotes().get(&conversation.id).cloned(),
                     on_send: {
                         let id = conversation.id.clone();
@@ -857,17 +861,25 @@ fn Pending(outgoing: Vec<Outgoing>, author: String, draft_empty: bool, on_restor
     }
 }
 
-/// The members the person can mention in the conversation: the others.
-fn mentionable(conversation: &Conversation, me: &str, people: &People) -> Vec<Mentionable> {
-    conversation
-        .members
-        .iter()
-        .filter(|member| *member != me)
-        .map(|member| Mentionable {
-            name: people.name(member).to_owned(),
-            username: people.username(member).to_owned(),
-        })
-        .collect()
+/// Whom the person can mention in the conversation: the others, and in a
+/// channel everyone, those around, and the directory's groups with a member
+/// in it.
+fn mentionable(t: &Texts, conversation: &Conversation, me: &str, people: &People) -> Vec<Mentionable> {
+    let others = conversation.members.iter().filter(|member| *member != me).map(|member| Mentionable {
+        name: people.name(member).to_owned(),
+        username: people.username(member).to_owned(),
+    });
+    let mut all: Vec<Mentionable> = others.collect();
+    if conversation.kind == Kind::Channel {
+        all.push(Mentionable { name: t.everyone.to_owned(), username: "channel".into() });
+        all.push(Mentionable { name: t.around.to_owned(), username: "here".into() });
+        all.extend(
+            people
+                .groups_in(conversation)
+                .map(|group| Mentionable { name: (t.group)(&group.name), username: group.name.clone() }),
+        );
+    }
+    all
 }
 
 /// What the field suggests: to write to the others, or in the channel.

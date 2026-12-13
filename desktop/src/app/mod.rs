@@ -178,7 +178,8 @@ mod tests {
 
     use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Kind, Message, NewMessage, Page, Person, Quote, Reaction, Unread, Visibility,
+        Attachment, Conversation, Group, Kind, Message, NewMessage, Page, People, Person, Quote, Reaction, Unread,
+        Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -292,7 +293,11 @@ mod tests {
                     (id.to_owned(), Person { name: name.into(), email: format!("{username}@amana.test") })
                 })
                 .into_iter()
-                .collect(),
+                .collect::<People>()
+                .with_groups(vec![
+                    Group { id: "g1".into(), name: "direction".into(), members: vec!["u2".into(), "u9".into()] },
+                    Group { id: "g2".into(), name: "compta".into(), members: vec!["u8".into()] },
+                ]),
                 conversations: FakeChat::conversations(self),
             })
         }
@@ -401,8 +406,11 @@ mod tests {
 
         fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, ChatFailure> {
             let mut asked = self.asked.lock().unwrap();
-            let NewMessage { body, mentions, reply_to_id, .. } = message;
+            let NewMessage { body, mentions, reply_to_id, groups, broadcast, .. } = message;
             asked.push(format!("send {conversation} {body:?} {mentions:?} {reply_to_id:?}"));
+            if !groups.is_empty() || broadcast.is_some() {
+                asked.push(format!("naming {groups:?} {broadcast:?}"));
+            }
             if let Some(failure) = *self.send.lock().unwrap() {
                 return Err(failure);
             }
@@ -1280,5 +1288,41 @@ mod tests {
         assert_eq!(app.count(&format!("{message} .message-body .custom-emoji")), 1, "an unknown name stays text");
         assert!(app.text(&format!("{message} .message-body")).unwrap().contains(":inconnu:"));
         assert!(app.exists(&format!("{message} .reaction .custom-emoji")), "as a reaction too");
+    }
+
+    #[test]
+    fn names_everyone_those_around_and_a_group_in_a_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "@").unwrap();
+        // Hugo, then everyone, those around, and the group with a member here.
+        assert_eq!(app.count(".mention-option"), 4);
+        assert!(app.exists(r#"[data-username="channel"]"#) && app.exists(r#"[data-username="here"]"#));
+        assert!(app.exists(r#"[data-username="direction"]"#) && !app.exists(r#"[data-username="compta"]"#));
+        assert!(app.text(r#"[data-username="direction"]"#).unwrap().contains("Groupe direction"));
+        app.type_text("dir");
+        app.press_enter();
+        app.type_text("et @chan");
+        app.press_enter();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("@direction et @channel "));
+        app.press_enter();
+        assert!(app.wait_until(|app| app.count(".message") == 51), "sent");
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"naming ["g1"] Some("channel")"#));
+    }
+
+    #[test]
+    fn shows_a_message_to_everyone_as_one_for_the_person() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        fake.chat.hugo_writes("a1", "m61", "@here et @direction : on livre");
+        let message = r#"[data-message="m61"]"#;
+        assert!(app.wait_until(|app| app.exists(message)), "the message comes");
+        assert!(app.exists(&format!("{message} .message.for-me")), "for the person too");
+        assert_eq!(app.count(&format!("{message} .mention")), 2);
+        assert_eq!(app.attr(&format!("{message} .mention"), "title").unwrap().as_deref(), Some("Les membres présents"));
+        assert_eq!(
+            app.attr(&format!("{message} .mention:last-child"), "title").unwrap().as_deref(),
+            Some("Groupe direction")
+        );
     }
 }

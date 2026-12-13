@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use amana_desktop::core::markup::{Block, Inline, parse};
-use amana_desktop::core::timu::{Part, People};
+use amana_desktop::core::timu::{AROUND, Conversation, EVERYONE, Part, People};
+
+use super::i18n::Lang;
 use dioxus::prelude::*;
 
 /// The organization's own emojis: each name with its image, once read, as a
@@ -33,14 +35,15 @@ pub fn EmojiText(emoji: String) -> Element {
 /// Who reads the text: the person, and the people it may name.
 #[derive(Clone, PartialEq)]
 struct Readers {
+    conversation: Conversation,
     me: String,
     people: People,
 }
 
 #[component]
-pub fn Body(body: String, me: String, people: People) -> Element {
+pub fn Body(body: String, conversation: Conversation, me: String, people: People) -> Element {
     let blocks = parse(&body);
-    let readers = Readers { me, people };
+    let readers = Readers { conversation, me, people };
     rsx! {
         div { class: "message-body",
             Blocks { blocks, readers }
@@ -121,11 +124,23 @@ fn Inlines(items: Vec<Inline>, readers: Readers) -> Element {
     }
 }
 
-/// A plain piece of a message, the people it names standing out.
+/// A plain piece of a message, whom and what it names standing out.
 #[component]
 fn Mentions(text: String, readers: Readers) -> Element {
-    let Readers { me, people } = &readers;
-    let parts = people.split_mentions(&text);
+    let t = use_context::<Lang>().texts();
+    let named = |subject: &str, people: &People| -> String {
+        match subject {
+            EVERYONE => t.everyone.to_owned(),
+            AROUND => t.around.to_owned(),
+            group if group.starts_with("group:") => {
+                let id = &group["group:".len()..];
+                people.group_name(id).map_or_else(|| id.to_owned(), |name| (t.group)(name))
+            }
+            person => people.name(person).to_owned(),
+        }
+    };
+    let Readers { conversation, me, people } = &readers;
+    let parts = people.split_mentions(&text, conversation);
     rsx! {
         for part in parts {
             match part {
@@ -133,7 +148,7 @@ fn Mentions(text: String, readers: Readers) -> Element {
                 Part::Mention { subject, text } => rsx! {
                     span {
                         class: if subject == *me { "mention mention-me" } else { "mention" },
-                        title: people.name(&subject).to_owned(),
+                        title: named(&subject, people),
                         "{text}"
                     }
                 },

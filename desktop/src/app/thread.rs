@@ -3,7 +3,7 @@
 //! minutes of each other grouped under their name and avatar.
 
 use amana_desktop::core::markup::plain;
-use amana_desktop::core::timu::{Message, Part, People};
+use amana_desktop::core::timu::{AROUND, Conversation, EVERYONE, Message, Part, People};
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use dioxus::prelude::*;
 
@@ -91,7 +91,13 @@ fn quoted(message: &Message, author: &str) -> Quoted {
 
 /// The messages of a conversation, oldest first; each can be answered.
 #[component]
-pub fn Messages(messages: Vec<Message>, me: String, people: People, on_reply: EventHandler<Quoted>) -> Element {
+pub fn Messages(
+    messages: Vec<Message>,
+    conversation: Conversation,
+    me: String,
+    people: People,
+    on_reply: EventHandler<Quoted>,
+) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
     let today = chrono::Utc::now().with_timezone(&zone).date_naive();
@@ -104,6 +110,7 @@ pub fn Messages(messages: Vec<Message>, me: String, people: People, on_reply: Ev
                     message: message.clone(),
                     row,
                     today,
+                    conversation: conversation.clone(),
                     me: me.clone(),
                     people: people.clone(),
                     on_reply,
@@ -118,6 +125,7 @@ fn MessageRow(
     message: Message,
     row: Row,
     today: NaiveDate,
+    conversation: Conversation,
     me: String,
     people: People,
     on_reply: EventHandler<Quoted>,
@@ -128,9 +136,12 @@ fn MessageRow(
     let clock = when.format(t.time_format).to_string();
     let full = when.format(t.date_time_format).to_string();
     let author = people.name(&message.author_subject).to_owned();
-    let parts = people.split_mentions(&message.body);
+    // Named, or everyone with them, by someone else.
+    let parts = people.split_mentions(&message.body, &conversation);
     let for_me = message.author_subject != me
-        && parts.iter().any(|part| matches!(part, Part::Mention { subject, .. } if *subject == me));
+        && parts.iter().any(|part| {
+            matches!(part, Part::Mention { subject, .. } if *subject == me || subject == EVERYONE || subject == AROUND)
+        });
     rsx! {
         li {
             class: if row.grouped { "message-row" } else { "message-row first-of-group" },
@@ -179,7 +190,7 @@ fn MessageRow(
                         }
                     }
                     if !message.body.is_empty() {
-                        Body { body: message.body.clone(), me: me.clone(), people: people.clone() }
+                        Body { body: message.body.clone(), conversation: conversation.clone(), me: me.clone(), people: people.clone() }
                     }
                     // Named only for now: opening them comes later.
                     if !message.attachments.is_empty() {

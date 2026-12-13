@@ -99,6 +99,16 @@ impl Chat for Live {
     fn open(&self) -> Result<Opened, ChatFailure> {
         let me = self.session.call(|token| self.timu.me(token)).map_err(failed)?;
         let people = self.session.call(|token| self.timu.people(token)).map_err(failed)?;
+        // Without its groups, the directory still names people.
+        let groups = match self.session.call(|token| self.timu.groups(token)) {
+            Ok(groups) => groups,
+            Err(Error::Unauthorized) => return Err(ChatFailure::SessionOver),
+            Err(error) => {
+                log::warn!("Timu: the directory's groups: {error}");
+                vec![]
+            }
+        };
+        let people = people.with_groups(groups);
         let conversations = self.session.call(|token| self.timu.conversations(token)).map_err(failed)?;
         Ok(Opened { me, people, conversations })
     }

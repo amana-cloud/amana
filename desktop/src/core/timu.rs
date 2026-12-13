@@ -152,42 +152,105 @@ struct Directory {
     people: Vec<Listed>,
 }
 
-/// The organization's people, by subject.
+/// One of the directory's groups, with its enabled members.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// What a message names with `@channel`: everyone in the channel.
+pub const EVERYONE: &str = "broadcast:channel";
+/// What a message names with `@here`: those of the channel around.
+pub const AROUND: &str = "broadcast:here";
+/// How a message names a group of the directory: `group:` and its id.
+const GROUP: &str = "group:";
+
+/// The organization's people, by subject, and its groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct People(HashMap<String, Person>);
+pub struct People {
+    people: HashMap<String, Person>,
+    groups: Vec<Group>,
+}
 
 impl FromIterator<(String, Person)> for People {
     /// People from their subjects.
     fn from_iter<T: IntoIterator<Item = (String, Person)>>(people: T) -> Self {
-        Self(people.into_iter().collect())
+        Self { people: people.into_iter().collect(), groups: vec![] }
     }
 }
 
+/// What a message names beyond people, as Timu takes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beyond {
+    /// The directory's groups it names, by id.
+    pub groups: Vec<String>,
+    /// `channel` for everyone, `here` for those around.
+    pub broadcast: Option<String>,
+}
+
 impl People {
+    pub fn with_groups(self, groups: Vec<Group>) -> Self {
+        Self { groups, ..self }
+    }
+
     /// The person's name; someone the directory does not know is "?".
     pub fn name<'a>(&'a self, subject: &str) -> &'a str {
-        self.0.get(subject).map_or("?", |person| person.name.as_str())
+        self.people.get(subject).map_or("?", |person| person.name.as_str())
     }
 
     /// The name a message mentions them by after an @, unique in the
     /// directory: their address before the domain. Their subject for someone
     /// the directory does not know.
     pub fn username<'a>(&'a self, subject: &'a str) -> &'a str {
-        self.0.get(subject).map_or(subject, |person| person.email.split('@').next().unwrap_or_default())
+        self.people.get(subject).map_or(subject, |person| person.email.split('@').next().unwrap_or_default())
     }
 
-    /// Whom `username` names, case ignored.
-    fn named(&self, username: &str) -> Option<&str> {
+    /// A group's name, by its id.
+    pub fn group_name(&self, id: &str) -> Option<&str> {
+        self.groups.iter().find(|group| group.id == id).map(|group| group.name.as_str())
+    }
+
+    /// The groups a channel's messages can name: those with a member in it.
+    /// A direct conversation names none.
+    pub fn groups_in<'a>(&'a self, conversation: &'a Conversation) -> impl Iterator<Item = &'a Group> {
+        self.groups.iter().filter(move |group| {
+            conversation.kind == Kind::Channel
+                && group.members.iter().any(|member| conversation.members.contains(member))
+        })
+    }
+
+    /// Whom or what `username` names in `conversation`, case ignored: a
+    /// person by their subject; in a channel, everyone, those around, or a
+    /// group of the directory with a member in it.
+    fn named(&self, username: &str, conversation: &Conversation) -> Option<String> {
         let username = username.to_lowercase();
-        self.0.iter().find(|(subject, _)| self.username(subject).to_lowercase() == username).map(|(id, _)| id.as_str())
+        if let Some((subject, _)) =
+            self.people.iter().find(|(subject, _)| self.username(subject).to_lowercase() == username)
+        {
+            return Some(subject.clone());
+        }
+        if conversation.kind != Kind::Channel {
+            return None;
+        }
+        match username.as_str() {
+            "channel" => Some(EVERYONE.to_owned()),
+            "here" => Some(AROUND.to_owned()),
+            _ => self
+                .groups_in(conversation)
+                .find(|group| group.name.to_lowercase() == username)
+                .map(|group| format!("{GROUP}{}", group.id)),
+        }
     }
 
-    /// The people `body` mentions among `members`, each once, in order.
-    pub fn mentioned(&self, body: &str, members: &[String]) -> Vec<String> {
+    /// The members of `conversation` that `body` mentions, each once, in order.
+    pub fn mentioned(&self, body: &str, conversation: &Conversation) -> Vec<String> {
         let mut found: Vec<String> = Vec::new();
-        for part in self.split_mentions(body) {
+        for part in self.split_mentions(body, conversation) {
             if let Part::Mention { subject, .. } = part
-                && members.contains(&subject)
+                && conversation.members.contains(&subject)
                 && !found.contains(&subject)
             {
                 found.push(subject);
@@ -196,17 +259,38 @@ impl People {
         found
     }
 
-    /// A message's text cut at the people it mentions, as `@username`.
-    pub fn split_mentions<'a>(&self, body: &'a str) -> Vec<Part<'a>> {
+    /// What `body` names in `conversation` beyond people: groups, and
+    /// everyone or those around, everyone first.
+    pub fn named_beyond(&self, body: &str, conversation: &Conversation) -> Beyond {
+        let mut beyond = Beyond::default();
+        for part in self.split_mentions(body, conversation) {
+            let Part::Mention { subject, .. } = part else { continue };
+            if let Some(group) = subject.strip_prefix(GROUP) {
+                if !beyond.groups.iter().any(|id| id == group) {
+                    beyond.groups.push(group.to_owned());
+                }
+            } else if subject == EVERYONE {
+                beyond.broadcast = Some("channel".into());
+            } else if subject == AROUND && beyond.broadcast.is_none() {
+                beyond.broadcast = Some("here".into());
+            }
+        }
+        beyond
+    }
+
+    /// A message's text in `conversation`, cut at whom and what it mentions
+    /// as `@username`: people by their subject, and `EVERYONE`, `AROUND` or
+    /// `group:` and an id.
+    pub fn split_mentions<'a>(&self, body: &'a str, conversation: &Conversation) -> Vec<Part<'a>> {
         let mut parts = Vec::new();
         let mut last = 0;
         for (start, username) in mentions(body) {
-            let Some(subject) = self.named(username) else { continue };
+            let Some(subject) = self.named(username, conversation) else { continue };
             if start > last {
                 parts.push(Part::Text(&body[last..start]));
             }
             let end = start + 1 + username.len();
-            parts.push(Part::Mention { subject: subject.to_owned(), text: &body[start..end] });
+            parts.push(Part::Mention { subject, text: &body[start..end] });
             last = end;
         }
         if last < body.len() {
@@ -282,6 +366,12 @@ pub struct NewMessage {
     pub reply_to_id: Option<String>,
     /// The files it carries, sent to the conversation beforehand.
     pub attachments: Vec<String>,
+    /// The directory's groups it names, by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    /// `channel` when it names everyone in the channel, `here` those around.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<String>,
 }
 
 /// The most bytes a message's text holds, as Timu takes it.
@@ -327,7 +417,18 @@ impl Timu {
 
     pub fn people(&self, token: &str) -> Result<People> {
         let directory: Directory = self.server.get("/api/directory", Some(token))?;
-        Ok(People(directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect()))
+        Ok(directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect())
+    }
+
+    /// The directory's groups, each with its enabled members; none from an
+    /// older sync service.
+    pub fn groups(&self, token: &str) -> Result<Vec<Group>> {
+        #[derive(Deserialize)]
+        struct Settings {
+            #[serde(default)]
+            groups: Vec<Group>,
+        }
+        self.server.get::<Settings>("/api/me", Some(token)).map(|settings| settings.groups)
     }
 
     /// All the person's conversations, page after page.
@@ -507,20 +608,65 @@ mod tests {
         let people: People = directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect();
         assert_eq!((people.name("u1"), people.username("u1")), ("Camille Laurent", "camille"));
         assert_eq!((people.name("u9"), people.username("u9")), ("?", "u9"));
+        let settings = r#"{"id": "u1", "groups": [{"id": "g1", "name": "direction", "members": ["u1", "u2"]}]}"#;
+        #[derive(serde::Deserialize)]
+        struct Settings {
+            groups: Vec<super::Group>,
+        }
+        let settings: Settings = serde_json::from_str(settings).unwrap();
+        assert_eq!(settings.groups[0].members, ["u1", "u2"]);
     }
 
     #[test]
     fn finds_the_people_a_message_mentions() {
         let people = people();
+        let direct = conversation(Kind::Direct, None, &["u1", "u2"]);
+        let split = |body| people.split_mentions(body, &direct);
         let text = |s| Part::Text(s);
         let mention = |subject: &str, s| Part::Mention { subject: subject.into(), text: s };
         assert_eq!(
-            people.split_mentions("@Hugo tu as vu ? (@camille.) mail@moi, @nobody"),
+            split("@Hugo tu as vu ? (@camille.) mail@moi, @nobody"),
             [mention("u2", "@Hugo"), text(" tu as vu ? ("), mention("u1", "@camille"), text(".) mail@moi, @nobody"),]
         );
-        assert_eq!(people.split_mentions("«@moi»"), [text("«"), mention("u3", "@moi"), text("»")]);
-        assert_eq!(people.split_mentions("Sans personne."), [text("Sans personne.")]);
-        assert_eq!(people.split_mentions(""), []);
+        assert_eq!(split("«@moi»"), [text("«"), mention("u3", "@moi"), text("»")]);
+        assert_eq!(split("Sans personne."), [text("Sans personne.")]);
+        assert_eq!(split(""), []);
+        assert_eq!(split("@channel @here"), [text("@channel @here")], "a direct conversation has no channel");
+    }
+
+    fn groups() -> Vec<super::Group> {
+        let group = |id: &str, name: &str, members: &[&str]| super::Group {
+            id: id.into(),
+            name: name.into(),
+            members: members.iter().map(|&member| member.into()).collect(),
+        };
+        vec![group("g1", "direction", &["u1", "u9"]), group("g2", "compta", &["u8"])]
+    }
+
+    #[test]
+    fn names_everyone_those_around_and_the_groups_of_a_channel() {
+        let people = people().with_groups(groups());
+        let channel = conversation(Kind::Channel, Some("produit"), &["u1", "u2"]);
+        let mention = |subject: &str, s| Part::Mention { subject: subject.into(), text: s };
+        assert_eq!(
+            people.split_mentions("@channel @Here @direction @compta", &channel),
+            [
+                mention(super::EVERYONE, "@channel"),
+                Part::Text(" "),
+                mention(super::AROUND, "@Here"),
+                Part::Text(" "),
+                mention("group:g1", "@direction"),
+                Part::Text(" @compta"),
+            ],
+            "a group without a member in the channel is not named"
+        );
+        let beyond = people.named_beyond("@here @direction @channel @direction", &channel);
+        assert_eq!((beyond.groups, beyond.broadcast.as_deref()), (vec!["g1".to_owned()], Some("channel")));
+        assert_eq!(people.named_beyond("@here", &channel).broadcast.as_deref(), Some("here"));
+        assert_eq!(people.named_beyond("Rien.", &channel), super::Beyond::default());
+        assert_eq!(people.groups_in(&channel).map(|group| group.name.as_str()).collect::<Vec<_>>(), ["direction"]);
+        let direct = conversation(Kind::Direct, None, &["u1", "u2"]);
+        assert_eq!(people.groups_in(&direct).count(), 0);
     }
 
     #[test]
@@ -549,13 +695,17 @@ mod tests {
         );
         let reply = super::NewMessage { reply_to_id: Some("m1".into()), ..message };
         assert_eq!(serde_json::to_value(&reply).unwrap()["reply_to_id"], "m1");
+        let to_all =
+            super::NewMessage { groups: vec!["g1".into()], broadcast: Some("here".into()), ..Default::default() };
+        let sent = serde_json::to_value(&to_all).unwrap();
+        assert_eq!((&sent["groups"], &sent["broadcast"]), (&serde_json::json!(["g1"]), &serde_json::json!("here")));
     }
 
     #[test]
     fn notifies_the_members_a_message_mentions_once() {
-        let members = ["u1".to_owned(), "u2".to_owned()];
-        assert_eq!(people().mentioned("@hugo @moi @Hugo et @camille", &members), ["u2", "u1"]);
-        assert!(people().mentioned("Personne ici.", &members).is_empty());
+        let direct = conversation(Kind::Direct, None, &["u1", "u2"]);
+        assert_eq!(people().mentioned("@hugo @moi @Hugo et @camille", &direct), ["u2", "u1"]);
+        assert!(people().mentioned("Personne ici.", &direct).is_empty());
     }
 
     #[test]
