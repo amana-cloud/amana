@@ -916,12 +916,36 @@ async fn ready(
                 Ok(subjects.into_iter().filter(enabled).collect())
             })
         });
-        let crypto = amana_devices::Crypto { server_name, enabled };
-        let devices = amana_devices::router(db.clone(), Some(crypto))
+        let auth = sessions.map(|config| sign_in(db.clone(), &config, session_gate)).transpose()?;
+        // A person proves they are there with their password, checked by the provider, while it
+        // takes passwords from the sign-in client: their username from the directory.
+        let check_password = auth.clone().map(|auth| {
+            let directory = shared.gate.clone();
+            let check: amana_devices::CheckPassword = Arc::new(move |subject: String, password: String| {
+                let (auth, directory) = (auth.clone(), directory.clone());
+                Box::pin(async move {
+                    use amana_devices::PasswordCheck;
+                    use amana_sessions::service::PasswordRefused;
+                    let read = tokio::task::spawn_blocking(move || directory.directory()).await;
+                    let Ok(Ok(directory)) = read else { return PasswordCheck::Unavailable };
+                    let Some(user) = directory.users.iter().find(|u| u.id == subject && u.enabled) else {
+                        return PasswordCheck::Wrong;
+                    };
+                    match auth.check_password(&user.username, &password).await {
+                        Ok(whose) if whose == subject => PasswordCheck::Right,
+                        Ok(_) | Err(PasswordRefused::Person(_)) => PasswordCheck::Wrong,
+                        Err(PasswordRefused::NotOffered) => PasswordCheck::NotOffered,
+                        Err(PasswordRefused::Unavailable) => PasswordCheck::Unavailable,
+                    }
+                })
+            });
+            check
+        });
+        let crypto = amana_devices::Crypto { server_name, enabled, check_password };
+        let devices = amana_devices::router(db, Some(crypto))
             .route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
         app = app.nest("/api/me", devices);
-        if let Some(config) = sessions {
-            let auth = sign_in(db, &config, session_gate)?;
+        if let Some(auth) = auth {
             // Every route so far takes a session as it takes the provider's token; the sign-in's
             // own routes come after, outside it.
             app = app
@@ -2170,6 +2194,44 @@ mod tests {
             served.agent.get(served.url("/api/me")).header("Authorization", &token).call().unwrap().status(),
             200
         );
+    }
+
+    #[test]
+    #[ignore = "requires AMANA_DATABASE_URL, a disposable database"]
+    fn an_account_s_cross_signing_keys_are_made_freely_and_never_replaced_without_its_password() {
+        let served = Served::start();
+        let token = served.token(&[]);
+        let post = |path: &str, body: Value| {
+            read(served.agent.post(served.url(path)).header("Authorization", &token).send_json(body).unwrap())
+        };
+        let (_, _, identity) =
+            read(served.agent.get(served.url("/api/me/crypto")).header("Authorization", &token).call().unwrap());
+        let user_id = identity["user_id"].as_str().unwrap().to_owned();
+        // The account's three keys, made of `byte` and the two bytes after.
+        let keys = |byte: u8| {
+            let key = |usage: &str, byte: u8| {
+                let public = base64::Engine::encode(&base64::engine::general_purpose::STANDARD_NO_PAD, [byte; 32]);
+                json!({ "user_id": &user_id, "usage": [usage], "keys": { format!("ed25519:{public}"): public } })
+            };
+            json!({
+                "master_key": key("master", byte),
+                "self_signing_key": key("self_signing", byte + 1),
+                "user_signing_key": key("user_signing", byte + 2),
+            })
+        };
+        let (_, _, found) = post("/api/me/crypto/keys/query", json!({ "device_keys": { &user_id: [] } }));
+        // Made by an earlier run against the same database, or now.
+        if found["master_keys"].get(&user_id).is_none() {
+            assert_eq!(post("/api/me/crypto/keys/device_signing/upload", keys(1)).0, 200);
+        }
+        // Without the person's password, never replaced; and this service, which signs no one in,
+        // cannot check it.
+        let (status, _, refusal) = post("/api/me/crypto/keys/device_signing/upload", keys(10));
+        assert_eq!((status, &refusal["reason"]), (409, &json!("password-needed")));
+        let mut with_password = keys(10);
+        with_password["auth"] = json!({ "type": "m.login.password", "password": "amana-dev" });
+        let (status, _, refusal) = post("/api/me/crypto/keys/device_signing/upload", with_password);
+        assert_eq!((status, &refusal["reason"]), (409, &json!("password-unavailable")));
     }
 
     #[test]

@@ -116,6 +116,26 @@ says so; the other devices are told that the person's devices changed, when disa
 enabled again, so that they ask for them again. Each one-time key is handed out once, and is not taken back when the device sends the same
 upload again.
 
+An account also publishes its cross-signing keys: a master key, its identity, which signs a
+self-signing key for its devices and a user-signing key for the people it verified. The registry
+serves the master and self-signing keys to every colleague, the user-signing key to the account
+alone, and keeps every key replaced. A key comes with its own account's signatures alone. Signatures
+added later are taken from the key meant to make them (a device by the self-signing key, the master
+key by one of the account's devices, another person's master key by the user-signing key), which the
+server checks they are, so that a stolen token cannot spoil a verification. They never go over a
+signature the key was published with, and go with the very payload they sign: a device publishing
+other keys loses them. Those on the account's own keys go to everyone, those on another
+person's master key only to whoever made them, whose devices alone hear of it.
+Making the keys the first time is free. Replacing any of them changes the account's identity, so it
+asks for the person's password, which the sync service checks with the identity provider (the
+password grant of its sign-in client) and forgets: a token alone, a stolen one among them, never
+replaces them, nor does a sign-in the provider granted from its own session without asking anything.
+Five passwords given in a quarter of an hour, right or wrong, whichever instance checks them, stop
+the attempts for a while. Where the provider takes
+no password from that client, or the sync service signs no one in, the keys cannot be replaced.
+Whoever replaces the master key replaces the two others with it, and the other devices hear that
+the account's keys changed.
+
 A new device gets a secret when it is registered, the only time the server gives it; the server
 keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
 acknowledging what other devices sent it all ask for that secret. Another session of the account,

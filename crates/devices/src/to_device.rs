@@ -92,13 +92,18 @@ fn device_key(subject: &str, device: Uuid) -> String {
     format!("{device} {subject}")
 }
 
-/// Waits up to `pause` for something that may concern the device: a wake of every device, or of
-/// this one.
-async fn woken_for(woken: &mut broadcast::Receiver<Option<String>>, mine: &str, pause: Duration) {
+/// How a notification names every device of one account.
+fn account_key(subject: &str) -> String {
+    format!("* {subject}")
+}
+
+/// Waits up to `pause` for something that may concern the device (`mine`, of the account
+/// `account`): a wake of every device, of its account's, or of this one.
+async fn woken_for(woken: &mut broadcast::Receiver<Option<String>>, mine: &str, account: &str, pause: Duration) {
     let _ = tokio::time::timeout(pause, async {
         loop {
             match woken.recv().await {
-                Ok(Some(one)) if one != mine => continue,
+                Ok(Some(one)) if one != mine && one != account => continue,
                 // Its own, everyone's, or some missed: it reads again.
                 _ => return,
             }
@@ -119,10 +124,30 @@ pub(crate) async fn wake_device(tx: &mut PgConnection, subject: &str, device: Uu
 
 /// Records that `user_id`'s devices changed, and wakes the devices waiting.
 pub(crate) async fn changed(tx: &mut PgConnection, user_id: &str) -> sqlx::Result<()> {
+    changed_for(tx, user_id, None).await
+}
+
+/// The same, heard only by the devices of `visible_to` when it names an account.
+pub(crate) async fn changed_for(tx: &mut PgConnection, user_id: &str, visible_to: Option<&str>) -> sqlx::Result<()> {
     // Held until the transaction ends: a change numbered after another is committed after it.
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CHANGES_LOCK).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO device_list_change (user_id) VALUES ($1)").bind(user_id).execute(&mut *tx).await?;
-    wake(tx).await
+    sqlx::query("INSERT INTO device_list_change (user_id, visible_to) VALUES ($1, $2)")
+        .bind(user_id)
+        .bind(visible_to)
+        .execute(&mut *tx)
+        .await?;
+    match visible_to {
+        // Its devices alone have something to read.
+        Some(subject) => {
+            sqlx::query("SELECT pg_notify($1, $2)").bind(CHANNEL).bind(account_key(subject)).execute(tx).await.map(drop)
+        }
+        None => wake(tx).await,
+    }
+}
+
+/// Whether a device of `subject` hears of a change: every change, but those meant for one account.
+pub(crate) fn heard(visible_to: Option<&str>, subject: &str) -> bool {
+    visible_to.is_none_or(|only| only == subject)
 }
 
 /// Drops, every `EXPIRY_ROUND`, what is older than `KEPT`, for as long as the service runs: messages
@@ -490,13 +515,24 @@ pub(crate) async fn sync(
         .fetch_all(&devices.db)
         .await
         .map_err(failed)?;
-        let changes: Vec<(i64, String)> =
-            sqlx::query_as("SELECT stream, user_id FROM device_list_change WHERE stream > $1 ORDER BY stream LIMIT $2")
-                .bind(read.changes)
-                .bind(MAX_CHANGES)
-                .fetch_all(&devices.db)
-                .await
-                .map_err(failed)?;
+        // Those it hears of alone, as `heard` says, read in a page of their own: the others' private
+        // changes never fill it.
+        let changes: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+            "SELECT stream, user_id, visible_to FROM device_list_change
+             WHERE stream > $1 AND (visible_to IS NULL OR visible_to = $3) ORDER BY stream LIMIT $2",
+        )
+        .bind(read.changes)
+        .bind(MAX_CHANGES)
+        .bind(&subject)
+        .fetch_all(&devices.db)
+        .await
+        .map_err(failed)?;
+        let last_change = changes.last().map(|change| change.0);
+        let changes: Vec<String> = changes
+            .into_iter()
+            .filter(|(_, _, visible_to)| heard(visible_to.as_deref(), &subject))
+            .map(|(_, user_id, _)| user_id)
+            .collect();
         // Read after the changes: a round dropping some in between is seen, at worst, for nothing.
         let expired: Option<i64> = sqlx::query_scalar("SELECT up_to FROM device_list_expired")
             .fetch_optional(&devices.db)
@@ -507,7 +543,7 @@ pub(crate) async fn sync(
         let pause = wait(query.timeout);
         if nothing && !waited && !pause.is_zero() {
             waited = true;
-            woken_for(&mut woken, &device_key(&subject, device), pause).await;
+            woken_for(&mut woken, &device_key(&subject, device), &account_key(&subject), pause).await;
             // Forgotten while it waited, or its secret no longer the one: nothing more for it. Nor
             // for a person disabled meanwhile.
             device_acting(devices.db.clone(), subject.clone(), headers.clone()).await?;
@@ -518,17 +554,19 @@ pub(crate) async fn sync(
         }
         let next = Cursor {
             messages: messages.last().map_or(read.messages, |m| m.0),
-            changes: changes.last().map_or(read.changes, |c| c.0).max(if missed { expired.unwrap_or(0) } else { 0 }),
+            changes: last_change.unwrap_or(read.changes).max(if missed { expired.unwrap_or(0) } else { 0 }),
         };
-        let mut changed: BTreeSet<String> = changes.into_iter().map(|(_, user_id)| user_id).collect();
+        let mut changed: BTreeSet<String> = changes.into_iter().collect();
         if missed {
             // Some changes went before the device read them: anyone's devices may have changed,
             // those of an account whose devices are all forgotten included.
-            let everyone: Vec<String> =
-                sqlx::query_scalar("SELECT subject FROM device UNION SELECT subject FROM forgotten_device")
-                    .fetch_all(&devices.db)
-                    .await
-                    .map_err(failed)?;
+            let everyone: Vec<String> = sqlx::query_scalar(
+                "SELECT subject FROM device UNION SELECT subject FROM forgotten_device
+                     UNION SELECT subject FROM cross_signing_key",
+            )
+            .fetch_all(&devices.db)
+            .await
+            .map_err(failed)?;
             let name = server_name(&devices).await?;
             changed.extend(everyone.iter().map(|subject| crypto_user_id(&name, subject)));
         }
@@ -630,16 +668,34 @@ mod tests {
         assert_eq!(wait(Some(600_000)), MAX_WAIT);
     }
 
+    #[test]
+    fn a_change_meant_for_one_account_is_heard_by_its_devices_alone() {
+        assert!(heard(None, "ann"));
+        assert!(heard(Some("ann"), "ann"));
+        assert!(!heard(Some("ann"), "bob"));
+    }
+
     #[tokio::test]
     async fn a_waiting_device_wakes_for_itself_or_everyone_not_for_another() {
         let (sender, _) = broadcast::channel(16);
         let mine = device_key("ann", Uuid::from_u128(1));
         let other = device_key("bob", Uuid::from_u128(2));
         let long = Duration::from_secs(5);
-        for (sent, wakes) in [(Some(other.clone()), false), (Some(mine.clone()), true), (None, true)] {
+        let cases = [
+            (Some(other.clone()), false),
+            (Some(account_key("bob")), false),
+            (Some(mine.clone()), true),
+            (Some(account_key("ann")), true),
+            (None, true),
+        ];
+        for (sent, wakes) in cases {
             let mut woken = sender.subscribe();
             sender.send(sent.clone()).unwrap();
-            let waited = tokio::time::timeout(Duration::from_millis(200), woken_for(&mut woken, &mine, long)).await;
+            let waited = tokio::time::timeout(
+                Duration::from_millis(200),
+                woken_for(&mut woken, &mine, &account_key("ann"), long),
+            )
+            .await;
             assert_eq!(waited.is_ok(), wakes, "{sent:?}");
         }
     }

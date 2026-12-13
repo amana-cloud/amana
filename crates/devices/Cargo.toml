@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+ring = "0.17"
 base64 = "0.22"
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 serde = { version = "1", features = ["derive"] }

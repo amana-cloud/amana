@@ -304,12 +304,42 @@ impl Sessions {
         if !kind.installed() {
             return Err(PasswordRefused::NotOffered);
         }
+        let (claims, tokens) = self.password_grant(username, password, now).await?;
+        let grant = Grant { subject: claims.subject, kind, tokens };
+        let opened = async {
+            let mut tx = self.db.begin().await.map_err(unavailable)?;
+            let opened = self.open_session(&mut tx, &grant, now).await?;
+            tx.commit().await.map_err(unavailable)?;
+            Ok::<_, Refused>(opened)
+        }
+        .await;
+        opened.map_err(|_| {
+            self.revoke(grant.tokens);
+            PasswordRefused::Unavailable
+        })
+    }
+
+    /// Whose a password is (their subject), as the provider says when given it: proof that the
+    /// person is there, which opens no session. The provider's tokens are revoked at once.
+    pub async fn check_password(&self, username: &str, password: &str, now: i64) -> Result<String, PasswordRefused> {
+        let (claims, tokens) = self.password_grant(username, password, now).await?;
+        self.revoke(tokens);
+        Ok(claims.subject)
+    }
+
+    /// The provider's tokens for a username and password, and who its ID token says they are.
+    async fn password_grant(
+        &self,
+        username: &str,
+        password: &str,
+        now: i64,
+    ) -> Result<(Claims, Tokens), PasswordRefused> {
         if !rules::is_credentials(username, password) {
             return Err(PasswordRefused::Person(PasswordRefusal::Wrong));
         }
         let (provider, id_tokens) = (self.provider.clone(), self.id_tokens.clone());
         let (username, password) = (username.to_owned(), password.to_owned());
-        let granted = blocking(move || {
+        blocking(move || {
             let tokens = provider.password(&username, &password, now).map_err(|(failure, description)| {
                 let refusal = match &failure {
                     Failure::Refused(code) => rules::password_refusal(code, &description),
@@ -339,20 +369,7 @@ impl Sessions {
             }
         })
         .await
-        .map_err(|_| PasswordRefused::Unavailable)?;
-        let (claims, tokens) = granted?;
-        let grant = Grant { subject: claims.subject, kind, tokens };
-        let opened = async {
-            let mut tx = self.db.begin().await.map_err(unavailable)?;
-            let opened = self.open_session(&mut tx, &grant, now).await?;
-            tx.commit().await.map_err(unavailable)?;
-            Ok::<_, Refused>(opened)
-        }
-        .await;
-        opened.map_err(|_| {
-            self.revoke(grant.tokens);
-            PasswordRefused::Unavailable
-        })
+        .map_err(|_| PasswordRefused::Unavailable)?
     }
 
     /// Redeems the provider's code and checks its ID token.

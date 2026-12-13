@@ -95,6 +95,22 @@ async fn an_installed_app_signs_in_with_a_password_and_gets_a_session_alone() {
 
 #[tokio::test]
 #[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn a_password_checked_says_whose_it_is_and_opens_nothing() {
+    let bench = bench(300).await;
+    let sessions = &bench.sessions;
+    let subject = sessions.check_password("camille", "right", *NOW).await.unwrap();
+    assert!(!subject.is_empty());
+    assert!(kinds(&bench.db).await.is_empty(), "no session");
+    // The provider's tokens are not left behind.
+    assert_eq!(revoked(&bench.provided, 1).await, ["refresh-0"]);
+    assert!(matches!(
+        sessions.check_password("camille", "wrong", *NOW).await,
+        Err(amana_sessions::service::PasswordRefused::Person(_))
+    ));
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
 async fn a_refused_password_says_why_and_opens_nothing() {
     let bench = bench(300).await;
     let sessions = &bench.sessions;

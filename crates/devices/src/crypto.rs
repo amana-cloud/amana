@@ -4,14 +4,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{ALGORITHM, Devices, enabled_among, failed, to_device};
+use crate::cross_signing::{self, Usage};
+use crate::{ALGORITHM, Devices, Subject, enabled_among, failed, to_device, user_id};
 
 /// The most people one request asks about, and the most devices of each.
 const MAX_PEOPLE: usize = 1000;
@@ -27,13 +28,20 @@ pub(crate) struct Query {
     timeout: Option<u64>,
 }
 
-/// The keys the devices asked for published, by person and device. Cross-signing keys are not
-/// kept yet: their maps stay empty. A device without a secret, registered before secrets existed,
-/// can read no message sent to it: it is left out, here and wherever devices are looked up.
-pub(crate) async fn query(State(devices): State<Devices>, Json(query): Json<Query>) -> Result<Json<Value>, StatusCode> {
+/// The keys the devices asked for published, by person and device, and the people's cross-signing
+/// keys: their master and self-signing keys to anyone, the user-signing key to its own account
+/// only. Each with the signatures added since that whoever asks may see. A device without a secret,
+/// registered before secrets existed, can read no message sent to it: it is left out, here and
+/// wherever devices are looked up.
+pub(crate) async fn query(
+    State(devices): State<Devices>,
+    Extension(Subject(subject)): Extension<Subject>,
+    Json(query): Json<Query>,
+) -> Result<Json<Value>, StatusCode> {
     if query.device_keys.len() > MAX_PEOPLE || query.device_keys.values().any(|d| d.len() > MAX_DEVICES) {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let asking = user_id(&devices, &subject).await?;
     let people: Vec<&str> = query.device_keys.keys().map(String::as_str).collect();
     let found: Vec<(String, Uuid, Value)> = sqlx::query_as(
         "SELECT subject, id, keys FROM device WHERE keys IS NOT NULL AND secret IS NOT NULL AND keys->>'user_id' = ANY($1)",
@@ -42,15 +50,38 @@ pub(crate) async fn query(State(devices): State<Devices>, Json(query): Json<Quer
     .fetch_all(&devices.db)
     .await
     .map_err(failed)?;
-    let enabled = enabled_among(&devices, found.iter().map(|(subject, _, _)| subject.as_str())).await?;
-    let published =
-        found.into_iter().filter(|(subject, _, _)| enabled.contains(subject)).map(|(_, id, keys)| (id, keys)).collect();
+    let identities = cross_signing::keys_of(&devices.db, &people).await.map_err(failed)?;
+    let owners = found.iter().map(|(subject, _, _)| subject).chain(identities.iter().map(|(subject, ..)| subject));
+    let enabled = enabled_among(&devices, owners.map(String::as_str)).await?;
+    let mut signatures = cross_signing::signatures_of(&devices.db, &people, &asking).await.map_err(failed)?;
+    let mut signed = |user: &str, key: &str, value: Value| {
+        let added = signatures.remove(&(user.to_owned(), key.to_owned())).unwrap_or_default();
+        cross_signing::with_signatures(value, &added)
+    };
+    let published = found
+        .into_iter()
+        .filter(|(subject, _, _)| enabled.contains(subject))
+        .map(|(_, id, keys)| {
+            let user = keys["user_id"].as_str().unwrap_or_default().to_owned();
+            (id, signed(&user, &id.to_string(), keys))
+        })
+        .collect();
+    let mut by_usage: BTreeMap<Usage, Map<String, Value>> = BTreeMap::new();
+    for (subject, user, usage, public, key) in identities {
+        // The user-signing key tells whom the account verified: its own account's alone.
+        if !enabled.contains(&subject) || (usage == Usage::UserSigning && user != asking) {
+            continue;
+        }
+        let key = signed(&user, &public, key);
+        by_usage.entry(usage).or_default().insert(user, key);
+    }
+    let mut keys_of = |usage| Value::Object(by_usage.remove(&usage).unwrap_or_default());
     Ok(Json(json!({
         "device_keys": asked_for(&query.device_keys, published),
         "failures": {},
-        "master_keys": {},
-        "self_signing_keys": {},
-        "user_signing_keys": {},
+        "master_keys": keys_of(Usage::Master),
+        "self_signing_keys": keys_of(Usage::SelfSigning),
+        "user_signing_keys": keys_of(Usage::UserSigning),
     })))
 }
 

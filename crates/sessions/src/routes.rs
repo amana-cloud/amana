@@ -79,6 +79,18 @@ impl Auth {
         self
     }
 
+    /// Whose a password is (their subject), as the provider says, while it takes passwords from
+    /// this service: for a route that asks the person to prove they are there. Opens no session.
+    pub async fn check_password(&self, username: &str, password: &str) -> Result<String, PasswordRefused> {
+        if !self.passwords.load(Ordering::Relaxed) {
+            return Err(PasswordRefused::NotOffered);
+        }
+        let (sessions, username, password) = (self.sessions.clone(), username.to_owned(), password.to_owned());
+        // Carried through if the caller goes away: the provider's tokens are revoked, never left.
+        let checking = tokio::spawn(async move { sessions.check_password(&username, &password, now()).await });
+        checking.await.unwrap_or(Err(PasswordRefused::Unavailable))
+    }
+
     /// The routes under `/api/auth`.
     pub fn router(&self) -> Router {
         Router::new()
