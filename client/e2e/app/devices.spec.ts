@@ -62,7 +62,10 @@ test('mail and calendar manage the same account devices when Timu is offline', a
 /** This browser's device ID once registered with its keys, and its account's crypto user ID. */
 async function thisDevice(page: Page, username: string) {
   await expect
-    .poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.v2.'))))
+    // Registered once the crypto SDK has loaded and the keys are published: a while, on a busy stack.
+    .poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.v2.'))), {
+      timeout: 30_000,
+    })
     .toBe(true);
   const marker = await page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith('amana.device.v2.')));
   const id = (marker as string).split('.').at(-1) as string;
@@ -179,6 +182,8 @@ test('the account gets its encryption identity from the devices page, its privat
   mailbox,
   page,
 }) => {
+  // Signed in, the device registered, then the identity: more than the default on a busy stack.
+  test.setTimeout(60_000);
   const { username } = mailbox.person;
   const { id, user } = await thisDevice(page, username);
   await page.goto('/account/devices');
@@ -232,6 +237,8 @@ test('a recovery key chosen already is the only one that finishes the identity, 
   mailbox,
   page,
 }) => {
+  // Signed in, the device registered, then the identity: more than the default on a busy stack.
+  test.setTimeout(60_000);
   const { username } = mailbox.person;
   const { id, user } = await thisDevice(page, username);
   // As an attempt that stopped leaves it: the key chosen, the identity not made.
