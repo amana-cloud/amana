@@ -63,7 +63,10 @@ images, unsubscribing and `/jmap` then answer 404.
 
 `GET /api/instance` answers without a token with the issuer and the web app's client id
 (`OIDC_ISSUER`, `OIDC_AUDIENCE`): the mobile app, given only Amana's address, signs in with them.
-When the service signs people in itself, it adds `signIn: { version: 1, path: "/api/auth" }`.
+When the service signs people in itself, it adds `signIn: { version: 1, path: "/api/auth", password }`
+and `publicUrl`, Amana's address as `PUBLIC_URL` gives it. The desktop and mobile apps, given
+another address of the service such as its own port behind the proxy, go there instead, when it
+answers and gives the same address; the web app is already served there.
 It also names the apps the instance offers, in `modules`: `mail`, `calendar` and `contacts` with
 the mail server, `timu` with `TIMU_URL`. An instance with Timu alone answers `"modules": ["timu"]`.
 
