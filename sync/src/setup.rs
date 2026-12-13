@@ -1,4 +1,5 @@
 //! Brings the identity provider and mail server settings in line with the configuration. Idempotent.
+//! The identity provider's are set up on every instance, the mail server's only with mail.
 
 use serde_json::{Value, json};
 
@@ -7,20 +8,17 @@ use crate::directory::DirectoryProvider;
 use crate::http::Result;
 use crate::stalwart::Stalwart;
 
-/// `reload_pending` outlives a failed attempt: a change made by a round whose reload (or a later
-/// step) failed is not seen as a change by the next round, which must still reload it.
-pub fn set_up(
-    directory: &mut dyn DirectoryProvider,
-    stalwart: &mut Stalwart,
-    config: &Config,
-    domain_id: &str,
-    reload_pending: &mut bool,
-) -> Result<()> {
+/// The identity provider: the claims of the apps' tokens, the mail server's scopes when there is
+/// one, the client this service signs people in as, and the attributes people carry.
+pub fn identity(directory: &mut dyn DirectoryProvider, config: &Config) -> Result<()> {
+    let mail = config.stalwart.is_some();
     for name in directory.ensure_token_claims(&config.oidc.audience)? {
         println!("+ identity provider: {name} in {} tokens", config.oidc.audience);
     }
-    for name in directory.ensure_mail_scopes(&config.oidc.audience)? {
-        println!("+ identity provider: scope {name} for {}", config.oidc.audience);
+    if mail {
+        for name in directory.ensure_mail_scopes(&config.oidc.audience)? {
+            println!("+ identity provider: scope {name} for {}", config.oidc.audience);
+        }
     }
     if let Some(sessions) = &config.sessions {
         // The client this service signs people in as: its tokens carry the same claims and scopes
@@ -29,8 +27,10 @@ pub fn set_up(
         for name in directory.ensure_token_claims(client)? {
             println!("+ identity provider: {name} in {client} tokens");
         }
-        for name in directory.ensure_mail_scopes(client)? {
-            println!("+ identity provider: scope {name} for {client}");
+        if mail {
+            for name in directory.ensure_mail_scopes(client)? {
+                println!("+ identity provider: scope {name} for {client}");
+            }
         }
         for name in directory.ensure_audience(client, &config.oidc.audience)? {
             println!("+ identity provider: {name} in {client} tokens");
@@ -45,6 +45,13 @@ pub fn set_up(
     for name in directory.ensure_user_attributes()? {
         println!("+ identity provider: user attribute {name}");
     }
+    Ok(())
+}
+
+/// The mail server: the identity provider it trusts, the antivirus, and the limits on sending.
+/// `reload_pending` outlives a failed attempt: a change made by a round whose reload (or a later
+/// step) failed is not seen as a change by the next round, which must still reload it.
+pub fn mail(stalwart: &mut Stalwart, config: &Config, domain_id: &str, reload_pending: &mut bool) -> Result<()> {
     *reload_pending |= trust_identity_provider(stalwart, config, domain_id)?;
     *reload_pending |= forget_unused_oidc_directories(stalwart, config)?;
     if let Some(milter) = &config.milter {

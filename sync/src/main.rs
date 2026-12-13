@@ -3,6 +3,10 @@
 //! mail is accepted before a user's first sign-in and each group is a shared
 //! mailbox its members can open.
 //!
+//! The mail server is optional (STALWART_URL): without it, the instance offers no mail, calendar
+//! or contacts, and this service keeps the identity alone (signing in, the directory, people and
+//! groups) for the apps it does offer, such as Timu.
+//!
 //! Also sets up, at start, the claims of the web app's tokens (roles, groups, the mail server's scopes)
 //! and the mail server (mail domain, OIDC directory, antivirus milter).
 //! Runs a full reconciliation every SYNC_INTERVAL seconds, and as soon as issuerd reports a change
@@ -45,7 +49,8 @@ struct Sync {
     config: Config,
     /// The identity provider, behind the directory trait.
     directory: Box<dyn DirectoryProvider>,
-    stalwart: Stalwart,
+    /// The mail server, when the instance has one.
+    stalwart: Option<Stalwart>,
     ready: bool,
     /// Settings changed on the mail server that it has not reloaded yet.
     reload_pending: bool,
@@ -56,13 +61,21 @@ struct Sync {
 
 impl Sync {
     fn run(&mut self) -> Result<()> {
-        let (domain_id, created) = self.stalwart.ensure_domain(&self.config.domain)?;
+        let Some(stalwart) = self.stalwart.as_mut() else {
+            // Without mail, only the identity provider is set up: nothing follows the directory.
+            if !self.ready {
+                setup::identity(self.directory.as_mut(), &self.config)?;
+                self.ready = true;
+            }
+            return Ok(());
+        };
+        let (domain_id, created) = stalwart.ensure_domain(&self.config.domain)?;
         if created {
             println!("+ mail server: domain {}", self.config.domain);
         }
         if !self.ready {
-            let pending = &mut self.reload_pending;
-            setup::set_up(self.directory.as_mut(), &mut self.stalwart, &self.config, &domain_id, pending)?;
+            setup::identity(self.directory.as_mut(), &self.config)?;
+            setup::mail(stalwart, &self.config, &domain_id, &mut self.reload_pending)?;
             self.ready = true;
         }
         // What one person or account needs that was refused: the round goes on with the others,
@@ -71,16 +84,16 @@ impl Sync {
         let directory = {
             let _guard = self.departures.lock()?;
             let mut directory = self.directory.directory()?;
-            let mail: &mut dyn departure::MailAccounts = &mut self.stalwart;
+            let mail: &mut dyn departure::MailAccounts = stalwart;
             failures.extend(departure::purge_due(&mut directory, self.directory.as_mut(), mail, &domain_id)?);
             directory
         };
 
         // Groups first: user memberships point to their account ids.
-        let groups = plan::plan_groups(&directory.groups, &self.stalwart.accounts()?, &domain_id);
-        let mut refused = self.stalwart.set_accounts(&groups.create, &groups.update)?;
-        let users = plan::plan_users(&directory.users, &directory.groups, &self.stalwart.accounts()?, &domain_id);
-        refused.extend(self.stalwart.set_accounts(&users.create, &users.update)?);
+        let groups = plan::plan_groups(&directory.groups, &stalwart.accounts()?, &domain_id);
+        let mut refused = stalwart.set_accounts(&groups.create, &groups.update)?;
+        let users = plan::plan_users(&directory.users, &directory.groups, &stalwart.accounts()?, &domain_id);
+        refused.extend(stalwart.set_accounts(&users.create, &users.update)?);
         failures.extend(refused.iter().map(|(key, reason)| format!("account {key}: refused: {reason}")));
 
         for plan in [&groups, &users] {
@@ -93,17 +106,16 @@ impl Sync {
             }
         }
         // Then each person's folders shared with their delegates, now that every mailbox exists.
-        let accounts: HashMap<String, String> = self
-            .stalwart
+        let accounts: HashMap<String, String> = stalwart
             .accounts()?
             .into_iter()
             .filter(|a| a.kind == "User" && a.domain_id == domain_id && !a.admin)
             .filter_map(|a| Some((a.external_id?, a.id)))
             .collect();
         let ids: Vec<String> = accounts.values().cloned().collect();
-        let folders = self.stalwart.folders(&ids)?;
+        let folders = stalwart.folders(&ids)?;
         let shares = delegation::plan_shares(&directory.users, &accounts, &folders, &delegation::today());
-        self.stalwart.set_shares(&shares)?;
+        stalwart.set_shares(&shares)?;
         for change in &shares {
             let with: Vec<&str> = change.share_with.keys().map(String::as_str).collect();
             println!("~ folder {}/{}: shared with [{}]", change.account, change.folder, with.join(", "));
@@ -133,7 +145,7 @@ fn main() -> ExitCode {
     let interval = config.interval;
     let mut sync = Sync {
         directory: provider(&config.provider),
-        stalwart: Stalwart::new(config.stalwart.clone()),
+        stalwart: config.stalwart.clone().map(Stalwart::new),
         config,
         ready: false,
         reload_pending: false,
@@ -151,7 +163,9 @@ fn main() -> ExitCode {
         };
     }
     let idp = &sync.config.provider;
-    println!("sync: {} realm {} → {}, every {}s", idp.kind.name(), idp.realm, sync.config.domain, interval.as_secs());
+    let modules = sync.config.modules().join(", ");
+    let (realm, domain, every) = (&idp.realm, &sync.config.domain, interval.as_secs());
+    println!("sync: {} realm {realm} → {domain}, every {every}s, offering [{modules}]", idp.kind.name());
     // Kept here as well, so waiting never ends early when no webhook listener holds a sender.
     let (wake, woken) = mpsc::channel();
     if let Some(webhook) = sync.config.webhook.clone()
@@ -165,15 +179,18 @@ fn main() -> ExitCode {
         let verifier = auth::Verifier::new(oidc.jwks_url.clone(), oidc.issuer.clone(), oidc.audience.clone());
         // Its own connection to the provider: the API answers while a sync runs.
         let directory = provider(&sync.config.provider);
-        let mail = Box::new(Stalwart::new(sync.config.stalwart.clone()));
+        let stalwart = sync.config.stalwart.clone();
+        let mail = stalwart.clone().map(|config| Box::new(Stalwart::new(config)) as Box<dyn api::MailServer>);
         let domain = sync.config.domain.clone();
         let resolver = Box::new(dns::SystemResolver::new());
-        let mut server = api::Api::new(verifier, directory, domain, Some(wake.clone()), mail, resolver);
+        let mut server = api::Api::new(verifier, directory, domain, Some(wake.clone()), mail, resolver)
+            .offering(sync.config.modules());
         if let Some(sessions) = sync.config.sessions.clone() {
             server = server.sign_people_in(sessions);
         }
-        let started = relay::Relay::new(&sync.config.stalwart.url, api.trusted_proxies.clone())
-            .and_then(|relay| server.listen(&api.listen, sync.departures.clone(), Some(relay)));
+        // The mail server's JMAP, relayed when there is one.
+        let relay = stalwart.map(|mail| relay::Relay::new(&mail.url, api.trusted_proxies.clone())).transpose();
+        let started = relay.and_then(|relay| server.listen(&api.listen, sync.departures.clone(), relay));
         if let Err(error) = started {
             eprintln!("sync: {error}");
             return ExitCode::FAILURE;

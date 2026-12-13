@@ -4,7 +4,7 @@
 //! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
-//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn? }, no token needed
+//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn?, modules }, no token needed
 //!   …      /api/auth/…                               signing in through this service, when offered (crates/sessions):
 //!                                                    every route below then also takes a session
 //!   GET    /api/admin/directory                      the organization's people and groups
@@ -37,6 +37,9 @@
 //!   GET    /api/calendar/search?text&zone            the events matching, each at its first occurrence
 //!   POST   /api/calendar/events                      a new event; PATCH, DELETE /api/calendar/events/{account}/{id}
 //!   POST   /api/calendar/events/{account}/{id}/answer   the person's answer to an invitation (calendar.rs)
+//!
+//! Without a mail server, the routes about mailboxes (delegates, departures, storage, aliases,
+//! domains), the calendar, remote images, unsubscribing and /jmap are not served: 404.
 //!
 //! The /api/me and /api/directory routes need a valid token only. Every admin route needs the admin role. A change wakes the sync, so the mail server follows at
 //! once: a new person has a mailbox, a new member opens the group's.
@@ -141,8 +144,10 @@ pub struct Api {
     domain: String,
     /// Wakes the sync after a change.
     wake: Option<Sender<()>>,
-    /// The mail server: addresses, storage, domains.
-    mail: Box<dyn MailServer>,
+    /// The mail server: addresses, storage, domains. None on an instance without mail.
+    mail: Option<Box<dyn MailServer>>,
+    /// The apps this instance offers, told in /api/instance.
+    modules: Vec<&'static str>,
     /// Looks up a domain's published records.
     resolver: Arc<dyn Resolver>,
     /// Makes the requests to other servers a person asks for (outbound.rs).
@@ -246,7 +251,7 @@ impl Api {
         directory: Box<dyn DirectoryProvider>,
         domain: String,
         wake: Option<Sender<()>>,
-        mail: Box<dyn MailServer>,
+        mail: Option<Box<dyn MailServer>>,
         resolver: Box<dyn Resolver>,
     ) -> Self {
         let resolver = Arc::from(resolver);
@@ -260,10 +265,22 @@ impl Api {
             domain,
             wake,
             mail,
+            modules: Vec::new(),
             resolver,
             outbound,
             sessions: None,
         }
+    }
+
+    /// Tells the apps which modules this instance offers.
+    pub fn offering(mut self, modules: Vec<&'static str>) -> Self {
+        self.modules = modules;
+        self
+    }
+
+    /// The mail server, for a route about mailboxes; such routes are not served without one.
+    fn mail(&mut self) -> std::result::Result<&mut Box<dyn MailServer>, Reply> {
+        self.mail.as_mut().ok_or_else(no_route)
     }
 
     /// Offers signing in through this service: the apps get sessions, not the provider's tokens.
@@ -311,7 +328,9 @@ impl Api {
     /// other requests: they take seconds, and need nothing of it.
     fn handle(&mut self, method: &Method, path: &str, authorization: Option<&str>, body: &[u8], now: u64) -> Answer {
         let segments: Vec<&str> = path.trim_end_matches('/').split('/').skip(1).collect();
-        if let (&Method::GET, ["api", "admin", "domains", id, "check"]) = (method, segments.as_slice()) {
+        if let (&Method::GET, ["api", "admin", "domains", id, "check"]) = (method, segments.as_slice())
+            && self.mail.is_some()
+        {
             return match self.admin(authorization, now) {
                 Ok(_) => self.check_domain(id),
                 Err(denied) => Answer::Done(denied),
@@ -331,8 +350,11 @@ impl Api {
             // What an app given only this server's address needs to sign in: the provider, as
             // before, and signing in here (`/api/auth`, version 1), when offered.
             return if *method == Method::GET {
-                let mut instance =
-                    json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() });
+                let mut instance = json!({
+                    "issuer": self.gate.verifier().issuer(),
+                    "clientId": self.gate.verifier().audience(),
+                    "modules": self.modules,
+                });
                 if let Some(sessions) = &self.sessions {
                     // `password`: the installed apps may sign in on their own screen, at `{path}/password`.
                     let password = sessions.passwords.load(std::sync::atomic::Ordering::Relaxed);
@@ -344,6 +366,9 @@ impl Api {
             };
         }
         let segments: Vec<&str> = path.trim_end_matches('/').split('/').skip(1).collect();
+        if self.mail.is_none() && about_mailboxes(&segments) {
+            return no_route();
+        }
         let allowed: &[Method] = match segments.as_slice() {
             ["api", "admin", "directory"] => &[Method::GET],
             ["api", "admin", "users"] => &[Method::POST],
@@ -405,7 +430,7 @@ impl Api {
             ["api", "admin", "groups"] => &[Method::POST],
             ["api", "admin", "groups", _] => &[Method::DELETE],
             ["api", "admin", "groups", _, "members", _] => &[Method::PUT, Method::DELETE],
-            _ => return (404, json!({ "error": "no such route" })),
+            _ => return no_route(),
         };
         if !allowed.contains(method) {
             return not_allowed(allowed);
@@ -500,7 +525,7 @@ impl Api {
             return Err(invalid("the automatic reply is at most 5000 characters"));
         }
         let departure = Departure { purge_on: body.purge_on.clone(), successor: body.successor.clone() };
-        let has_mailbox = self.mail.set_auto_reply(id, reply).map_err(mail_failed)?;
+        let has_mailbox = self.mail.as_mut().ok_or_else(no_route)?.set_auto_reply(id, reply).map_err(mail_failed)?;
         if reply.is_some() && !has_mailbox {
             return Err((409, json!({ "error": "the mailbox does not exist yet" })));
         }
@@ -528,7 +553,7 @@ impl Api {
         // Stop the purge first, even if restoring access later fails.
         self.provider().set_departure(id, None).map_err(refused("user"))?;
         self.provider().set_delegates(id, &[]).map_err(refused("user"))?;
-        self.mail.set_auto_reply(id, None).map_err(mail_failed)?;
+        self.mail.as_mut().ok_or_else(no_route)?.set_auto_reply(id, None).map_err(mail_failed)?;
         self.provider().set_enabled(id, true).map_err(refused("user"))?;
         Ok((204, Value::Null))
     }
@@ -570,7 +595,8 @@ impl Api {
         match read {
             Ok(directory) => {
                 // Without the mail server, the directory still shows: storage reads as unknown.
-                let mailboxes = self.mail.mailboxes().unwrap_or_else(|error| {
+                let mailboxes = self.mail.as_mut().map_or_else(|| Ok(HashMap::new()), |mail| mail.mailboxes());
+                let mailboxes = mailboxes.unwrap_or_else(|error| {
                     eprintln!("api: mail server: {error}");
                     HashMap::new()
                 });
@@ -578,7 +604,8 @@ impl Api {
                 // Where aliases may go: the main domain first.
                 let mut domains: Vec<String> = self
                     .mail
-                    .domains()
+                    .as_mut()
+                    .and_then(|mail| mail.domains().ok())
                     .map(|list| list.into_iter().map(|d| d.name.to_lowercase()).collect())
                     .unwrap_or_default();
                 domains.retain(|d| d != &self.domain.to_lowercase());
@@ -620,7 +647,7 @@ impl Api {
         if limit == Some(0) {
             return Err(invalid("a limit must be above zero; null lifts it"));
         }
-        match self.mail.set_limit(id, limit) {
+        match self.mail()?.set_limit(id, limit) {
             Ok(true) => Ok((204, Value::Null)),
             Ok(false) => Err((404, json!({ "error": "no mailbox follows this user or group yet" }))),
             Err(error) => {
@@ -665,7 +692,7 @@ impl Api {
             let error = format!("{alias}@{primary} is a person's or a group's own address");
             return Err((409, json!({ "error": error, "reason": "taken" })));
         }
-        match self.mail.set_aliases(id, &aliases) {
+        match self.mail()?.set_aliases(id, &aliases) {
             Ok(MailboxChange::Done) => Ok((204, Value::Null)),
             Ok(MailboxChange::NoMailbox) => Err((404, json!({ "error": "no mailbox follows this user or group yet" }))),
             Ok(MailboxChange::Taken) => {
@@ -676,7 +703,7 @@ impl Api {
     }
 
     fn mail_domains(&mut self) -> std::result::Result<Vec<MailDomain>, Reply> {
-        self.mail.domains().map_err(mail_failed)
+        self.mail()?.domains().map_err(mail_failed)
     }
 
     /// The domains, the main one first, each with the records to publish.
@@ -717,7 +744,7 @@ impl Api {
         if !is_domain_name(&name) {
             return Err((422, json!({ "error": format!("\"{name}\" is not a domain name"), "reason": "invalid" })));
         }
-        match self.mail.create_domain(&name) {
+        match self.mail()?.create_domain(&name) {
             Ok(Some(id)) => Ok((201, json!({ "id": id, "name": name }))),
             Ok(None) => Err((409, json!({ "error": "this domain is there already", "reason": "taken" }))),
             Err(error) => Err(mail_failed(error)),
@@ -732,7 +759,7 @@ impl Api {
         if domain.name.eq_ignore_ascii_case(&self.domain) {
             return Err((409, json!({ "error": "the main domain holds every mailbox", "reason": "primary" })));
         }
-        match self.mail.delete_domain(id) {
+        match self.mail()?.delete_domain(id) {
             Ok(DomainRemoval::Done) => Ok((204, Value::Null)),
             Ok(DomainRemoval::NotFound) => Err((404, json!({ "error": "no such domain" }))),
             Ok(DomainRemoval::InUse) => {
@@ -750,12 +777,14 @@ impl Api {
         if directory.groups.iter().any(|g| named(&g.name)) || directory.users.iter().any(|u| named(&u.username)) {
             return Err((409, json!({ "error": "this name is already taken", "reason": "taken" })));
         }
-        if self.mail.in_use(name).map_err(mail_failed)? {
+        // Without a mail server, no mailbox answers at any address.
+        let Some(mail) = self.mail.as_mut() else { return Ok(()) };
+        if mail.in_use(name).map_err(mail_failed)? {
             let error = "the mail server still has a mailbox at this address, kept from before";
             return Err((409, json!({ "error": error, "reason": "kept" })));
         }
         let address = format!("{name}@{}", self.domain);
-        if self.mail.mailboxes().map_err(mail_failed)?.values().any(|m| m.aliases.contains(&address)) {
+        if mail.mailboxes().map_err(mail_failed)?.values().any(|m| m.aliases.contains(&address)) {
             let error = "another mailbox already receives mail at this address";
             return Err((409, json!({ "error": error, "reason": "taken" })));
         }
@@ -862,10 +891,11 @@ async fn ready(
     let outbound = api.outbound.clone();
     let server_name = api.domain.clone();
     let calendar = relay.clone().map(crate::calendar::Calendar::new);
+    let mail = api.mail.is_some();
     let gate = api.gate.clone();
     let sessions = api.sessions.clone();
     let session_gate = api.gate.clone();
-    let shared = Shared { api: Arc::new(Mutex::new(api)), gate, relay, outbound, calendar };
+    let shared = Shared { api: Arc::new(Mutex::new(api)), gate, relay, outbound, calendar, mail };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
     // Amana's own database: the account devices and the sessions, its tables brought up to date
     // before serving.
@@ -934,6 +964,8 @@ struct Shared {
     outbound: Outbound,
     /// Reads the calendars through the relay, with the person's own token.
     calendar: Option<crate::calendar::Calendar>,
+    /// Whether the instance has mail: the calendar, remote images and unsubscribing go with it.
+    mail: bool,
 }
 
 async fn device_owner(State(shared): State<Shared>, mut request: Request, next: axum::middleware::Next) -> Response {
@@ -959,6 +991,10 @@ async fn answer(
 ) -> Response {
     if let Some(relay) = shared.relay.as_ref().filter(|_| relayed(request.uri().path())) {
         return relay.forward(request, peer).await;
+    }
+    let path = request.uri().path();
+    if !shared.mail && (crate::calendar::route(path).is_some() || crate::outbound::route(path).is_some()) {
+        return response(no_route());
     }
     if let Some(route) = crate::calendar::route(request.uri().path()) {
         return match &shared.calendar {
@@ -1048,6 +1084,22 @@ async fn outbound(shared: Shared, allowed: Method, request: Request) -> Response
         Ok((kind, content)) => crate::outbound::image_response(kind, content),
         Err(refused) => response(refusal(&refused)),
     }
+}
+
+fn no_route() -> Reply {
+    (404, json!({ "error": "no such route" }))
+}
+
+/// The routes about mailboxes, served only with a mail server: delegates, departures, storage,
+/// aliases and domains.
+fn about_mailboxes(segments: &[&str]) -> bool {
+    matches!(
+        segments,
+        ["api", "me", "delegates"]
+            | ["api", "admin", "users", _, "delegates" | "departure"]
+            | ["api", "admin", "storage" | "aliases", _]
+            | ["api", "admin", "domains", ..]
+    )
 }
 
 fn refusal(refused: &Refused) -> Reply {
@@ -1386,7 +1438,7 @@ mod tests {
                 Box::new(fake),
                 "amana.test".into(),
                 Some(wake),
-                Box::new(Mail(directory_up.then(|| changes.clone()))),
+                Some(Box::new(Mail(directory_up.then(|| changes.clone())))),
                 Box::new(Dns),
             );
             Self { api, signer, changes, woken, directory, reads }
@@ -1853,7 +1905,7 @@ mod tests {
     #[test]
     fn a_failed_automatic_reply_does_not_disable_the_user_or_schedule_a_purge() {
         let mut setup = Setup::new(Some(directory()));
-        setup.api.mail = Box::new(Mail(None));
+        setup.api.mail = Some(Box::new(Mail(None)));
         let body = json!({ "purgeOn": "2099-03-01", "autoReply": "Camille est partie." });
 
         assert_eq!(setup.admin(Method::PUT, "/api/admin/users/u1/departure", body).0, 502);
@@ -1907,9 +1959,51 @@ mod tests {
         let api = &mut setup.api;
         assert_eq!(
             api.respond(&Method::GET, "/api/instance", None, b"", NOW),
-            (200, json!({ "issuer": ISSUER, "clientId": "amana-web" }))
+            (200, json!({ "issuer": ISSUER, "clientId": "amana-web", "modules": [] }))
         );
         assert_eq!(api.respond(&Method::POST, "/api/instance", None, b"", NOW).0, 405);
+    }
+
+    #[test]
+    fn instance_names_the_modules_it_offers() {
+        let mut setup = Setup::new(None);
+        setup.api.modules = vec!["timu"];
+        let (status, instance) = setup.api.respond(&Method::GET, "/api/instance", None, b"", NOW);
+        assert_eq!((status, &instance["modules"]), (200, &json!(["timu"])));
+    }
+
+    #[test]
+    fn without_mail_the_identity_is_served_and_nothing_about_mailboxes() {
+        let mut setup = Setup::new(Some(directory()));
+        setup.api.mail = None;
+        let mailboxes = [
+            (Method::PUT, "/api/admin/users/u1/delegates", json!({ "delegates": [] })),
+            (Method::PUT, "/api/admin/users/u1/departure", json!({ "purgeOn": "2099-01-01" })),
+            (Method::DELETE, "/api/admin/users/u1/departure", Value::Null),
+            (Method::PUT, "/api/admin/storage/u1", json!({ "limit": 10 })),
+            (Method::PUT, "/api/admin/aliases/u1", json!({ "aliases": [] })),
+            (Method::GET, "/api/admin/domains", Value::Null),
+            (Method::GET, "/api/admin/domains/d1/check", Value::Null),
+            (Method::POST, "/api/admin/domains", json!({ "name": "amana.example" })),
+            (Method::DELETE, "/api/admin/domains/d2", Value::Null),
+            (Method::PUT, "/api/me/delegates", json!({ "delegates": [] })),
+        ];
+        for (method, path, body) in mailboxes {
+            let token = bearer(&setup.signer, &["amana-admin"]);
+            let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
+            let reply = setup.api.handle(&method, path, Some(&token), &body, NOW).resolve();
+            assert_eq!(reply.0, 404, "{method} {path}");
+        }
+        assert!(setup.changes().is_empty());
+        // People and groups are still managed, and the directory read, storage unknown.
+        let (status, listing) = setup.admin(Method::GET, "/api/admin/directory", Value::Null);
+        assert_eq!((status, &listing["domains"]), (200, &json!(["amana.test"])));
+        assert_eq!(listing["users"][0]["storage"], Value::Null);
+        let new = json!({ "username": "nina", "password": "Temporaire-1" });
+        assert_eq!(setup.admin(Method::POST, "/api/admin/users", new).0, 201);
+        assert_eq!(setup.admin(Method::POST, "/api/admin/groups", json!({ "name": "projets" })).0, 201);
+        let member = bearer(&setup.signer, &[]);
+        assert_eq!(setup.api.respond(&Method::GET, "/api/me", Some(&member), b"", NOW).0, 200);
     }
 
     #[test]
@@ -1931,7 +2025,7 @@ mod tests {
         api.sessions = Some(sessions);
         let instance = |password: bool| {
             json!({
-                "issuer": ISSUER, "clientId": "amana-web",
+                "issuer": ISSUER, "clientId": "amana-web", "modules": [],
                 "signIn": { "version": 1, "path": "/api/auth", "password": password },
             })
         };
@@ -1978,9 +2072,23 @@ mod tests {
             Self::serving(None, Some(sessions))
         }
 
+        /// On an instance without mail.
+        fn without_mail() -> Self {
+            Self::with(None, None, |api| api.mail = None)
+        }
+
         fn serving(mail_server: Option<&str>, sessions: Option<crate::config::SessionsConfig>) -> Self {
+            Self::with(mail_server, sessions, |_| {})
+        }
+
+        fn with(
+            mail_server: Option<&str>,
+            sessions: Option<crate::config::SessionsConfig>,
+            adjust: impl FnOnce(&mut Api),
+        ) -> Self {
             let Setup { mut api, signer, changes, woken, .. } = Setup::new(Some(directory()));
             api.sessions = sessions;
+            adjust(&mut api);
             // Remote servers are stand-ins on the loopback.
             api.outbound = Outbound::unguarded();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2255,6 +2363,24 @@ mod tests {
     }
 
     // Requests to other servers, made for the person.
+
+    #[test]
+    fn without_mail_no_calendar_remote_image_or_unsubscribing_is_served() {
+        let remote = crate::outbound::FakeRemote::start();
+        let served = Served::without_mail();
+        let member = served.token(&[]);
+        let image = format!("/api/image?url={}", remote.url("/logo.png").replace(':', "%3A").replace('/', "%2F"));
+        for path in
+            [image.as_str(), "/api/calendar/occurrences?from=2026-12-01&to=2026-12-31&zone=UTC", "/jmap/session"]
+        {
+            let answer = served.agent.get(served.url(path)).header("authorization", &member).call().unwrap();
+            assert_eq!(answer.status().as_u16(), 404, "{path}");
+        }
+        let body = json!({ "url": remote.url("/unsubscribe") }).to_string();
+        let post = served.agent.post(served.url("/api/unsubscribe")).header("authorization", &member);
+        assert_eq!(post.header("content-type", "application/json").send(&body).unwrap().status().as_u16(), 404);
+        assert!(remote.seen.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn a_remote_image_is_fetched_for_a_signed_in_person_only_and_served_as_an_inert_image() {
