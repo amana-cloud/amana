@@ -1,8 +1,25 @@
-import { DeviceId, initAsync, OlmMachine, RequestType, UserId } from '@matrix-org/matrix-sdk-crypto-wasm';
+import { DeviceId, DeviceLists, initAsync, OlmMachine, RequestType, UserId } from '@matrix-org/matrix-sdk-crypto-wasm';
 import { deviceStoreName } from './deviceStore';
 
 /** The answer of the server to a key upload, as the SDK reads it. */
 export type PublishKeys = (upload: unknown) => Promise<unknown>;
+
+/** What the server answers a device's sync, as Matrix's sync has it. */
+export interface DeviceSync {
+  next_batch: string;
+  to_device?: { events?: unknown[] };
+  device_lists?: { changed?: string[]; left?: string[] };
+  device_one_time_keys_count?: Record<string, number>;
+  device_unused_fallback_key_types?: string[];
+}
+
+/** The calls the SDK asks for, made as the device. */
+export interface DeviceCalls {
+  upload(body: unknown): Promise<unknown>;
+  query(body: unknown): Promise<unknown>;
+  claim(body: unknown): Promise<unknown>;
+  send(type: string, txn: string, body: unknown): Promise<unknown>;
+}
 
 /**
  * Open under the account's registration lock: the SDK store has one writer at a time.
@@ -12,20 +29,53 @@ export async function deviceKeys(subject: string, id: string, userId: string) {
   await initAsync();
   const machine = await OlmMachine.initialize(new UserId(userId), new DeviceId(id), deviceStoreName(subject, id));
   const keys = machine.identityKeys;
+  /** Sends what the SDK asks for, those of `types` only, and tells it the answers. */
+  const answer = async (calls: Partial<DeviceCalls>, types: RequestType[]) => {
+    for (const request of await machine.outgoingRequests()) {
+      if (!types.includes(request.type) || !request.id) {
+        continue;
+      }
+      const body = JSON.parse(request.body);
+      let reply: unknown;
+      if (request.type === RequestType.KeysUpload && calls.upload) {
+        reply = await calls.upload(body);
+      } else if (request.type === RequestType.KeysQuery && calls.query) {
+        reply = await calls.query(body);
+      } else if (request.type === RequestType.KeysClaim && calls.claim) {
+        reply = await calls.claim(body);
+      } else if (request.type === RequestType.ToDevice && calls.send && 'event_type' in request) {
+        reply = await calls.send(request.event_type, request.txn_id, body);
+      } else {
+        continue;
+      }
+      await machine.markRequestAsSent(request.id, request.type, JSON.stringify(reply));
+    }
+  };
   return {
     ed25519: keys.ed25519.toBase64(),
     curve25519: keys.curve25519.toBase64(),
     /** Publishes what the SDK has not yet: signed device keys, one-time keys, fallback key. */
-    async publish(send: PublishKeys) {
-      for (const request of await machine.outgoingRequests()) {
-        if (request.type === RequestType.KeysUpload && request.id) {
-          const answer = await send(JSON.parse(request.body));
-          await machine.markRequestAsSent(request.id, request.type, JSON.stringify(answer));
-        }
-      }
+    publish: (send: PublishKeys) => answer({ upload: send }, [RequestType.KeysUpload]),
+    /**
+     * Takes in what a sync brought: messages from other devices, whose devices changed, and how
+     * many of its keys are left to claim, from which the SDK knows what to publish again.
+     */
+    async receive(sync: DeviceSync) {
+      const users = (ids: string[] | undefined) => (ids ?? []).map((user) => new UserId(user));
+      await machine.receiveSyncChanges(
+        JSON.stringify(sync.to_device?.events ?? []),
+        new DeviceLists(users(sync.device_lists?.changed), users(sync.device_lists?.left)),
+        new Map(Object.entries(sync.device_one_time_keys_count ?? {})),
+        new Set(sync.device_unused_fallback_key_types ?? []),
+      );
     },
+    /** Sends what the SDK asks for: keys to publish, devices to ask for, keys to claim, messages. */
+    send: (calls: DeviceCalls) =>
+      answer(calls, [RequestType.KeysUpload, RequestType.KeysQuery, RequestType.KeysClaim, RequestType.ToDevice]),
     close() {
       machine.close();
     },
   };
 }
+
+export type DeviceKeys = Awaited<ReturnType<typeof deviceKeys>>;

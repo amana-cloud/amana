@@ -97,6 +97,22 @@ export function personalApi(backend: Backend): PersonalApi {
           'x-amana-device': `${id} ${secret}`,
         })
       ).json(),
+    queryDeviceKeys: async (query) => (await backend('POST', '/me/crypto/keys/query', query)).json(),
+    claimDeviceKeys: async (claim) => (await backend('POST', '/me/crypto/keys/claim', claim)).json(),
+    sendToDevices: async (id, secret, type, txn, body) =>
+      (
+        await backend('PUT', `/me/crypto/sendToDevice/${encodeURIComponent(type)}/${encodeURIComponent(txn)}`, body, {
+          'x-amana-device': `${id} ${secret}`,
+        })
+      ).json(),
+    syncDevice: async (id, secret, since, timeout) => {
+      const query = new URLSearchParams({ timeout: String(timeout), ...(since !== null && { since }) });
+      return (
+        await backend('GET', `/me/devices/${encodeURIComponent(id)}/sync?${query}`, undefined, {
+          'x-amana-device': `${id} ${secret}`,
+        })
+      ).json();
+    },
     forgetDevice: async (id) => void (await backend('DELETE', `/me/devices/${encodeURIComponent(id)}`)),
     profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
     saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),

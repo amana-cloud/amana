@@ -3,7 +3,7 @@
 # issuerd applies this file once per marker. Bump the marker to apply new
 # objects to an existing database: objects that already exist are skipped,
 # including their group memberships (set those through the admin console).
-marker: amana-7
+marker: amana-8
 
 realms:
   # issuerd's own administration (admin console, admin API). Its storage is PostgreSQL, which, unlike

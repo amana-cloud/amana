@@ -50,9 +50,10 @@ const MAX_CHANGES: i64 = 1000;
 const CHANGES_LOCK: i64 = 18267502;
 const EXPIRY_LOCK: i64 = 18267503;
 
-/// Wakes the devices waiting for something new, in this instance.
+/// Wakes the devices waiting for something new, in this instance: every one, or one (`Some`, as
+/// `device_key` names it).
 #[derive(Clone)]
-pub(crate) struct Wake(broadcast::Sender<()>);
+pub(crate) struct Wake(broadcast::Sender<Option<String>>);
 
 impl Wake {
     /// Listens to the database's notifications for as long as the service runs.
@@ -66,11 +67,12 @@ impl Wake {
                     && listener.listen(CHANNEL).await.is_ok()
                 {
                     // What was sent while not listening is read by everyone again.
-                    let _ = waking.0.send(());
+                    let _ = waking.0.send(None);
                     // `None`: the connection was lost and is made again; what came meanwhile is
                     // read by everyone again too.
-                    while listener.try_recv().await.is_ok() {
-                        let _ = waking.0.send(());
+                    while let Ok(notification) = listener.try_recv().await {
+                        let one = notification.filter(|n| !n.payload().is_empty()).map(|n| n.payload().to_owned());
+                        let _ = waking.0.send(one);
                     }
                 }
                 eprintln!("devices: notifications lost, listening again");
@@ -80,9 +82,39 @@ impl Wake {
         wake
     }
 
-    fn subscribe(&self) -> broadcast::Receiver<()> {
+    fn subscribe(&self) -> broadcast::Receiver<Option<String>> {
         self.0.subscribe()
     }
+}
+
+/// How a notification names one device.
+fn device_key(subject: &str, device: Uuid) -> String {
+    format!("{device} {subject}")
+}
+
+/// Waits up to `pause` for something that may concern the device: a wake of every device, or of
+/// this one.
+async fn woken_for(woken: &mut broadcast::Receiver<Option<String>>, mine: &str, pause: Duration) {
+    let _ = tokio::time::timeout(pause, async {
+        loop {
+            match woken.recv().await {
+                Ok(Some(one)) if one != mine => continue,
+                // Its own, everyone's, or some missed: it reads again.
+                _ => return,
+            }
+        }
+    })
+    .await;
+}
+
+/// Wakes the devices waiting for something to come, once the transaction commits: they read again.
+pub(crate) async fn wake(tx: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(tx).await.map(drop)
+}
+
+/// Wakes one device, once the transaction commits.
+pub(crate) async fn wake_device(tx: &mut PgConnection, subject: &str, device: Uuid) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_notify($1, $2)").bind(CHANNEL).bind(device_key(subject, device)).execute(tx).await.map(drop)
 }
 
 /// Records that `user_id`'s devices changed, and wakes the devices waiting.
@@ -90,8 +122,7 @@ pub(crate) async fn changed(tx: &mut PgConnection, user_id: &str) -> sqlx::Resul
     // Held until the transaction ends: a change numbered after another is committed after it.
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CHANGES_LOCK).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO device_list_change (user_id) VALUES ($1)").bind(user_id).execute(&mut *tx).await?;
-    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await?;
-    Ok(())
+    wake(tx).await
 }
 
 /// Drops, every `EXPIRY_ROUND`, what is older than `KEPT`, for as long as the service runs: messages
@@ -387,7 +418,7 @@ async fn deliver(
     .execute(&mut *tx)
     .await
     .map_err(failed)?;
-    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await.map_err(failed)?;
+    wake(&mut tx).await.map_err(failed)?;
     tx.commit().await.map_err(failed)?;
     Ok(Json(json!({})))
 }
@@ -476,7 +507,7 @@ pub(crate) async fn sync(
         let pause = wait(query.timeout);
         if nothing && !waited && !pause.is_zero() {
             waited = true;
-            let _ = tokio::time::timeout(pause, woken.recv()).await;
+            woken_for(&mut woken, &device_key(&subject, device), pause).await;
             // Forgotten while it waited, or its secret no longer the one: nothing more for it. Nor
             // for a person disabled meanwhile.
             device_acting(devices.db.clone(), subject.clone(), headers.clone()).await?;
@@ -597,5 +628,19 @@ mod tests {
         assert_eq!(wait(None), Duration::ZERO);
         assert_eq!(wait(Some(500)), Duration::from_millis(500));
         assert_eq!(wait(Some(600_000)), MAX_WAIT);
+    }
+
+    #[tokio::test]
+    async fn a_waiting_device_wakes_for_itself_or_everyone_not_for_another() {
+        let (sender, _) = broadcast::channel(16);
+        let mine = device_key("ann", Uuid::from_u128(1));
+        let other = device_key("bob", Uuid::from_u128(2));
+        let long = Duration::from_secs(5);
+        for (sent, wakes) in [(Some(other.clone()), false), (Some(mine.clone()), true), (None, true)] {
+            let mut woken = sender.subscribe();
+            sender.send(sent.clone()).unwrap();
+            let waited = tokio::time::timeout(Duration::from_millis(200), woken_for(&mut woken, &mine, long)).await;
+            assert_eq!(waited.is_ok(), wakes, "{sent:?}");
+        }
     }
 }

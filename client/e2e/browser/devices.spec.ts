@@ -184,11 +184,8 @@ test('device keys survive a reload, upgrade a legacy device and replace it after
     curve25519: expect.stringMatching(/^.{43}$/),
   });
   await page.reload();
-  const wasm: string[] = [];
-  page.on('request', (request) => request.url().includes('.wasm') && wasm.push(request.url()));
   expect(await enroll(page)).toBe(legacy);
-  // Published keys whose store is still here do not load the crypto SDK.
-  expect(wasm).toEqual([]);
+  expect(registry.get(legacy)).toEqual(original);
   const other = await browser.newContext({ baseURL: page.url() });
   const second = await other.newPage();
   await second.goto('/');
@@ -392,4 +389,113 @@ test('a browser without storage nor locks is still registered, without keys, one
     return seen;
   });
   expect(order).toEqual(['a in', 'a out', 'b in', 'b out']);
+});
+
+/**
+ * Runs the page's device as its leading tab would, against a registry kept here: `sync` answers
+ * the device's syncs ('wait' holds them, 'gone' refuses the device, 'ended' ends the session), and
+ * the account's crypto identity fails `identityFailures` times first. Resolves with the lock let go.
+ */
+async function lead(tab: Page, registry: Map<string, Row>, options: { sync: string; identityFailures?: number }) {
+  await tab.route('**/registry', async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      return route.fulfill({ json: [...registry.values()] });
+    }
+    const { id, name, upload } = request.postDataJSON();
+    if (!registry.has(id)) {
+      registry.set(id, { id, name });
+      return route.fulfill({ status: 201, json: { secret: secretOf(id) } });
+    }
+    const row = registry.get(id) as Row;
+    if (upload?.device_keys) {
+      row.ed25519 = upload.device_keys.keys[`ed25519:${id}`];
+      row.curve25519 = upload.device_keys.keys[`curve25519:${id}`];
+    }
+    return route.fulfill({ json: { one_time_key_counts: { signed_curve25519: 50 } } });
+  });
+  return tab.evaluate(
+    async ({ userId, sync, identityFailures }) => {
+      const modules = ['/src/account/registerBrowser.ts', '/src/mail/source.ts'];
+      const [{ runDevice }, { AdminError, AuthError }] = await Promise.all(
+        modules.map((path) => import(/* @vite-ignore */ path)),
+      );
+      let failures = identityFailures;
+      const put = async (data: unknown) =>
+        (await fetch('/registry', { method: 'PUT', body: JSON.stringify(data) })).json();
+      const api = {
+        settings: async () => ({ id: 'alice' }),
+        cryptoIdentity: async () => {
+          if (failures-- > 0) {
+            throw new Error('unreachable');
+          }
+          return { user_id: userId };
+        },
+        devices: () => fetch('/registry').then((r) => r.json()),
+        registerDevice: async (id: string, name: string) => (await put({ id, name })).secret ?? null,
+        publishDeviceKeys: (id: string, _secret: string, upload: unknown) => put({ id, upload }),
+        forgetDevice: async () => {},
+        queryDeviceKeys: async () => ({ device_keys: {}, failures: {} }),
+        claimDeviceKeys: async () => ({ one_time_keys: {}, failures: {} }),
+        sendToDevices: async () => ({}),
+        syncDevice: async () => {
+          (window as unknown as { syncs: number }).syncs = ((window as unknown as { syncs?: number }).syncs ?? 0) + 1;
+          if (sync === 'gone') {
+            throw new AdminError('gone', 'forgotten');
+          }
+          if (sync === 'ended') {
+            throw new AuthError();
+          }
+          return new Promise(() => {});
+        },
+      };
+      // Not awaited when it waits for good: the test reads what it did.
+      const running = runDevice(api, 'Browser');
+      (window as unknown as { running: Promise<void> }).running = running;
+      return Promise.race([running.then(() => 'let go'), new Promise((r) => setTimeout(() => r('held'), 4_000))]);
+    },
+    { userId: USER_ID, sync: options.sync, identityFailures: options.identityFailures ?? 0 },
+  );
+}
+
+const held = (page: Page) =>
+  page.evaluate(async () => ((await navigator.locks.query()).held ?? []).map(({ name }) => name ?? ''));
+
+test('the leading tab lets the device go when its session ends', async ({ page }) => {
+  await page.goto('/');
+  expect(await lead(page, new Map(), { sync: 'ended' })).toBe('let go');
+  expect(await held(page)).not.toContain('amana.device.keys.alice');
+});
+
+test('the leading tab tries the account again when it was briefly unreachable', async ({ page }) => {
+  const registry = new Map<string, Row>();
+  await page.goto('/');
+  expect(await lead(page, registry, { sync: 'wait', identityFailures: 1 })).toBe('held');
+  const [row] = registry.values();
+  expect(row?.ed25519).toMatch(/^.{43}$/);
+});
+
+test('a sign-in in another tab starts a refused device again, and is let go while it syncs', async ({
+  context,
+  page,
+}) => {
+  const registry = new Map<string, Row>();
+  await page.goto('/');
+  // Syncing: a sign-in elsewhere is let go.
+  expect(await lead(page, registry, { sync: 'wait' })).toBe('held');
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.evaluate(() => localStorage.setItem('amana.device.signin.alice', '1'));
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('amana.device.signin.alice'))).toBeNull();
+  // Refused: it waits for a sign-in, and a sign-in elsewhere brings it back as a new device.
+  const refused = await context.newPage();
+  await page.close();
+  await refused.goto('/');
+  expect(await lead(refused, registry, { sync: 'gone' })).toBe('held');
+  const syncs = () => refused.evaluate(() => (window as unknown as { syncs: number }).syncs);
+  const before = await syncs();
+  await refused.waitForTimeout(500);
+  expect(await syncs()).toBe(before);
+  await other.evaluate(() => localStorage.setItem('amana.device.signin.alice', '2'));
+  await expect.poll(syncs).toBeGreaterThan(before);
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App';
-import { registerBrowser } from './account/registerBrowser';
+import { runDevice } from './account/registerBrowser';
 import { Logo, Wordmark } from './components/Logo';
 import { ProfileProvider } from './components/Profile';
 import { useI18n } from './i18n';
@@ -28,7 +28,8 @@ export function Root() {
       try {
         const source = await connect();
         const mailbox = await source.load();
-        void registerBrowser(source.personal, t.webBrowser, signedIn).catch((error) =>
+        // For as long as the tab lives, in the tab that leads.
+        void runDevice(source.personal, t.webBrowser, signedIn).catch((error) =>
           console.warn('Device registration unavailable', error),
         );
         setState({ phase: 'ready', source, mailbox, key: Date.now() });

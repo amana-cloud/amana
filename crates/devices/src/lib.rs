@@ -982,6 +982,44 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_device_waiting_hears_at_once_that_its_key_was_claimed() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let device = "e5f6a7b8-1111-4f4f-8a8a-000000000001";
+        let (user, secret) = enroll_with_keys(&app, "kai", device, 1).await;
+        let sync = format!("/devices/{device}/sync");
+        let as_device = Some((device, secret.as_str()));
+        let mut since = request_as(&app, "GET", &sync, "kai", as_device, Value::Null).await.1["next_batch"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let ask = json!({ "one_time_keys": { &user: { device: "signed_curve25519" } } });
+        let claiming = {
+            let app = app.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                request(&app, "POST", "/crypto/keys/claim", "lou", ask).await
+            })
+        };
+        // Each wait would last 20 s without a wake: the claim's wakes it well before.
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let path = format!("{sync}?since={since}&timeout=20000");
+                let (_, got) = request_as(&app, "GET", &path, "kai", as_device, Value::Null).await;
+                if got["device_one_time_keys_count"]["signed_curve25519"] == json!(0) {
+                    return got;
+                }
+                since = got["next_batch"].as_str().unwrap().to_owned();
+            }
+        })
+        .await;
+        assert!(heard.is_ok(), "the device waited on");
+        assert!(claiming.await.unwrap().1["one_time_keys"][&user][device].is_object());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn messages_sent_at_once_all_reach_a_device_that_reads_and_acknowledges_meanwhile() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
         amana_database::migrate(&db).await.unwrap();

@@ -323,6 +323,17 @@ export interface PersonalApi {
   cryptoIdentity(): Promise<{ user_id: string }>;
   /** A key upload of the crypto SDK, as the device itself, answered with the one-time keys the server holds. */
   publishDeviceKeys(id: string, secret: string, upload: unknown): Promise<unknown>;
+  /** Devices' keys, as the crypto SDK asks for them (Matrix's keys/query). */
+  queryDeviceKeys(query: unknown): Promise<unknown>;
+  /** One-time keys of devices, each handed out once (Matrix's keys/claim). */
+  claimDeviceKeys(claim: unknown): Promise<unknown>;
+  /** Messages to other devices, as the device itself; the same `txn` sent again changes nothing. */
+  sendToDevices(id: string, secret: string, type: string, txn: string, body: unknown): Promise<unknown>;
+  /**
+   * What came for the device since `since`, as Matrix's sync has it; waits up to `timeout` ms for
+   * something to come.
+   */
+  syncDevice(id: string, secret: string, since: string | null, timeout: number): Promise<unknown>;
   /** Registers a device, or renames one: a new device's secret, given this once; null for a rename. */
   registerDevice(id: string, name: string): Promise<string | null>;
   forgetDevice(id: string): Promise<void>;

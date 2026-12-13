@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{ALGORITHM, Devices, enabled_among, failed};
+use crate::{ALGORITHM, Devices, enabled_among, failed, to_device};
 
 /// The most people one request asks about, and the most devices of each.
 const MAX_PEOPLE: usize = 1000;
@@ -201,11 +201,14 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
                     .execute(&mut *tx)
                     .await
                     .map_err(failed)?;
+                // The device hears it at once, and publishes more keys before they run out.
+                to_device::wake_device(&mut tx, owner, id).await.map_err(failed)?;
                 (key_id, key)
             }
             Some(Claimed::Fallback((key_id, key))) => {
-                sqlx::query(
-                    "UPDATE fallback_key SET used = true WHERE subject = $1 AND device_id = $2 AND algorithm = $3",
+                let first_use = sqlx::query(
+                    "UPDATE fallback_key SET used = true WHERE subject = $1 AND device_id = $2 AND algorithm = $3
+                     AND NOT used",
                 )
                 .bind(owner)
                 .bind(id)
@@ -213,6 +216,10 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
                 .execute(&mut *tx)
                 .await
                 .map_err(failed)?;
+                // Used for the first time: the device makes another.
+                if first_use.rows_affected() > 0 {
+                    to_device::wake_device(&mut tx, owner, id).await.map_err(failed)?;
+                }
                 (key_id, key)
             }
         };

@@ -1,5 +1,6 @@
-import { AdminError, type PersonalApi } from '../mail/source';
+import { AdminError, AuthError, ForbiddenError, type PersonalApi } from '../mail/source';
 import { alone, browserId, sharedLocks } from './browserId';
+import type { DeviceCalls, DeviceKeys, DeviceSync } from './deviceKeys';
 import { deleteDeviceStore, deleteLegacyDeviceStore, hasDeviceStore } from './deviceStore';
 
 function suggestedName(fallback: string) {
@@ -32,8 +33,10 @@ async function openKeys(api: PersonalApi, subject: string, id: string) {
   if (!sharedLocks()) {
     return null;
   }
+  // The server unreachable is no reason to go without keys: the caller tries again.
+  const { user_id } = await api.cryptoIdentity();
   try {
-    const [{ deviceKeys }, { user_id }] = await Promise.all([import('./deviceKeys'), api.cryptoIdentity()]);
+    const { deviceKeys } = await import('./deviceKeys');
     return await deviceKeys(subject, id, user_id);
   } catch (error) {
     console.warn('Device keys are unavailable', error);
@@ -84,10 +87,24 @@ async function forgetReplaced(api: PersonalApi, subject: string) {
 
 const gone = (error: unknown) => error instanceof AdminError && error.refusal === 'gone';
 
-/** A forgotten browser stays forgotten until the next explicit sign-in, then comes back as a new device. */
-export async function registerBrowser(api: PersonalApi, fallback: string, signedIn = false) {
-  const { id: subject } = await api.settings();
-  return alone(`amana.device.keys.${subject}`, async () => {
+/** The session is over, or the person refused: the tab can do nothing more for the device. */
+const ended = (error: unknown) => error instanceof AuthError || error instanceof ForbiddenError;
+
+/** The lock the device's writer holds: the SDK's store has one at a time, among the app's tabs. */
+const lockName = (subject: string) => `amana.device.keys.${subject}`;
+
+/** The browser as a device of the account: its ID, and its keys, open, when it can use them. */
+interface Enrolled {
+  id: string;
+  keys: DeviceKeys | null;
+}
+
+/**
+ * Registers the browser and publishes its keys, holding the account's device lock. A forgotten
+ * browser stays forgotten until the next explicit sign-in, then comes back as a new device.
+ */
+async function enroll(api: PersonalApi, subject: string, fallback: string, signedIn: boolean): Promise<Enrolled> {
+  {
     let id = await browserId(subject);
     // Registered under the former crypto user ID: the registration stays, the keys are made again.
     const legacy = `amana.device.registered.${subject}.${id}`;
@@ -111,19 +128,19 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
         // published, and a reload does not take them for the published ones.
         registered = '1';
         localStorage.setItem(marker(subject, id), registered);
-      } else if (store && !signedIn) {
-        // Published keys whose store is still here: no need to load the crypto SDK.
-        return id;
       }
     }
     let keys = await openKeys(api, subject, id);
+    let kept = false;
     try {
       if (!signedIn && registered && !secretless && (!keys || registered === keys.ed25519)) {
-        return id;
+        kept = true;
+        return { id, keys };
       }
       let known = (await api.devices()).find((device) => device.id === id);
+      // Forgotten: it has nothing to sync.
       if (!known && registered && !signedIn) {
-        return id;
+        return { id, keys: null };
       }
       // The name the person gave this browser, kept by the device that replaces it.
       const name = known?.name ?? suggestedName(fallback);
@@ -136,6 +153,7 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
         keys?.close();
         localStorage.removeItem(marker(subject, id));
         localStorage.removeItem(secretKey(subject, id));
+        localStorage.removeItem(cursorKey(subject, id));
         deleteDeviceStore(subject, id);
         id = crypto.randomUUID();
         localStorage.setItem(`amana.device.${subject}`, id);
@@ -189,15 +207,187 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
         known = (await api.devices()).find((device) => device.id === id);
         // Forgotten by another session meanwhile: it stays forgotten until the next explicit sign-in.
         if (!known && !signedIn) {
-          return id;
+          return { id, keys: null };
         }
         await renew();
         await enroll();
       }
       localStorage.setItem(marker(subject, id), keys?.ed25519 ?? (registered || '1'));
-      return id;
+      kept = true;
+      return { id, keys };
     } finally {
-      keys?.close();
+      if (!kept) {
+        keys?.close();
+      }
+    }
+  }
+}
+
+/** Registers the browser and publishes its keys, then lets go of them: its ID. */
+export async function registerBrowser(api: PersonalApi, fallback: string, signedIn = false) {
+  const { id: subject } = await api.settings();
+  return alone(lockName(subject), async () => {
+    const { id, keys } = await enroll(api, subject, fallback, signedIn);
+    keys?.close();
+    return id;
+  });
+}
+
+/**
+ * Dispatched on the window once the browser is registered: what lists the account's devices reads
+ * them again. Other tabs hear of it from the storage it changed (`amana.device.` keys).
+ */
+export const ENROLLED = 'amana:device-enrolled';
+
+/** Set by a tab the person signed in again in: whoever leads takes it as an explicit sign-in. */
+const signInKey = (subject: string) => `amana.device.signin.${subject}`;
+
+/** The sync's position, for the device: what it read and acknowledged so far. */
+const cursorKey = (subject: string, id: string) => `amana.device.since.${subject}.${id}`;
+
+/** How long the server may hold a sync with nothing new, in ms. */
+const WAIT = 30_000;
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Keeps the device's keys and messages in step with the server: reads what came (messages from
+ * other devices, whose devices changed, how many of its keys are left) and sends what the SDK asks
+ * for (keys to publish again, devices to ask for, keys to claim, messages). Until the device is
+ * forgotten or refused: then it returns; or the session is over: then it throws.
+ */
+async function syncDevice(api: PersonalApi, subject: string, id: string, secret: string, keys: DeviceKeys) {
+  const calls: DeviceCalls = {
+    upload: (body) => api.publishDeviceKeys(id, secret, body),
+    query: (body) => api.queryDeviceKeys(body),
+    claim: (body) => api.claimDeviceKeys(body),
+    send: (type, txn, body) => api.sendToDevices(id, secret, type, txn, body),
+  };
+  for (let failures = 0; ; ) {
+    try {
+      await keys.send(calls);
+      const since = localStorage.getItem(cursorKey(subject, id));
+      // The first one at once: it starts the device off.
+      const sync = (await api.syncDevice(id, secret, since, since === null ? 0 : WAIT)) as DeviceSync;
+      await keys.receive(sync);
+      // Kept once the SDK has what came: asking past it acknowledges it.
+      localStorage.setItem(cursorKey(subject, id), sync.next_batch);
+      await keys.send(calls);
+      failures = 0;
+    } catch (error) {
+      if (gone(error)) {
+        return;
+      }
+      if (ended(error)) {
+        throw error;
+      }
+      console.warn('Device sync failed', error);
+      failures++;
+      await pause(Math.min(60_000, 1_000 * 2 ** failures));
+    }
+  }
+}
+
+/** Something to wait for, which may have come already. */
+class Signal {
+  private come = false;
+  private resolve?: () => void;
+
+  give() {
+    this.come = true;
+    this.resolve?.();
+  }
+
+  /** Resolves once given, then waits for the next. */
+  async taken() {
+    if (!this.come) {
+      await new Promise<void>((resolve) => {
+        this.resolve = resolve;
+      });
+    }
+    this.come = false;
+    this.resolve = undefined;
+  }
+}
+
+/** Tries `task` again, waiting longer each time, until it succeeds or the session is over. */
+async function persist<T>(what: string, task: () => Promise<T>): Promise<T> {
+  for (let failures = 1; ; failures++) {
+    try {
+      return await task();
+    } catch (error) {
+      if (ended(error)) {
+        throw error;
+      }
+      console.warn(what, error);
+      await pause(Math.min(60_000, 1_000 * 2 ** failures));
+    }
+  }
+}
+
+/**
+ * The browser as a device of the account, for as long as the tab lives and its session lasts: the
+ * tab that holds the account's device lock registers the browser and keeps its keys and messages in
+ * step; the others wait, and one takes over when it closes or its session ends. Where tabs cannot
+ * take turns, the browser is registered without keys.
+ */
+export async function runDevice(api: PersonalApi, fallback: string, signedIn = false) {
+  const { id: subject } = await persist('Account unavailable', () => api.settings());
+  if (signedIn) {
+    localStorage.setItem(signInKey(subject), Date.now().toString());
+  }
+  if (!sharedLocks()) {
+    await registerBrowser(api, fallback, signedIn);
+    return;
+  }
+  await navigator.locks.request(lockName(subject), async () => {
+    // A sign-in in another tab before the device is forgotten or refused changes nothing: it is let
+    // go. Once it is, a sign-in brings it back.
+    let busy = true;
+    const signedInAgain = new Signal();
+    const heard = (event: StorageEvent) => {
+      if (event.key !== signInKey(subject) || !event.newValue) {
+        return;
+      }
+      if (busy) {
+        localStorage.removeItem(signInKey(subject));
+      } else {
+        signedInAgain.give();
+      }
+    };
+    window.addEventListener('storage', heard);
+    try {
+      for (;;) {
+        const asked = localStorage.getItem(signInKey(subject)) !== null;
+        const { id, keys } = await persist('Device registration failed', () => enroll(api, subject, fallback, asked));
+        if (asked) {
+          localStorage.removeItem(signInKey(subject));
+        }
+        window.dispatchEvent(new Event(ENROLLED));
+        const secret = localStorage.getItem(secretKey(subject, id));
+        if (keys && secret) {
+          try {
+            await syncDevice(api, subject, id, secret, keys);
+          } finally {
+            keys.close();
+          }
+        } else {
+          keys?.close();
+        }
+        // Forgotten, refused, or without keys: nothing until the person signs in again. A sign-in
+        // from before is no reason.
+        localStorage.removeItem(signInKey(subject));
+        busy = false;
+        await signedInAgain.taken();
+        busy = true;
+      }
+    } catch (error) {
+      // The session is over: another tab, signed in again, takes over.
+      if (!ended(error)) {
+        throw error;
+      }
+    } finally {
+      window.removeEventListener('storage', heard);
     }
   });
 }
