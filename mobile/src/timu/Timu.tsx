@@ -292,7 +292,8 @@ function Chat({ source }: { source: TimuSource }) {
                       title={source.titleOf(row)}
                       peer={row.name ? null : (row.members.find((id) => id !== source.me) ?? source.me)}
                       email={(id) => source.personOf(id).username}
-                      unread={unreadOf(row.id)}
+                      // A muted conversation counts only what names the person.
+                      unread={row.muted && !unreadOf(row.id)?.mentions ? undefined : unreadOf(row.id)}
                       typing={Object.keys(typing[row.id] ?? {}).map((id) => source.personOf(id).name)}
                       onPress={() => setOpen(row)}
                     />
@@ -333,7 +334,11 @@ function Row({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && { backgroundColor: c.fill }]}
+      style={({ pressed }) => [
+        styles.row,
+        conversation.muted && { opacity: 0.6 },
+        pressed && { backgroundColor: c.fill },
+      ]}
     >
       {peer ? (
         <View style={{ transform: [{ scale: 0.8 }], margin: -4 }}>

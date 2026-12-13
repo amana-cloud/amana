@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BackHandler,
   Platform,
@@ -20,13 +20,14 @@ import type { Module } from '../shared/modules';
 import { servingHost } from '../shared/relay';
 import { c, currentScheme, schemeOf, themed } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
+import { connectQuiet, type DoNotDisturb } from '../timu/timu';
 import { type Account, connectAccount, type Profile } from './account';
 import { loadPreferences, type Preferences, savePreferences } from './prefs';
 
 const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
 const LANGUAGES = { fr: 'Français', en: 'English' };
 
-type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone' | 'theme';
+type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone' | 'theme' | 'quiet';
 
 export function SettingsScreen({
   session,
@@ -48,13 +49,36 @@ export function SettingsScreen({
       </View>
     );
   }
-  return <Settings account={account.value} signOut={signOut} calendar={modules.includes('calendar')} />;
+  return (
+    <Settings account={account.value} signOut={signOut} session={session} calendar={modules.includes('calendar')} />
+  );
 }
 
 /** The screen to open again once the app is drawn anew in the theme just chosen. */
 let reopen: Screen = 'home';
 
-function Settings({ account, signOut, calendar }: { account: Account; signOut: () => void; calendar: boolean }) {
+function Settings({
+  account,
+  signOut,
+  session,
+  calendar,
+}: {
+  account: Account;
+  signOut: () => void;
+  session: Session;
+  calendar: boolean;
+}) {
+  const quietApi = useMemo(() => connectQuiet(session), [session]);
+  const [quiet, setQuiet] = useState<DoNotDisturb | null>(null);
+  useEffect(() => {
+    quietApi.read().then(setQuiet, () => undefined);
+  }, [quietApi]);
+  const pause = (until: number | null) => {
+    const next = { schedule: quiet?.schedule ?? null, paused_until_ms: until };
+    setQuiet(next);
+    quietApi.write(next).catch(() => quietApi.read().then(setQuiet, () => undefined));
+  };
+  const pausedUntil = quiet?.paused_until_ms && quiet.paused_until_ms > Date.now() ? quiet.paused_until_ms : null;
   const [screen, setScreen] = useState<Screen>(() => {
     const first = reopen;
     reopen = 'home';
@@ -143,6 +167,38 @@ function Settings({ account, signOut, calendar }: { account: Account; signOut: (
           })
         }
       />
+    );
+  }
+  if (screen === 'quiet') {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(8, 0, 0, 0);
+    const choices: { label: string; until: number | null }[] = [
+      ...(pausedUntil ? [{ label: t.quietResume, until: null }] : []),
+      { label: t.quietFor(30), until: Date.now() + 30 * 60_000 },
+      { label: t.quietFor(60), until: Date.now() + 60 * 60_000 },
+      { label: t.quietFor(120), until: Date.now() + 120 * 60_000 },
+      { label: t.quietUntilTomorrow, until: tomorrow.getTime() },
+    ];
+    return (
+      <SubScreen title={t.quietPause} back={() => setScreen('home')}>
+        <View style={styles.group}>
+          {choices.map((choice, i) => (
+            <Pressable
+              key={choice.label}
+              accessibilityRole="button"
+              onPress={() => {
+                pause(choice.until);
+                setScreen('home');
+              }}
+              style={({ pressed }) => [styles.row, i > 0 && styles.divided, pressed && styles.pressed]}
+            >
+              <Text style={styles.label}>{choice.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.hint}>{t.quietHint}</Text>
+      </SubScreen>
     );
   }
   if (screen === 'theme' && prefs) {
@@ -264,6 +320,21 @@ function Settings({ account, signOut, calendar }: { account: Account; signOut: (
             />
           </Section>
         )}
+
+        <Section title={t.notificationsSection}>
+          <Row
+            icon={pausedUntil ? 'bell-off' : 'bell'}
+            label={t.quietPause}
+            value={
+              pausedUntil
+                ? t.quietPausedUntil(
+                    new Date(pausedUntil).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }),
+                  )
+                : t.quietOff
+            }
+            onPress={() => setScreen('quiet')}
+          />
+        </Section>
 
         <AccountsSection />
 

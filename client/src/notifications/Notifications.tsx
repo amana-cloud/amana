@@ -1,4 +1,4 @@
-import { AtSign, Bell, CalendarClock, CalendarPlus, Mail, MessagesSquare, Reply } from 'lucide-react';
+import { AtSign, Bell, BellOff, CalendarClock, CalendarPlus, Hash, Mail, MessagesSquare, Reply } from 'lucide-react';
 import {
   createContext,
   type KeyboardEvent,
@@ -15,14 +15,15 @@ import {
 import { ModulesContext } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { IncomingCall, TimuApi, TimuNotification } from '../timu/api';
+import type { DoNotDisturb, IncomingCall, TimuApi, TimuNotification } from '../timu/api';
 import { TIMU_READ } from '../timu/ChatHistory';
+import { isQuiet } from '../timu/quiet';
 import { IncomingCallAlert } from './IncomingCallAlert';
 
 /** Something for the person, from one of Amana's apps. */
 export interface Notice {
   id: string;
-  kind: 'mention' | 'reply' | 'direct' | 'mail' | 'invitation' | 'reminder';
+  kind: 'mention' | 'reply' | 'direct' | 'message' | 'mail' | 'invitation' | 'reminder';
   title: string;
   body: string;
   /** When it happened (Unix milliseconds). */
@@ -71,6 +72,9 @@ function store(key: string, value: unknown) {
 
 interface Center {
   notices: Notice[];
+  /** When the person is not to be disturbed, as Timu keeps it for each of their devices. */
+  quiet: DoNotDisturb | null;
+  setQuiet: (quiet: DoNotDisturb) => void;
   /** Arrived since the person last opened the center. */
   unseen: number;
   markSeen: () => void;
@@ -106,8 +110,19 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
   );
   const [seenAt, setSeenAt] = useState(() => stored(SEEN_KEY, 0));
   const known = useRef<Set<string> | null>(null);
-  const latest = useRef({ notifyChat, onOpenTimu, who, t });
-  latest.current = { notifyChat, onOpenTimu, who, t };
+  const [quiet, setQuietState] = useState<DoNotDisturb | null>(null);
+  const latest = useRef({ notifyChat, onOpenTimu, who, t, quiet });
+  latest.current = { notifyChat, onOpenTimu, who, t, quiet };
+  const readQuiet = useCallback(() => {
+    timu.doNotDisturb().then(setQuietState, () => {});
+  }, [timu]);
+  const setQuiet = useCallback(
+    (next: DoNotDisturb) => {
+      setQuietState(next);
+      timu.setDoNotDisturb(next).catch(readQuiet);
+    },
+    [timu, readQuiet],
+  );
 
   useEffect(() => {
     names()
@@ -123,6 +138,8 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
     if (!offersTimu) {
       return;
     }
+    // Not to be disturbed, read at once: the center may open before Timu's activity comes.
+    readQuiet();
     let cancelled = false;
     let requestId = 0;
     const refreshCalls = async () => {
@@ -156,6 +173,10 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
         if (event.kind === 'typing') {
           return;
         }
+        if (event.kind === 'read' && !event.conversation_id) {
+          // Read everywhere, or not to be disturbed changed on another device.
+          readQuiet();
+        }
         if (event.kind === 'call') {
           void refreshCalls();
         } else if (event.kind !== 'reaction' && event.kind !== 'conversation') {
@@ -164,6 +185,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       });
       if (includeCalls) {
         void refreshCalls();
+        readQuiet();
       }
       try {
         const rows = await timu.notifications();
@@ -187,7 +209,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       window.removeEventListener(TIMU_READ, onRead);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [timu, offersTimu]);
+  }, [timu, offersTimu, readQuiet]);
 
   // New Timu messages for the person, while Amana is not in front: a system notification each.
   useEffect(() => {
@@ -202,10 +224,11 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
     for (const a of activity) {
       seen.add(a.id);
     }
-    const { notifyChat, onOpenTimu, who, t } = latest.current;
+    const { notifyChat, onOpenTimu, who, t, quiet } = latest.current;
     if (
       !fresh.length ||
       !notifyChat ||
+      isQuiet(quiet) ||
       !('Notification' in window) ||
       Notification.permission !== 'granted' ||
       (document.visibilityState === 'visible' && document.hasFocus())
@@ -290,6 +313,8 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
         setSeenAt(now);
         store(SEEN_KEY, now);
       },
+      quiet,
+      setQuiet,
       canReadAll: activity.some((a) => !a.read) || reminders.some((r) => r.unread),
       readAll: () => {
         void timu.readNotifications().then(refreshTimu, () => {});
@@ -300,12 +325,18 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
         });
       },
     }),
-    [notices, seenAt, activity, reminders, timu, refreshTimu],
+    [notices, seenAt, activity, reminders, timu, refreshTimu, quiet, setQuiet],
   );
   return (
     <Context.Provider value={center}>
       {children}
-      <IncomingCallAlert calls={incoming} names={who} api={timu} notify={notifyChat} open={onOpenTimu} />
+      <IncomingCallAlert
+        calls={incoming}
+        names={who}
+        api={timu}
+        notify={notifyChat && !isQuiet(quiet)}
+        open={onOpenTimu}
+      />
     </Context.Provider>
   );
 }
@@ -321,6 +352,9 @@ function textOf(a: TimuNotification, who: Map<string, string>, t: Strings) {
   if (a.kind === 'mention') {
     return { title: t.notifMention(author, where), body: a.body };
   }
+  if (a.kind === 'message') {
+    return { title: t.notifMessage(author, where), body: a.body };
+  }
   return { title: author, body: a.body };
 }
 
@@ -328,6 +362,7 @@ const ICONS = {
   mention: AtSign,
   reply: Reply,
   direct: MessagesSquare,
+  message: Hash,
   mail: Mail,
   invitation: CalendarPlus,
   reminder: CalendarClock,
@@ -440,7 +475,11 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
           setOpen(!open);
         }}
       >
-        <Bell size={compact ? 19 : 18} strokeWidth={1.8} />
+        {isQuiet(center.quiet) ? (
+          <BellOff size={compact ? 19 : 18} strokeWidth={1.8} aria-hidden="true" />
+        ) : (
+          <Bell size={compact ? 19 : 18} strokeWidth={1.8} />
+        )}
         {unseen > 0 && (
           <span className="bg-sidebar-button text-sidebar-button-fg absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] leading-none font-bold tabular-nums">
             {unseen > 99 ? '99+' : unseen}
@@ -465,6 +504,7 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
               </button>
             )}
           </div>
+          <QuietControl quiet={center.quiet} onChange={center.setQuiet} />
           {notices.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
               <span className="bg-accent-muted text-fg-accent grid size-11 place-items-center rounded-full">
@@ -524,6 +564,152 @@ export function NotificationBell({ compact = false }: { compact?: boolean }) {
             </ul>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** The next day at 8:00, local time: "until tomorrow". */
+function tomorrowMorning(now = new Date()) {
+  const next = new Date(now);
+  next.setDate(now.getDate() + 1);
+  next.setHours(8, 0, 0, 0);
+  return next.getTime();
+}
+
+const WEEKDAYS = [1, 2, 3, 4, 5];
+
+/**
+ * Not to be disturbed: paused for a while, or every week between two hours. Shown at the top of the
+ * notification center, as Slack has it in its menu.
+ */
+function QuietControl({ quiet, onChange }: { quiet: DoNotDisturb | null; onChange: (quiet: DoNotDisturb) => void }) {
+  const { t, lang } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const [from, setFrom] = useState(quiet?.schedule?.from ?? '22:00');
+  const [to, setTo] = useState(quiet?.schedule?.to ?? '08:00');
+  const [days, setDays] = useState<number[]>(quiet?.schedule?.days ?? WEEKDAYS);
+  const current = quiet ?? { paused_until_ms: null, schedule: null };
+  const paused = !!current.paused_until_ms && current.paused_until_ms > Date.now();
+  const pause = (until: number | null) => onChange({ ...current, paused_until_ms: until });
+  const dayNames = Array.from({ length: 7 }, (_, d) =>
+    new Date(2024, 0, 7 + d).toLocaleDateString(lang, { weekday: 'short' }),
+  );
+  return (
+    <div className="border-line flex flex-col gap-2 border-b px-4 py-2 text-sm">
+      {paused ? (
+        <div className="flex items-center gap-2">
+          <BellOff size={15} className="text-fg-muted" aria-hidden="true" />
+          <span className="flex-1">
+            {t.quietPausedUntil(
+              new Date(current.paused_until_ms ?? 0).toLocaleString(lang, {
+                weekday: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            )}
+          </span>
+          <button type="button" className="btn btn-sm text-fg-accent hover:bg-hover" onClick={() => pause(null)}>
+            {t.quietResume}
+          </button>
+        </div>
+      ) : (
+        <label className="flex items-center gap-2">
+          <BellOff size={15} className="text-fg-muted" aria-hidden="true" />
+          <span className="flex-1">{t.quietPause}</span>
+          <select
+            aria-label={t.quietPause}
+            className="border-line-emphasis bg-canvas rounded-md border px-2 py-1"
+            value=""
+            onChange={(e) => {
+              const minutes = e.target.value;
+              if (minutes) {
+                pause(minutes === 'tomorrow' ? tomorrowMorning() : Date.now() + Number(minutes) * 60_000);
+              }
+            }}
+          >
+            <option value="">{t.quietChoose}</option>
+            <option value="30">{t.quietFor(30)}</option>
+            <option value="60">{t.quietFor(60)}</option>
+            <option value="120">{t.quietFor(120)}</option>
+            <option value="tomorrow">{t.quietUntilTomorrow}</option>
+          </select>
+        </label>
+      )}
+      {editing ? (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (days.length && from !== to) {
+              onChange({ ...current, schedule: { from, to, days, zone } });
+              setEditing(false);
+            }
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1">
+              {t.quietFrom}
+              <input
+                type="time"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+                className="border-line-emphasis rounded-md border px-1"
+              />
+            </label>
+            <label className="flex items-center gap-1">
+              {t.quietTo}
+              <input
+                type="time"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                className="border-line-emphasis rounded-md border px-1"
+              />
+            </label>
+          </div>
+          <fieldset className="flex flex-wrap gap-1">
+            <legend className="sr-only">{t.quietDays}</legend>
+            {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+              <label
+                key={d}
+                className="has-checked:bg-accent-muted border-line flex cursor-pointer items-center rounded-full border px-2 py-0.5 text-xs"
+              >
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={days.includes(d)}
+                  onChange={(e) => setDays(e.target.checked ? [...days, d] : days.filter((x) => x !== d))}
+                />
+                {dayNames[d]}
+              </label>
+            ))}
+          </fieldset>
+          <div className="flex justify-end gap-2">
+            {current.schedule && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm mr-auto"
+                onClick={() => {
+                  onChange({ ...current, schedule: null });
+                  setEditing(false);
+                }}
+              >
+                {t.quietRemoveSchedule}
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>
+              {t.cancel}
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={!days.length || from === to}>
+              {t.saveChanges}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="text-fg-muted self-start text-xs underline" onClick={() => setEditing(true)}>
+          {current.schedule ? t.quietSchedule(current.schedule.from, current.schedule.to) : t.quietSetSchedule}
+        </button>
       )}
     </div>
   );

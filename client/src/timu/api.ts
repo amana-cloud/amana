@@ -1,5 +1,15 @@
 export type Visibility = 'public' | 'private';
 export type Posting = 'everyone' | 'managers';
+/** How the person hears a conversation: every message, mentions and replies, or nothing. */
+export type Notify = 'all' | 'mentions' | 'none';
+
+/** When the person is not to be disturbed, as each of their devices follows it. */
+export interface DoNotDisturb {
+  /** Paused until then, in Unix milliseconds. */
+  paused_until_ms: number | null;
+  /** Every week, from one hour to another (past midnight when it ends earlier), on these days (0 is Sunday). */
+  schedule: { from: string; to: string; days: number[]; zone: string } | null;
+}
 
 export interface Conversation {
   visibility: Visibility;
@@ -15,6 +25,10 @@ export interface Conversation {
   members: string[];
   /** Those of the members who manage the channel. */
   managers: string[];
+  /** How the person hears it, when they chose (their conversations only). */
+  notify?: Notify | null;
+  /** Whether the person muted it (their conversations only). */
+  muted?: boolean;
 }
 
 /** What a channel's managers change of it; anything left out stays as it is. */
@@ -114,7 +128,7 @@ interface Unread {
 /** What a message brought the person: a mention of them, or a message in a direct conversation. */
 export interface TimuNotification {
   id: string;
-  kind: 'mention' | 'reply' | 'direct';
+  kind: 'mention' | 'reply' | 'direct' | 'message';
   conversation_id: string;
   conversation_kind: 'direct' | 'channel';
   name: string | null;
@@ -176,6 +190,10 @@ export interface TimuApi {
   ): Promise<Conversation>;
   manageChannel(id: string, changes: ChannelChanges): Promise<Conversation>;
   leaveChannel(id: string): Promise<void>;
+  /** How the person hears a conversation: a level, `default` for the conversation's own, and muting it. */
+  setPreferences(id: string, preferences: { notify?: Notify | 'default'; muted?: boolean }): Promise<void>;
+  doNotDisturb(): Promise<DoNotDisturb>;
+  setDoNotDisturb(quiet: DoNotDisturb): Promise<void>;
   /** Deletes a channel and all that was said in it: the organization's administrators only. */
   deleteChannel(id: string): Promise<void>;
   /** The conversation of exactly these people (and the person): opened again if it exists. */
@@ -374,6 +392,18 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
       request('', { kind: 'channel', name, description, visibility, posting, members }),
     manageChannel: (id, changes) => request(`/${encodeURIComponent(id)}`, changes, 'PATCH'),
     leaveChannel: (id) => request(`/${encodeURIComponent(id)}/leave`, {}),
+    setPreferences: (id, preferences) => request(`/${encodeURIComponent(id)}/preferences`, preferences, 'PATCH'),
+    doNotDisturb: () => fetchJson('/timu/do-not-disturb'),
+    setDoNotDisturb: async (quiet) => {
+      const response = await authFetch('/timu/do-not-disturb', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(quiet),
+      });
+      if (!response.ok) {
+        throw new Error(`Timu ${response.status}`);
+      }
+    },
     deleteChannel: (id) => request(`/${encodeURIComponent(id)}`, {}, 'DELETE'),
     openDirect: (members) => request('', { kind: 'direct', members }),
     history: (id, before) => request(messages(id) + cursor(before)),

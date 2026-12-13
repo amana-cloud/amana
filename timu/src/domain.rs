@@ -76,6 +76,8 @@ pub(crate) enum Notice {
     Reply,
     /// It came in one of their direct conversations.
     Direct,
+    /// It came in a channel where they hear every message.
+    Message,
 }
 
 impl Notice {
@@ -84,30 +86,54 @@ impl Notice {
             Notice::Mention => "mention",
             Notice::Reply => "reply",
             Notice::Direct => "direct",
+            Notice::Message => "message",
         }
     }
 }
 
-/// Who hears of a new message, and why. A member named with @ is told of a mention; one who wrote
-/// in the thread it answers or the message it quotes, of a reply; in a direct conversation, every
-/// other member hears of it. Its author never does, and nobody outside the conversation.
+/// How a member hears a conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub(crate) enum Notify {
+    /// Every message.
+    All,
+    /// Mentions of them, and replies where they wrote.
+    Mentions,
+    /// Nothing.
+    None,
+}
+
+/// The level a member hears a conversation at: the one they chose, else every message of a direct
+/// conversation and the mentions of a channel; nothing while they muted it.
+pub(crate) fn level(kind: Kind, chosen: Option<Notify>, muted: bool) -> Notify {
+    if muted {
+        return Notify::None;
+    }
+    chosen.unwrap_or(if kind == Kind::Direct { Notify::All } else { Notify::Mentions })
+}
+
+/// Who hears of a new message, and why, each member at their level. A member named with @ is told
+/// of a mention; one who wrote in the thread it answers or the message it quotes, of a reply; one who
+/// hears every message, of a direct message or a channel's. Its author never hears of it, nobody
+/// outside the conversation does, and nobody who chose to hear nothing.
 pub(crate) fn who_hears(
     author: &str,
     conversation: Kind,
-    members: &[String],
+    members: &[(String, Notify)],
     mentions: &[String],
     involved: &[String],
 ) -> Vec<(String, Notice)> {
     members
         .iter()
-        .filter(|member| *member != author)
-        .filter_map(|member| {
+        .filter(|(member, level)| member != author && *level != Notify::None)
+        .filter_map(|(member, level)| {
             let notice = if mentions.contains(member) {
                 Notice::Mention
             } else if involved.contains(member) {
                 Notice::Reply
-            } else if conversation == Kind::Direct {
-                Notice::Direct
+            } else if *level == Notify::All {
+                if conversation == Kind::Direct { Notice::Direct } else { Notice::Message }
             } else {
                 return None;
             };
@@ -161,6 +187,11 @@ pub(crate) fn may_carry(author: &str, file: &File) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Members who chose nothing, at the conversation's own level.
+    fn at(kind: Kind, list: &[&str]) -> Vec<(String, Notify)> {
+        list.iter().map(|name| ((*name).to_owned(), level(kind, None, false))).collect()
+    }
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -221,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_mention_comes_first_then_a_reply_then_a_direct_message() {
-        let members = names(&["alice", "lea", "paul", "zoe"]);
+        let members = at(Kind::Direct, &["alice", "lea", "paul", "zoe"]);
         let heard = who_hears("alice", Kind::Direct, &members, &names(&["lea", "alice"]), &names(&["lea", "paul"]));
         assert_eq!(
             heard,
@@ -231,12 +262,32 @@ mod tests {
 
     #[test]
     fn in_a_channel_only_those_named_or_involved_hear() {
-        let members = names(&["alice", "lea", "paul"]);
+        let members = at(Kind::Channel, &["alice", "lea", "paul"]);
         assert_eq!(
             who_hears("alice", Kind::Channel, &members, &names(&["zoe"]), &names(&["paul", "alice"])),
             [("paul".into(), Notice::Reply)]
         );
         assert!(who_hears("alice", Kind::Channel, &members, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn each_member_hears_at_their_level_and_nothing_while_muted() {
+        assert_eq!(level(Kind::Direct, None, false), Notify::All);
+        assert_eq!(level(Kind::Channel, None, false), Notify::Mentions);
+        assert_eq!(level(Kind::Channel, Some(Notify::All), true), Notify::None);
+        let members = vec![
+            ("lea".to_owned(), Notify::All),
+            ("paul".to_owned(), Notify::None),
+            ("zoe".to_owned(), Notify::Mentions),
+        ];
+        // Léa hears every message of the channel; Paul, nothing, not even a mention.
+        assert_eq!(
+            who_hears("alice", Kind::Channel, &members, &names(&["paul"]), &[]),
+            [("lea".into(), Notice::Message)]
+        );
+        // Zoé, at mentions only, hears none of a direct conversation's other messages.
+        let direct = vec![("zoe".to_owned(), Notify::Mentions)];
+        assert!(who_hears("alice", Kind::Direct, &direct, &[], &[]).is_empty());
     }
 
     #[test]

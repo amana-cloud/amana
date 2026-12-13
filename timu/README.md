@@ -26,6 +26,9 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 | POST /timu/conversations/{id}/messages/{root}/read | The thread was seen: clears the caller's notifications of its replies. Returns 204. |
 | POST /timu/conversations/{id}/messages/{message}/reactions | `{"emoji":"👍","active":true}` puts an emoji on a message, `"active":false` takes the caller's off. Returns 204. Messages list theirs as `reactions`: `[{"emoji","subjects"}]`. |
 | POST /timu/conversations/{id}/read | `{"message_id":"…"}` marks the conversation read up to that message, and clears the caller's notifications it covers. Returns 204. |
+| PATCH /timu/conversations/{id}/preferences | A member chooses how they hear the conversation: `{"notify":"all"}` (every message), `"mentions"` (mentions and replies where they wrote), `"none"`, or `"default"` (every message of a direct conversation, the mentions of a channel); `{"muted":true}` hears nothing of it. 204. Their conversations list `notify` and `muted`. |
+| GET /timu/do-not-disturb | When the person is not to be disturbed: `{"paused_until_ms","schedule":{"from":"22:00","to":"08:00","days":[1,2,3,4,5],"zone":"Europe/Paris"}}`, each null when unset. |
+| PUT /timu/do-not-disturb | The same, to change it: 204. Notifications are still kept; the apps keep them silent meanwhile. |
 | GET /timu/unread | The caller's conversations with unread messages: `{"conversation_id","unread","mentions"}`. |
 | GET /timu/notifications | The caller's notifications, newest first (50, `?before=` for more), read ones included. |
 | POST /timu/notifications/read | `{"ids":["…"]}` marks those notifications read, `{}` all of them. Returns 204. |
@@ -33,6 +36,8 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 
 A message can name members with `"mentions":["user-id"]`: each gets a `mention` notification.
 A reply gives a `reply` notification to the thread's author and to those who replied before.
+A member who hears every message of a channel gets a `message` notification of each one; one who
+muted a conversation, or hears nothing of it, gets none.
 In a direct conversation, every other member gets a `direct` notification of each message.
 Someone who joins a conversation starts with its history read.
 
