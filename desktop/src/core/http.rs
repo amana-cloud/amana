@@ -131,6 +131,23 @@ impl Server {
         Ok((content_type, bytes))
     }
 
+    pub fn patch<B: Serialize, T: DeserializeOwned>(&self, path: &str, token: &str, body: &B) -> Result<T> {
+        let response =
+            self.agent.patch(self.url(path)).header("Authorization", format!("Bearer {token}")).send_json(body);
+        read(response)
+    }
+
+    /// Deletes what is at `path`; the answer has no body to read.
+    pub fn delete(&self, path: &str, token: &str) -> Result<()> {
+        let response = self
+            .agent
+            .delete(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16()).map(|_| ())
+    }
+
     /// A call whose answer has no body to read.
     pub fn post_empty<B: Serialize>(&self, path: &str, token: &str, body: &B) -> Result<()> {
         let response = self

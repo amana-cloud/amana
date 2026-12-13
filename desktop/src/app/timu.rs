@@ -23,7 +23,7 @@ use super::icons::Svg;
 use super::live::{self, Change};
 use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
-use super::thread::Messages;
+use super::thread::{Changes, Deleting, Editing, Messages};
 
 /// Something read from Timu, on its way or there.
 #[derive(Clone, PartialEq)]
@@ -606,7 +606,91 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         });
     });
 
+    // The message being changed in place, and the one whose deletion is asked.
+    let mut editing = use_signal(|| None::<Editing>);
+    let mut deleting = use_signal(|| None::<Deleting>);
+
+    // Saves the message being changed: shown as Timu keeps it once it took it.
+    let save_edit = use_callback({
+        let chat = chat.clone();
+        move |()| {
+            let (Some(edit), Load::Ready(shown)) = (editing(), thread()) else { return };
+            if edit.saving || edit.text.trim().is_empty() {
+                return;
+            }
+            editing.set(Some(Editing { saving: true, failed: false, ..edit.clone() }));
+            let (chat, conversation) = (chat.clone(), shown.conversation.clone());
+            spawn(async move {
+                let Editing { id, text, .. } = edit;
+                let asked = id.clone();
+                match off_thread(move || chat.edit_message(&conversation, &asked, &text)).await {
+                    Ok(changed) => {
+                        if let Load::Ready(shown) = &mut *thread.write()
+                            && let Some(message) = shown.messages.iter_mut().find(|message| message.id == changed.id)
+                        {
+                            *message = changed;
+                        }
+                        if editing().is_some_and(|it| it.id == id) {
+                            editing.set(None);
+                        }
+                    }
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {
+                        if let Some(it) = editing.write().as_mut().filter(|it| it.id == id) {
+                            it.saving = false;
+                            it.failed = true;
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    // Deletes a message, then reads the conversation again: one with replies
+    // stays, emptied, the others go.
+    let delete = use_callback({
+        let chat = chat.clone();
+        move |id: String| {
+            let Load::Ready(shown) = thread() else { return };
+            deleting.set(Some(Deleting { id: id.clone(), busy: true, failed: false }));
+            let (chat, conversation) = (chat.clone(), shown.conversation.clone());
+            spawn(async move {
+                let (asked, message) = (conversation.clone(), id.clone());
+                match off_thread(move || chat.delete_message(&asked, &message)).await {
+                    Ok(()) => {
+                        deleting.set(None);
+                        refresh_thread.call(conversation);
+                    }
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {
+                        if let Some(it) = deleting.write().as_mut().filter(|it| it.id == id) {
+                            it.busy = false;
+                            it.failed = true;
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    let changes = Changes {
+        edit: EventHandler::new(move |edit: Option<(String, String)>| match edit {
+            Some((id, text)) => {
+                let keep = editing().filter(|it| it.id == id);
+                editing.set(Some(Editing { id, text, saving: false, failed: keep.is_some_and(|it| it.failed) }));
+            }
+            None => editing.set(None),
+        }),
+        save: EventHandler::new(move |()| save_edit.call(())),
+        ask_delete: EventHandler::new(move |id: Option<String>| {
+            deleting.set(id.map(|id| Deleting { id, busy: false, failed: false }));
+        }),
+        delete: EventHandler::new(move |id: String| delete.call(id)),
+    };
+
     let choose = use_callback(move |conversation: String| {
+        editing.set(None);
+        deleting.set(None);
         selected.set(Some(conversation.clone()));
         read.call((conversation, false));
     });
@@ -733,6 +817,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             conversation: conversation.clone(),
                             me: it.me.clone(),
                             people: it.people.clone(),
+                            moderate: it.admin && conversation.kind == Kind::Channel,
+                            editing: editing(),
+                            deleting: deleting(),
+                            changes,
                             on_reply: {
                                 let conversation = shown.conversation.clone();
                                 move |quote| {
@@ -998,6 +1086,8 @@ mod tests {
             quote: None,
             reactions: vec![],
             attachments: vec![],
+            edited_at_ms: None,
+            deleted: false,
         }
     }
 

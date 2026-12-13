@@ -87,6 +87,9 @@ pub struct Quote {
     pub author_subject: String,
     /// The start of its text; empty when it carried files alone.
     pub excerpt: String,
+    /// It was deleted since.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -109,6 +112,12 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// When its author last changed its text, if they did, in Unix milliseconds.
+    #[serde(default)]
+    pub edited_at_ms: Option<i64>,
+    /// Deleted: shown as such, emptied, while its thread has replies.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -159,6 +168,18 @@ pub struct Group {
     pub name: String,
     #[serde(default)]
     pub members: Vec<String>,
+}
+
+/// What the directory says of the person, as Timu's screens need it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Settings {
+    /// They administer the organization: in a channel, they delete anyone's message.
+    #[serde(default)]
+    pub admin: bool,
+    /// The directory's groups, each with its enabled members; none from an
+    /// older sync service.
+    #[serde(default)]
+    pub groups: Vec<Group>,
 }
 
 /// What a message names with `@channel`: everyone in the channel.
@@ -420,15 +441,10 @@ impl Timu {
         Ok(directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect())
     }
 
-    /// The directory's groups, each with its enabled members; none from an
-    /// older sync service.
-    pub fn groups(&self, token: &str) -> Result<Vec<Group>> {
-        #[derive(Deserialize)]
-        struct Settings {
-            #[serde(default)]
-            groups: Vec<Group>,
-        }
-        self.server.get::<Settings>("/api/me", Some(token)).map(|settings| settings.groups)
+    /// What the directory says of the person: whether they administer the
+    /// organization, and its groups.
+    pub fn settings(&self, token: &str) -> Result<Settings> {
+        self.server.get("/api/me", Some(token))
     }
 
     /// All the person's conversations, page after page.
@@ -474,6 +490,23 @@ impl Timu {
     pub fn send(&self, token: &str, conversation: &str, message: &NewMessage) -> Result<Message> {
         let path = format!("/timu/conversations/{}/messages", segment(conversation)?);
         self.server.post(&path, token, message)
+    }
+
+    /// Changes the text of the person's message; the message as Timu keeps it now.
+    pub fn edit(&self, token: &str, conversation: &str, message: &str, body: &str) -> Result<Message> {
+        #[derive(Serialize)]
+        struct Edit<'a> {
+            body: &'a str,
+        }
+        let path = format!("/timu/conversations/{}/messages/{}", segment(conversation)?, segment(message)?);
+        self.server.patch(&path, token, &Edit { body })
+    }
+
+    /// Deletes a message: the person's own, or anyone's in a channel for an
+    /// administrator.
+    pub fn delete(&self, token: &str, conversation: &str, message: &str) -> Result<()> {
+        let path = format!("/timu/conversations/{}/messages/{}", segment(conversation)?, segment(message)?);
+        self.server.delete(&path, token)
     }
 
     /// Sends a file to the conversation, for a message to carry: `name` as
@@ -608,13 +641,13 @@ mod tests {
         let people: People = directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect();
         assert_eq!((people.name("u1"), people.username("u1")), ("Camille Laurent", "camille"));
         assert_eq!((people.name("u9"), people.username("u9")), ("?", "u9"));
-        let settings = r#"{"id": "u1", "groups": [{"id": "g1", "name": "direction", "members": ["u1", "u2"]}]}"#;
-        #[derive(serde::Deserialize)]
-        struct Settings {
-            groups: Vec<super::Group>,
-        }
-        let settings: Settings = serde_json::from_str(settings).unwrap();
+        let settings =
+            r#"{"id": "u1", "admin": true, "groups": [{"id": "g1", "name": "direction", "members": ["u1", "u2"]}]}"#;
+        let settings: super::Settings = serde_json::from_str(settings).unwrap();
+        assert!(settings.admin);
         assert_eq!(settings.groups[0].members, ["u1", "u2"]);
+        let older: super::Settings = serde_json::from_str(r#"{"id": "u1"}"#).unwrap();
+        assert_eq!(older, super::Settings::default());
     }
 
     #[test]

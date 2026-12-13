@@ -627,6 +627,93 @@ body {
   text-decoration: underline;
 }
 
+/* A message changed by its author, one deleted, and the changing in place. */
+.edited {
+  margin-left: var(--base-size-4);
+  color: var(--fgColor-muted);
+  font-size: 12px;
+}
+
+.message-body.deleted {
+  color: var(--fgColor-muted);
+  font-style: italic;
+}
+
+.editing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--base-size-4);
+}
+
+.edit-input {
+  padding: 8px 10px;
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: 8px;
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.editing-actions,
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--fgColor-muted);
+  font-size: 13px;
+}
+
+.confirm {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bgColor-muted);
+  color: var(--fgColor-default);
+}
+
+.grow {
+  flex: 1;
+}
+
+.edit-failed {
+  margin: 0;
+  color: var(--fgColor-danger);
+  font-size: 13px;
+}
+
+.small-button {
+  padding: var(--base-size-4) var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.small-button.primary {
+  border-color: transparent;
+  background: var(--button-primary-bgColor-rest);
+  color: var(--button-primary-fgColor-rest);
+}
+
+.small-button.danger {
+  border-color: transparent;
+  background: var(--borderColor-danger-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
+.small-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* One of the organization's own emojis, as large as the text around it. */
 .custom-emoji {
   display: inline-block;
@@ -1137,6 +1224,31 @@ body {
 }
 
 .labelled-action:hover {
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+}
+
+/* An action named by its icon alone: editing, deleting. */
+.icon-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
+  color: var(--fgColor-muted);
+  cursor: pointer;
+}
+
+.icon-action .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.icon-action:hover {
   background: var(--control-transparent-bgColor-hover);
   color: var(--fgColor-default);
 }

@@ -16,6 +16,34 @@ use super::markup::{Body, EmojiText};
 /// How long after a person's message the next one they send stays in its group.
 const GROUP_MS: i64 = 5 * 60_000;
 
+/// A message being changed in place: its text as written, and how saving it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Editing {
+    pub id: String,
+    pub text: String,
+    pub saving: bool,
+    pub failed: bool,
+}
+
+/// A message whose deletion the person is asked to confirm, and how it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deleting {
+    pub id: String,
+    pub busy: bool,
+    pub failed: bool,
+}
+
+/// What the person does to the messages shown, beyond answering them.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Changes {
+    /// Starts changing a message, or writes on (its id and text); stops with none.
+    pub edit: EventHandler<Option<(String, String)>>,
+    pub save: EventHandler<()>,
+    /// Asks to delete a message; takes it back with none.
+    pub ask_delete: EventHandler<Option<String>>,
+    pub delete: EventHandler<String>,
+}
+
 /// Where a message stands among those around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -96,6 +124,11 @@ pub fn Messages(
     conversation: Conversation,
     me: String,
     people: People,
+    /// The person may delete anyone's message here.
+    moderate: bool,
+    editing: Option<Editing>,
+    deleting: Option<Deleting>,
+    changes: Changes,
     on_reply: EventHandler<Quoted>,
 ) -> Element {
     let t = use_context::<Lang>().texts();
@@ -113,6 +146,10 @@ pub fn Messages(
                     conversation: conversation.clone(),
                     me: me.clone(),
                     people: people.clone(),
+                    moderate,
+                    editing: editing.clone().filter(|it| it.id == message.id),
+                    deleting: deleting.clone().filter(|it| it.id == message.id),
+                    changes,
                     on_reply,
                 }
             }
@@ -128,10 +165,21 @@ fn MessageRow(
     conversation: Conversation,
     me: String,
     people: People,
+    moderate: bool,
+    /// This message, being changed.
+    editing: Option<Editing>,
+    /// This message, its deletion asked.
+    deleting: Option<Deleting>,
+    changes: Changes,
     on_reply: EventHandler<Quoted>,
 ) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
+    let own = message.author_subject == me;
+    let edited = message.edited_at_ms.filter(|_| !message.deleted).map(|ms| {
+        let when = sent(ms, &zone).format(t.date_time_format).to_string();
+        (t.edited_at)(&when)
+    });
     let when = sent(message.created_at_ms, &zone);
     let clock = when.format(t.time_format).to_string();
     let full = when.format(t.date_time_format).to_string();
@@ -152,8 +200,39 @@ fn MessageRow(
                 }
             }
             div { class: if for_me { "message for-me" } else { "message" },
-                // Shown on hover, as on the web.
-                div { class: "message-actions", role: "toolbar", "aria-label": t.message_actions,
+                // Shown on hover, as on the web; none on a deleted message.
+                div {
+                    class: "message-actions",
+                    role: "toolbar",
+                    "aria-label": t.message_actions,
+                    hidden: message.deleted,
+                    if own && !message.deleted {
+                        button {
+                            class: "icon-action",
+                            "data-action": "edit",
+                            title: t.edit,
+                            "aria-label": t.edit,
+                            onclick: {
+                                let (id, body) = (message.id.clone(), message.body.clone());
+                                move |_| changes.edit.call(Some((id.clone(), body.clone())))
+                            },
+                            Svg { icon: Icon::Pencil }
+                        }
+                    }
+                    if (own || moderate) && !message.deleted {
+                        button {
+                            class: "icon-action",
+                            "data-action": "delete",
+                            title: t.delete,
+                            "aria-label": t.delete,
+                            onclick: {
+                                let id = message.id.clone();
+                                move |_| changes.ask_delete.call(Some(id.clone()))
+                            },
+                            Svg { icon: Icon::Trash }
+                        }
+                    }
+                    if !message.deleted {
                     button {
                         class: "labelled-action",
                         "data-action": "reply",
@@ -165,6 +244,7 @@ fn MessageRow(
                         },
                         Svg { icon: Icon::Reply }
                         span { {t.reply} }
+                    }
                     }
                 }
                 div { class: "gutter",
@@ -179,18 +259,57 @@ fn MessageRow(
                         div { class: "message-meta",
                             strong { class: "message-author", {author.clone()} }
                             span { class: "message-time", title: "{full}", {clock} }
-                        }
-                    }
-                    if let Some(quote) = &message.quote {
-                        blockquote { class: "quote",
-                            strong { {(t.in_reply_to)(people.name(&quote.author_subject))} }
-                            span { class: "quote-excerpt",
-                                if quote.excerpt.is_empty() { {t.attachments} } else { {plain(&quote.excerpt)} }
+                            if let Some(when) = &edited {
+                                span { class: "edited", title: "{when}", {t.edited} }
                             }
                         }
                     }
-                    if !message.body.is_empty() {
+                    if let Some(quote) = message.quote.as_ref().filter(|_| !message.deleted) {
+                        blockquote { class: "quote",
+                            strong { {(t.in_reply_to)(people.name(&quote.author_subject))} }
+                            span { class: "quote-excerpt",
+                                if quote.deleted {
+                                    em { {t.deleted_quote} }
+                                } else if quote.excerpt.is_empty() {
+                                    {t.attachments}
+                                } else {
+                                    {plain(&quote.excerpt)}
+                                }
+                            }
+                        }
+                    }
+                    if message.deleted {
+                        p { class: "message-body deleted", {t.deleted} }
+                    } else if let Some(editing) = editing {
+                        Editor { editing, changes }
+                    } else if !message.body.is_empty() {
                         Body { body: message.body.clone(), conversation: conversation.clone(), me: me.clone(), people: people.clone() }
+                        if let Some(when) = edited.as_ref().filter(|_| row.grouped) {
+                            span { class: "edited", title: "{when}", {t.edited} }
+                        }
+                    }
+                    if let Some(deleting) = deleting {
+                        div { class: "confirm", role: "alert",
+                            span { class: "grow",
+                                if deleting.failed { {t.delete_failed} } else { {t.delete_message} }
+                            }
+                            button {
+                                class: "small-button",
+                                "data-action": "cancel-delete",
+                                onclick: move |_| changes.ask_delete.call(None),
+                                {t.cancel}
+                            }
+                            button {
+                                class: "small-button danger",
+                                "data-action": "confirm-delete",
+                                disabled: deleting.busy,
+                                onclick: {
+                                    let id = deleting.id.clone();
+                                    move |_| changes.delete.call(id.clone())
+                                },
+                                {t.delete}
+                            }
+                        }
                     }
                     // Named only for now: opening them comes later.
                     if !message.attachments.is_empty() {
@@ -247,6 +366,72 @@ fn MessageRow(
     }
 }
 
+/// A message's text, changed in place: Enter saves, Shift + Enter goes to a
+/// new line, Escape stops.
+#[component]
+fn Editor(editing: Editing, changes: Changes) -> Element {
+    let t = use_context::<Lang>().texts();
+    let Editing { id, text, saving, failed } = editing;
+    let lines = text.lines().count().clamp(2, 8);
+    // A textarea starts with its content, as in HTML: Blitz reads `value` on
+    // changes only. The text as it was when editing started, kept as is.
+    let initial = use_hook(|| text.clone());
+    rsx! {
+        div { class: "editing",
+            textarea {
+                class: "edit-input",
+                "data-field": "edit",
+                "aria-label": t.edit,
+                rows: "{lines}",
+                value: "{text}",
+                oninput: {
+                    let id = id.clone();
+                    move |event: FormEvent| changes.edit.call(Some((id.clone(), event.value())))
+                },
+                onkeydown: move |event: KeyboardEvent| match event.key() {
+                    Key::Named(NamedKey::Escape) => {
+                        event.prevent_default();
+                        changes.edit.call(None);
+                    }
+                    Key::Named(NamedKey::Enter)
+                        if !event.modifiers().contains(Modifiers::SHIFT) && !event.is_composing() =>
+                    {
+                        event.prevent_default();
+                        changes.save.call(());
+                    }
+                    _ => {}
+                },
+                {initial}
+            }
+            div { class: "editing-actions",
+                span { class: "grow", {t.edit_hint} }
+                button {
+                    class: "small-button",
+                    "data-action": "cancel-edit",
+                    onclick: move |event| {
+                        event.prevent_default();
+                        changes.edit.call(None)
+                    },
+                    {t.cancel}
+                }
+                button {
+                    class: "small-button primary",
+                    "data-action": "save-edit",
+                    disabled: saving,
+                    onclick: move |event| {
+                        event.prevent_default();
+                        changes.save.call(())
+                    },
+                    {t.save}
+                }
+            }
+            if failed {
+                p { class: "edit-failed", role: "alert", {t.edit_failed} }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use amana_desktop::core::timu::Message;
@@ -270,6 +455,8 @@ mod tests {
             quote: None,
             reactions: vec![],
             attachments: vec![],
+            edited_at_ms: None,
+            deleted: false,
         }
     }
 

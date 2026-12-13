@@ -176,11 +176,20 @@ impl Headless {
         self.press_enter_with(Modifiers::SHIFT);
     }
 
+    /// Presses and releases Escape in the focused element.
+    pub fn press_escape(&mut self) {
+        self.press(NamedKey::Escape, Code::Escape, Modifiers::empty());
+    }
+
     fn press_enter_with(&mut self, modifiers: Modifiers) {
+        self.press(NamedKey::Enter, Code::Enter, modifiers);
+    }
+
+    fn press(&mut self, key: NamedKey, code: Code, modifiers: Modifiers) {
         for state in [KeyState::Pressed, KeyState::Released] {
             let event = BlitzKeyEvent {
-                key: Key::Named(NamedKey::Enter),
-                code: Code::Enter,
+                key: Key::Named(key),
+                code,
                 modifiers,
                 location: Location::Standard,
                 is_auto_repeating: false,

@@ -207,6 +207,8 @@ mod tests {
             quote: None,
             reactions: vec![],
             attachments: vec![],
+            edited_at_ms: None,
+            deleted: false,
         }
     }
 
@@ -233,6 +235,10 @@ mod tests {
         joined: Mutex<bool>,
         /// The changes still to tell the screen.
         events: Mutex<VecDeque<Event>>,
+        /// The person administers the organization.
+        admin: Mutex<bool>,
+        /// The messages deleted since.
+        deleted: Mutex<Vec<String>>,
     }
 
     impl FakeChat {
@@ -299,6 +305,7 @@ mod tests {
                     Group { id: "g2".into(), name: "compta".into(), members: vec!["u8".into()] },
                 ]),
                 conversations: FakeChat::conversations(self),
+                admin: *self.admin.lock().unwrap(),
             })
         }
 
@@ -349,8 +356,12 @@ mod tests {
                     // Hugo twice in a row, Inès naming Camille, then the next day a reply with its
                     // reactions and its thread.
                     let mut next_day = said("m4", "u2", NOON + DAY, "Je l’ai relancé ce matin.");
-                    next_day.quote =
-                        Some(Quote { id: "m3".into(), author_subject: "u3".into(), excerpt: "Et le devis ?".into() });
+                    next_day.quote = Some(Quote {
+                        id: "m3".into(),
+                        author_subject: "u3".into(),
+                        excerpt: "Et le devis ?".into(),
+                        deleted: false,
+                    });
                     next_day.reactions =
                         vec![Reaction { emoji: "👀".into(), subjects: vec!["u1".into(), "u3".into()] }];
                     next_day.reply_count = 2;
@@ -396,6 +407,8 @@ mod tests {
                     Some(_) => Page { messages: (1..=10).map(message).collect(), older: false },
                 })
             })()?;
+            let deleted = self.deleted.lock().unwrap();
+            page.messages.retain(|message| !deleted.contains(&message.id));
             // What others sent since comes last, in the newest page.
             if before.is_none() {
                 let arrived = self.arrived.lock().unwrap();
@@ -421,6 +434,27 @@ mod tests {
                 .map(|id| Attachment { id: id.clone(), name: id.clone(), content_type: "text/plain".into(), size: 1 })
                 .collect();
             Ok(sent)
+        }
+
+        /// Changes the text, as Timu does, at the time of the next message.
+        fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("edit {conversation} {message} {body:?}"));
+            if let Some(failure) = *self.send.lock().unwrap() {
+                return Err(failure);
+            }
+            let n: i64 = message.trim_start_matches('m').parse().unwrap_or_default();
+            let mut changed = said(message, "u1", NOON + n * MINUTE, body);
+            changed.edited_at_ms = Some(NOON + 3 * DAY);
+            Ok(changed)
+        }
+
+        fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("delete {conversation} {message}"));
+            if let Some(failure) = *self.send.lock().unwrap() {
+                return Err(failure);
+            }
+            self.deleted.lock().unwrap().push(message.into());
+            Ok(())
         }
 
         /// Takes any file but `gros.bin`, too big, and `virus.exe`, infected.
@@ -1324,5 +1358,86 @@ mod tests {
             app.attr(&format!("{message} .mention:last-child"), "title").unwrap().as_deref(),
             Some("Groupe direction")
         );
+    }
+
+    #[test]
+    fn changes_the_person_s_message_in_place() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        // Camille's messages are even, Hugo's odd: only hers can be changed.
+        assert!(!app.exists(r#"[data-message="m59"] [data-action="edit"]"#));
+        assert!(!app.exists(r#"[data-message="m59"] [data-action="delete"]"#), "nor deleted, not being admin");
+        app.click(r#"[data-message="m58"] [data-action="edit"]"#).unwrap();
+        let field = r#"[data-message="m58"] [data-field="edit"]"#;
+        assert_eq!(app.attr(field, "value").unwrap().as_deref(), Some("Message 58"));
+        app.type_into(field, " corrigé").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| !app.exists(field)), "saved, the field goes");
+        assert!(fake.chat.asked().contains(&r#"edit a1 m58 "Message 58 corrigé""#.to_owned()));
+        assert_eq!(app.text(r#"[data-message="m58"] .message-body"#).unwrap(), "Message 58 corrigé");
+        assert_eq!(app.text(r#"[data-message="m58"] .edited"#).unwrap(), "(modifié)");
+
+        // Escape stops without saving.
+        app.click(r#"[data-message="m56"] [data-action="edit"]"#).unwrap();
+        app.type_into(r#"[data-field="edit"]"#, " non").unwrap();
+        app.press_escape();
+        assert!(!app.exists(r#"[data-field="edit"]"#));
+        assert_eq!(app.text(r#"[data-message="m56"] .message-body"#).unwrap(), "Message 56");
+        assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("edit a1 m56")));
+    }
+
+    #[test]
+    fn says_when_a_change_was_not_saved() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        *fake.chat.send.lock().unwrap() = Some(ChatFailure::Unavailable);
+        app.click(r#"[data-message="m58"] [data-action="edit"]"#).unwrap();
+        app.type_into(r#"[data-field="edit"]"#, "!").unwrap();
+        app.click(r#"[data-action="save-edit"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".edit-failed")), "told");
+        assert_eq!(app.text(".edit-failed").unwrap(), "Le message n’a pas pu être modifié.");
+        assert_eq!(app.attr(r#"[data-field="edit"]"#, "value").unwrap().as_deref(), Some("Message 58!"), "kept");
+    }
+
+    #[test]
+    fn deletes_a_message_once_confirmed() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-message="m58"] [data-action="delete"]"#).unwrap();
+        assert_eq!(app.text(".confirm .grow").unwrap(), "Supprimer ce message ? Il disparaît pour tout le monde.");
+        app.click(r#"[data-action="cancel-delete"]"#).unwrap();
+        assert!(!app.exists(".confirm"));
+        app.click(r#"[data-message="m58"] [data-action="delete"]"#).unwrap();
+        app.click(r#"[data-action="confirm-delete"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(r#"[data-message="m58"]"#)), "gone");
+        assert!(fake.chat.asked().contains(&"delete a1 m58".to_owned()));
+        assert_eq!(app.count(".message"), 49);
+    }
+
+    #[test]
+    fn lets_an_administrator_delete_anyone_s_message_in_a_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.admin.lock().unwrap() = true;
+        let mut app = in_channel(&fake);
+        assert!(app.exists(r#"[data-message="m59"] [data-action="delete"]"#));
+        assert!(!app.exists(r#"[data-message="m59"] [data-action="edit"]"#), "changed by Hugo alone");
+        app.click(r#"[data-conversation="c3"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 4));
+        assert!(!app.exists(r#"[data-message="m1"] [data-action="delete"]"#), "not in a direct conversation");
+    }
+
+    #[test]
+    fn shows_a_deleted_message_kept_for_its_thread() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut gone = said("m61", "u2", NOON + 3 * DAY, "");
+        gone.deleted = true;
+        gone.reply_count = 1;
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), gone));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let message = r#"[data-message="m61"]"#;
+        assert!(app.wait_until(|app| app.exists(message)));
+        assert_eq!(app.text(&format!("{message} .message-body")).unwrap(), "Ce message a été supprimé.");
+        assert!(!app.exists(&format!("{message} [data-action=\"reply\"]")), "nothing to do with it");
     }
 }

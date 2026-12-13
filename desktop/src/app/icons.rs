@@ -13,11 +13,13 @@ pub enum Icon {
     Mic,
     Moon,
     Paperclip,
+    Pencil,
     Reply,
     Send,
     Smile,
     Square,
     Sun,
+    Trash,
     X,
 }
 
@@ -85,6 +87,10 @@ pub fn Svg(icon: Icon) -> Element {
                 Icon::Paperclip => rsx! {
                     path { d: "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551" }
                 },
+                Icon::Pencil => rsx! {
+                    path { d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" }
+                    path { d: "m15 5 4 4" }
+                },
                 Icon::Reply => rsx! {
                     polyline { points: "9 17 4 12 9 7" }
                     path { d: "M20 18v-2a4 4 0 0 0-4-4H4" }
@@ -94,6 +100,13 @@ pub fn Svg(icon: Icon) -> Element {
                     path { d: "M8 14s1.5 2 4 2 4-2 4-2" }
                     line { x1: "9", x2: "9.01", y1: "9", y2: "9" }
                     line { x1: "15", x2: "15.01", y1: "9", y2: "9" }
+                },
+                Icon::Trash => rsx! {
+                    path { d: "M3 6h18" }
+                    path { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" }
+                    path { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }
+                    line { x1: "10", x2: "10", y1: "11", y2: "17" }
+                    line { x1: "14", x2: "14", y1: "11", y2: "17" }
                 },
                 Icon::X => rsx! {
                     path { d: "M18 6 6 18" }

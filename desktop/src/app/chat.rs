@@ -9,7 +9,7 @@ use amana_desktop::core::events::{self, Event};
 use amana_desktop::core::http::{Error, Server};
 use amana_desktop::core::session::Session;
 use amana_desktop::core::timu::{
-    Attachment, Conversation, MAX_FILE_SIZE, Message, NewMessage, Page, People, Timu, Unread,
+    Attachment, Conversation, MAX_FILE_SIZE, Message, NewMessage, Page, People, Settings, Timu, Unread,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -43,6 +43,8 @@ pub struct Opened {
     pub me: String,
     pub people: People,
     pub conversations: Vec<Conversation>,
+    /// They administer the organization.
+    pub admin: bool,
 }
 
 /// What the screens ask of Timu. Every call blocks.
@@ -68,6 +70,10 @@ pub trait Chat: Send + Sync + 'static {
     fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure>;
     /// Sends a message to the conversation; the message as Timu kept it.
     fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, ChatFailure>;
+    /// Changes the text of the person's message; the message as Timu keeps it now.
+    fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, ChatFailure>;
+    /// Deletes a message.
+    fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
     /// Sends the file at `path` to the conversation, for a message to carry.
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure>;
 }
@@ -99,18 +105,19 @@ impl Chat for Live {
     fn open(&self) -> Result<Opened, ChatFailure> {
         let me = self.session.call(|token| self.timu.me(token)).map_err(failed)?;
         let people = self.session.call(|token| self.timu.people(token)).map_err(failed)?;
-        // Without its groups, the directory still names people.
-        let groups = match self.session.call(|token| self.timu.groups(token)) {
-            Ok(groups) => groups,
+        // Without them, the directory still names people, and the person
+        // changes their own messages.
+        let settings = match self.session.call(|token| self.timu.settings(token)) {
+            Ok(settings) => settings,
             Err(Error::Unauthorized) => return Err(ChatFailure::SessionOver),
             Err(error) => {
-                log::warn!("Timu: the directory's groups: {error}");
-                vec![]
+                log::warn!("Timu: the person's settings: {error}");
+                Settings::default()
             }
         };
-        let people = people.with_groups(groups);
+        let people = people.with_groups(settings.groups);
         let conversations = self.session.call(|token| self.timu.conversations(token)).map_err(failed)?;
-        Ok(Opened { me, people, conversations })
+        Ok(Opened { me, people, conversations, admin: settings.admin })
     }
 
     fn conversations(&self) -> Result<Vec<Conversation>, ChatFailure> {
@@ -152,6 +159,14 @@ impl Chat for Live {
 
     fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, ChatFailure> {
         self.session.call(|token| self.timu.send(token, conversation, message)).map_err(failed)
+    }
+
+    fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, ChatFailure> {
+        self.session.call(|token| self.timu.edit(token, conversation, message, body)).map_err(failed)
+    }
+
+    fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.delete(token, conversation, message)).map_err(failed)
     }
 
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure> {
