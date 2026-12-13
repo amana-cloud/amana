@@ -37,6 +37,9 @@ type Row = { id: string; name: string; ed25519?: string; curve25519?: string; us
 
 const USER_ID = '@2bd806c97f0e00af1a1fc3328fa763a9269723c8db8fac4f93af71db186d6e90:amana.test';
 
+/** The secret the registry gives each device it creates, and asks for when the device publishes keys. */
+const secretOf = (id: string) => `secret-${id}`;
+
 /** Registers the page's browser against a registry kept here, which refuses forgotten IDs. */
 function enrollment(registry: Map<string, Row>, subject = 'alice', forgotten = new Set<string>()) {
   return async (tab: Page, signedIn = false) => {
@@ -45,9 +48,13 @@ function enrollment(registry: Map<string, Row>, subject = 'alice', forgotten = n
       if (request.method() !== 'PUT') {
         return route.fulfill({ json: [...registry.values()] });
       }
-      const { id, name, upload } = request.postDataJSON();
-      if (forgotten.has(id)) {
+      const { id, name, upload, secret } = request.postDataJSON();
+      if (forgotten.has(id) || (upload && secret !== secretOf(id))) {
         return route.fulfill({ status: 410, json: {} });
+      }
+      if (!registry.has(id)) {
+        registry.set(id, { id, name });
+        return route.fulfill({ status: 201, json: { secret: secretOf(id) } });
       }
       const row: Row = { ...registry.get(id), id, ...(name && { name }) } as Row;
       if (upload?.device_keys) {
@@ -78,8 +85,8 @@ function enrollment(registry: Map<string, Row>, subject = 'alice', forgotten = n
             settings: () => ({ id: subject }),
             cryptoIdentity: async () => ({ user_id: userId }),
             devices: () => fetch('/registry').then((r) => r.json()),
-            registerDevice: (id: string, name: string) => put({ id, name }),
-            publishDeviceKeys: (id: string, upload: unknown) => put({ id, upload }),
+            registerDevice: async (id: string, name: string) => (await put({ id, name })).secret ?? null,
+            publishDeviceKeys: (id: string, secret: string, upload: unknown) => put({ id, secret, upload }),
           },
           'Browser',
           signedIn,
@@ -119,19 +126,23 @@ test('device keys survive a reload, upgrade a legacy device and rotate its ID af
   const registry = new Map<string, Row>([[legacy, { id: legacy, name: 'Portable' }]]);
   const enroll = enrollment(registry);
   await page.goto('/');
-  // Registered under the former crypto user ID, with its store.
-  await page.evaluate(async (id) => {
-    localStorage.setItem('amana.device.alice', id);
-    localStorage.setItem(`amana.device.registered.alice.${id}`, '1');
-    await new Promise<void>((resolve, reject) => {
-      const opening = indexedDB.open(`amana.crypto.alice.${id}::matrix-sdk-crypto`);
-      opening.onsuccess = () => {
-        opening.result.close();
-        resolve();
-      };
-      opening.onerror = () => reject(opening.error);
-    });
-  }, legacy);
+  // Registered under the former crypto user ID, with its store and the secret it was given.
+  await page.evaluate(
+    async ({ id, secret }) => {
+      localStorage.setItem('amana.device.alice', id);
+      localStorage.setItem(`amana.device.secret.alice.${id}`, secret);
+      localStorage.setItem(`amana.device.registered.alice.${id}`, '1');
+      await new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open(`amana.crypto.alice.${id}::matrix-sdk-crypto`);
+        opening.onsuccess = () => {
+          opening.result.close();
+          resolve();
+        };
+        opening.onerror = () => reject(opening.error);
+      });
+    },
+    { id: legacy, secret: secretOf(legacy) },
+  );
   expect(await enroll(page)).toBe(legacy);
   expect(await stores(page)).not.toContain(`amana.crypto.alice.${legacy}::matrix-sdk-crypto`);
   expect(await stores(page)).toContain(`amana.crypto.v2.alice.${legacy}::matrix-sdk-crypto`);
@@ -199,4 +210,39 @@ test('a forgotten browser stays forgotten, then comes back as a new device with 
   expect(await marker(page, id)).toBeNull();
   expect(await marker(page, renewed)).toBe(registry.get(renewed)?.ed25519);
   expect(await page.evaluate(() => localStorage.getItem('amana.device.alice'))).toBe(renewed);
+});
+
+test('a browser registered before devices had a secret starts again as a new device to publish its keys', async ({
+  page,
+}) => {
+  const old = '550e8400-e29b-41d4-a716-446655440001';
+  const registry = new Map<string, Row>([[old, { id: old, name: 'Portable' }]]);
+  const enroll = enrollment(registry);
+  await page.goto('/');
+  await page.evaluate((id) => {
+    localStorage.setItem('amana.device.alice', id);
+    localStorage.setItem(`amana.device.v2.alice.${id}`, '1');
+  }, old);
+  const renewed = await enroll(page);
+  expect(renewed).not.toBe(old);
+  expect(registry.get(renewed)).toMatchObject({ ed25519: expect.stringMatching(/^.{43}$/), userId: USER_ID });
+  expect(registry.get(old)).toEqual({ id: old, name: 'Portable' });
+  expect(await page.evaluate((id) => localStorage.getItem(`amana.device.secret.alice.${id}`), renewed)).toBe(
+    `secret-${renewed}`,
+  );
+});
+
+test('a browser that published its keys before devices had a secret starts again as a new device', async ({ page }) => {
+  const registry = new Map<string, Row>();
+  const enroll = enrollment(registry);
+  await page.goto('/');
+  const old = await enroll(page);
+  const original = { ...registry.get(old) };
+  expect(original.ed25519).toMatch(/^.{43}$/);
+  await page.evaluate((id) => localStorage.removeItem(`amana.device.secret.alice.${id}`), old);
+  const renewed = await enroll(page);
+  expect(renewed).not.toBe(old);
+  expect(registry.get(renewed)?.ed25519).not.toBe(original.ed25519);
+  expect(registry.get(old)).toEqual(original);
+  expect(await enroll(page)).toBe(renewed);
 });

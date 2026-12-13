@@ -321,9 +321,10 @@ export interface PersonalApi {
   devices(): Promise<{ id: string; name: string; ed25519?: string; curve25519?: string }[]>;
   /** The account's crypto user ID, under which its devices publish their keys. */
   cryptoIdentity(): Promise<{ user_id: string }>;
-  /** A key upload of the crypto SDK, answered with the one-time keys the server holds. */
-  publishDeviceKeys(id: string, upload: unknown): Promise<unknown>;
-  registerDevice(id: string, name: string): Promise<void>;
+  /** A key upload of the crypto SDK, as the device itself, answered with the one-time keys the server holds. */
+  publishDeviceKeys(id: string, secret: string, upload: unknown): Promise<unknown>;
+  /** Registers a device, or renames one: a new device's secret, given this once; null for a rename. */
+  registerDevice(id: string, name: string): Promise<string | null>;
   forgetDevice(id: string): Promise<void>;
   profile(id?: string): Promise<Profile>;
   saveProfile(profile: Profile): Promise<void>;
