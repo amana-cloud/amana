@@ -288,24 +288,10 @@ async fn deliver(
         return Err(StatusCode::BAD_REQUEST);
     }
     let sender = user_id(&devices, &subject).await?;
-    let mut tx = devices.db.begin().await.map_err(failed)?;
-    // Held until the sending commits: a sender forgotten meanwhile sends nothing.
-    let sender_device = secret::acting_held(&mut tx, &subject, &headers).await?;
-    let first =
-        sqlx::query("INSERT INTO to_device_txn (subject, device_id, txn) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
-            .bind(&subject)
-            .bind(sender_device)
-            .bind(&txn)
-            .execute(&mut *tx)
-            .await
-            .map_err(failed)?;
-    if first.rows_affected() == 0 {
-        // Sent before: its answer was lost.
-        return Ok(Json(json!({})));
-    }
-    // The devices the sending goes to, those of enabled people only, found before any is locked:
-    // asking who is enabled may wait on the identity provider. A device without a secret can read
-    // nothing: it gets nothing.
+    // The devices the sending goes to, those of enabled people only, found before the transaction
+    // and its locks: asking who is enabled may wait on the identity provider, and nothing else waits
+    // for a connection while one is held. A device without a secret can read nothing: it gets
+    // nothing.
     let people: Vec<&str> = sending.messages.keys().map(String::as_str).collect();
     let candidates: Vec<Recipient> = sqlx::query_as(
         "SELECT keys->>'user_id' AS user_id, subject, id AS device, last_position, 0::bigint AS waiting
@@ -321,6 +307,21 @@ async fn deliver(
     }
     let enabled = enabled_among(&devices, named.iter().map(|r| r.subject.as_str())).await?;
     let named: Vec<&Recipient> = named.into_iter().filter(|r| enabled.contains(&r.subject)).collect();
+    let mut tx = devices.db.begin().await.map_err(failed)?;
+    // Held until the sending commits: a sender forgotten meanwhile sends nothing.
+    let sender_device = secret::acting_held(&mut tx, &subject, &headers).await?;
+    let first =
+        sqlx::query("INSERT INTO to_device_txn (subject, device_id, txn) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+            .bind(&subject)
+            .bind(sender_device)
+            .bind(&txn)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+    if first.rows_affected() == 0 {
+        // Sent before: its answer was lost.
+        return Ok(Json(json!({})));
+    }
     // Locked in one order by every sending and claim: a device being forgotten waits, or is gone
     // already, and its position is read once locked.
     let subjects: Vec<&str> = named.iter().map(|r| r.subject.as_str()).collect();
