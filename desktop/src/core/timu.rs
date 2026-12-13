@@ -269,6 +269,10 @@ pub struct NewMessage {
 
 /// The most bytes a message's text holds, as Timu takes it.
 pub const MAX_BODY: usize = 16 * 1024;
+/// The largest file Timu takes, in bytes.
+pub const MAX_FILE_SIZE: u64 = 25_000_000;
+/// The most files a message carries.
+pub const MAX_FILES: usize = 10;
 
 #[derive(Serialize)]
 struct ReadUpTo<'a> {
@@ -352,6 +356,22 @@ impl Timu {
     pub fn send(&self, token: &str, conversation: &str, message: &NewMessage) -> Result<Message> {
         let path = format!("/timu/conversations/{}/messages", segment(conversation)?);
         self.server.post(&path, token, message)
+    }
+
+    /// Sends a file to the conversation, for a message to carry: `name` as
+    /// the person's computer has it, `bytes` of `content_type`. Timu answers
+    /// 413 for a file too large, 422 for one its antivirus refuses.
+    pub fn upload(
+        &self,
+        token: &str,
+        conversation: &str,
+        name: &str,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> Result<Attachment> {
+        let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let path = format!("/timu/conversations/{}/attachments?name={name}", segment(conversation)?);
+        self.server.post_bytes(&path, token, content_type, bytes)
     }
 
     /// Everything up to `message` is read.
@@ -598,6 +618,51 @@ mod tests {
             asked,
             ["/timu/conversations/00000001/messages", "/timu/conversations/00000001/messages?before=0000000b"]
         );
+    }
+
+    #[test]
+    fn sends_a_file_as_the_body_named_in_the_query() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut headers = Vec::new();
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header == "\r\n" {
+                    break;
+                }
+                headers.push(header.trim_end().to_lowercase());
+            }
+            let length: usize =
+                headers.iter().find_map(|header| header.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let answer = r#"{"id":"f1","name":"devis été.pdf","content_type":"application/pdf","size":3}"#;
+            write!(
+                stream,
+                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap();
+            (request, headers, body)
+        });
+        let timu = super::Timu::new(crate::core::http::Server::new(&origin));
+        let attachment = timu.upload("token", "00000001", "devis été.pdf", "application/pdf", b"PDF").unwrap();
+        assert_eq!(attachment.id, "f1");
+        let (request, headers, body) = server.join().unwrap();
+        assert_eq!(
+            request.trim_end(),
+            "POST /timu/conversations/00000001/attachments?name=devis+%C3%A9t%C3%A9.pdf HTTP/1.1"
+        );
+        assert!(headers.contains(&"content-type: application/pdf".to_owned()));
+        assert!(headers.contains(&"authorization: bearer token".to_owned()));
+        assert_eq!(body, b"PDF");
     }
 
     #[test]

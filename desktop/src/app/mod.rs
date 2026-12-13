@@ -4,6 +4,7 @@ mod account;
 mod avatar;
 mod chat;
 mod composer;
+mod files;
 pub mod i18n;
 mod icons;
 mod sign_in;
@@ -17,6 +18,7 @@ use dioxus::prelude::*;
 
 pub use account::{Account, Live, Offline};
 use account::{Failure, Signed, off_thread};
+pub use files::{Picker, SystemPicker};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
 use sign_in::SignIn;
@@ -48,6 +50,11 @@ pub fn root() -> Element {
     let account = use_hook(|| {
         let account = try_consume_context::<Arc<dyn Account>>().unwrap_or_else(|| Arc::new(Offline));
         provide_context(account)
+    });
+    // The screens below choose files with the picker in the context, the system's by default.
+    use_hook(|| {
+        let picker = try_consume_context::<Arc<dyn Picker>>().unwrap_or_else(|| Arc::new(SystemPicker));
+        provide_context(picker)
     });
     let mut theme = use_signal(|| start.theme);
     let css = use_hook(theme::stylesheet);
@@ -156,9 +163,14 @@ mod tests {
     use amana_desktop::ui::headless::Headless;
     use dioxus::prelude::VirtualDom;
 
+    use std::path::{Path, PathBuf};
+
     use amana_desktop::core::timu::{
         Attachment, Conversation, Kind, Message, NewMessage, Page, Person, Quote, Reaction, Visibility,
     };
+
+    use super::chat::UploadFailure;
+    use super::files::Picker;
 
     use super::account::{Account, Failure, Found, Signed};
     use super::chat::{Chat, ChatFailure, Opened};
@@ -295,7 +307,34 @@ mod tests {
             if let Some(failure) = *self.send.lock().unwrap() {
                 return Err(failure);
             }
-            Ok(said(&format!("sent{}", asked.len()), "u1", NOON + 2 * DAY, body))
+            let mut sent = said(&format!("sent{}", asked.len()), "u1", NOON + 2 * DAY, body);
+            sent.attachments = message
+                .attachments
+                .iter()
+                .map(|id| Attachment { id: id.clone(), name: id.clone(), content_type: "text/plain".into(), size: 1 })
+                .collect();
+            Ok(sent)
+        }
+
+        /// Takes any file but `gros.bin`, too big, and `virus.exe`, infected.
+        fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure> {
+            let name = super::chat::file_name(path);
+            self.asked.lock().unwrap().push(format!("upload {conversation} {name}"));
+            match name.as_str() {
+                "gros.bin" => Err(UploadFailure::TooBig),
+                "virus.exe" => Err(UploadFailure::Infected),
+                _ => Ok(Attachment { id: format!("file-{name}"), name, content_type: "text/plain".into(), size: 1 }),
+            }
+        }
+    }
+
+    /// A file picker that gives the files it was told to.
+    #[derive(Default)]
+    struct FakePicker(Mutex<Vec<PathBuf>>);
+
+    impl Picker for FakePicker {
+        fn pick(&self, _title: &str) -> Vec<PathBuf> {
+            self.0.lock().unwrap().clone()
         }
     }
     use super::{Start, root};
@@ -314,6 +353,7 @@ mod tests {
         /// The sign-ins the screen took, to keep.
         accepted: Mutex<Vec<String>>,
         chat: Arc<FakeChat>,
+        picker: Arc<FakePicker>,
     }
 
     impl Default for Fake {
@@ -328,6 +368,7 @@ mod tests {
                 asked: Mutex::default(),
                 accepted: Mutex::default(),
                 chat: Arc::default(),
+                picker: Arc::default(),
             }
         }
     }
@@ -379,8 +420,9 @@ mod tests {
 
     fn open_in(fake: &Arc<Fake>, lang: Lang) -> Headless {
         let account: Arc<dyn Account> = fake.clone();
+        let picker: Arc<dyn Picker> = fake.picker.clone();
         let start = Start { lang, ..Start::default() };
-        let vdom = VirtualDom::new(root).with_root_context(start).with_root_context(account);
+        let vdom = VirtualDom::new(root).with_root_context(start).with_root_context(account).with_root_context(picker);
         let mut app = Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only());
         assert!(app.wait_until(|app| !app.exists(".starting")), "the app is still opening");
         app
@@ -774,6 +816,72 @@ mod tests {
         assert!(app.wait_until(|app| app.count(".message") == 5));
         assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"send c3 "Envoyé hier" [] Some("m3")"#));
         assert!(!app.exists(".compose-quote"), "the quote went with it");
+    }
+
+    /// Files of `size` bytes named `names`, in a folder of the test's own.
+    fn files(test: &str, names: &[(&str, usize)]) -> Vec<PathBuf> {
+        let folder = std::env::temp_dir().join(format!("amana-desktop-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        names
+            .iter()
+            .map(|(name, size)| {
+                let path = folder.join(name);
+                std::fs::write(&path, vec![b'a'; *size]).unwrap();
+                path
+            })
+            .collect()
+    }
+
+    #[test]
+    fn attaches_files_from_the_picker_and_sends_them() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.picker.0.lock().unwrap() = files("picker", &[("devis.pdf", 2048), ("gros.bin", 10), ("virus.exe", 10)]);
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="attach"]"#).unwrap();
+        // A file being sent is a status too: waited for until none is.
+        assert!(app.wait_until(|app| app.count(".pending-file") == 3
+            && app.count(r#".pending-file [role="status"]"#) + app.count(r#".pending-file [role="alert"]"#) == 3
+            && !app.text(".pending-files").unwrap_or_default().contains("Envoi de")
+            && app.text(r#"[data-file="devis.pdf"] .file-detail"#).ok().as_deref() == Some("2\u{a0}ko")));
+        assert_eq!(app.text(r#"[data-file="gros.bin"] .file-detail"#).unwrap(), "gros.bin dépasse 25 Mo.");
+        assert_eq!(
+            app.text(r#"[data-file="virus.exe"] .file-detail"#).unwrap(),
+            "virus.exe a été refusé par l’antivirus."
+        );
+        // A file alone is a message.
+        assert!(app.attr(r#"[data-action="send"]"#, "disabled").unwrap().is_none());
+        app.click(r#"[data-file="virus.exe"] [data-action="remove-file"]"#).unwrap();
+        assert_eq!(app.count(".pending-file"), 2);
+        app.click(r#"[data-action="send"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 51));
+        let asked = fake.chat.asked();
+        assert!(asked.contains(&"upload a1 devis.pdf".to_owned()));
+        assert_eq!(asked.last().map(String::as_str), Some(r#"send a1 "" [] None"#));
+        assert!(!app.exists(".pending-file"), "sent with the message");
+        assert_eq!(app.text(".message-row:last-child .file-name").unwrap(), "file-devis.pdf");
+    }
+
+    #[test]
+    fn attaches_files_dropped_on_the_field() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let dropped = files("drop", &[("photo.png", 10), ("notes.txt", 10)]);
+        app.drop_files(".compose-box", &dropped).unwrap();
+        assert!(app.wait_until(|app| app.count(".pending-file") == 2));
+        assert!(fake.chat.asked().contains(&"upload a1 notes.txt".to_owned()));
+    }
+
+    #[test]
+    fn attaches_ten_files_at_most() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let names: Vec<String> = (1..=12).map(|n| format!("f{n}.txt")).collect();
+        let named: Vec<(&str, usize)> = names.iter().map(|name| (name.as_str(), 1)).collect();
+        *fake.picker.0.lock().unwrap() = files("ten", &named);
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="attach"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".pending-file") == 10));
+        assert_eq!(app.text(".compose-error").unwrap(), "Dix fichiers au plus par message.");
+        assert!(app.attr(r#"[data-action="attach"]"#, "disabled").unwrap().is_some());
     }
 
     #[test]

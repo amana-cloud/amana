@@ -51,9 +51,13 @@ keyring = "4"
 # The keys Blitz's events name, to press them in tests.
 keyboard-types = "0.8"
 log = "0.4"
+# A file's type from its name, sent with it to Timu.
+mime_guess = "2"
 # Blitz's text engine, to add Onest to the system's fonts.
 parley = "=0.13.0"
 png = "0.18"
+# The system's file picker (XDG portal on Linux, no GTK).
+rfd = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

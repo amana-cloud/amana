@@ -11,6 +11,7 @@ pub enum Icon {
     MessageSquareText,
     MessagesSquare,
     Moon,
+    Paperclip,
     Reply,
     Send,
     Smile,
@@ -70,6 +71,9 @@ pub fn Svg(icon: Icon) -> Element {
                 },
                 Icon::Moon => rsx! {
                     path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }
+                },
+                Icon::Paperclip => rsx! {
+                    path { d: "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551" }
                 },
                 Icon::Reply => rsx! {
                     polyline { points: "9 17 4 12 9 7" }

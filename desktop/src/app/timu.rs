@@ -2,16 +2,18 @@
 //! direct messages, and the messages of the one they open, oldest first,
 //! older ones on request.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use amana_desktop::core::timu::{Conversation, Message, NewMessage, Page, People, Visibility};
+use amana_desktop::core::timu::{Conversation, MAX_FILES, Message, NewMessage, Page, People, Visibility};
 use dioxus::prelude::*;
 
 use super::account::off_thread;
 use super::avatar::{Avatar, Badge, Group, channel_icon};
-use super::chat::{ChatFailure, Opened, Shared};
-use super::composer::{Composer, Mentionable, Quoted};
+use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
+use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted};
+use super::files::Picker;
 use super::i18n::{Lang, Texts};
 use super::icons::Svg;
 use super::thread::Messages;
@@ -45,6 +47,8 @@ struct Outgoing {
     message: NewMessage,
     /// The message it answers, as quoted over the field.
     quote: Option<Quoted>,
+    /// The files it carries.
+    files: Vec<PendingFile>,
     failed: bool,
 }
 
@@ -63,6 +67,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let mut quotes = use_signal(HashMap::<String, Quoted>::new);
     let mut outgoing = use_signal(Vec::<Outgoing>::new);
     let mut next_key = use_signal(|| 0_u32);
+    // The files attached in each conversation, and those where more were refused.
+    let mut attached = use_signal(HashMap::<String, Vec<PendingFile>>::new);
+    let mut too_many = use_signal(HashSet::<String>::new);
+    let picker = use_context::<Arc<dyn Picker>>();
 
     let open = use_callback({
         let chat = chat.clone();
@@ -146,11 +154,14 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             let key = next_key();
             next_key.set(key + 1);
             let quote = quotes.write().remove(&conversation);
+            let files = attached.write().remove(&conversation).unwrap_or_default();
+            too_many.write().remove(&conversation);
             outgoing.write().push(Outgoing {
                 key,
                 conversation: conversation.clone(),
                 message: message.clone(),
                 quote,
+                files: files.into_iter().filter(|file| matches!(file.state, FileState::Ready(_))).collect(),
                 failed: false,
             });
             drafts.write().remove(&conversation);
@@ -186,10 +197,62 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         if draft.trim().is_empty() {
             *draft = failed.message.body;
             if let Some(quote) = failed.quote {
-                quotes.write().insert(failed.conversation, quote);
+                quotes.write().insert(failed.conversation.clone(), quote);
+            }
+            if !failed.files.is_empty() {
+                attached.write().entry(failed.conversation).or_default().extend(failed.files);
             }
             outgoing.write().retain(|it| it.key != key);
         }
+    });
+
+    // Sends each file as soon as it is attached, at most ten per message.
+    let attach = use_callback({
+        let chat = chat.clone();
+        move |(conversation, paths): (String, Vec<PathBuf>)| {
+            let room = MAX_FILES.saturating_sub(attached().get(&conversation).map_or(0, Vec::len));
+            if paths.len() > room {
+                too_many.write().insert(conversation.clone());
+            }
+            for path in paths.into_iter().take(room) {
+                let key = next_key();
+                next_key.set(key + 1);
+                let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                let file = PendingFile { key, name: file_name(&path), size, state: FileState::Uploading };
+                attached.write().entry(conversation.clone()).or_default().push(file);
+                let (chat, conversation) = (chat.clone(), conversation.clone());
+                spawn(async move {
+                    let asked = conversation.clone();
+                    let result = off_thread(move || chat.upload(&asked, &path)).await;
+                    if result == Err(UploadFailure::SessionOver) {
+                        return on_session_over.call(());
+                    }
+                    // A file removed meanwhile stays removed.
+                    if let Some(file) = attached
+                        .write()
+                        .get_mut(&conversation)
+                        .and_then(|files| files.iter_mut().find(|file| file.key == key))
+                    {
+                        file.state = match result {
+                            Ok(attachment) => FileState::Ready(attachment.id),
+                            Err(failure) => FileState::Failed(failure),
+                        };
+                    }
+                });
+            }
+        }
+    });
+
+    // Asks the system's picker for files to attach, off the interface's thread.
+    let pick = use_callback(move |conversation: String| {
+        let picker = picker.clone();
+        let title = t.attach;
+        spawn(async move {
+            let paths = off_thread(move || picker.pick(title)).await;
+            if !paths.is_empty() {
+                attach.call((conversation, paths));
+            }
+        });
     });
 
     let choose = use_callback(move |conversation: String| {
@@ -354,7 +417,15 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                                 mentions: people.mentioned(&body, &members),
                                 reply_to_id: quotes().get(&id).map(|quote| quote.id.clone()),
                                 body,
-                                attachments: Vec::new(),
+                                attachments: attached()
+                                    .get(&id)
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|file| match &file.state {
+                                        FileState::Ready(attachment) => Some(attachment.clone()),
+                                        _ => None,
+                                    })
+                                    .collect(),
                             };
                             send.call((id.clone(), message));
                         }
@@ -363,6 +434,25 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         let id = conversation.id.clone();
                         move |()| {
                             quotes.write().remove(&id);
+                        }
+                    },
+                    files: attached().get(&conversation.id).cloned().unwrap_or_default(),
+                    too_many: too_many().contains(&conversation.id),
+                    on_attach: {
+                        let id = conversation.id.clone();
+                        move |()| pick.call(id.clone())
+                    },
+                    on_drop: {
+                        let id = conversation.id.clone();
+                        move |paths| attach.call((id.clone(), paths))
+                    },
+                    on_remove_file: {
+                        let id = conversation.id.clone();
+                        move |key| {
+                            if let Some(files) = attached.write().get_mut(&id) {
+                                files.retain(|file| file.key != key);
+                            }
+                            too_many.write().remove(&id);
                         }
                     },
                 }
@@ -390,7 +480,18 @@ fn Pending(outgoing: Vec<Outgoing>, author: String, draft_empty: bool, on_restor
                             span { class: "quote-excerpt", {quote.excerpt.clone()} }
                         }
                     }
-                    p { class: "message-body", {message.message.body.clone()} }
+                    if !message.message.body.is_empty() {
+                        p { class: "message-body", {message.message.body.clone()} }
+                    }
+                    if !message.files.is_empty() {
+                        ul { class: "message-files", "aria-label": t.attachments,
+                            for file in message.files.iter() {
+                                li { key: "{file.key}", class: "file-card",
+                                    span { class: "file-name", {file.name.clone()} }
+                                }
+                            }
+                        }
+                    }
                     span { class: "send-status", role: "status",
                         if message.failed { {t.send_failed} } else { {t.sending} }
                     }

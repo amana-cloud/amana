@@ -3,12 +3,15 @@
 //! under the field add an emoji. Blitz gives no caret position to the app:
 //! a mention is completed, and an emoji added, at the end of the text.
 
-use amana_desktop::core::timu::{MAX_BODY, fold, mention_at_end};
-use dioxus::html::{Modifiers, NamedKey};
+use std::path::PathBuf;
+
+use amana_desktop::core::timu::{MAX_BODY, MAX_FILES, fold, mention_at_end};
+use dioxus::html::{HasFileData, Modifiers, NamedKey};
 use dioxus::prelude::*;
 
 use super::avatar::Avatar;
-use super::i18n::Lang;
+use super::chat::UploadFailure;
+use super::i18n::{Lang, Texts};
 use super::icons::{Icon, Svg};
 
 /// The most lines the field grows to before it scrolls.
@@ -34,9 +37,41 @@ pub struct Quoted {
     pub excerpt: String,
 }
 
-/// Whether `body` can be sent: some words, within Timu's limit.
-pub fn sendable(body: &str) -> bool {
-    !body.trim().is_empty() && body.len() <= MAX_BODY
+/// Where a file attached to the message being written stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileState {
+    Uploading,
+    /// Taken by Timu, under this identifier.
+    Ready(String),
+    Failed(UploadFailure),
+}
+
+/// A file attached to the message being written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingFile {
+    pub key: u32,
+    pub name: String,
+    pub size: u64,
+    pub state: FileState,
+}
+
+/// Whether a message of `body` and `files` can be sent: some words or a file
+/// Timu took, none still on its way, within Timu's limit.
+pub fn sendable(body: &str, files: &[PendingFile]) -> bool {
+    let ready = files.iter().any(|file| matches!(file.state, FileState::Ready(_)));
+    let uploading = files.iter().any(|file| file.state == FileState::Uploading);
+    (!body.trim().is_empty() || ready) && !uploading && body.len() <= MAX_BODY
+}
+
+/// What a file attached shows under its name: its size, or why it was not sent.
+fn file_detail(t: &Texts, file: &PendingFile) -> String {
+    match file.state {
+        FileState::Uploading => (t.uploading)(&file.name),
+        FileState::Ready(_) => (t.file_size)(file.size),
+        FileState::Failed(UploadFailure::TooBig) => (t.file_too_big)(&file.name),
+        FileState::Failed(UploadFailure::Infected) => (t.file_infected)(&file.name),
+        FileState::Failed(UploadFailure::Failed | UploadFailure::SessionOver) => (t.file_failed)(&file.name),
+    }
 }
 
 /// How many lines the field shows for `body`: as many as it has, within bounds.
@@ -73,17 +108,26 @@ pub fn Composer(
     /// The members the text can mention: the person left out.
     members: Vec<Mentionable>,
     quote: Option<Quoted>,
+    /// The files attached, and whether more were refused.
+    files: Vec<PendingFile>,
+    too_many: bool,
     on_input: EventHandler<String>,
     on_send: EventHandler<String>,
     on_cancel_quote: EventHandler<()>,
+    /// The person asks to attach files, or drops some.
+    on_attach: EventHandler<()>,
+    on_drop: EventHandler<Vec<PathBuf>>,
+    on_remove_file: EventHandler<u32>,
 ) -> Element {
     let t = use_context::<Lang>().texts();
     let picked = use_signal(|| 0_usize);
     // Escape closes the suggestions until the text changes.
     let dismissed = use_signal(|| None::<String>);
     let mut emojis_open = use_signal(|| false);
+    // Files are dragged over the field.
+    let mut dropping = use_signal(|| false);
 
-    let ready = sendable(&draft);
+    let ready = sendable(&draft, &files);
     let too_long = draft.len() > MAX_BODY;
     let candidates = match mention_at_end(&draft) {
         Some(_) if dismissed().as_deref() == Some(draft.as_str()) => Vec::new(),
@@ -93,9 +137,9 @@ pub fn Composer(
     let current = picked().min(candidates.len().saturating_sub(1));
 
     let send = {
-        let draft = draft.clone();
+        let (draft, files) = (draft.clone(), files.clone());
         move || {
-            if sendable(&draft) {
+            if sendable(&draft, &files) {
                 on_send.call(draft.clone());
             }
         }
@@ -147,9 +191,30 @@ pub fn Composer(
     };
 
     rsx! {
-        div { class: "compose",
+        div {
+            class: if dropping() { "compose dropping" } else { "compose" },
+            ondragover: move |event| {
+                // Taken: the files can be dropped here.
+                event.prevent_default();
+                dropping.set(true);
+            },
+            ondragleave: move |_| dropping.set(false),
+            ondrop: move |event| {
+                event.prevent_default();
+                dropping.set(false);
+                let paths: Vec<PathBuf> = event.files().iter().map(|file| file.path()).collect();
+                if !paths.is_empty() {
+                    on_drop.call(paths);
+                }
+            },
+            if dropping() {
+                p { class: "drop-hint", {t.drop_files} }
+            }
             if too_long {
                 p { class: "compose-error", role: "alert", {t.message_too_long} }
+            }
+            if too_many {
+                p { class: "compose-error", role: "alert", {t.too_many_files} }
             }
             div { class: "compose-box",
                 if !candidates.is_empty() {
@@ -195,6 +260,40 @@ pub fn Composer(
                         }
                     }
                 }
+                if !files.is_empty() {
+                    ul { class: "pending-files", "aria-label": t.attachments,
+                        for file in files.iter() {
+                            li {
+                                key: "{file.key}",
+                                class: if matches!(file.state, FileState::Failed(_)) { "pending-file failed" } else { "pending-file" },
+                                "data-file": "{file.name}",
+                                Svg { icon: Icon::FileText }
+                                span { class: "file-text",
+                                    span { class: "file-name", {file.name.clone()} }
+                                    span {
+                                        class: "file-detail",
+                                        role: if matches!(file.state, FileState::Failed(_)) { "alert" } else { "status" },
+                                        {file_detail(t, file)}
+                                    }
+                                }
+                                button {
+                                    class: "tool",
+                                    "data-action": "remove-file",
+                                    title: (t.remove_file)(&file.name),
+                                    "aria-label": (t.remove_file)(&file.name),
+                                    onclick: {
+                                        let key = file.key;
+                                        move |event: MouseEvent| {
+                                            event.prevent_default();
+                                            on_remove_file.call(key)
+                                        }
+                                    },
+                                    Svg { icon: Icon::X }
+                                }
+                            }
+                        }
+                    }
+                }
                 textarea {
                     class: "compose-input",
                     "data-field": "message",
@@ -207,6 +306,18 @@ pub fn Composer(
                 }
                 div { class: "compose-tools",
                     div { class: "compose-tools-start",
+                        button {
+                            class: "tool",
+                            "data-action": "attach",
+                            title: t.attach,
+                            "aria-label": t.attach,
+                            disabled: files.len() >= MAX_FILES,
+                            onclick: move |event| {
+                                event.prevent_default();
+                                on_attach.call(())
+                            },
+                            Svg { icon: Icon::Paperclip }
+                        }
                         button {
                             class: "tool",
                             "data-action": "emoji",
@@ -258,19 +369,33 @@ pub fn Composer(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_BODY, Mentionable, complete, rows, sendable, suggestions};
+    use super::{FileState, MAX_BODY, Mentionable, PendingFile, complete, rows, sendable, suggestions};
+    use crate::app::chat::UploadFailure;
 
     fn member(name: &str, username: &str) -> Mentionable {
         Mentionable { name: name.into(), username: username.into() }
     }
 
+    fn file(state: FileState) -> PendingFile {
+        PendingFile { key: 1, name: "devis.pdf".into(), size: 2048, state }
+    }
+
     #[test]
     fn sends_words_within_timus_limit() {
-        assert!(sendable("Bonjour"));
-        assert!(!sendable(""));
-        assert!(!sendable(" \n\t "));
-        assert!(sendable(&"a".repeat(MAX_BODY)));
-        assert!(!sendable(&"a".repeat(MAX_BODY + 1)));
+        assert!(sendable("Bonjour", &[]));
+        assert!(!sendable("", &[]));
+        assert!(!sendable(" \n\t ", &[]));
+        assert!(sendable(&"a".repeat(MAX_BODY), &[]));
+        assert!(!sendable(&"a".repeat(MAX_BODY + 1), &[]));
+    }
+
+    #[test]
+    fn sends_files_once_timu_took_them() {
+        let ready = file(FileState::Ready("a1".into()));
+        assert!(sendable("", std::slice::from_ref(&ready)), "a file alone");
+        assert!(!sendable("Voilà", &[ready.clone(), file(FileState::Uploading)]), "one still on its way");
+        assert!(!sendable("", &[file(FileState::Failed(UploadFailure::TooBig))]), "none taken");
+        assert!(sendable("Voilà", &[ready, file(FileState::Failed(UploadFailure::Infected))]));
     }
 
     #[test]
