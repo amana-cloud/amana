@@ -531,6 +531,25 @@ test('the account panel shows the storage limit set on the mail server', async (
   }
 });
 
+test('signs in through the sync service: the browser keeps a session token, never the provider tokens', async ({
+  page,
+}) => {
+  await signIn(page, 'moi');
+  const stored = await page.evaluate(() => ({
+    session: JSON.parse(localStorage.getItem('amana-session') ?? 'null'),
+    provider: localStorage.getItem('amana-oidc'),
+  }));
+  expect(stored.provider).toBeNull();
+  expect(stored.session?.through).toBe('/api/auth');
+  // Opaque: 43 characters of base64url, not a JWT the provider signed.
+  expect(stored.session?.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  // Through the sync service, it opens the mail as the provider's token did.
+  const session = await page.request.get('/jmap/session', {
+    headers: { authorization: `Bearer ${stored.session.token}` },
+  });
+  expect(session.status()).toBe(200);
+});
+
 test('signing out goes back to sign-in, and stays signed out', async ({ page }) => {
   await signIn(page, 'moi');
   const panel = await openAccount(page, 'moi@amana.test');
