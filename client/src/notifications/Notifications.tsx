@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { ModulesContext } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { IncomingCall, TimuApi, TimuNotification } from '../timu/api';
@@ -115,8 +116,13 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
   }, [names]);
 
   // Timu's activity, while its service answers: read again as Timu tells of a message or of
-  // something read, as soon as this tab reads something, and now and then.
+  // something read, as soon as this tab reads something, and now and then. Not at all on an
+  // instance without Timu.
+  const offersTimu = useContext(ModulesContext).includes('timu');
   useEffect(() => {
+    if (!offersTimu) {
+      return;
+    }
     let cancelled = false;
     let requestId = 0;
     const refreshCalls = async () => {
@@ -181,7 +187,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       window.removeEventListener(TIMU_READ, onRead);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [timu]);
+  }, [timu, offersTimu]);
 
   // New Timu messages for the person, while Amana is not in front: a system notification each.
   useEffect(() => {

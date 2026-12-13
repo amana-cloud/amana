@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
-import { APPS, type AppId, type AppPage } from '../apps';
+import type { MouseEvent, ReactNode } from 'react';
+import { type AppId, type AppPage, useOfferedApps } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { NotificationBell } from '../notifications/Notifications';
@@ -17,22 +17,6 @@ interface Common {
   onSwitch: (app: AppId) => void;
   loadAccount: () => Promise<AccountDetails>;
   onOpenAdmin: () => void;
-}
-
-/** Timu is offered only where it answers, as in the app switcher. */
-function useApps(current: AppPage) {
-  const [timu, setTimu] = useState(current === 'timu');
-  useEffect(() => {
-    if (current === 'timu') {
-      return;
-    }
-    const controller = new AbortController();
-    fetch('/timu/health', { signal: controller.signal, cache: 'no-store' })
-      .then(async (response) => setTimu(response.status === 200 && (await response.text()) === ''))
-      .catch(() => {});
-    return () => controller.abort();
-  }, [current]);
-  return APPS.filter(({ id }) => id !== 'timu' || timu);
 }
 
 /** A plain click switches in place; a middle or modified click opens the link as the browser would. */
@@ -106,7 +90,7 @@ export function AppRail({
   className?: string;
 }) {
   const { t } = useI18n();
-  const apps = useApps(current);
+  const apps = useOfferedApps();
   return (
     <aside
       className={cx(
@@ -180,7 +164,7 @@ export function AppMenu({
   className,
 }: Common & { onCollapse: () => void; action?: ReactNode; account: ReactNode; className?: string }) {
   const { t } = useI18n();
-  const apps = useApps(current);
+  const apps = useOfferedApps();
   return (
     <aside
       className={cx(

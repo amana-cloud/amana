@@ -28,7 +28,7 @@
 //!   GET    /api/me/profile                           read the signed-in person’s profile
 //!   PUT    /api/me/profile                           replace their names and thumbnail
 //!   GET    /api/profiles/{id}                        read an enabled colleague’s profile
-//!   GET    /api/me                                   the person's colleagues and delegates
+//!   GET    /api/me                                   the person (username, email, names), colleagues and delegates
 //!   GET    /api/directory                            the organization's people and shared mailboxes, with their address
 //!   PUT    /api/me/delegates                         who may open their own mailbox
 //!   GET    /api/image?url=…                          a remote image of a message, fetched here (outbound.rs)
@@ -1743,6 +1743,7 @@ mod tests {
         let (status, me) = call(Method::GET, "/api/me", Value::Null);
         assert_eq!(status, 200);
         assert_eq!(me["id"], "u2");
+        assert_eq!((&me["username"], &me["email"]), (&json!("moi"), &json!("moi@amana.test")));
         assert_eq!(
             me["colleagues"],
             json!([{ "id": "u1", "username": "camille", "firstName": null, "lastName": null, "hasPhoto": false }])

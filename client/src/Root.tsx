@@ -1,29 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import App from './App';
+import { connectAccount } from './account/connect';
 import { runDevice } from './account/registerBrowser';
+import { APPS, type AppId, ModulesContext, useOfferedOnly } from './apps';
 import { Logo, Wordmark } from './components/Logo';
 import { ProfileProvider } from './components/Profile';
 import { useI18n } from './i18n';
 import { writeSearchQuery } from './location';
 import { connectJmap } from './mail/jmap';
-import { completeSignIn, resumeSession, type Session, startSignIn } from './mail/oauth';
-import { AuthError, type Mailbox, type MailSource } from './mail/source';
-import type { Draft } from './types';
+import { completeSignIn, readModules, resumeSession, type Session, startSignIn } from './mail/oauth';
+import { type AccountSource, AuthError, type Mailbox, type MailSource } from './mail/source';
+import type { Contact, Draft } from './types';
+import Workspace from './Workspace';
 
 type Problem = 'signInFailed' | 'serverUnreachable' | 'sessionExpired';
 
 type State =
   | { phase: 'signIn'; problem?: Problem }
   | { phase: 'loading' }
-  | { phase: 'ready'; source: MailSource; mailbox: Mailbox; key: number; draft?: Draft };
+  | { phase: 'ready'; source: MailSource; mailbox: Mailbox; key: number; draft?: Draft }
+  /** An instance without mail: Timu and the account, no mailbox. */
+  | { phase: 'workspace'; source: AccountSource; me: Contact; key: number };
+
+/** Until the instance says which apps it offers, all of them: nothing is moved away. */
+const EVERY_APP: readonly AppId[] = APPS.map(({ id }) => id);
 
 /** Signs in, loads the mailbox, then hands over to the app. */
 export function Root() {
   const { t, lang } = useI18n();
   const [state, setState] = useState<State>({ phase: 'loading' });
+  const [modules, setModules] = useState<readonly AppId[]>(EVERY_APP);
+  useOfferedOnly(state.phase === 'ready' || state.phase === 'workspace' ? modules : EVERY_APP);
 
   const open = useCallback(
-    async (connect: () => Promise<MailSource>, signedIn: boolean) => {
+    async (connect: () => Promise<MailSource>, signedIn: boolean, offered?: readonly AppId[]) => {
       setState({ phase: 'loading' });
       try {
         const source = await connect();
@@ -32,6 +42,9 @@ export function Root() {
         void runDevice(source.personal, t.webBrowser, signedIn).catch((error) =>
           console.warn('Device registration unavailable', error),
         );
+        if (offered) {
+          setModules(offered);
+        }
         setState({ phase: 'ready', source, mailbox, key: Date.now() });
       } catch (error) {
         console.error(error);
@@ -41,9 +54,27 @@ export function Root() {
     [t.webBrowser],
   );
 
+  /** The mail when the instance offers it, else the apps it does offer, without a mailbox. */
   const openSession = useCallback(
-    (session: Session, signedIn: boolean) => open(() => connectJmap(session), signedIn),
-    [open],
+    async (session: Session, signedIn: boolean) => {
+      setState({ phase: 'loading' });
+      try {
+        const offered = await readModules();
+        if (offered.includes('mail')) {
+          return open(() => connectJmap(session), signedIn, offered);
+        }
+        const { source, me } = await connectAccount(session);
+        void runDevice(source.personal, t.webBrowser, signedIn).catch((error) =>
+          console.warn('Device registration unavailable', error),
+        );
+        setModules(offered);
+        setState({ phase: 'workspace', source, me, key: Date.now() });
+      } catch (error) {
+        console.error(error);
+        setState({ phase: 'signIn', problem: error instanceof AuthError ? 'signInFailed' : 'serverUnreachable' });
+      }
+    },
+    [open, t.webBrowser],
   );
 
   // Back from the sign-in page, or a session kept from last time. Once, even under StrictMode.
@@ -72,7 +103,7 @@ export function Root() {
   const signOut = useCallback(
     (expired = false) => {
       // Expired: the provider's session is gone or about to; only an explicit sign-out ends it.
-      if (state.phase === 'ready') {
+      if (state.phase === 'ready' || state.phase === 'workspace') {
         state.source.signOut?.({ endSession: !expired });
       }
       setState({ phase: 'signIn', problem: expired ? 'sessionExpired' : undefined });
@@ -106,15 +137,26 @@ export function Root() {
 
   if (state.phase === 'ready') {
     return (
-      <ProfileProvider api={state.source.personal} key={`${state.mailbox.accountId}:${state.key}`}>
-        <App
-          source={state.source}
-          initial={state.mailbox}
-          onOpenAccount={openAccount}
-          initialDraft={state.draft}
-          onSignOut={signOut}
-        />
-      </ProfileProvider>
+      <ModulesContext.Provider value={modules}>
+        <ProfileProvider api={state.source.personal} key={`${state.mailbox.accountId}:${state.key}`}>
+          <App
+            source={state.source}
+            initial={state.mailbox}
+            onOpenAccount={openAccount}
+            initialDraft={state.draft}
+            onSignOut={signOut}
+          />
+        </ProfileProvider>
+      </ModulesContext.Provider>
+    );
+  }
+  if (state.phase === 'workspace') {
+    return (
+      <ModulesContext.Provider value={modules}>
+        <ProfileProvider api={state.source.personal} key={state.key}>
+          <Workspace source={state.source} me={state.me} onSignOut={() => signOut()} />
+        </ProfileProvider>
+      </ModulesContext.Provider>
     );
   }
   if (state.phase === 'loading') {

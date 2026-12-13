@@ -30,6 +30,14 @@ In development, Vite proxies `/jmap` and `/api` to the sync service on port 8590
 which relays `/jmap` to the mail server: the app, the mail API and the backend
 share one origin.
 
+## Apps offered
+
+The app shows the apps the instance offers, as the sync service lists them in `modules` at
+`/api/instance` (`src/apps.ts`): the menus leave out the others, and an address of one moves to
+the first that is offered. On an instance without mail, the app opens no JMAP session: after
+signing in, it shows Timu, the person's devices and the administration (`src/Workspace.tsx`), and
+reads who is signed in from `/api/me`.
+
 ## Account panel
 
 The account button at the bottom of the sidebar opens a panel. It shows what

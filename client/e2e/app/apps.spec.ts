@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { loadProduct, publicChannel, setVisibility, timu, unique } from '../fixtures/timu';
 import { test as base, expect, Mailbox } from './signed-in';
 
@@ -222,18 +223,32 @@ test('the calendar shows another time zone, searched by city, kept after a reloa
   await expect(page.getByRole('button', { name: /^Fuseau horaire/ })).toContainText('UTC+9');
 });
 
-test('Timu appears when its service is available and opens at its own address', async ({ mailbox, page }) => {
-  let available = false;
-  await page.route('**/timu/health', (route) => route.fulfill({ status: available ? 200 : 503, body: '' }));
+/** /api/instance as the sync service answers it, with only these modules offered. */
+async function offering(page: Page, modules: string[]) {
+  await page.unroute('**/api/instance');
+  await page.route('**/api/instance', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), modules } });
+  });
+}
+
+test('Timu appears when the instance offers it and opens at its own address', async ({ mailbox, page }) => {
+  await offering(page, ['mail', 'calendar', 'contacts']);
+  await page.reload();
   const switcher = await mailbox.sidebarButton('Applications');
-  const probe = page.waitForResponse('**/timu/health');
   await switcher.click();
-  await probe;
   const panel = page.getByRole('dialog', { name: 'Applications' });
+  await expect(panel.getByRole('link', { name: 'Agenda' })).toBeVisible();
   await expect(panel.getByRole('link', { name: 'Timu' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  available = true;
-  await switcher.click();
+  // A link to the chat opens the mail where Timu is not offered.
+  await page.goto('/chat');
+  await expect(page).toHaveURL(/\/$/);
+  await expect(mailbox.list).toBeVisible();
+
+  await offering(page, ['mail', 'calendar', 'contacts', 'timu']);
+  await page.reload();
+  await (await mailbox.sidebarButton('Applications')).click();
   await panel.getByRole('link', { name: 'Timu' }).click();
   await expect(page).toHaveURL(/\/chat(?:\/[\da-f-]+)?$/);
   await page.reload();
@@ -242,6 +257,27 @@ test('Timu appears when its service is available and opens at its own address', 
   await expect(panel.getByRole('link', { name: 'Timu' })).toHaveAttribute('aria-current', 'page');
   await panel.getByRole('link', { name: 'Mail' }).click();
   await expect(mailbox.list).toBeVisible();
+});
+
+test('an instance with Timu alone opens Timu, and never the mail', async ({ mailbox, page }) => {
+  await expect(mailbox.list).toBeVisible();
+  await offering(page, ['timu']);
+  const mail: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.startsWith('/jmap')) {
+      mail.push(request.url());
+    }
+  });
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/chat(?:\/[\da-f-]+)?$/);
+  await expect(page.getByRole('heading', { name: 'Timu' })).toBeVisible();
+  await page.getByRole('button', { name: 'Applications', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Applications' });
+  await expect(panel.getByRole('link', { name: 'Timu' })).toHaveAttribute('aria-current', 'page');
+  for (const other of ['Mail', 'Agenda', 'Contacts']) {
+    await expect(panel.getByRole('link', { name: other })).toHaveCount(0);
+  }
+  expect(mail).toEqual([]);
 });
 
 test('open a Timu discussion with a colleague and find the sent message again', async ({ mailbox, page, isMobile }) => {

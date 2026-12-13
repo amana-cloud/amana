@@ -65,12 +65,12 @@ export const ref = (resultOf: string, name: string, path: string) => ({ resultOf
  * Opens a JMAP session with the signed-in user's token, on one of their mail accounts: their own by
  * default, or a shared one.
  */
-export async function openJmap(auth: AuthSession, openAccountId?: string) {
-  /**
-   * fetch with the access token; a 401 renews it once, then gives up with AuthError, as does the
-   * mail server's 403 (account disabled).
-   */
-  async function authFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
+/**
+ * fetch with the access token; a 401 renews it once, then gives up with AuthError, as does the
+ * mail server's 403 (account disabled).
+ */
+export function authorizedFetch(auth: AuthSession) {
+  return async function authFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set('authorization', await auth.authorization());
     const res = await fetch(url, { ...init, headers });
@@ -87,8 +87,11 @@ export async function openJmap(auth: AuthSession, openAccountId?: string) {
     }
     await auth.renew();
     return authFetch(url, init, false);
-  }
+  };
+}
 
+export async function openJmap(auth: AuthSession, openAccountId?: string) {
+  const authFetch = authorizedFetch(auth);
   const response = await authFetch('/jmap/session');
   if (!response.ok) {
     throw new Error(`JMAP session: ${response.status}`);

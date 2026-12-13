@@ -4,7 +4,7 @@ import type { AppId, AppPage } from './apps';
 import { Reminders } from './calendar/Reminders';
 import { AccountMenu } from './components/AccountMenu';
 import { AppMenu, AppRail } from './components/AppRail';
-import type { MailSource } from './mail/source';
+import type { AccountSource, MailSource } from './mail/source';
 import type { Settings } from './settings';
 import type { Contact, MailAccount } from './types';
 
@@ -25,7 +25,8 @@ export interface TimuFocus {
 
 interface Props {
   app: AppPage;
-  source: MailSource;
+  /** The mail's calendars and address book come with it: absent on an instance without mail. */
+  source: AccountSource & Partial<Pick<MailSource, 'calendars' | 'contacts'>>;
   me: Contact;
   accounts: MailAccount[];
   settings: Settings;
