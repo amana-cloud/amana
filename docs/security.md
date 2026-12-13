@@ -59,7 +59,8 @@ one. A registration identifies a browser profile. Verification by another device
 
 A disabled person's devices are served to no one: their keys are not given out, and nothing is
 sent to them, from the moment the sync service's copy of the directory (at most ten seconds old)
-says so. Each one-time key is handed out once, and is not taken back when the device sends the same
+says so; the other devices are told that the person's devices changed, when disabled and when
+enabled again, so that they ask for them again. Each one-time key is handed out once, and is not taken back when the device sends the same
 upload again.
 
 A new device gets a secret when it is registered, the only time the server gives it; the server
