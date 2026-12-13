@@ -61,12 +61,15 @@ pub(crate) async fn watch_once(devices: &Devices) -> Result<(), String> {
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-    let published: BTreeSet<String> = sqlx::query_scalar("SELECT DISTINCT subject FROM device WHERE keys IS NOT NULL")
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .collect();
+    let published: BTreeSet<String> = sqlx::query_scalar(
+        "SELECT subject FROM device WHERE keys IS NOT NULL
+         UNION SELECT subject FROM cross_signing_key WHERE replaced_at IS NULL",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .collect();
     let now_enabled = enabled(published.iter().cloned().collect()).await?;
     let seen_disabled: BTreeSet<String> = sqlx::query_scalar("SELECT subject FROM disabled_account")
         .fetch_all(&mut *tx)

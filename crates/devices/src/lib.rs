@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub use sqlx::PgPool;
 
 mod accounts;
+mod cross_signing;
 mod crypto;
 mod secret;
 mod to_device;
@@ -26,6 +27,23 @@ mod to_device;
 /// Inserted by the host after it authenticates the enabled account.
 #[derive(Clone)]
 pub struct Subject(pub String);
+
+/// What the identity provider says of a password given for an account (its subject).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordCheck {
+    /// The account's password.
+    Right,
+    /// Not its password, or not an account that may sign in.
+    Wrong,
+    /// The provider takes no password from Amana: the person cannot prove it so.
+    NotOffered,
+    /// The provider did not answer: try again later.
+    Unavailable,
+}
+
+/// Checks a password for an account (its subject), as the host can.
+pub type CheckPassword =
+    Arc<dyn Fn(String, String) -> Pin<Box<dyn Future<Output = PasswordCheck> + Send>> + Send + Sync>;
 
 /// Of these accounts (their subjects), those enabled, as the host knows them; an error when it
 /// cannot tell.
@@ -37,12 +55,18 @@ pub type Enabled =
 pub struct Crypto {
     pub server_name: String,
     pub enabled: Enabled,
+    /// How the person proves they are there, their password checked, before replacing their
+    /// account's cross-signing keys; without it, the keys are never replaced.
+    pub check_password: Option<CheckPassword>,
 }
 
 /// The account's devices. With crypto, also their crypto identity, the publication of their keys,
 /// and the messages between them.
 pub fn router(db: PgPool, crypto: Option<Crypto>) -> Router {
-    let (server_name, enabled) = crypto.map(|c| (c.server_name, c.enabled)).unzip();
+    let (server_name, enabled, check_password) = match crypto {
+        Some(c) => (Some(c.server_name), Some(c.enabled), c.check_password),
+        None => (None, None, None),
+    };
     let crypto = server_name.is_some();
     let router = Router::new().route("/devices", get(list)).route("/devices/{id}", put(register).delete(forget));
     let router = if crypto {
@@ -50,6 +74,8 @@ pub fn router(db: PgPool, crypto: Option<Crypto>) -> Router {
             .route("/crypto", get(identity))
             .route("/crypto/keys/query", post(crypto::query))
             .route("/crypto/keys/claim", post(crypto::claim))
+            .route("/crypto/keys/device_signing/upload", post(cross_signing::upload_signing_keys))
+            .route("/crypto/keys/signatures/upload", post(cross_signing::upload_signatures))
             .route("/crypto/sendToDevice/{kind}/{txn}", put(to_device::send))
             .route("/devices/{id}/sync", get(to_device::sync))
             .route("/devices/{id}/keys", put(publish_keys))
@@ -60,7 +86,7 @@ pub fn router(db: PgPool, crypto: Option<Crypto>) -> Router {
         to_device::expire(db.clone());
         to_device::Wake::listen(db.clone())
     });
-    let devices = Devices { db, server_name: server_name.unwrap_or_default(), wake, enabled };
+    let devices = Devices { db, server_name: server_name.unwrap_or_default(), wake, enabled, check_password };
     if crypto {
         accounts::watch(devices.clone());
     }
@@ -75,6 +101,7 @@ struct Devices {
     wake: Option<to_device::Wake>,
     /// Who is enabled; with crypto only.
     enabled: Option<Enabled>,
+    check_password: Option<CheckPassword>,
 }
 
 /// Of these accounts, those enabled: a disabled person's devices are served to no one.
@@ -500,7 +527,15 @@ mod tests {
 
     /// The same, with crypto under this server name, as `test_enabled` says who is enabled.
     fn app_named(db: PgPool, server_name: &str) -> Router {
-        let crypto = Crypto { server_name: server_name.to_owned(), enabled: test_enabled() };
+        // Every account's password is "right".
+        let check_password: CheckPassword = Arc::new(|_subject: String, password: String| {
+            Box::pin(async move { if password == "right" { PasswordCheck::Right } else { PasswordCheck::Wrong } })
+        });
+        let crypto = Crypto {
+            server_name: server_name.to_owned(),
+            enabled: test_enabled(),
+            check_password: Some(check_password),
+        };
         with_subject(router(db, Some(crypto)))
     }
 
@@ -822,8 +857,13 @@ mod tests {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
         amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
-        let devices =
-            Devices { db: db.clone(), server_name: "first.test".into(), wake: None, enabled: Some(test_enabled()) };
+        let devices = Devices {
+            db: db.clone(),
+            server_name: "first.test".into(),
+            wake: None,
+            enabled: Some(test_enabled()),
+            check_password: None,
+        };
         let (wes_device, pat_device) = ("b2c3d4e5-1111-4f4f-8a8a-000000000001", "b2c3d4e5-2222-4f4f-8a8a-000000000002");
         let (wes, _) = enroll_with_keys(&app, "wes", wes_device, 1).await;
         let (_, pat_secret) = enroll_with_keys(&app, "pat", pat_device, 1).await;
@@ -1016,6 +1056,272 @@ mod tests {
         .await;
         assert!(heard.is_ok(), "the device waited on");
         assert!(claiming.await.unwrap().1["one_time_keys"][&user][device].is_object());
+    }
+
+    /// The Ed25519 key pair made of `byte`.
+    fn pair(byte: u8) -> ring::signature::Ed25519KeyPair {
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&[byte; 32]).unwrap()
+    }
+
+    /// The signature of the key pair made of `byte` on a key, as Matrix signs JSON.
+    fn sign(byte: u8, key: &Value) -> String {
+        let mut signed = key.clone();
+        let fields = signed.as_object_mut().unwrap();
+        fields.remove("signatures");
+        fields.remove("unsigned");
+        STANDARD_NO_PAD.encode(pair(byte).sign(signed.to_string().as_bytes()).as_ref())
+    }
+
+    /// A cross-signing key of `user` for `usage`, of the key pair made of `byte`.
+    fn signing_key(user: &str, usage: &str, byte: u8) -> (String, Value) {
+        use ring::signature::KeyPair;
+        let public = STANDARD_NO_PAD.encode(pair(byte).public_key().as_ref());
+        let key = json!({ "user_id": user, "usage": [usage], "keys": { format!("ed25519:{public}"): &public } });
+        (public, key)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn an_account_s_cross_signing_keys_are_made_freely_and_replaced_after_a_recent_sign_in() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let device = "f6a7b8c9-1111-4f4f-8a8a-000000000001";
+        let (ines, _) = enroll_with_keys(&app, "ines", device, 1).await;
+        let (jon, _) = enroll_with_keys(&app, "jon", "f6a7b8c9-2222-4f4f-8a8a-000000000002", 1).await;
+        let upload = "/crypto/keys/device_signing/upload";
+        let keys = |byte: u8| {
+            let (master_public, master) = signing_key(&ines, "master", byte);
+            let (_, self_signing) = signing_key(&ines, "self_signing", byte + 1);
+            let (_, user_signing) = signing_key(&ines, "user_signing", byte + 2);
+            (
+                master_public,
+                json!({ "master_key": master, "self_signing_key": self_signing, "user_signing_key": user_signing }),
+            )
+        };
+        let (first_master, first) = keys(10);
+        // Made the first time with no recent sign-in, and sent again unchanged.
+        assert_eq!(request(&app, "POST", upload, "ines", first.clone()).await.0, StatusCode::OK);
+        assert_eq!(request(&app, "POST", upload, "ines", first.clone()).await.0, StatusCode::OK);
+        // Another person's keys, or keys of the wrong usage, are refused.
+        let (_, theirs) = signing_key(&jon, "master", 40);
+        let (status, _) = request(&app, "POST", upload, "ines", json!({ "master_key": theirs })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        // Served: master and self-signing keys to anyone, the user-signing key to its account only.
+        let query = json!({ "device_keys": { &ines: [] } });
+        let (_, seen) = request(&app, "POST", "/crypto/keys/query", "jon", query.clone()).await;
+        assert_eq!(seen["master_keys"][&ines], first["master_key"]);
+        assert_eq!(seen["self_signing_keys"][&ines], first["self_signing_key"]);
+        assert_eq!(seen["user_signing_keys"], json!({}));
+        let (_, own) = request(&app, "POST", "/crypto/keys/query", "ines", query.clone()).await;
+        assert_eq!(own["user_signing_keys"][&ines], first["user_signing_key"]);
+        // Replaced: only with the account's password.
+        let (second_master, second) = keys(20);
+        let with_password = |password: &str| {
+            let mut upload = second.clone();
+            upload["auth"] = json!({ "type": "m.login.password", "password": password });
+            upload
+        };
+        for (upload_body, reason) in [(second.clone(), "password-needed"), (with_password("wrong"), "password-wrong")] {
+            let (status, refusal) = request(&app, "POST", upload, "ines", upload_body).await;
+            assert_eq!((status, &refusal["reason"]), (StatusCode::CONFLICT, &json!(reason)));
+        }
+        let (_, still) = request(&app, "POST", "/crypto/keys/query", "jon", query.clone()).await;
+        assert_eq!(still["master_keys"][&ines]["keys"][format!("ed25519:{first_master}")], json!(first_master));
+        let since: i64 =
+            sqlx::query_scalar("SELECT coalesce(max(stream), 0) FROM device_list_change").fetch_one(&db).await.unwrap();
+        assert_eq!(request(&app, "POST", upload, "ines", with_password("right")).await.0, StatusCode::OK);
+        let (_, now) = request(&app, "POST", "/crypto/keys/query", "jon", query.clone()).await;
+        assert_eq!(now["master_keys"][&ines]["keys"][format!("ed25519:{second_master}")], json!(second_master));
+        // The others hear the account's keys changed; the replaced ones are kept.
+        let heard: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM device_list_change WHERE stream > $1 AND user_id = $2")
+                .bind(since)
+                .bind(&ines)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(heard, 1);
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM cross_signing_key WHERE subject = 'ines'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(kept, 6);
+        // A new master key keeping the old signing keys signs nothing current.
+        let (_, third) = keys(30);
+        let alone =
+            json!({ "master_key": third["master_key"], "auth": { "type": "m.login.password", "password": "right" } });
+        assert_eq!(request(&app, "POST", upload, "ines", alone).await.0, StatusCode::BAD_REQUEST);
+        // A disabled person's keys are served to no one.
+        let (off, _) = enroll_with_keys(&app, "off-kim", "f6a7b8c9-3333-4f4f-8a8a-000000000003", 1).await;
+        let (_, off_master) = signing_key(&off, "master", 50);
+        request(&app, "POST", upload, "off-kim", json!({ "master_key": off_master })).await;
+        let (_, none) =
+            request(&app, "POST", "/crypto/keys/query", "jon", json!({ "device_keys": { &off: [] } })).await;
+        assert_eq!(none["master_keys"], json!({}));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn passwords_given_to_replace_an_account_s_keys_are_a_few_in_a_quarter_of_an_hour() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let user = request(&app, "GET", "/crypto", "pia", Value::Null).await.1["user_id"].as_str().unwrap().to_owned();
+        let upload = "/crypto/keys/device_signing/upload";
+        let keys = |byte: u8, password: &str| {
+            let (_, master) = signing_key(&user, "master", byte);
+            let (_, self_signing) = signing_key(&user, "self_signing", byte + 1);
+            let (_, user_signing) = signing_key(&user, "user_signing", byte + 2);
+            json!({
+                "master_key": master, "self_signing_key": self_signing, "user_signing_key": user_signing,
+                "auth": { "type": "m.login.password", "password": password },
+            })
+        };
+        assert_eq!(request(&app, "POST", upload, "pia", keys(110, "")).await.0, StatusCode::OK);
+        // Five at once: each counted before it is checked.
+        let wrong: Vec<_> = (0..5)
+            .map(|_| {
+                let (app, body) = (app.clone(), keys(120, "wrong"));
+                tokio::spawn(async move { request(&app, "POST", upload, "pia", body).await.0 })
+            })
+            .collect();
+        for status in wrong {
+            assert_eq!(status.await.unwrap(), StatusCode::CONFLICT);
+        }
+        // Then not even the right one.
+        assert_eq!(request(&app, "POST", upload, "pia", keys(120, "right")).await.0, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn the_others_hear_when_a_person_with_cross_signing_keys_alone_is_disabled() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let devices = Devices {
+            db: db.clone(),
+            server_name: "first.test".into(),
+            wake: None,
+            enabled: Some(test_enabled()),
+            check_password: None,
+        };
+        let user = request(&app, "GET", "/crypto", "olga", Value::Null).await.1["user_id"].as_str().unwrap().to_owned();
+        let (_, master) = signing_key(&user, "master", 80);
+        let upload = "/crypto/keys/device_signing/upload";
+        assert_eq!(request(&app, "POST", upload, "olga", json!({ "master_key": master })).await.0, StatusCode::OK);
+        DISABLED.lock().unwrap().insert("olga".to_owned());
+        accounts::watch_once(&devices).await.unwrap();
+        // Seen disabled, which records a change for the others (counted elsewhere: another test
+        // drops old changes).
+        let seen: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM disabled_account WHERE subject = 'olga')")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert!(seen);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn signatures_go_with_the_keys_they_sign_and_another_s_only_to_its_signer() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let device = "a7b8c9d0-1111-4f4f-8a8a-000000000001";
+        let (lea, lea_secret) = enroll_with_keys(&app, "leane", device, 1).await;
+        let other = "a7b8c9d0-4444-4f4f-8a8a-000000000004";
+        let (_, other_secret) = enroll_with_keys(&app, "leane", other, 1).await;
+        let (max, _) = enroll_with_keys(&app, "max", "a7b8c9d0-2222-4f4f-8a8a-000000000002", 1).await;
+        let noe_device = "a7b8c9d0-3333-4f4f-8a8a-000000000003";
+        let (_, noe_secret) = enroll_with_keys(&app, "noe", noe_device, 1).await;
+        let signing = "/crypto/keys/device_signing/upload";
+        let (_, lea_master) = signing_key(&lea, "master", 60);
+        let (lea_ssk, lea_self_signing) = signing_key(&lea, "self_signing", 61);
+        let (lea_usk, lea_user_signing) = signing_key(&lea, "user_signing", 62);
+        let made = json!({ "master_key": lea_master, "self_signing_key": lea_self_signing, "user_signing_key": lea_user_signing });
+        request(&app, "POST", signing, "leane", made).await;
+        let (max_public, max_master) = signing_key(&max, "master", 70);
+        request(&app, "POST", signing, "max", json!({ "master_key": max_master })).await;
+        // Where Léane's other device and Noé's device are in their syncs.
+        let position = |of: &str, id: &str, secret: &str| {
+            let (app, of, id, secret) = (app.clone(), of.to_owned(), id.to_owned(), secret.to_owned());
+            async move {
+                let (_, got) =
+                    request_as(&app, "GET", &format!("/devices/{id}/sync"), &of, Some((&id, &secret)), Value::Null)
+                        .await;
+                got["next_batch"].as_str().unwrap().to_owned()
+            }
+        };
+        let changed_since = |of: &str, id: &str, secret: &str, since: String| {
+            let (app, of, id, secret) = (app.clone(), of.to_owned(), id.to_owned(), secret.to_owned());
+            async move {
+                let path = format!("/devices/{id}/sync?since={since}");
+                let (_, got) = request_as(&app, "GET", &path, &of, Some((&id, &secret)), Value::Null).await;
+                got["device_lists"]["changed"].clone()
+            }
+        };
+        let lea_since = position("leane", other, &other_secret).await;
+        let noe_since = position("noe", noe_device, &noe_secret).await;
+        // Léane signs her device with her self-signing key, and Max's identity with her user-signing key.
+        let query = |of: &str| json!({ "device_keys": { of: [] } });
+        let (_, found) = request(&app, "POST", "/crypto/keys/query", "leane", query(&lea)).await;
+        let mut her_device = found["device_keys"][&lea][device].clone();
+        let by_her_ssk = sign(61, &her_device);
+        her_device["signatures"][&lea][format!("ed25519:{lea_ssk}")] = json!(by_her_ssk);
+        let mut his_master = max_master.clone();
+        let by_her_usk = sign(62, &max_master);
+        his_master["signatures"] = json!({ &lea: { format!("ed25519:{lea_usk}"): by_her_usk } });
+        // Her device signed with her user-signing key: not the key for it.
+        let mut wrong_signer = found["device_keys"][&lea][device].clone();
+        wrong_signer["signatures"][&lea][format!("ed25519:{lea_usk}")] = json!(sign(62, &wrong_signer));
+        // Or by the right key's ID, but not made by it.
+        let mut forged_signature = found["device_keys"][&lea][device].clone();
+        forged_signature["signatures"][&lea][format!("ed25519:{lea_ssk}")] = json!(sign(99, &forged_signature));
+        let mut forged = max_master.clone();
+        forged["keys"] = json!({ "ed25519:other": "other" });
+        let his_master_again = his_master.clone();
+        let signatures = json!({
+            &lea: { device: her_device },
+            &max: { &max_public: his_master },
+            "@nobody:first.test": { "x": {} },
+        });
+        let (status, answer) = request(&app, "POST", "/crypto/keys/signatures/upload", "leane", signatures).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(answer["failures"]["@nobody:first.test"]["x"]["errcode"], json!("M_NOT_FOUND"));
+        let not_made = json!({ &lea: { device: forged_signature } });
+        let (_, not_made) = request(&app, "POST", "/crypto/keys/signatures/upload", "leane", not_made).await;
+        assert_eq!(not_made["failures"][&lea][device]["errcode"], json!("M_INVALID_SIGNATURE"));
+        let bad = json!({ &max: { &max_public: forged }, &lea: { device: wrong_signer } });
+        let (_, refused) = request(&app, "POST", "/crypto/keys/signatures/upload", "leane", bad).await;
+        assert_eq!(refused["failures"][&max][&max_public]["errcode"], json!("M_INVALID_SIGNATURE"));
+        assert_eq!(refused["failures"][&lea][device]["errcode"], json!("M_INVALID_SIGNATURE"));
+        // Léane's other device hears that Max's identity changed for her; Noé does not.
+        let heard = changed_since("leane", other, &other_secret, lea_since).await;
+        assert!(heard.as_array().unwrap().contains(&json!(max)), "{heard}");
+        let not_heard = changed_since("noe", noe_device, &noe_secret, noe_since).await;
+        assert!(!not_heard.as_array().unwrap().contains(&json!(max)), "{not_heard}");
+        // Her device's signature goes to anyone; hers on Max's identity to her alone.
+        let (_, by_noe) = request(&app, "POST", "/crypto/keys/query", "noe", query(&lea)).await;
+        assert_eq!(
+            by_noe["device_keys"][&lea][device]["signatures"][&lea][format!("ed25519:{lea_ssk}")],
+            json!(by_her_ssk)
+        );
+        let (_, by_lea) = request(&app, "POST", "/crypto/keys/query", "leane", query(&max)).await;
+        assert_eq!(by_lea["master_keys"][&max]["signatures"][&lea][format!("ed25519:{lea_usk}")], json!(by_her_usk));
+        let (_, by_other) = request(&app, "POST", "/crypto/keys/query", "noe", query(&max)).await;
+        assert!(by_other["master_keys"][&max].get("signatures").is_none_or(|s| s.get(&lea).is_none()), "{by_other}");
+        // The device publishing its keys again keeps its account's signature on them.
+        let path = format!("/devices/{device}/keys");
+        let as_device = Some((device, lea_secret.as_str()));
+        assert_eq!(request_as(&app, "PUT", &path, "leane", as_device, upload(&lea, device, 0)).await.0, StatusCode::OK);
+        let (_, again) = request(&app, "POST", "/crypto/keys/query", "noe", query(&lea)).await;
+        assert!(again["device_keys"][&lea][device]["signatures"][&lea].get(format!("ed25519:{lea_ssk}")).is_some());
+        // The same signatures sent again record no change.
+        let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM device_list_change WHERE user_id = $1");
+        let before = count().bind(&max).fetch_one(&db).await.unwrap();
+        let again = json!({ &max: { &max_public: his_master_again } });
+        request(&app, "POST", "/crypto/keys/signatures/upload", "leane", again).await;
+        assert_eq!(count().bind(&max).fetch_one(&db).await.unwrap(), before);
     }
 
     #[tokio::test]
