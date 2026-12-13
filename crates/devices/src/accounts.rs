@@ -52,21 +52,22 @@ pub(crate) fn watch(devices: Devices) {
 /// last one.
 pub(crate) async fn watch_once(devices: &Devices) -> Result<(), String> {
     let Some(enabled) = &devices.enabled else { return Ok(()) };
-    let published: BTreeSet<String> = sqlx::query_scalar("SELECT DISTINCT subject FROM device WHERE keys IS NOT NULL")
-        .fetch_all(&devices.db)
-        .await
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .collect();
-    // Asked before the round's lock: the identity provider may take its time.
-    let now_enabled = enabled(published.iter().cloned().collect()).await?;
     let name = server_name(devices).await.map_err(|status| format!("server name: {status}"))?;
     let mut tx = devices.db.begin().await.map_err(|e| e.to_string())?;
+    // Who is published and enabled, read once the round holds the lock: a round that read them
+    // before another took it would undo what that one recorded.
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(ROUND_LOCK)
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+    let published: BTreeSet<String> = sqlx::query_scalar("SELECT DISTINCT subject FROM device WHERE keys IS NOT NULL")
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .collect();
+    let now_enabled = enabled(published.iter().cloned().collect()).await?;
     let seen_disabled: BTreeSet<String> = sqlx::query_scalar("SELECT subject FROM disabled_account")
         .fetch_all(&mut *tx)
         .await
