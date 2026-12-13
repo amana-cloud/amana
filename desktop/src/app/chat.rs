@@ -5,9 +5,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use amana_desktop::core::events::{self, Event};
 use amana_desktop::core::http::{Error, Server};
 use amana_desktop::core::session::Session;
-use amana_desktop::core::timu::{Attachment, Conversation, MAX_FILE_SIZE, Message, NewMessage, Page, People, Timu};
+use amana_desktop::core::timu::{
+    Attachment, Conversation, MAX_FILE_SIZE, Message, NewMessage, Page, People, Timu, Unread,
+};
 
 /// Why Timu could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +46,17 @@ pub struct Opened {
 /// What the screens ask of Timu. Every call blocks.
 pub trait Chat: Send + Sync + 'static {
     fn open(&self) -> Result<Opened, ChatFailure>;
+    /// The person's conversations, read again.
+    fn conversations(&self) -> Result<Vec<Conversation>, ChatFailure>;
+    /// The conversations with unread messages.
+    fn unread(&self) -> Result<Vec<Unread>, ChatFailure>;
+    /// Everything of the conversation up to `message` is read.
+    fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
+    /// Timu's changes as they happen, each given to `on_event`, a `Resync`
+    /// first once the stream is open: what changed before it was never told.
+    /// Returns when the stream ends, as the server ends it every few minutes,
+    /// or when `on_event` returns false.
+    fn listen(&self, on_event: &mut dyn FnMut(Event) -> bool) -> Result<(), ChatFailure>;
     /// The newest messages of a conversation, or those before `before`.
     fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure>;
     /// Sends a message to the conversation; the message as Timu kept it.
@@ -80,6 +94,29 @@ impl Chat for Live {
         let people = self.session.call(|token| self.timu.people(token)).map_err(failed)?;
         let conversations = self.session.call(|token| self.timu.conversations(token)).map_err(failed)?;
         Ok(Opened { me, people, conversations })
+    }
+
+    fn conversations(&self) -> Result<Vec<Conversation>, ChatFailure> {
+        self.session.call(|token| self.timu.conversations(token)).map_err(failed)
+    }
+
+    fn unread(&self) -> Result<Vec<Unread>, ChatFailure> {
+        self.session.call(|token| self.timu.unread(token)).map_err(failed)
+    }
+
+    fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.mark_read(token, conversation, message)).map_err(failed)
+    }
+
+    fn listen(&self, on_event: &mut dyn FnMut(Event) -> bool) -> Result<(), ChatFailure> {
+        let stream = self.session.call(|token| self.timu.events(token)).map_err(failed)?;
+        if !on_event(Event::Resync) {
+            return Ok(());
+        }
+        events::read(stream, on_event).map_err(|error| {
+            log::info!("Timu: the event stream broke: {error}");
+            ChatFailure::Unavailable
+        })
     }
 
     fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {

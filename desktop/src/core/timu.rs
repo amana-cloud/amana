@@ -35,6 +35,9 @@ pub struct Conversation {
     pub visibility: Visibility,
     /// The members' subjects, the person included.
     pub members: Vec<String>,
+    /// The person hears nothing of it: only what names them counts as unread.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 impl Conversation {
@@ -460,6 +463,7 @@ mod tests {
             name: name.map(Into::into),
             visibility: Visibility::Private,
             members: members.iter().map(|&member| member.into()).collect(),
+            muted: false,
         }
     }
 

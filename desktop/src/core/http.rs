@@ -129,8 +129,11 @@ impl Server {
             .header("Authorization", format!("Bearer {token}"))
             .header("Accept", "text/event-stream")
             .config()
-            // The stream ends on its own after a while; nothing to time out.
+            // The stream ends on its own after a while: no limit on the whole of it.
             .timeout_global(None)
+            // But the server writes at least every 20 seconds: silent for two of
+            // those, the stream is taken as dead, as the web client takes it.
+            .timeout_per_read(Some(Duration::from_secs(45)))
             .build()
             .call()
             .map_err(|error| Error::Network(error.to_string()))?;

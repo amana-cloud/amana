@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use amana_desktop::core::timu::{Conversation, MAX_FILES, Message, NewMessage, Page, People, Visibility};
+use amana_desktop::core::events::Event;
+use amana_desktop::core::timu::{Conversation, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility};
 use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
 
@@ -19,6 +20,7 @@ use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voi
 use super::files::Picker;
 use super::i18n::{Lang, Texts};
 use super::icons::Svg;
+use super::live::{self, Change};
 use super::microphone::{Microphone, Recording};
 use super::thread::Messages;
 
@@ -83,6 +85,35 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let recording = use_hook(|| Rc::new(RefCell::new(None::<Box<dyn Recording>>)));
     // Conversations whose message goes once their voice message is sent to Timu.
     let mut send_when_ready = use_signal(HashSet::<String>::new);
+    // The conversations with unread messages, and the latest message marked
+    // read in each conversation.
+    let mut unread = use_signal(Vec::<Unread>::new);
+    let mut marked = use_signal(HashMap::<String, String>::new);
+    // Which reading again of the list, and of the unread counts, is the
+    // current one: a later one makes the earlier ones' answers stale.
+    let mut listing = use_signal(|| 0_u32);
+    let mut counting = use_signal(|| 0_u32);
+    // The conversations whose newest messages are being read again, and those
+    // that changed meanwhile, to read once more.
+    let mut refreshing = use_signal(HashSet::<String>::new);
+    let mut changed_again = use_signal(HashSet::<String>::new);
+
+    // Reads again which conversations have unread messages.
+    let refresh_unread = use_callback({
+        let chat = chat.clone();
+        move |()| {
+            let mine = counting() + 1;
+            counting.set(mine);
+            let chat = chat.clone();
+            spawn(async move {
+                match off_thread(move || chat.unread()).await {
+                    Ok(counts) if counting() == mine => unread.set(counts),
+                    Ok(_) | Err(ChatFailure::Unavailable) => {}
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                }
+            });
+        }
+    });
 
     let open = use_callback({
         let chat = chat.clone();
@@ -91,7 +122,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             let chat = chat.clone();
             spawn(async move {
                 match off_thread(move || chat.open()).await {
-                    Ok(it) => opened.set(Load::Ready(it)),
+                    Ok(it) => {
+                        opened.set(Load::Ready(it));
+                        refresh_unread.call(());
+                    }
                     Err(ChatFailure::SessionOver) => on_session_over.call(()),
                     Err(ChatFailure::Unavailable) => opened.set(Load::Failed),
                 }
@@ -99,6 +133,141 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
     use_hook(move || open.call(()));
+
+    // Reads the person's conversations again; the one open closes if they
+    // are no longer in it.
+    let refresh_list = use_callback({
+        let chat = chat.clone();
+        move |()| {
+            let mine = listing() + 1;
+            listing.set(mine);
+            let chat = chat.clone();
+            spawn(async move {
+                match off_thread(move || chat.conversations()).await {
+                    Ok(conversations) if listing() == mine => {
+                        let Load::Ready(it) = &mut *opened.write() else { return };
+                        if let Some(id) = selected()
+                            && !conversations.iter().any(|conversation| conversation.id == id)
+                        {
+                            selected.set(None);
+                        }
+                        it.conversations = conversations;
+                    }
+                    Ok(_) | Err(ChatFailure::Unavailable) => {}
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                }
+            });
+        }
+    });
+
+    // What is shown of a conversation is read, up to its latest message.
+    let seen = use_callback({
+        let chat = chat.clone();
+        move |(conversation, message): (String, String)| {
+            if marked().get(&conversation) == Some(&message) {
+                return;
+            }
+            marked.write().insert(conversation.clone(), message.clone());
+            let chat = chat.clone();
+            spawn(async move {
+                let asked = conversation.clone();
+                match off_thread(move || chat.mark_read(&asked, &message)).await {
+                    Ok(()) => unread.write().retain(|counts| counts.conversation_id != conversation),
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    // Marked again with the next message shown.
+                    Err(ChatFailure::Unavailable) => {
+                        marked.write().remove(&conversation);
+                    }
+                }
+            });
+        }
+    });
+
+    // Reads the newest messages of the conversation open again, and puts them
+    // in what is shown: new ones, and those that changed.
+    let refresh_thread = use_callback({
+        let chat = chat.clone();
+        move |conversation: String| {
+            if !matches!(&*thread.peek(), Load::Ready(shown) if shown.conversation == conversation) {
+                return;
+            }
+            // One reading at a time: a change meanwhile makes another once it is done.
+            if !refreshing.write().insert(conversation.clone()) {
+                changed_again.write().insert(conversation);
+                return;
+            }
+            let chat = chat.clone();
+            spawn(async move {
+                loop {
+                    let (chat, asked) = (chat.clone(), conversation.clone());
+                    match off_thread(move || chat.messages(&asked, None)).await {
+                        Ok(page) => {
+                            let mut latest = None;
+                            if let Load::Ready(shown) = &mut *thread.write()
+                                && shown.conversation == conversation
+                            {
+                                merge(shown, page);
+                                latest = shown.messages.last().map(|message| message.id.clone());
+                            }
+                            if let Some(latest) = latest {
+                                seen.call((conversation.clone(), latest));
+                            }
+                        }
+                        Err(ChatFailure::SessionOver) => {
+                            refreshing.write().remove(&conversation);
+                            return on_session_over.call(());
+                        }
+                        // What is shown stays; the next change reads it again.
+                        Err(ChatFailure::Unavailable) => {}
+                    }
+                    if !changed_again.write().remove(&conversation) {
+                        break;
+                    }
+                }
+                refreshing.write().remove(&conversation);
+            });
+        }
+    });
+
+    // What changed in Timu makes stale what shows it: read again.
+    let on_change = use_callback(move |change: Change| match change {
+        Change::Event(Event::Message { conversation, .. }) => {
+            let known =
+                matches!(&*opened.peek(), Load::Ready(it) if it.conversations.iter().any(|c| c.id == conversation));
+            if !known {
+                refresh_list.call(());
+            }
+            refresh_thread.call(conversation);
+            refresh_unread.call(());
+        }
+        Change::Event(Event::Reaction { conversation, .. }) => refresh_thread.call(conversation),
+        Change::Event(Event::Conversation { .. }) => refresh_list.call(()),
+        Change::Event(Event::Read { .. }) => refresh_unread.call(()),
+        Change::Event(Event::Resync) => {
+            refresh_list.call(());
+            refresh_unread.call(());
+            if let Some(conversation) = selected() {
+                refresh_thread.call(conversation);
+            }
+        }
+        Change::Event(Event::Call { .. } | Event::Typing { .. }) => {}
+        Change::Fallback => {
+            refresh_list.call(());
+            refresh_unread.call(());
+        }
+        Change::SessionOver => on_session_over.call(()),
+    });
+    use_hook({
+        let chat = chat.clone();
+        move || {
+            let mut changes = live::listen(chat);
+            spawn(async move {
+                while let Ok(change) = changes.recv().await {
+                    on_change.call(change);
+                }
+            });
+        }
+    });
 
     // Reads the newest messages of a conversation, or those before the oldest shown.
     let read = use_callback({
@@ -141,13 +310,18 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         all.extend(shown.messages);
                         thread.set(Load::Ready(Thread { messages: all, older: more, loading_older: false, ..shown }));
                     }
-                    (Ok(Page { messages, older: more }), None) => thread.set(Load::Ready(Thread {
-                        conversation,
-                        messages,
-                        older: more,
-                        loading_older: false,
-                        older_failed: false,
-                    })),
+                    (Ok(Page { messages, older: more }), None) => {
+                        if let Some(latest) = messages.last() {
+                            seen.call((conversation.clone(), latest.id.clone()));
+                        }
+                        thread.set(Load::Ready(Thread {
+                            conversation,
+                            messages,
+                            older: more,
+                            loading_older: false,
+                            older_failed: false,
+                        }));
+                    }
                     // What was read stays: the older ones are asked again from there.
                     (Err(_), Some(shown)) => {
                         thread.set(Load::Ready(Thread { loading_older: false, older_failed: true, ..shown }))
@@ -444,6 +618,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                                                 me: it.me.clone(),
                                                 people: it.people.clone(),
                                                 current: selected().as_deref() == Some(conversation.id.as_str()),
+                                                unread: shown_unread(&unread(), conversation, selected().as_deref()),
                                                 on_choose: move |id| choose.call(id),
                                             }
                                         }
@@ -672,13 +847,15 @@ fn ConversationRow(
     me: String,
     people: People,
     current: bool,
+    unread: Option<Unread>,
     on_choose: EventHandler<String>,
 ) -> Element {
+    let t = use_context::<Lang>().texts();
     let title = conversation.title(&me, &people);
     let id = conversation.id.clone();
     rsx! {
         button {
-            class: "conversation",
+            class: if unread.is_some() { "conversation has-unread" } else { "conversation" },
             "data-conversation": "{conversation.id}",
             "aria-current": if current { "page" } else { "false" },
             onclick: move |_| on_choose.call(id.clone()),
@@ -690,6 +867,55 @@ fn ConversationRow(
                 Avatar { name: people.name(conversation.peer(&me)).to_owned(), seed: people.username(conversation.peer(&me)).to_owned(), size: 22 }
             }
             span { class: "conversation-name", {title} }
+            if let Some(counts) = &unread {
+                // Mentions first: they are what the person is waited for.
+                if counts.mentions > 0 {
+                    b { class: "unread unread-mention", "aria-label": (t.unread_mentions)(counts.mentions),
+                        "@{counts.mentions}"
+                    }
+                } else {
+                    b { class: "unread", "aria-label": (t.unread_count)(counts.unread), "{counts.unread}" }
+                }
+            }
+        }
+    }
+}
+
+/// What the list shows unread of a conversation: nothing of the one open,
+/// and only the mentions of one muted.
+fn shown_unread(unread: &[Unread], conversation: &Conversation, open: Option<&str>) -> Option<Unread> {
+    if open == Some(conversation.id.as_str()) {
+        return None;
+    }
+    unread
+        .iter()
+        .find(|counts| counts.conversation_id == conversation.id)
+        .filter(
+            |counts| if conversation.muted { counts.mentions > 0 } else { counts.unread > 0 || counts.mentions > 0 },
+        )
+        .cloned()
+}
+
+/// Puts the newest messages of a conversation, read again, in what is shown
+/// of it: those shown from the oldest of the page on give way to the page,
+/// with the messages that came and the changes to the others. A page that
+/// does not reach what is shown, after a long time away, starts it again.
+fn merge(shown: &mut Thread, page: Page) {
+    let first = page.messages.first().map(|message| message.id.as_str());
+    match first.and_then(|first| shown.messages.iter().position(|message| message.id == first)) {
+        Some(from) => {
+            shown.messages.truncate(from);
+            shown.messages.extend(page.messages);
+        }
+        // Every message there is, or none: nothing shown before them.
+        None if !page.older => {
+            shown.messages = page.messages;
+            shown.older = false;
+        }
+        None => {
+            shown.messages = page.messages;
+            shown.older = true;
+            shown.older_failed = false;
         }
     }
 }
@@ -702,5 +928,81 @@ fn subtitle(t: &Texts, conversation: &Conversation, me: &str, people: &People) -
         (Some(_), Visibility::Private) => t.private_channel.to_owned(),
         (None, _) if conversation.is_group() => (t.member_count)(conversation.members.len()),
         (None, _) => format!("@{}", people.username(conversation.peer(me))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use amana_desktop::core::timu::{Conversation, Kind, Message, Page, Unread, Visibility};
+
+    use super::{Thread, merge, shown_unread};
+
+    fn message(id: &str, body: &str) -> Message {
+        Message {
+            id: id.into(),
+            author_subject: "u1".into(),
+            body: body.into(),
+            created_at_ms: 0,
+            reply_count: 0,
+            last_reply_at_ms: None,
+            quote: None,
+            reactions: vec![],
+            attachments: vec![],
+        }
+    }
+
+    fn thread(ids: &[&str], older: bool) -> Thread {
+        Thread {
+            conversation: "c1".into(),
+            messages: ids.iter().map(|id| message(id, "")).collect(),
+            older,
+            loading_older: false,
+            older_failed: false,
+        }
+    }
+
+    fn ids(thread: &Thread) -> Vec<&str> {
+        thread.messages.iter().map(|message| message.id.as_str()).collect()
+    }
+
+    #[test]
+    fn adds_what_came_and_keeps_the_older_messages_read() {
+        let mut shown = thread(&["m1", "m2", "m3", "m4"], true);
+        merge(&mut shown, Page { messages: vec![message("m3", "changed"), message("m5", "")], older: true });
+        assert_eq!(ids(&shown), ["m1", "m2", "m3", "m5"]);
+        assert_eq!(shown.messages[2].body, "changed");
+        assert!(shown.older);
+    }
+
+    #[test]
+    fn starts_again_from_a_page_that_does_not_reach_what_is_shown() {
+        let mut shown = thread(&["m1", "m2"], false);
+        merge(&mut shown, Page { messages: vec![message("m80", ""), message("m81", "")], older: true });
+        assert_eq!(ids(&shown), ["m80", "m81"]);
+        assert!(shown.older);
+
+        let mut shown = thread(&[], false);
+        merge(&mut shown, Page { messages: vec![message("m1", "")], older: false });
+        assert_eq!(ids(&shown), ["m1"]);
+        assert!(!shown.older);
+    }
+
+    #[test]
+    fn shows_unread_but_of_the_conversation_open_and_only_mentions_when_muted() {
+        let mut conversation = Conversation {
+            id: "c1".into(),
+            kind: Kind::Channel,
+            name: Some("produit".into()),
+            visibility: Visibility::Public,
+            members: vec![],
+            muted: false,
+        };
+        let counts = |unread, mentions| vec![Unread { conversation_id: "c1".into(), unread, mentions }];
+        assert_eq!(shown_unread(&counts(3, 0), &conversation, None).map(|u| u.unread), Some(3));
+        assert_eq!(shown_unread(&counts(3, 0), &conversation, Some("c1")), None);
+        assert_eq!(shown_unread(&counts(0, 0), &conversation, None), None);
+        conversation.muted = true;
+        assert_eq!(shown_unread(&counts(3, 0), &conversation, None), None);
+        assert_eq!(shown_unread(&counts(3, 1), &conversation, None).map(|u| u.mentions), Some(1));
     }
 }

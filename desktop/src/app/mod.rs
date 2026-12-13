@@ -7,6 +7,7 @@ mod composer;
 mod files;
 pub mod i18n;
 mod icons;
+mod live;
 mod microphone;
 mod sign_in;
 mod thread;
@@ -172,8 +173,11 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
+    use std::collections::VecDeque;
+
+    use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Kind, Message, NewMessage, Page, Person, Quote, Reaction, Visibility,
+        Attachment, Conversation, Kind, Message, NewMessage, Page, Person, Quote, Reaction, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -214,11 +218,56 @@ mod tests {
         /// How sending fails, if it does.
         send: Mutex<Option<ChatFailure>>,
         asked: Mutex<Vec<String>>,
+        /// What is unread, as Timu counts it.
+        unread: Mutex<Vec<Unread>>,
+        /// The conversations marked read, and up to which message.
+        marked: Mutex<Vec<String>>,
+        /// Messages others sent since, by conversation.
+        arrived: Mutex<Vec<(String, Message)>>,
+        /// A channel the person was added to since.
+        joined: Mutex<bool>,
+        /// The changes still to tell the screen.
+        events: Mutex<VecDeque<Event>>,
     }
 
     impl FakeChat {
         fn asked(&self) -> Vec<String> {
             self.asked.lock().unwrap().clone()
+        }
+
+        fn marked(&self) -> Vec<String> {
+            self.marked.lock().unwrap().clone()
+        }
+
+        /// Tells the screen of a change.
+        fn tell(&self, event: Event) {
+            self.events.lock().unwrap().push_back(event);
+        }
+
+        /// Hugo writes in the conversation, and Timu tells it.
+        fn hugo_writes(&self, conversation: &str, id: &str, body: &str) {
+            self.arrived.lock().unwrap().push((conversation.into(), said(id, "u2", NOON + 3 * DAY, body)));
+            self.tell(Event::Message { conversation: conversation.into(), message: id.into(), parent: None });
+        }
+
+        fn conversations(&self) -> Vec<Conversation> {
+            let conversation = |id: &str, kind, name: Option<&str>, members: &[&str]| Conversation {
+                id: id.into(),
+                kind,
+                name: name.map(Into::into),
+                visibility: if name.is_some() { Visibility::Public } else { Visibility::Private },
+                members: members.iter().map(|&member| member.into()).collect(),
+                muted: false,
+            };
+            let mut all = vec![
+                conversation("a1", Kind::Channel, Some("produit"), &["u1", "u2"]),
+                conversation("b2", Kind::Direct, None, &["u1", "u2"]),
+                conversation("c3", Kind::Direct, None, &["u1", "u2", "u3"]),
+            ];
+            if *self.joined.lock().unwrap() {
+                all.push(conversation("d4", Kind::Channel, Some("design"), &["u1", "u3"]));
+            }
+            all
         }
     }
 
@@ -228,13 +277,6 @@ mod tests {
             if let Some(failure) = *self.open.lock().unwrap() {
                 return Err(failure);
             }
-            let conversation = |id: &str, kind, name: Option<&str>, members: &[&str]| Conversation {
-                id: id.into(),
-                kind,
-                name: name.map(Into::into),
-                visibility: if name.is_some() { Visibility::Public } else { Visibility::Private },
-                members: members.iter().map(|&member| member.into()).collect(),
-            };
             Ok(Opened {
                 me: "u1".into(),
                 people: [
@@ -247,65 +289,100 @@ mod tests {
                 })
                 .into_iter()
                 .collect(),
-                conversations: vec![
-                    conversation("a1", Kind::Channel, Some("produit"), &["u1", "u2"]),
-                    conversation("b2", Kind::Direct, None, &["u1", "u2"]),
-                    conversation("c3", Kind::Direct, None, &["u1", "u2", "u3"]),
-                ],
+                conversations: FakeChat::conversations(self),
             })
+        }
+
+        fn conversations(&self) -> Result<Vec<Conversation>, ChatFailure> {
+            Ok(FakeChat::conversations(self))
+        }
+
+        fn unread(&self) -> Result<Vec<Unread>, ChatFailure> {
+            Ok(self.unread.lock().unwrap().clone())
+        }
+
+        fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
+            self.marked.lock().unwrap().push(format!("{conversation} {message}"));
+            self.unread.lock().unwrap().retain(|counts| counts.conversation_id != conversation);
+            Ok(())
+        }
+
+        /// Tells the changes as they are told to it; while there are none, a
+        /// typing that is not shown, as the server pings a quiet stream, so
+        /// that the stream ends once the screen is gone.
+        fn listen(&self, on_event: &mut dyn FnMut(Event) -> bool) -> Result<(), ChatFailure> {
+            let quiet = || Event::Typing { conversation: "a1".into(), typer: "u2".into(), active: false };
+            let mut next = Event::Resync;
+            while on_event(next) {
+                let told = self.events.lock().unwrap().pop_front();
+                next = told.unwrap_or_else(|| {
+                    std::thread::sleep(Duration::from_millis(20));
+                    quiet()
+                });
+            }
+            Ok(())
         }
 
         fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {
             self.asked.lock().unwrap().push(format!("messages {conversation} {}", before.unwrap_or("-")));
-            if conversation == "c3" {
-                // Hugo twice in a row, Inès naming Camille, then the next day a reply with its
-                // reactions and its thread.
-                let mut next_day = said("m4", "u2", NOON + DAY, "Je l’ai relancé ce matin.");
-                next_day.quote =
-                    Some(Quote { id: "m3".into(), author_subject: "u3".into(), excerpt: "Et le devis ?".into() });
-                next_day.reactions = vec![Reaction { emoji: "👀".into(), subjects: vec!["u1".into(), "u3".into()] }];
-                next_day.reply_count = 2;
-                return Ok(Page {
-                    messages: vec![
-                        said("m1", "u2", NOON, "On fait le point ?"),
-                        said("m2", "u2", NOON + 2 * MINUTE, "Avant midi si possible."),
-                        said("m3", "u3", NOON + 3 * MINUTE, "@camille et le devis ?"),
-                        next_day,
-                    ],
-                    older: false,
-                });
+            let mut page = (|| -> Result<Page, ChatFailure> {
+                if conversation == "c3" {
+                    // Hugo twice in a row, Inès naming Camille, then the next day a reply with its
+                    // reactions and its thread.
+                    let mut next_day = said("m4", "u2", NOON + DAY, "Je l’ai relancé ce matin.");
+                    next_day.quote =
+                        Some(Quote { id: "m3".into(), author_subject: "u3".into(), excerpt: "Et le devis ?".into() });
+                    next_day.reactions =
+                        vec![Reaction { emoji: "👀".into(), subjects: vec!["u1".into(), "u3".into()] }];
+                    next_day.reply_count = 2;
+                    return Ok(Page {
+                        messages: vec![
+                            said("m1", "u2", NOON, "On fait le point ?"),
+                            said("m2", "u2", NOON + 2 * MINUTE, "Avant midi si possible."),
+                            said("m3", "u3", NOON + 3 * MINUTE, "@camille et le devis ?"),
+                            next_day,
+                        ],
+                        older: false,
+                    });
+                }
+                if conversation != "a1" {
+                    return Ok(Page::default());
+                }
+                if before.is_some()
+                    && let Some(failure) = *self.older.lock().unwrap()
+                {
+                    return Err(failure);
+                }
+                // The newest is a file sent without a word.
+                let message = |n: i64| Message {
+                    attachments: if n == 60 {
+                        vec![Attachment {
+                            id: "f1".into(),
+                            name: "devis.pdf".into(),
+                            content_type: "application/pdf".into(),
+                            size: 2048,
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    ..said(
+                        &format!("m{n}"),
+                        if n % 2 == 0 { "u1" } else { "u2" },
+                        NOON + n * MINUTE,
+                        &if n == 60 { String::new() } else { format!("Message {n}") },
+                    )
+                };
+                Ok(match before {
+                    None => Page { messages: (11..=60).map(message).collect(), older: true },
+                    Some(_) => Page { messages: (1..=10).map(message).collect(), older: false },
+                })
+            })()?;
+            // What others sent since comes last, in the newest page.
+            if before.is_none() {
+                let arrived = self.arrived.lock().unwrap();
+                page.messages.extend(arrived.iter().filter(|(id, _)| id == conversation).map(|(_, m)| m.clone()));
             }
-            if conversation != "a1" {
-                return Ok(Page::default());
-            }
-            if before.is_some()
-                && let Some(failure) = *self.older.lock().unwrap()
-            {
-                return Err(failure);
-            }
-            // The newest is a file sent without a word.
-            let message = |n: i64| Message {
-                attachments: if n == 60 {
-                    vec![Attachment {
-                        id: "f1".into(),
-                        name: "devis.pdf".into(),
-                        content_type: "application/pdf".into(),
-                        size: 2048,
-                    }]
-                } else {
-                    vec![]
-                },
-                ..said(
-                    &format!("m{n}"),
-                    if n % 2 == 0 { "u1" } else { "u2" },
-                    NOON + n * MINUTE,
-                    &if n == 60 { String::new() } else { format!("Message {n}") },
-                )
-            };
-            Ok(match before {
-                None => Page { messages: (11..=60).map(message).collect(), older: true },
-                Some(_) => Page { messages: (1..=10).map(message).collect(), older: false },
-            })
+            Ok(page)
         }
 
         fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, ChatFailure> {
@@ -1098,5 +1175,58 @@ mod tests {
         // The content fills the rest, as in the web client.
         assert_eq!((content_x, content_y), (56.0 + 248.0, 0.0));
         assert_eq!((content_width, content_height), (1200.0 - content_x, 800.0));
+    }
+
+    #[test]
+    fn shows_a_message_as_it_comes_in_the_conversation_open_and_reads_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        fake.chat.hugo_writes("a1", "m61", "Tu es là ?");
+        assert!(app.wait_until(|app| app.count(".message") == 51), "the message joins the thread");
+        assert_eq!(app.text(".message-row:last-child .message-body").unwrap(), "Tu es là ?");
+        assert!(
+            app.wait_until(|_| fake.chat.marked().last().map(String::as_str) == Some("a1 m61")),
+            "read as it shows: {:?}",
+            fake.chat.marked()
+        );
+    }
+
+    #[test]
+    fn counts_what_is_unread_beside_each_conversation_until_it_is_opened() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.unread.lock().unwrap() = vec![
+            Unread { conversation_id: "a1".into(), unread: 4, mentions: 0 },
+            Unread { conversation_id: "c3".into(), unread: 2, mentions: 1 },
+        ];
+        let mut app = on_timu(&fake);
+        let badge = |id: &str| format!(r#"[data-conversation="{id}"] .unread"#);
+        assert!(app.wait_until(|app| app.exists(&badge("a1"))), "counted");
+        assert_eq!(app.text(&badge("a1")).unwrap(), "4");
+        assert_eq!(app.attr(&badge("a1"), "aria-label").unwrap().as_deref(), Some("4 messages non lus"));
+        // Mentions first.
+        assert_eq!(app.text(&badge("c3")).unwrap(), "@1");
+        assert_eq!(app.attr(&badge("c3"), "aria-label").unwrap().as_deref(), Some("1 mention non lue"));
+        assert!(app.exists(r#"[data-conversation="c3"] .unread-mention"#));
+        assert!(!app.exists(&badge("b2")), "nothing unread there");
+
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(&badge("a1"))), "read once open");
+        assert!(app.wait_until(|_| fake.chat.marked() == ["a1 m60"]), "up to its latest message");
+        assert_eq!(app.text(&badge("c3")).unwrap(), "@1", "the others stay unread");
+
+        // Hugo writes in another conversation: counted there.
+        fake.chat.unread.lock().unwrap().push(Unread { conversation_id: "b2".into(), unread: 1, mentions: 0 });
+        fake.chat.hugo_writes("b2", "n1", "Coucou");
+        assert!(app.wait_until(|app| app.text(&badge("b2")).ok().as_deref() == Some("1")), "counted as it comes");
+    }
+
+    #[test]
+    fn lists_a_conversation_the_person_is_added_to() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        *fake.chat.joined.lock().unwrap() = true;
+        fake.chat.tell(Event::Conversation { conversation: "d4".into() });
+        assert!(app.wait_until(|app| app.exists(r#"[data-conversation="d4"]"#)), "listed as it comes");
+        assert_eq!(app.text(r#"[data-conversation="d4"] .conversation-name"#).unwrap(), "design");
     }
 }

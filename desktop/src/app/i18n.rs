@@ -163,6 +163,9 @@ pub struct Texts {
     pub public_channel: &'static str,
     pub private_channel: &'static str,
     pub member_count: fn(usize) -> String,
+    /// Beside a conversation in the list: what is unread in it.
+    pub unread_count: fn(u32) -> String,
+    pub unread_mentions: fn(u32) -> String,
     /// A conversation without messages.
     pub first_message: &'static str,
     pub older_messages: &'static str,
@@ -275,6 +278,8 @@ static EN: Texts = Texts {
     public_channel: "Public channel",
     private_channel: "Private channel",
     member_count: |count| if count == 1 { "1 member".into() } else { format!("{count} members") },
+    unread_count: |count| if count == 1 { "1 unread message".into() } else { format!("{count} unread messages") },
+    unread_mentions: |count| if count == 1 { "1 unread mention".into() } else { format!("{count} unread mentions") },
     first_message: "Write the first message.",
     older_messages: "Older messages",
     history: "Conversation history",
@@ -371,6 +376,8 @@ static FR: Texts = Texts {
     public_channel: "Canal public",
     private_channel: "Canal privé",
     member_count: |count| if count > 1 { format!("{count} membres") } else { format!("{count} membre") },
+    unread_count: |count| if count > 1 { format!("{count} messages non lus") } else { "1 message non lu".into() },
+    unread_mentions: |count| if count > 1 { format!("{count} mentions non lues") } else { "1 mention non lue".into() },
     first_message: "Écrivez le premier message.",
     older_messages: "Messages plus anciens",
     history: "Historique de la discussion",

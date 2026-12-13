@@ -269,6 +269,33 @@ body {
   white-space: nowrap;
 }
 
+/* A conversation with unread messages, and how many: its mentions first. */
+.conversation.has-unread {
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.unread {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+  font-size: 11px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.unread-mention {
+  background: var(--bgColor-accent-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
 .sidebar-note {
   margin: 0;
   padding: var(--base-size-6) var(--base-size-8);
