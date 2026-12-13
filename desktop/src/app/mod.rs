@@ -7,6 +7,7 @@ mod composer;
 mod files;
 pub mod i18n;
 mod icons;
+mod microphone;
 mod sign_in;
 mod thread;
 mod timu;
@@ -21,6 +22,7 @@ use account::{Failure, Signed, off_thread};
 pub use files::{Picker, SystemPicker};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
+pub use microphone::{Microphone, SystemMicrophone};
 use sign_in::SignIn;
 use timu::TimuView;
 
@@ -55,6 +57,11 @@ pub fn root() -> Element {
     use_hook(|| {
         let picker = try_consume_context::<Arc<dyn Picker>>().unwrap_or_else(|| Arc::new(SystemPicker));
         provide_context(picker)
+    });
+    // And record with the microphone in the context, the system's by default.
+    use_hook(|| {
+        let microphone = try_consume_context::<Arc<dyn Microphone>>().unwrap_or_else(|| Arc::new(SystemMicrophone));
+        provide_context(microphone)
     });
     let mut theme = use_signal(|| start.theme);
     let css = use_hook(theme::stylesheet);
@@ -171,6 +178,7 @@ mod tests {
 
     use super::chat::UploadFailure;
     use super::files::Picker;
+    use super::microphone::{Microphone, Recording};
 
     use super::account::{Account, Failure, Found, Signed};
     use super::chat::{Chat, ChatFailure, Opened};
@@ -328,6 +336,26 @@ mod tests {
         }
     }
 
+    /// A microphone that hears a second of a tone, or cannot open.
+    #[derive(Default)]
+    struct FakeMicrophone {
+        fails: Mutex<bool>,
+    }
+
+    struct FakeRecording;
+
+    impl Microphone for FakeMicrophone {
+        fn start(&self) -> Result<Box<dyn Recording>, ()> {
+            if *self.fails.lock().unwrap() { Err(()) } else { Ok(Box::new(FakeRecording)) }
+        }
+    }
+
+    impl Recording for FakeRecording {
+        fn stop(self: Box<Self>) -> Vec<f32> {
+            (0..48_000).map(|n| (n as f32 / 20.0).sin() * 0.3).collect()
+        }
+    }
+
     /// A file picker that gives the files it was told to.
     #[derive(Default)]
     struct FakePicker(Mutex<Vec<PathBuf>>);
@@ -354,6 +382,7 @@ mod tests {
         accepted: Mutex<Vec<String>>,
         chat: Arc<FakeChat>,
         picker: Arc<FakePicker>,
+        microphone: Arc<FakeMicrophone>,
     }
 
     impl Default for Fake {
@@ -369,6 +398,7 @@ mod tests {
                 accepted: Mutex::default(),
                 chat: Arc::default(),
                 picker: Arc::default(),
+                microphone: Arc::default(),
             }
         }
     }
@@ -421,8 +451,14 @@ mod tests {
     fn open_in(fake: &Arc<Fake>, lang: Lang) -> Headless {
         let account: Arc<dyn Account> = fake.clone();
         let picker: Arc<dyn Picker> = fake.picker.clone();
+        // Never the system's microphone in a test.
+        let microphone: Arc<dyn Microphone> = fake.microphone.clone();
         let start = Start { lang, ..Start::default() };
-        let vdom = VirtualDom::new(root).with_root_context(start).with_root_context(account).with_root_context(picker);
+        let vdom = VirtualDom::new(root)
+            .with_root_context(start)
+            .with_root_context(account)
+            .with_root_context(picker)
+            .with_root_context(microphone);
         let mut app = Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only());
         assert!(app.wait_until(|app| !app.exists(".starting")), "the app is still opening");
         app
@@ -884,6 +920,62 @@ mod tests {
         assert!(app.wait_until(|app| app.count(".pending-file") == 10));
         assert_eq!(app.text(".compose-error").unwrap(), "Dix fichiers au plus par message.");
         assert!(app.attr(r#"[data-action="attach"]"#, "disabled").unwrap().is_some());
+    }
+
+    const VOICE: &str = r#"[data-file="Message vocal.ogg"]"#;
+
+    #[test]
+    fn records_a_voice_message_and_attaches_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="voice-start"]"#).unwrap();
+        assert!(app.wait_until(|app| app.text(".voice-status").ok().as_deref() == Some("Enregistrement…")));
+        assert!(app.attr(r#"[data-action="send"]"#, "disabled").unwrap().is_none(), "sending ends it");
+        app.click(r#"[data-action="voice-stop"]"#).unwrap();
+        assert!(app.wait_until(|app| {
+            app.text(&format!("{VOICE} .file-detail")).ok().as_deref().is_some_and(|d| d.ends_with("ko"))
+        }));
+        assert!(!app.exists(".voice-status"));
+        assert!(fake.chat.asked().contains(&"upload a1 Message vocal.ogg".to_owned()));
+        assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("send")), "attached, not sent");
+    }
+
+    #[test]
+    fn sends_the_voice_message_when_sending_during_the_recording() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "Écoute ça").unwrap();
+        app.click(r#"[data-action="voice-start"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="voice-stop"]:not([disabled])"#)));
+        app.click(r#"[data-action="send"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 51), "sent once the voice message is in");
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"send a1 "Écoute ça" [] None"#));
+        assert_eq!(app.text(".message-row:last-child .file-name").unwrap(), "file-Message vocal.ogg");
+        assert!(!app.exists(".pending-file"));
+    }
+
+    #[test]
+    fn drops_a_cancelled_recording() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="voice-start"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="voice-cancel"]"#)));
+        app.click(r#"[data-action="voice-cancel"]"#).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!app.wait_until(|app| app.exists(".pending-file")), "nothing attached");
+        assert!(app.exists(r#"[data-action="voice-start"]"#));
+        assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("upload")));
+    }
+
+    #[test]
+    fn says_when_the_microphone_does_not_open() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.microphone.fails.lock().unwrap() = true;
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="voice-start"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".compose-error")));
+        assert_eq!(app.text(".compose-error").unwrap(), "Enregistrement impossible. Vérifiez le micro et son accès.");
+        assert!(app.exists(r#"[data-action="voice-start"]"#), "it can be tried again");
     }
 
     #[test]

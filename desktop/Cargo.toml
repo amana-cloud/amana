@@ -37,6 +37,8 @@ atomic_refcell = "0.1"
 blitz-dom = "=0.3.0-beta.6"
 blitz-paint = "=0.3.0-beta.6"
 blitz-traits = "=0.3.0-beta.6"
+# The microphone, for voice messages (ALSA on Linux).
+cpal = "0.18"
 # When a message was sent, in the person's time zone.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dioxus-native-dom = "=0.8.0-alpha.4"
@@ -56,6 +58,10 @@ mime_guess = "2"
 # Blitz's text engine, to add Onest to the system's fonts.
 parley = "=0.13.0"
 png = "0.18"
+# Voice messages in Opus, in an Ogg file, as the web client records them;
+# libopus is built from source with CMake.
+ogg = "0.9"
+opus = "0.4"
 # The system's file picker (XDG portal on Linux, no GTK).
 rfd = "0.17"
 serde = { version = "1", features = ["derive"] }

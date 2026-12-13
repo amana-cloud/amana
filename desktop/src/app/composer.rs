@@ -55,6 +55,14 @@ pub struct PendingFile {
     pub state: FileState,
 }
 
+/// A voice message being recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Voice {
+    /// The microphone is opening.
+    Waiting,
+    Recording,
+}
+
 /// Whether a message of `body` and `files` can be sent: some words or a file
 /// Timu took, none still on its way, within Timu's limit.
 pub fn sendable(body: &str, files: &[PendingFile]) -> bool {
@@ -118,6 +126,14 @@ pub fn Composer(
     on_attach: EventHandler<()>,
     on_drop: EventHandler<Vec<PathBuf>>,
     on_remove_file: EventHandler<u32>,
+    /// The voice message recorded here, and whether recording failed.
+    voice: Option<Voice>,
+    voice_failed: bool,
+    on_voice_start: EventHandler<()>,
+    /// Ends the recording: the voice message joins the files, and the
+    /// message goes with it when `true`.
+    on_voice_stop: EventHandler<bool>,
+    on_voice_cancel: EventHandler<()>,
 ) -> Element {
     let t = use_context::<Lang>().texts();
     let picked = use_signal(|| 0_usize);
@@ -127,7 +143,9 @@ pub fn Composer(
     // Files are dragged over the field.
     let mut dropping = use_signal(|| false);
 
-    let ready = sendable(&draft, &files);
+    // While recording, sending ends the recording and sends the message with it.
+    let recording = voice == Some(Voice::Recording);
+    let ready = if voice.is_some() { recording && files.len() < MAX_FILES } else { sendable(&draft, &files) };
     let too_long = draft.len() > MAX_BODY;
     let candidates = match mention_at_end(&draft) {
         Some(_) if dismissed().as_deref() == Some(draft.as_str()) => Vec::new(),
@@ -137,9 +155,12 @@ pub fn Composer(
     let current = picked().min(candidates.len().saturating_sub(1));
 
     let send = {
-        let (draft, files) = (draft.clone(), files.clone());
+        let draft = draft.clone();
         move || {
-            if sendable(&draft, &files) {
+            if !ready {
+            } else if voice.is_some() {
+                on_voice_stop.call(true);
+            } else {
                 on_send.call(draft.clone());
             }
         }
@@ -215,6 +236,9 @@ pub fn Composer(
             }
             if too_many {
                 p { class: "compose-error", role: "alert", {t.too_many_files} }
+            }
+            if voice_failed {
+                p { class: "compose-error", role: "alert", {t.voice_error} }
             }
             div { class: "compose-box",
                 if !candidates.is_empty() {
@@ -349,6 +373,50 @@ pub fn Composer(
                                     }
                                 }
                             }
+                        }
+                        match voice {
+                            Some(state) => rsx! {
+                                button {
+                                    class: "tool",
+                                    "data-action": "voice-stop",
+                                    title: t.voice_stop,
+                                    "aria-label": t.voice_stop,
+                                    disabled: state == Voice::Waiting,
+                                    onclick: move |event| {
+                                        event.prevent_default();
+                                        on_voice_stop.call(false)
+                                    },
+                                    Svg { icon: Icon::Square }
+                                }
+                                button {
+                                    class: "tool",
+                                    "data-action": "voice-cancel",
+                                    title: t.cancel,
+                                    "aria-label": t.cancel,
+                                    onclick: move |event| {
+                                        event.prevent_default();
+                                        on_voice_cancel.call(())
+                                    },
+                                    Svg { icon: Icon::X }
+                                }
+                                span { class: "voice-status", role: "status",
+                                    if state == Voice::Recording { {t.voice_recording} } else { {t.voice_waiting} }
+                                }
+                            },
+                            None => rsx! {
+                                button {
+                                    class: "tool",
+                                    "data-action": "voice-start",
+                                    title: t.voice_start,
+                                    "aria-label": t.voice_start,
+                                    disabled: files.len() >= MAX_FILES,
+                                    onclick: move |event| {
+                                        event.prevent_default();
+                                        on_voice_start.call(())
+                                    },
+                                    Svg { icon: Icon::Mic }
+                                }
+                            },
                         }
                     }
                     button {

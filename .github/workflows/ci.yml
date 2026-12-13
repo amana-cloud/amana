@@ -97,7 +97,7 @@ jobs:
         with:
           workspaces: desktop
       # Blitz lists the system's fonts through fontconfig; Stylo generates code with Python.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig-dev pkg-config
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked

@@ -9,3 +9,4 @@ pub mod instance;
 pub mod server;
 pub mod session;
 pub mod timu;
+pub mod voice;
