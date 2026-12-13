@@ -77,12 +77,25 @@ struct Payload {
     aud: Value,
     exp: u64,
     nbf: Option<u64>,
+    /// When it was issued: an ID token must say (OpenID Connect Core §2).
+    iat: Option<u64>,
     sub: String,
     preferred_username: Option<String>,
     realm_access: Option<RealmAccess>,
     /// Keycloak-compatible providers say what the token is for: `Bearer` for an access token,
     /// `ID` for an ID token.
     typ: Option<String>,
+    /// In an ID token: the value the sign-in sent, which ties the token to it.
+    nonce: Option<String>,
+    /// In an ID token with several audiences: the client it was issued to.
+    azp: Option<String>,
+}
+
+/// What a token must be.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Access,
+    Id,
 }
 
 #[derive(Deserialize)]
@@ -106,8 +119,42 @@ impl Verifier {
         &self.audience
     }
 
-    /// The claims of a valid token.
+    /// The claims of a valid access token.
     pub fn verify(&self, token: &str, now: u64) -> std::result::Result<Claims, Rejection> {
+        let payload = self.signed(token)?;
+        self.check(&payload, now, Kind::Access)?;
+        Ok(claims(payload))
+    }
+
+    /// The claims of a valid ID token, issued to this verifier's audience for the sign-in that
+    /// sent `nonce` (OpenID Connect Core §3.1.3.7).
+    pub fn verify_id_token(&self, token: &str, nonce: &str, now: u64) -> std::result::Result<Claims, Rejection> {
+        let payload = self.signed(token)?;
+        self.check(&payload, now, Kind::Id)?;
+        if payload.nonce.as_deref() != Some(nonce) {
+            return Err(Rejection::Invalid("issued for another sign-in"));
+        }
+        if payload.azp.as_deref().is_some_and(|azp| azp != self.audience) {
+            return Err(Rejection::Invalid("issued to another client"));
+        }
+        if payload.iat.is_none() {
+            return Err(Rejection::Invalid("no issue time"));
+        }
+        // Issued to this client alone: an audience it does not trust, or one that is not even a
+        // name, makes it someone else's too.
+        let alone = match &payload.aud {
+            Value::Array(many) => many.iter().all(|audience| audience.as_str() == Some(self.audience.as_str())),
+            Value::String(one) => *one == self.audience,
+            _ => false,
+        };
+        if !alone {
+            return Err(Rejection::Invalid("issued to other audiences too"));
+        }
+        Ok(claims(payload))
+    }
+
+    /// The payload of a token signed by one of the provider's keys.
+    fn signed(&self, token: &str) -> std::result::Result<Payload, Rejection> {
         let mut parts = token.split('.');
         let (Some(header), Some(payload), Some(signature), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -131,16 +178,10 @@ impl Verifier {
         if !valid {
             return Err(Rejection::Invalid("bad signature"));
         }
-        let payload: Payload = decode_json(payload)?;
-        self.check(&payload, now)?;
-        Ok(Claims {
-            subject: payload.sub,
-            username: payload.preferred_username,
-            roles: payload.realm_access.map(|r| r.roles).unwrap_or_default(),
-        })
+        decode_json(payload)
     }
 
-    fn check(&self, payload: &Payload, now: u64) -> std::result::Result<(), Rejection> {
+    fn check(&self, payload: &Payload, now: u64, kind: Kind) -> std::result::Result<(), Rejection> {
         if payload.iss != self.issuer {
             return Err(Rejection::Invalid("issued by someone else"));
         }
@@ -153,10 +194,18 @@ impl Verifier {
             return Err(Rejection::Invalid("issued to another client"));
         }
         // An ID token is issued to the same client with the same roles, but it proves who signed in
-        // to the web app, not that the web app may call an API: only access tokens are accepted.
-        // Providers that do not say (no `typ`) are trusted on audience and signature alone.
-        if payload.typ.as_deref().is_some_and(|typ| !typ.eq_ignore_ascii_case("Bearer")) {
-            return Err(Rejection::Invalid("not an access token"));
+        // to the web app, not that the web app may call an API: only access tokens are accepted,
+        // and the other way round. Providers that do not say (no `typ`) are trusted on audience
+        // and signature alone.
+        let expected = match kind {
+            Kind::Access => "Bearer",
+            Kind::Id => "ID",
+        };
+        if payload.typ.as_deref().is_some_and(|typ| !typ.eq_ignore_ascii_case(expected)) {
+            return Err(Rejection::Invalid(match kind {
+                Kind::Access => "not an access token",
+                Kind::Id => "not an ID token",
+            }));
         }
         if payload.exp + LEEWAY_SECS < now {
             return Err(Rejection::Invalid("expired"));
@@ -204,6 +253,14 @@ impl Verifier {
         let verifier = Self::new(String::new(), issuer.into(), audience.into());
         *verifier.keys.lock().unwrap() = KeyCache { keys, fetched: Some(Instant::now()), tried: Some(Instant::now()) };
         verifier
+    }
+}
+
+fn claims(payload: Payload) -> Claims {
+    Claims {
+        subject: payload.sub,
+        username: payload.preferred_username,
+        roles: payload.realm_access.map(|r| r.roles).unwrap_or_default(),
     }
 }
 
@@ -392,6 +449,44 @@ mod tests {
             assert_eq!(verifier.verify(&unknown, NOW), Err(Rejection::Invalid("unknown key")));
         }
         assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn takes_an_id_token_only_for_its_sign_in_and_client() {
+        let pair = key_pair();
+        let verifier = Verifier::with_keys(
+            ISSUER,
+            "amana",
+            HashMap::from([("k1".to_owned(), Key::Ed25519(pair.public_key().as_ref().to_vec()))]),
+        );
+        let id = |changes: Value| {
+            let mut payload = json!({
+                "iss": ISSUER, "aud": "amana", "exp": NOW + 300, "iat": NOW, "sub": "u1", "typ": "ID", "nonce": "n1"
+            });
+            payload.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+            token(&pair, header(), payload)
+        };
+        assert_eq!(verifier.verify_id_token(&id(json!({})), "n1", NOW).unwrap().subject, "u1");
+        assert!(verifier.verify_id_token(&id(json!({ "aud": ["amana"], "azp": "amana" })), "n1", NOW).is_ok());
+
+        let refused = |token: String| verifier.verify_id_token(&token, "n1", NOW).unwrap_err();
+        assert_eq!(refused(id(json!({ "nonce": "n2" }))), Rejection::Invalid("issued for another sign-in"));
+        assert_eq!(refused(id(json!({ "nonce": null }))), Rejection::Invalid("issued for another sign-in"));
+        assert_eq!(refused(id(json!({ "typ": "Bearer" }))), Rejection::Invalid("not an ID token"));
+        assert_eq!(refused(id(json!({ "aud": "amana-web" }))), Rejection::Invalid("issued to another client"));
+        assert_eq!(
+            refused(id(json!({ "aud": ["amana", "amana-web"], "azp": "amana-web" }))),
+            Rejection::Invalid("issued to another client")
+        );
+        assert_eq!(
+            refused(id(json!({ "aud": ["amana", "amana-web"], "azp": "amana" }))),
+            Rejection::Invalid("issued to other audiences too")
+        );
+        assert_eq!(refused(id(json!({ "exp": NOW - 60 }))), Rejection::Invalid("expired"));
+        assert_eq!(refused(id(json!({ "iat": null }))), Rejection::Invalid("no issue time"));
+        assert_eq!(refused(id(json!({ "aud": ["amana", 7] }))), Rejection::Invalid("issued to other audiences too"));
+        // And an ID token is no access token.
+        assert_eq!(verifier.verify(&id(json!({})), NOW), Err(Rejection::Invalid("not an access token")));
     }
 
     #[test]

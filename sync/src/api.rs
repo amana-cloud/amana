@@ -4,7 +4,9 @@
 //! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
-//!   GET    /api/instance                             where to sign in { issuer, clientId }, no token needed
+//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn? }, no token needed
+//!   …      /api/auth/…                               signing in through this service, when offered (crates/sessions):
+//!                                                    every route below then also takes a session
 //!   GET    /api/admin/directory                      the organization's people and groups
 //!   POST   /api/admin/users                          adds a person { username, firstName?, lastName?, password }
 //!   PATCH  /api/admin/users/{id}                     { enabled }
@@ -145,6 +147,8 @@ pub struct Api {
     resolver: Arc<dyn Resolver>,
     /// Makes the requests to other servers a person asks for (outbound.rs).
     outbound: Outbound,
+    /// Signing in through this service, when offered (crates/sessions).
+    sessions: Option<crate::config::SessionsConfig>,
 }
 
 #[derive(Deserialize)]
@@ -249,7 +253,23 @@ impl Api {
         let outbound = Outbound::new();
         let provider: Provider = Arc::new(std::sync::Mutex::new(directory));
         let gate = Arc::new(Gate::new(verifier, provider.clone(), domain.clone()));
-        Self { departures: DepartureLock::default(), gate, provider, domain, wake, mail, resolver, outbound }
+        Self {
+            departures: DepartureLock::default(),
+            gate,
+            provider,
+            domain,
+            wake,
+            mail,
+            resolver,
+            outbound,
+            sessions: None,
+        }
+    }
+
+    /// Offers signing in through this service: the apps get sessions, not the provider's tokens.
+    pub fn sign_people_in(mut self, sessions: crate::config::SessionsConfig) -> Self {
+        self.sessions = Some(sessions);
+        self
     }
 
     /// The identity provider, for one call.
@@ -308,9 +328,15 @@ impl Api {
             return reply;
         }
         if path.trim_end_matches('/') == "/api/instance" {
-            // What an app given only this server's address needs to sign in.
+            // What an app given only this server's address needs to sign in: the provider, as
+            // before, and signing in here (`/api/auth`, version 1), when offered.
             return if *method == Method::GET {
-                (200, json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() }))
+                let mut instance =
+                    json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() });
+                if self.sessions.is_some() {
+                    instance["signIn"] = json!({ "version": 1, "path": "/api/auth" });
+                }
+                (200, instance)
             } else {
                 not_allowed(&[Method::GET])
             };
@@ -835,12 +861,15 @@ async fn ready(
     let server_name = api.domain.clone();
     let calendar = relay.clone().map(crate::calendar::Calendar::new);
     let gate = api.gate.clone();
+    let sessions = api.sessions.clone();
+    let session_gate = api.gate.clone();
     let shared = Shared { api: Arc::new(Mutex::new(api)), gate, relay, outbound, calendar };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
-    // Amana's own database: the account devices, its tables brought up to date before serving.
+    // Amana's own database: the account devices and the sessions, its tables brought up to date
+    // before serving.
     if let Some(url) = database {
-        let db = amana_devices::pool(&url)?;
-        amana_devices::migrate(&db).await?;
+        let db = amana_database::pool(&url)?;
+        amana_database::migrate(&db).await?;
         // Who is enabled, from the copy of the directory the sign-in gate keeps.
         let directory = shared.gate.clone();
         let enabled: amana_devices::Enabled = Arc::new(move |subjects: Vec<String>| {
@@ -853,11 +882,43 @@ async fn ready(
             })
         });
         let crypto = amana_devices::Crypto { server_name, enabled };
-        let devices = amana_devices::router(db, Some(crypto))
+        let devices = amana_devices::router(db.clone(), Some(crypto))
             .route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
         app = app.nest("/api/me", devices);
+        if let Some(config) = sessions {
+            let auth = sign_in(db, &config, session_gate)?;
+            // Every route so far takes a session as it takes the provider's token; the sign-in's
+            // own routes come after, outside it.
+            app = app
+                .layer(axum::middleware::from_fn_with_state(auth.clone(), amana_sessions::routes::authenticate))
+                .nest("/api/auth", auth.router());
+        }
     }
     Ok((listener, app))
+}
+
+/// Signing in through this service: the sessions, and their routes.
+fn sign_in(
+    db: amana_database::PgPool,
+    config: &crate::config::SessionsConfig,
+    gate: Arc<Gate>,
+) -> Result<amana_sessions::routes::Auth> {
+    use amana_sessions::{provider::Provider, seal::Sealer, service::Sessions};
+    let sealer = Sealer::from_base64(&config.session_key).map_err(|error| error.to_string())?;
+    let provider =
+        Provider::new(&config.issuer, &config.realm_url, &config.client_id, &config.client_secret, &config.public_url);
+    // ID tokens are issued to the client this service signs in as.
+    let id_tokens = Verifier::new(config.jwks_url.clone(), config.issuer.clone(), config.client_id.clone());
+    let sessions = Arc::new(Sessions::new(db, sealer, provider, id_tokens));
+    sessions.expire_regularly(|| now() as i64);
+    // Who a session is, the gate says, as for any token: a disabled person is refused.
+    let who: amana_sessions::routes::Who = Arc::new(move |token| {
+        gate.signed_in(Some(&format!("Bearer {token}")), now())
+            .map(|claims| json!({ "subject": claims.subject, "username": claims.username, "roles": claims.roles }))
+    });
+    let auth = amana_sessions::routes::Auth::new(sessions, who, &config.public_url, config.trusted_proxies.clone())?;
+    println!("sync: signing people in as {}, back at {}/api/auth/callback", config.client_id, config.public_url);
+    Ok(auth)
 }
 
 /// What the server answers with: the API's routes, and the mail server's JMAP when relayed.
@@ -1109,6 +1170,9 @@ mod tests {
             Ok(vec![])
         }
         fn ensure_mail_scopes(&mut self, _: &str) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        fn ensure_audience(&mut self, _: &str, _: &str) -> Result<Vec<String>> {
             Ok(vec![])
         }
     }
@@ -1845,6 +1909,33 @@ mod tests {
         assert_eq!(api.respond(&Method::POST, "/api/instance", None, b"", NOW).0, 405);
     }
 
+    #[test]
+    fn instance_offers_signing_in_here_and_still_names_the_provider() {
+        let mut setup = Setup::new(None);
+        let sessions = crate::config::SessionsConfig {
+            public_url: "https://amana.example.org".into(),
+            client_id: "amana".into(),
+            client_secret: "secret".into(),
+            session_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
+            realm_url: "http://issuerd:8592/realms/amana".into(),
+            issuer: ISSUER.into(),
+            jwks_url: String::new(),
+            trusted_proxies: vec![],
+        };
+        let api = &mut setup.api;
+        api.sessions = Some(sessions);
+        assert_eq!(
+            api.respond(&Method::GET, "/api/instance", None, b"", NOW),
+            (
+                200,
+                json!({
+                    "issuer": ISSUER, "clientId": "amana-web",
+                    "signIn": { "version": 1, "path": "/api/auth" },
+                })
+            )
+        );
+    }
+
     // Over HTTP: the real server on a local port, as the web app reaches it.
 
     /// The API served on a free local port, with what its fakes record.
@@ -1863,7 +1954,27 @@ mod tests {
 
         /// Relaying /jmap to the mail server at this base URL, if any.
         fn relaying(mail_server: Option<&str>) -> Self {
+            Self::serving(mail_server, None)
+        }
+
+        /// Signing people in too, with an identity provider nobody reaches.
+        fn signing_in() -> Self {
+            let sessions = crate::config::SessionsConfig {
+                public_url: "http://127.0.0.1:5317".into(),
+                client_id: "amana-sessions".into(),
+                client_secret: "secret".into(),
+                session_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
+                realm_url: "http://127.0.0.1:9/realms/amana".into(),
+                issuer: ISSUER.into(),
+                jwks_url: String::new(),
+                trusted_proxies: vec![],
+            };
+            Self::serving(None, Some(sessions))
+        }
+
+        fn serving(mail_server: Option<&str>, sessions: Option<crate::config::SessionsConfig>) -> Self {
             let Setup { mut api, signer, changes, woken, .. } = Setup::new(Some(directory()));
+            api.sessions = sessions;
             // Remote servers are stand-ins on the loopback.
             api.outbound = Outbound::unguarded();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1889,6 +2000,32 @@ mod tests {
         let text = response.body_mut().read_to_string().unwrap();
         let body = if text.is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap() };
         (status, meta, body)
+    }
+
+    #[test]
+    #[ignore = "requires AMANA_DATABASE_URL, a disposable database"]
+    fn sessions_guard_the_real_routes_once_offered() {
+        let served = Served::signing_in();
+        // A session token the database does not know: the layer in front of every route says so.
+        let unknown = format!("Bearer {}", "A".repeat(43));
+        for path in ["/api/me", "/api/me/devices", "/jmap"] {
+            let refused = served.agent.get(served.url(path)).header("Authorization", &unknown).call().unwrap();
+            let (status, _, body) = read(refused);
+            assert_eq!((status, body["error"].as_str()), (401, Some("the session is over: sign in again")), "{path}");
+        }
+        // The provider's token works as before.
+        let token = served.token(&[]);
+        assert_eq!(
+            served.agent.get(served.url("/api/me")).header("Authorization", &token).call().unwrap().status(),
+            200
+        );
+        // The sign-in's own routes are served, outside the layer.
+        let start = served.url(
+            "/api/auth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2F&state=s&code_challenge=c&code_challenge_method=S256",
+        );
+        assert_eq!(served.agent.get(start).call().unwrap().status(), 400);
+        let (status, _, instance) = read(served.agent.get(served.url("/api/instance")).call().unwrap());
+        assert_eq!((status, &instance["signIn"]["path"]), (200, &json!("/api/auth")));
     }
 
     #[test]
@@ -2250,6 +2387,7 @@ mod tests {
             .header("authorization", "Bearer the-token")
             .header("x-forwarded-for", "203.0.113.9")
             .header("content-type", "application/json")
+            .header("cookie", "proxy-session=s1")
             .send(r#"{"using":[]}"#)
             .unwrap();
         assert_eq!(response.headers()["x-mail-server"], "1");
@@ -2263,6 +2401,7 @@ mod tests {
         assert!(head.contains(&format!("\r\nhost: {}\r\n", mail.address)), "{head}");
         // What the caller wrote is replaced by the address the relay saw.
         assert!(head.contains("\r\nx-forwarded-for: 127.0.0.1\r\n"), "{head}");
+        assert!(!head.contains("cookie"), "{head}");
     }
 
     #[test]

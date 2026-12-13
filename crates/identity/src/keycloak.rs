@@ -17,8 +17,8 @@ use ureq::http::Response;
 use crate::config::ProviderConfig;
 use crate::directory::{
     Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
-    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes, mail_scope,
-    segment,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes,
+    for_access_tokens_only, mail_scope, segment,
 };
 use crate::http::{self, Result};
 
@@ -64,6 +64,31 @@ pub struct Keycloak {
 }
 
 impl Keycloak {
+    /// Adds the mappers a client's tokens lack: one set up by hand that fills the same claim (or
+    /// adds the same audience) counts. Returns the names of those added.
+    fn ensure_mappers(&mut self, client_id: &str, mappers: &[Value]) -> Result<Vec<String>> {
+        let client = self.client(client_id)?;
+        let path = format!("clients/{client}/protocol-mappers/models");
+        let present: Vec<Value> = self.get(&path)?;
+        let mut added = Vec::new();
+        for wanted in mappers {
+            if present.iter().any(|mapper| same_mapper(mapper, wanted)) {
+                continue;
+            }
+            let name = wanted["name"].as_str().unwrap_or_default().to_owned();
+            match self.change(Verb::Post, &path, Some(wanted)) {
+                Ok(_) => added.push(name),
+                // Changed by hand since the sync added it: kept as it is, and said once per start.
+                Err(Refusal::Conflict) => {
+                    eprintln!(
+                        "! identity provider: mapper \"{name}\" of {client_id} was changed by hand: kept as it is"
+                    );
+                }
+                Err(refusal) => failure::<()>(&path, Err(refusal))?,
+            }
+        }
+        Ok(added)
+    }
     pub fn new(config: ProviderConfig) -> Self {
         Self { config, agent: http::agent(), token: None }
     }
@@ -105,26 +130,8 @@ impl DirectoryProvider for Keycloak {
     }
 
     fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>> {
+        let added = self.ensure_mappers(client_id, &token_claims(client_id))?;
         let client = self.client(client_id)?;
-        let path = format!("clients/{client}/protocol-mappers/models");
-        let present: Vec<Value> = self.get(&path)?;
-        let mut added = Vec::new();
-        for wanted in token_claims(client_id) {
-            if present.iter().any(|mapper| same_mapper(mapper, &wanted)) {
-                continue;
-            }
-            let name = wanted["name"].as_str().unwrap_or_default().to_owned();
-            match self.change(Verb::Post, &path, Some(&wanted)) {
-                Ok(_) => added.push(name),
-                // Changed by hand since the sync added it: kept as it is, and said once per start.
-                Err(Refusal::Conflict) => {
-                    eprintln!(
-                        "! identity provider: mapper \"{name}\" of {client_id} was changed by hand: kept as it is"
-                    );
-                }
-                Err(refusal) => failure::<()>(&path, Err(refusal))?,
-            }
-        }
         // A client scope of the realm may fill the same claim another way, which this client's
         // mapper would not override: said, for an admin to settle.
         #[derive(Deserialize)]
@@ -142,6 +149,41 @@ impl DirectoryProvider for Keycloak {
             }
         }
         Ok(added)
+    }
+
+    fn ensure_audience(&mut self, client_id: &str, audience: &str) -> Result<Vec<String>> {
+        // In access tokens only: an ID token is for the client itself.
+        let config = json!({
+            "included.client.audience": audience,
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true",
+        });
+        let wanted = json!({
+            "name": format!("{audience} audience"),
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "config": config,
+        });
+        // Every mapper of this audience is kept out of ID tokens, duplicates included.
+        let client = self.client(client_id)?;
+        let path = format!("clients/{client}/protocol-mappers/models");
+        let present: Vec<Value> = self.get(&path)?;
+        let mut changed = Vec::new();
+        for mapper in present.iter().filter(|m| {
+            m["protocolMapper"] == "oidc-audience-mapper" && m["config"]["included.client.audience"] == audience
+        }) {
+            if let Some(fixed) = for_access_tokens_only(mapper) {
+                let id = mapper["id"].as_str().unwrap_or_default();
+                let id = segment(id).map_err(|_| format!("keycloak: an odd mapper id: {id}"))?;
+                let mapper = format!("{path}/{id}");
+                failure(&mapper, self.change(Verb::Put, &mapper, Some(&fixed)).map(drop))?;
+                changed.push(format!("{audience} audience kept out of ID tokens"));
+            }
+        }
+        changed.extend(self.ensure_mappers(client_id, &[wanted])?);
+        Ok(changed)
     }
 
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
@@ -509,6 +551,9 @@ fn same_mapper(present: &Value, wanted: &Value) -> bool {
         && ["claim.name", "included.client.audience"]
             .iter()
             .all(|key| wanted["config"][key].is_null() || present["config"][key] == wanted["config"][key])
+        // An audience only counts where tokens carry it.
+        && (wanted["protocolMapper"] != "oidc-audience-mapper"
+            || present["config"]["access.token.claim"] == "true")
 }
 
 /// A mapper that fills the `groups` claim with something else than the group names alone, which
@@ -592,14 +637,16 @@ mod tests {
     fn a_mapper_set_up_by_hand_counts_when_it_fills_the_same_claim() {
         let [audience, roles, _] = token_claims("amana-web");
         let by_hand = |kind: &str, config: Value| json!({ "protocolMapper": kind, "config": config });
-        assert!(same_mapper(
-            &by_hand("oidc-audience-mapper", json!({ "included.client.audience": "amana-web" })),
-            &audience
-        ));
-        assert!(!same_mapper(
-            &by_hand("oidc-audience-mapper", json!({ "included.client.audience": "other" })),
-            &audience
-        ));
+        let audience_by_hand = |audience: &str, access: &str| {
+            by_hand(
+                "oidc-audience-mapper",
+                json!({ "included.client.audience": audience, "access.token.claim": access }),
+            )
+        };
+        assert!(same_mapper(&audience_by_hand("amana-web", "true"), &audience));
+        assert!(!same_mapper(&audience_by_hand("other", "true"), &audience));
+        // Left out of access tokens, it adds nothing the mail server and the API would see.
+        assert!(!same_mapper(&audience_by_hand("amana-web", "false"), &audience));
         assert!(same_mapper(
             &by_hand("oidc-usermodel-realm-role-mapper", json!({ "claim.name": "realm_access.roles" })),
             &roles

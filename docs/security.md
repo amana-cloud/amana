@@ -29,6 +29,40 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   administrator types when adding a person or resetting theirs.
 - The web app keeps the access token in the browser and sends it to `/api` and `/jmap`. Tokens are
   short-lived (five minutes in the development realm).
+- When the sync service signs people in itself (`PUBLIC_URL`, see the configuration), the apps
+  that use it never hold the provider's tokens. (They move to it one by one: until then, they
+  sign in at the provider as described above.) The sync service is the provider's confidential
+  client: the provider sends the browser back to it alone, and it redeems the code with its secret
+  and the PKCE verifier and checks the ID token (signature, issuer, issue time, its own audience
+  alone, expiry, nonce). Then every app gets the same thing: sent back to its own address with a
+  code, good once, for a minute, and only with the verifier of the PKCE challenge it sent, it
+  claims a session token, which it sends as a bearer token. An app checks that the `state` it
+  gets back is the one it sent: a code it did not ask for is not its own. The sign-in is not tied
+  to the browser that started it: the provider's answer opened in another browser (a preview of a
+  copied link) ends that sign-in, which the person starts again, but gives nothing, as the code it
+  leads to is good only with the app's verifier.
+  - The web app is sent back only to `PUBLIC_URL` itself; the desktop app only to its loopback
+    port (`http://127.0.0.1:<port>/` exactly, RFC 8252). No address is taken for the mobile app
+    yet: another app of the phone may claim its own scheme, `amana://`, so how it is sent back
+    remains to be settled.
+  - Before an installed app gets its code, the sync service asks the person, on a page of its own
+    that no other site may frame and that shows the address the app gets it at, whether the app
+    on this device may sign in to their account: any program of the device can start such a
+    sign-in, and the provider may not ask for a password if the person is already signed in
+    there. Refused, its tokens are revoked.
+  The provider's tokens are kept sealed (AES-256-GCM, under `SESSION_KEY`, which the database does
+  not hold), and sessions, codes and states are looked up by their SHA-256 digest. Each request's
+  session token is swapped for the provider's access token before the API and the relay see it:
+  they check it as above; a request with several `Authorization` headers is refused. A token due
+  for renewal is renewed by one request at a time, which holds no database connection while the
+  provider answers. The provider ending the grant (`invalid_grant`) ends the session. So does a
+  renewal whose answer is lost on the way back (no answer, an unreadable one, a gateway's 502 or
+  504), or the request renewing it stopping midway: rather than send a refresh token the provider
+  may already have spent. A provider that says it is down (503) keeps the sessions, for a later
+  request to renew. Signing out ends the session at once and asks the provider to revoke its
+  refresh token, in the background and without retrying; the app gets the provider's logout
+  address, without an ID token in it. What expires (a question left unanswered, a code nobody
+  claimed, a session at the end of its 90 days) has its refresh token revoked the same way.
 - The backend API checks a token's signature, issuer, audience and expiry, and that its holder is
   still in the directory and enabled: a disabled person's token stops working at once, not when it
   expires.

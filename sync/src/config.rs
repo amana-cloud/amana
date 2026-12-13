@@ -24,6 +24,26 @@ pub struct Config {
     pub webhook: Option<WebhookConfig>,
     /// The backend API for the web app, if served.
     pub api: Option<ApiConfig>,
+    /// Signing in through this service (a backend for frontend), if offered.
+    pub sessions: Option<SessionsConfig>,
+}
+
+/// Signing in through this service: it is the identity provider's client, keeps its tokens, and
+/// gives the apps sessions (crates/sessions).
+#[derive(Clone)]
+pub struct SessionsConfig {
+    /// Amana's address as the browser opens it: the provider sends people back under it.
+    pub public_url: String,
+    /// The confidential client this service signs people in as, and its secret.
+    pub client_id: String,
+    pub client_secret: String,
+    /// Seals the provider's tokens in the database: 32 random bytes, in base64.
+    pub session_key: String,
+    /// The provider's realm, as this service reaches it.
+    pub realm_url: String,
+    pub issuer: String,
+    pub jwks_url: String,
+    pub trusted_proxies: Vec<IpAddr>,
 }
 
 #[derive(Clone)]
@@ -96,6 +116,35 @@ fn webhook() -> Result<Option<WebhookConfig>> {
     Ok(Some(WebhookConfig { listen, secret: required("WEBHOOK_SECRET")?, tls_cert, tls_key }))
 }
 
+/// `PUBLIC_URL`, `OIDC_LOGIN_CLIENT_ID`, `OIDC_LOGIN_CLIENT_SECRET` and `SESSION_KEY`: all or none.
+fn sessions(provider: &ProviderConfig, oidc: &OidcConfig, api: Option<&ApiConfig>) -> Result<Option<SessionsConfig>> {
+    const NAMES: [&str; 4] = ["PUBLIC_URL", "OIDC_LOGIN_CLIENT_ID", "OIDC_LOGIN_CLIENT_SECRET", "SESSION_KEY"];
+    let values = NAMES.map(optional);
+    if values.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let missing: Vec<_> = NAMES.iter().zip(&values).filter(|(_, v)| v.is_none()).map(|(n, _)| *n).collect();
+    if !missing.is_empty() {
+        return Err(format!("signing in through this service needs {} too", missing.join(", ")).into());
+    }
+    let Some(api) = api else { return Err("PUBLIC_URL: signing in is served by the API: set API_LISTEN".into()) };
+    if optional("AMANA_DATABASE_URL").is_none() {
+        return Err("PUBLIC_URL: sessions are kept in Amana's database: set AMANA_DATABASE_URL".into());
+    }
+    let [public_url, client_id, client_secret, session_key] = values.map(Option::unwrap);
+    amana_sessions::seal::Sealer::from_base64(&session_key).map_err(|error| error.to_string())?;
+    Ok(Some(SessionsConfig {
+        public_url: public_url.trim_end_matches('/').to_owned(),
+        client_id,
+        client_secret,
+        session_key,
+        realm_url: format!("{}/realms/{}", provider.url, provider.realm),
+        issuer: oidc.issuer.clone(),
+        jwks_url: oidc.jwks_url.clone(),
+        trusted_proxies: api.trusted_proxies.clone(),
+    }))
+}
+
 pub fn load() -> Result<Config> {
     let provider = ProviderConfig::from_env()?;
     let webhook = webhook()?;
@@ -111,8 +160,14 @@ pub fn load() -> Result<Config> {
         Some(v) => v.parse().map_err(|_| format!("SEND_LIMIT must be a number of messages, got \"{v}\""))?,
         None => 100,
     };
+    let oidc = OidcConfig::from_env(&provider)?;
+    let api = match optional("API_LISTEN") {
+        Some(listen) => Some(ApiConfig { listen, trusted_proxies: addresses("API_TRUSTED_PROXIES")? }),
+        None => None,
+    };
+    let sessions = sessions(&provider, &oidc, api.as_ref())?;
     Ok(Config {
-        oidc: OidcConfig::from_env(&provider)?,
+        oidc,
         provider,
         stalwart: StalwartConfig {
             url: required("STALWART_URL")?.trim_end_matches('/').to_owned(),
@@ -123,9 +178,7 @@ pub fn load() -> Result<Config> {
         send_limit: (send_limit > 0).then_some(send_limit),
         interval: Duration::from_secs(interval),
         webhook,
-        api: match optional("API_LISTEN") {
-            Some(listen) => Some(ApiConfig { listen, trusted_proxies: addresses("API_TRUSTED_PROXIES")? }),
-            None => None,
-        },
+        api,
+        sessions,
     })
 }

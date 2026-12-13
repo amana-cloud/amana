@@ -24,9 +24,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "amana-database"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+]
+
+[[package]]
 name = "amana-devices"
 version = "0.1.0"
 dependencies = [
+ "amana-database",
  "axum",
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -52,11 +60,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "amana-sessions"
+version = "0.1.0"
+dependencies = [
+ "amana-database",
+ "amana-identity",
+ "axum",
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+ "tower",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "amana-sync"
 version = "0.1.0"
 dependencies = [
+ "amana-database",
  "amana-devices",
  "amana-identity",
+ "amana-sessions",
  "axum",
  "base64 0.22.1",
  "chrono",
@@ -3537,6 +3567,7 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

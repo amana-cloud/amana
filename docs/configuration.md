@@ -46,11 +46,30 @@ issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `API_LISTEN` | no | `address:port` of `/api` and `/jmap`. Without it, the service only reconciles. |
-| `AMANA_DATABASE_URL` | for device management | PostgreSQL connection to Amana's own database, for `/api/me/devices`. The service creates and updates its tables at startup, so the role must own the database. The Timu service can be offline. |
+| `AMANA_DATABASE_URL` | for device management and sessions | PostgreSQL connection to Amana's own database, for `/api/me/devices` and the sign-in's sessions. The service creates and updates its tables at startup, so the role must own the database. The Timu service can be offline. |
 | `API_TRUSTED_PROXIES` | no | Comma-separated addresses of the proxies in front, whose `X-Forwarded-For` is believed. |
 
 `GET /api/instance` answers without a token with the issuer and the web app's client id
 (`OIDC_ISSUER`, `OIDC_AUDIENCE`): the mobile app, given only Amana's address, signs in with them.
+When the service signs people in itself, it adds `signIn: { version: 1, path: "/api/auth" }`.
+
+### Signing in through the sync service
+
+The sync service can sign people in itself (a backend for frontend): it is then the identity
+provider's client, keeps the provider's tokens, and gives the apps that use it a session token
+they send as a bearer token, under `/api/auth` (see `crates/sessions`). The apps move to it one by
+one; the mobile app's way back is still to be settled. The identity
+provider then needs one redirect URI, `PUBLIC_URL` followed by `/api/auth/callback`, whatever the
+apps. Set the four variables together, with `API_LISTEN` and `AMANA_DATABASE_URL`:
+
+| Variable | Meaning |
+| --- | --- |
+| `PUBLIC_URL` | Amana's address as the browser opens it, `https://` (plain `http://` only for `127.0.0.1` or `localhost`). The web app is sent back to it after signing in. |
+| `OIDC_LOGIN_CLIENT_ID`, `OIDC_LOGIN_CLIENT_SECRET` | The confidential client the service signs people in as (`amana-sessions` in the development realm). |
+| `SESSION_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`), kept outside the database: the provider's tokens are sealed with it there. Changing it ends every session. |
+
+At start, the service gives that client the claims and scopes of the web app's client, and the
+web app's client as an audience: its tokens are accepted wherever the web app's are.
 
 ## Web app
 
@@ -155,6 +174,11 @@ Keycloak 24 or later, for its user profile and the subgroup counts the sync read
   `manage-users`, `view-realm`, `manage-realm`, `view-clients`, `manage-clients`. Recent Keycloak
   versions also ask the admin API's callers for the `kc-admin-api` client scope: where the realm
   has it, make it one of the client's default scopes, or the sync is refused (401).
+- **The sign-in client**, if the sync service signs people in (`OIDC_LOGIN_CLIENT_ID`):
+  confidential, standard flow with PKCE (`S256`), direct access grants off, `PUBLIC_URL` followed
+  by `/api/auth/callback` as its redirect URI and `PUBLIC_URL/` as its post-logout redirect URI,
+  `offline_access` among its optional scopes. A realm imported before has no such client: create it
+  in the admin console.
 - **The `amana-admin` realm role**, given to the organization's administrators.
 
 At start, the sync adds what the web app's tokens need to its client: the client itself as

@@ -128,6 +128,9 @@ mod tests {
         fn ensure_mail_scopes(&mut self, _: &str) -> Result<Vec<String>> {
             unimplemented!()
         }
+        fn ensure_audience(&mut self, _: &str, _: &str) -> Result<Vec<String>> {
+            unimplemented!()
+        }
     }
 
     impl DirectoryAdmin for Provider {

@@ -73,6 +73,33 @@
       }
     },
     {
+      "clientId": "amana-sessions",
+      "name": "Amana",
+      "publicClient": false,
+      "secret": "amana-dev-sessions-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:5317/api/auth/callback"
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "basic",
+        "profile",
+        "email",
+        "roles"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:5317/",
+        "logoUri": "http://127.0.0.1:5317/amana.svg"
+      }
+    },
+    {
       "clientId": "amana-sync",
       "name": "Amana directory sync",
       "publicClient": false,
