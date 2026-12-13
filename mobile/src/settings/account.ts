@@ -15,10 +15,28 @@ export interface Profile {
 
 /**
  * What the settings read and change of the person's account: their profile through Amana's server,
- * their address and signature through the mail server (JMAP identities).
+ * their address and signature through the mail server (JMAP identities). Without mail, their
+ * address is the directory's, and there is no signature.
  */
-export async function connectAccount(session: Session) {
+export async function connectAccount(session: Session, mail = true) {
   const api = connectApi(session, t.server);
+  const profile = async (): Promise<Profile> => {
+    const p = await (await api('/api/me/profile')).json();
+    return { firstName: p.firstName ?? '', lastName: p.lastName ?? '', photo: p.photo ?? null };
+  };
+  const saveProfile = async (profile: Profile) => {
+    await api('/api/me/profile', { method: 'PUT', body: JSON.stringify(profile) });
+  };
+  if (!mail) {
+    const me: { username?: string; email?: string | null } = await (await api('/api/me')).json();
+    return {
+      email: me.email ?? me.username ?? '',
+      profile,
+      saveProfile,
+      signature: undefined,
+      saveSignature: undefined,
+    };
+  }
   const jmapSession: { username: string; primaryAccounts: Record<string, string> } = await (
     await api('/jmap/session')
   ).json();
@@ -52,13 +70,8 @@ export async function connectAccount(session: Session) {
 
   return {
     email: jmapSession.username,
-    profile: async (): Promise<Profile> => {
-      const p = await (await api('/api/me/profile')).json();
-      return { firstName: p.firstName ?? '', lastName: p.lastName ?? '', photo: p.photo ?? null };
-    },
-    saveProfile: async (profile: Profile) => {
-      await api('/api/me/profile', { method: 'PUT', body: JSON.stringify(profile) });
-    },
+    profile,
+    saveProfile,
     signature: async () => (await identity())?.textSignature ?? '',
     saveSignature: async (signature: string) => {
       const own = await identity();

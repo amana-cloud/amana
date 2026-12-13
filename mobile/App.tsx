@@ -36,6 +36,7 @@ import { askCredentialsNext, forgetSession, restoreSession, type Session } from 
 import { BrowserLogin } from './src/shared/BrowserLogin';
 import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, setInstance } from './src/shared/instance';
+import { type Module, readModules } from './src/shared/modules';
 import { PasswordLogin } from './src/shared/PasswordLogin';
 import { applyScheme, c, currentScheme, schemeOf, type ThemeChoice } from './src/shared/theme';
 import { Action, errorText, Icon, type IconName, s, Wordmark } from './src/shared/ui';
@@ -106,22 +107,49 @@ type AppId = 'mail' | 'timu' | 'calendar' | 'settings';
 /** The tab shown, kept when the apps are drawn anew in another theme. */
 let lastApp: AppId = 'mail';
 
-/** Mail, Timu, the calendar and the settings, a tab each; each stays as it was while another is shown. */
+/** The apps the instance offers, read once the account is open, then a tab each. */
 function Apps({ session, accounts }: { session: Session; accounts: Omit<Accounts, 'manage'> }) {
-  const [app, setAppState] = useState<AppId>(lastApp);
+  const [modules, setModules] = useState<Module[] | null>(null);
+  useEffect(() => {
+    void readModules().then(setModules);
+  }, []);
+  if (!modules) {
+    return <ActivityIndicator accessibilityLabel={t.loading} color={c.accentText} style={{ flex: 1 }} />;
+  }
+  return <Tabs session={session} accounts={accounts} modules={modules} />;
+}
+
+/**
+ * Mail, Timu, the calendar and the settings, a tab each, those the instance offers; each stays as
+ * it was while another is shown.
+ */
+function Tabs({
+  session,
+  accounts,
+  modules,
+}: {
+  session: Session;
+  accounts: Omit<Accounts, 'manage'>;
+  modules: Module[];
+}) {
+  const tabs = (
+    [
+      { id: 'mail', label: t.mailTab, icon: 'mail' },
+      { id: 'timu', label: t.timuTab, icon: 'message-circle' },
+      { id: 'calendar', label: t.agenda, icon: 'calendar' },
+      { id: 'settings', label: t.settingsTab, icon: 'settings' },
+    ] satisfies { id: AppId; label: string; icon: IconName }[]
+  ).filter(({ id }) => id === 'settings' || modules.includes(id));
+  const offered = (id: AppId) => tabs.some((tab) => tab.id === id);
+  // The tab shown last, or the first the instance offers.
+  const [app, setAppState] = useState<AppId>(() => (offered(lastApp) ? lastApp : tabs[0].id));
   const setApp = (next: AppId) => {
     lastApp = next;
     setAppState(next);
   };
   // Timu opens at once: its calls ring whichever tab is shown. The calendar opens the first time it
   // is asked for. Each then stays.
-  const [opened, setOpened] = useState<Set<AppId>>(() => new Set(['mail', 'timu', lastApp]));
-  const tabs: { id: AppId; label: string; icon: IconName }[] = [
-    { id: 'mail', label: t.mailTab, icon: 'mail' },
-    { id: 'timu', label: t.timuTab, icon: 'message-circle' },
-    { id: 'calendar', label: t.agenda, icon: 'calendar' },
-    { id: 'settings', label: t.settingsTab, icon: 'settings' },
-  ];
+  const [opened, setOpened] = useState<Set<AppId>>(() => new Set((['mail', 'timu', app] as AppId[]).filter(offered)));
   const manage = () => {
     setApp('settings');
     setOpened((all) => new Set([...all, 'settings']));
@@ -134,9 +162,11 @@ function Apps({ session, accounts }: { session: Session; accounts: Omit<Accounts
           <Wordmark />
           <AccountButton />
         </View>
-        <View style={[{ flex: 1 }, app !== 'mail' && { display: 'none' }]}>
-          <Mailbox session={session} signOut={accounts.signOut} />
-        </View>
+        {opened.has('mail') && (
+          <View style={[{ flex: 1 }, app !== 'mail' && { display: 'none' }]}>
+            <Mailbox session={session} signOut={accounts.signOut} />
+          </View>
+        )}
         {opened.has('timu') && (
           <View style={[{ flex: 1 }, app !== 'timu' && { display: 'none' }]}>
             <TimuScreen session={session} />
@@ -149,7 +179,7 @@ function Apps({ session, accounts }: { session: Session; accounts: Omit<Accounts
         )}
         {opened.has('settings') && (
           <View style={[{ flex: 1 }, app !== 'settings' && { display: 'none' }]}>
-            <SettingsScreen session={session} signOut={accounts.signOut} />
+            <SettingsScreen session={session} signOut={accounts.signOut} modules={modules} />
           </View>
         )}
         <View accessibilityRole="tablist" style={s.tabBar}>
@@ -231,7 +261,7 @@ export default function App() {
   async function name(open: Session) {
     const id = currentAccount();
     try {
-      const account = await connectAccount(open);
+      const account = await connectAccount(open, (await readModules()).includes('mail'));
       const profile = await account.profile().catch(() => null);
       const shown = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ');
       await remember(id, instance(), account.email, shown);
