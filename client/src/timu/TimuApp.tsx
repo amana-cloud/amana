@@ -215,6 +215,17 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           subject: id,
         }
       : (contacts.get(id) ?? { name: id, email: id });
+  /** What a conversation's messages name beyond its people: in a channel everyone, those around, and groups. */
+  const beyondPeople = (row: Conversation): Mentionable[] =>
+    row.name
+      ? [
+          { id: 'broadcast:channel', name: t.timuEveryone, username: 'channel' },
+          { id: 'broadcast:here', name: t.timuAround, username: 'here' },
+          ...(people.data?.groups ?? [])
+            .filter((g) => g.members.some((m) => row.members.includes(m)))
+            .map((g) => ({ id: `group:${g.id}`, name: t.timuGroup(g.name), username: g.name })),
+        ]
+      : [];
   const mentionable = (id: string): Mentionable => {
     const colleague = people.data?.colleagues.find((p) => p.id === id);
     return { id, name: person(id).name, username: colleague?.username ?? id };
@@ -603,7 +614,10 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 badge={badge(active, 52)}
                 person={person}
                 {...composer(active.id)}
-                members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
+                members={[
+                  ...active.members.filter((id) => id !== people.data?.id).map(mentionable),
+                  ...beyondPeople(active),
+                ]}
                 me={self}
                 closed={closed(active, false)}
                 moderate={admin && !!active.name}
@@ -632,7 +646,10 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                   badge={null}
                   person={person}
                   {...composer(`${active.id}:${thread}`)}
-                  members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
+                  members={[
+                    ...active.members.filter((id) => id !== people.data?.id).map(mentionable),
+                    ...beyondPeople(active),
+                  ]}
                   me={self}
                   closed={closed(active, true)}
                   moderate={admin && !!active.name}

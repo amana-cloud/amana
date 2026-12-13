@@ -1772,6 +1772,9 @@ mod tests {
         assert_eq!(me["id"], "u2");
         assert_eq!((&me["username"], &me["email"]), (&json!("moi"), &json!("moi@amana.test")));
         assert_eq!(me["admin"], false);
+        // The groups, each with its enabled members: u2 is in direction (g1) with u1.
+        let direction = me["groups"].as_array().unwrap().iter().find(|g| g["id"] == "g1").unwrap().clone();
+        assert_eq!((&direction["name"], &direction["members"]), (&json!("direction"), &json!(["u2", "u1"])));
         assert_eq!(
             me["colleagues"],
             json!([{ "id": "u1", "username": "camille", "firstName": null, "lastName": null, "hasPhoto": false }])

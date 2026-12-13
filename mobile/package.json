@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "test": "bun test ./tests/compose.test.mjs ./tests/html.test.mjs ./tests/search.test.mjs ./tests/instance-address.test.mjs ./tests/markup.test.mjs",
+    "test": "bun test ./tests/compose.test.mjs ./tests/html.test.mjs ./tests/search.test.mjs ./tests/instance-address.test.mjs ./tests/markup.test.mjs ./tests/mentions.test.mjs",
     "test:stack": "node --test tests/mailbox.test.mjs",
     "android:apk": "sh scripts/android-apk.sh"
   },

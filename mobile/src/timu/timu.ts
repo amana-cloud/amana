@@ -5,6 +5,7 @@ import { watchEvents } from '../shared/events';
 import { inExpoGo } from '../shared/expoGo';
 import { instance } from '../shared/instance';
 import { metroBase, relayed, relayOrigin } from '../shared/relay';
+import { namedIn } from './named';
 
 /** Timu's types, as its API answers (timu/README.md) and the web app reads them (client/src/timu/api.ts). */
 export interface Conversation {
@@ -203,7 +204,10 @@ export async function connectTimu(session: Session) {
     call<{ id: string; admin?: boolean }>('/me'),
     directory('/api/me').then(
       (r) =>
-        r.json() as Promise<{ colleagues: { id: string; username: string; firstName?: string; lastName?: string }[] }>,
+        r.json() as Promise<{
+          colleagues: { id: string; username: string; firstName?: string; lastName?: string }[];
+          groups?: { id: string; name: string; members: string[] }[];
+        }>,
     ),
     // The person's own name, as others see it; "Me" when it cannot be read.
     directory('/api/me/profile').then(
@@ -273,14 +277,22 @@ export async function connectTimu(session: Session) {
     },
     /** The top-level messages, newest first, by pages. */
     history: (id: string, before?: string) => call<Message[]>(`${room(id)}/messages${cursor(before)}`),
-    /** Sends a message; with `replyTo`, quoting that message of the conversation. */
-    send: (id: string, body: string, replyTo?: string) =>
-      post<Message>(`${room(id)}/messages`, {
+    /**
+     * Sends a message; with `replyTo`, quoting that message of the conversation. Those it names with @
+     * are told: people by their username, the directory's groups by name, and in a channel @channel
+     * (everyone) or @here (those around).
+     */
+    send: (id: string, body: string, replyTo?: string) => {
+      const named = namedIn(body, settings.colleagues, settings.groups ?? []);
+      return post<Message>(`${room(id)}/messages`, {
         body,
-        mentions: [],
+        mentions: named.people,
         attachments: [],
+        ...(named.groups.length && { groups: named.groups }),
+        ...(named.broadcast && { broadcast: named.broadcast }),
         ...(replyTo && { reply_to_id: replyTo }),
-      }),
+      });
+    },
     /** Its author changes a message's text. */
     editMessage: (id: string, messageId: string, body: string) =>
       call<Message>(`${room(id)}/messages/${encodeURIComponent(messageId)}`, {

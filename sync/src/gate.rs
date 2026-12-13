@@ -148,6 +148,17 @@ impl Gate {
                     "hasPhoto": u.has_photo,
                 })).collect::<Vec<_>>(),
                 "delegates": delegates_json(&me.delegates),
+                // The organization's groups and who of the enabled people is in each: Timu names them with @.
+                "groups": directory.groups.iter().map(|g| json!({
+                    "id": g.id,
+                    "name": g.name,
+                    "members": directory
+                        .users
+                        .iter()
+                        .filter(|u| u.enabled && u.group_ids.contains(&g.id))
+                        .map(|u| u.id.as_str())
+                        .collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
             }),
         )
     }

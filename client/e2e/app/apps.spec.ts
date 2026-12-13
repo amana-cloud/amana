@@ -634,6 +634,26 @@ test('an emoji of the organization is added from the picker, written as :name: a
   await timu(mailbox.person.username, `/emoji/${name}`, undefined, 'DELETE');
 });
 
+test('@channel is offered as you type in a channel and names everyone in it', async ({ mailbox, page }) => {
+  const reunion = unique('Réunion');
+  const camille = await idOf('camille');
+  const channel = await timu(mailbox.person.username, '/conversations', {
+    kind: 'channel',
+    name: reunion,
+    members: [camille],
+  });
+  await page.goto(`/chat/${channel.id}`);
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.pressSequentially('@chan');
+  await page.getByRole('option', { name: /Tous les membres du canal/ }).click();
+  await input.pressSequentially('on se retrouve à 14h');
+  const sent = page.waitForRequest((r) => r.url().endsWith('/messages') && r.method() === 'POST');
+  await input.press('Enter');
+  expect((await sent).postDataJSON()).toMatchObject({ broadcast: 'channel' });
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  await expect(history.locator('.timu-mention', { hasText: '@channel' })).toBeVisible();
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,

@@ -44,6 +44,9 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 | GET /timu/events | The caller's changes as they happen, as server-sent events. See below. |
 
 A message can name members with `"mentions":["user-id"]`: each gets a `mention` notification.
+It can also name the directory's groups with `"groups":["group-id"]` (those of their members in the
+conversation), everyone in it with `"broadcast":"channel"`, or those of them around with
+`"broadcast":"here"`: each of them gets a `mention` notification too, at any level but nothing or muted.
 A reply gives a `reply` notification to the thread's author and to those who replied before.
 A member who hears every message of a channel gets a `message` notification of each one; one who
 muted a conversation, or hears nothing of it, gets none.
