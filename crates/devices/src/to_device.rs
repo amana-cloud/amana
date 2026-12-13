@@ -85,13 +85,17 @@ impl Wake {
     }
 }
 
+/// Wakes the devices waiting for something to come, once the transaction commits: they read again.
+pub(crate) async fn wake(tx: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(tx).await.map(drop)
+}
+
 /// Records that `user_id`'s devices changed, and wakes the devices waiting.
 pub(crate) async fn changed(tx: &mut PgConnection, user_id: &str) -> sqlx::Result<()> {
     // Held until the transaction ends: a change numbered after another is committed after it.
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(CHANGES_LOCK).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO device_list_change (user_id) VALUES ($1)").bind(user_id).execute(&mut *tx).await?;
-    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await?;
-    Ok(())
+    wake(tx).await
 }
 
 /// Drops, every `EXPIRY_ROUND`, what is older than `KEPT`, for as long as the service runs: messages
@@ -387,7 +391,7 @@ async fn deliver(
     .execute(&mut *tx)
     .await
     .map_err(failed)?;
-    sqlx::query("SELECT pg_notify($1, '')").bind(CHANNEL).execute(&mut *tx).await.map_err(failed)?;
+    wake(&mut tx).await.map_err(failed)?;
     tx.commit().await.map_err(failed)?;
     Ok(Json(json!({})))
 }

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{ALGORITHM, Devices, enabled_among, failed};
+use crate::{ALGORITHM, Devices, enabled_among, failed, to_device};
 
 /// The most people one request asks about, and the most devices of each.
 const MAX_PEOPLE: usize = 1000;
@@ -218,6 +218,10 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
         };
         let theirs = handed.entry(person.to_owned()).or_insert_with(|| Value::Object(Map::new()));
         theirs[id.to_string()] = json!({ key_id: key });
+    }
+    if !handed.is_empty() {
+        // Their devices hear it at once, and publish more keys before they run out.
+        to_device::wake(&mut tx).await.map_err(failed)?;
     }
     tx.commit().await.map_err(failed)?;
     Ok(Json(json!({ "one_time_keys": handed, "failures": {} })))
