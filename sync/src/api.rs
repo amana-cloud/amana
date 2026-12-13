@@ -4,7 +4,9 @@
 //! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
-//!   GET    /api/instance                             where to sign in { issuer, clientId }, no token needed
+//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn? }, no token needed
+//!   …      /api/auth/…                               signing in through this service, when offered (crates/sessions):
+//!                                                    every route below then also takes a session
 //!   GET    /api/admin/directory                      the organization's people and groups
 //!   POST   /api/admin/users                          adds a person { username, firstName?, lastName?, password }
 //!   PATCH  /api/admin/users/{id}                     { enabled }

@@ -29,6 +29,23 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   administrator types when adding a person or resetting theirs.
 - The web app keeps the access token in the browser and sends it to `/api` and `/jmap`. Tokens are
   short-lived (five minutes in the development realm).
+- When the sync service signs people in itself (`PUBLIC_URL`, see the configuration), the apps
+  never hold the provider's tokens. It is the provider's confidential client: the provider sends
+  the browser back to it alone, and it redeems the code with its secret and the PKCE verifier,
+  checks the ID token (signature, issuer, audience, expiry, nonce), then:
+  - gives the web app a session cookie, `HttpOnly`, `SameSite=Strict`, host-only and `Secure`
+    under HTTPS; a request it carries that changes something must come from Amana's own pages
+    (`Origin`), or it is refused;
+  - gives a native app, sent back to its loopback port (`http://127.0.0.1:<port>/` exactly, RFC
+    8252), a code that is good once, for a minute, and only with the verifier of the PKCE challenge
+    the app sent: then a session token, which the app sends as a bearer token.
+  A sign-in is bound to the browser that started it, by a cookie of its own: one finished in
+  another browser signs nobody in. The provider's tokens are kept sealed (AES-256-GCM, under
+  `SESSION_KEY`, which the database does not hold), and sessions, codes and states are looked up by
+  their SHA-256 digest. Each request's session is swapped for the provider's access token, renewed
+  once at a time when it is about to expire, before the API and the relay see it: they check it as
+  above. Signing out ends the session, revokes its refresh token at the provider, and gives the web
+  app the provider's logout address. A session lasts 90 days at most.
 - The backend API checks a token's signature, issuer, audience and expiry, and that its holder is
   still in the directory and enabled: a disabled person's token stops working at once, not when it
   expires.

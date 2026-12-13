@@ -90,7 +90,8 @@ Adding a person from the administration:
 | The "personal" mark on a folder | Mail server (folder metadata, written by the web app) |
 | Reading settings, new mail notifications on or off, sender rules, reminders already shown | The browser (local storage) |
 | The account devices, their published keys, the messages between devices | Amana's database (the sync service) |
+| The sessions of the apps signed in through the sync service, the provider's tokens sealed | Amana's database (the sync service) |
 
-Apart from the account devices (their keys and the messages between them, in Amana's own
-database), the sync service keeps nothing of its own: everything it needs is read again from the
+Apart from the account devices (their keys and the messages between them) and the sessions of the
+apps it signs in, in Amana's own database, the sync service keeps nothing of its own: everything it needs is read again from the
 identity provider and the mail server on each round.
