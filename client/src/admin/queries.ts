@@ -29,8 +29,8 @@ export function useDirectory(admin: AdminApi) {
 }
 
 /** The mail domains and the records each needs. */
-export function useDomains(admin: AdminApi) {
-  return useQuery({ queryKey: DOMAINS, queryFn: () => admin.domains() });
+export function useDomains(admin: AdminApi, enabled = true) {
+  return useQuery({ queryKey: DOMAINS, queryFn: () => admin.domains(), enabled });
 }
 
 /** Whether a domain's records are published; asked again on demand, the DNS changing slowly. */

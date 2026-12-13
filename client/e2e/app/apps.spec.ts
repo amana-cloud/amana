@@ -181,6 +181,32 @@ test('the app switcher offers the administration to an admin', async ({ page }) 
   await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toBeVisible();
 });
 
+test('without mail, the administration manages people and groups, nothing of mailboxes', async ({ page }) => {
+  const moi = new Mailbox(page, { username: 'moi', email: 'moi@amana.test', name: 'Moi' });
+  await moi.open();
+  await offering(page, ['timu']);
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/jmap') || path.startsWith('/api/admin/domains')) {
+      asked.push(path);
+    }
+  });
+  // The domains' address shows the people: there are none to manage.
+  await page.goto('/admin/domains');
+  await expect(page).toHaveURL(/\/admin\/users$/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Domaines/ })).toHaveCount(0);
+  await expect(page.getByRole('columnheader', { name: 'Stockage' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Gérer Moi' }).click();
+  const person = page.getByRole('dialog', { name: 'Gérer Moi' });
+  await expect(person.getByRole('heading', { name: 'Groupes' })).toBeVisible();
+  for (const mailbox of ['Adresses', 'Délégation', 'Stockage']) {
+    await expect(person.getByRole('heading', { name: mailbox })).toHaveCount(0);
+  }
+  expect(asked).toEqual([]);
+});
+
 test.describe('with the keyboard', () => {
   test.skip(({ isMobile }) => isMobile, 'keyboard');
 

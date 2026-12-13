@@ -47,6 +47,11 @@ export function useApp(): [AppPage, (app: AppId) => void] {
 /** The apps this instance offers, read from the sync service once signed in. */
 export const ModulesContext = createContext<readonly AppId[]>(APPS.map(({ id }) => id));
 
+/** Whether the instance offers mail: mailboxes, their addresses, storage and domains go with it. */
+export function useMailOffered() {
+  return useContext(ModulesContext).includes('mail');
+}
+
 /** The apps the instance offers, in the menus' order. */
 export function useOfferedApps() {
   const offered = useContext(ModulesContext);
