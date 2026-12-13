@@ -1,0 +1,121 @@
+//! Talking to the Amana server: JSON over HTTP, with the session's token.
+
+use std::fmt;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+/// Why a call failed, as the app must tell them apart.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The token is missing, expired or revoked: the session must be renewed.
+    Unauthorized,
+    /// The server answered with another error status.
+    Status(u16),
+    /// The server could not be reached, or the connection broke.
+    Network(String),
+    /// The answer was not what the API says.
+    Decode(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unauthorized => write!(f, "the session is no longer accepted"),
+            Self::Status(status) => write!(f, "the server answered {status}"),
+            Self::Network(error) => write!(f, "the server could not be reached: {error}"),
+            Self::Decode(error) => write!(f, "unexpected answer from the server: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The server at `origin`, as the person opens it in a browser: `/api` and
+/// `/timu` are under it.
+#[derive(Clone)]
+pub struct Server {
+    origin: String,
+    agent: ureq::Agent,
+}
+
+impl Server {
+    pub fn new(origin: &str) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            // An error status is an answer to read, not a failure of the call.
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        Self { origin: origin.trim_end_matches('/').to_owned(), agent }
+    }
+
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.origin)
+    }
+
+    pub fn get<T: DeserializeOwned>(&self, path: &str, token: Option<&str>) -> Result<T> {
+        let mut request = self.agent.get(self.url(path));
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        read(request.call())
+    }
+
+    pub fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, token: &str, body: &B) -> Result<T> {
+        let response =
+            self.agent.post(self.url(path)).header("Authorization", format!("Bearer {token}")).send_json(body);
+        read(response)
+    }
+
+    /// A call whose answer has no body to read.
+    pub fn post_empty<B: Serialize>(&self, path: &str, token: &str, body: &B) -> Result<()> {
+        let response = self
+            .agent
+            .post(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .send_json(body)
+            .map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16()).map(|_| ())
+    }
+
+    /// A long-lived answer to read as it comes, as the event stream is.
+    pub fn stream(&self, path: &str, token: &str) -> Result<impl std::io::Read + use<>> {
+        let response = self
+            .agent
+            .get(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Accept", "text/event-stream")
+            .config()
+            // The stream ends on its own after a while; nothing to time out.
+            .timeout_global(None)
+            .build()
+            .call()
+            .map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16())?;
+        Ok(response.into_body().into_reader())
+    }
+}
+
+fn check(status: u16) -> Result<u16> {
+    match status {
+        200..=299 => Ok(status),
+        401 => Err(Error::Unauthorized),
+        status => Err(Error::Status(status)),
+    }
+}
+
+fn read<T: DeserializeOwned>(
+    response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<T> {
+    let mut response = response.map_err(|error| Error::Network(error.to_string()))?;
+    check(response.status().as_u16())?;
+    response.body_mut().read_json().map_err(|error| Error::Decode(error.to_string()))
+}

@@ -42,6 +42,11 @@ log = "0.4"
 # Blitz's text engine, to add Onest to the system's fonts.
 parley = "=0.13.0"
 png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Blocking HTTP, on threads of its own: the app needs no async runtime.
+ureq = { version = "3", features = ["json"] }
+url = "2"
 
 # Style, layout and painting are far too slow unoptimized, even while
 # developing: optimize dependencies in debug builds too.

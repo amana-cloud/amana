@@ -1,3 +1,8 @@
-//! What the app knows and does, without any interface: the session with the
-//! Amana server, its APIs (sync, Timu), and later the device's keys. Nothing
-//! here depends on how it is shown.
+//! What the app knows and does, without any interface: the Amana server it
+//! talks to, the session, and its APIs. Nothing here depends on how it is
+//! shown; calls block, and the app makes them off its interface's thread.
+
+pub mod events;
+pub mod http;
+pub mod instance;
+pub mod timu;
