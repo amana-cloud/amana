@@ -1,0 +1,26 @@
+[package]
+name = "amana-sessions"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+amana-identity = { path = "../identity" }
+axum = { version = "0.8", default-features = false, features = ["json", "query", "form", "tokio", "http1"] }
+base64 = "0.22"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid"] }
+tokio = { version = "1", features = ["rt", "time"] }
+ureq = { version = "3.5", features = ["json"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+amana-database = { path = "../database" }
+amana-identity = { path = "../identity", features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
