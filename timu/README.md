@@ -34,6 +34,10 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 | PUT /timu/me/status | `{"emoji":"🌴","text":"En congé","until_ms":null}` sets the person's status: an emoji, at most 100 characters, until a time or not. 204. |
 | DELETE /timu/me/status | Clears it. 204. |
 | PUT /timu/me/away | `{"away":true}`: the person appears away whatever their apps say, until `false`. 204. |
+| GET /timu/emoji | The organization's own emojis: `[{"name","uploader_subject"}]`, by name. |
+| POST /timu/emoji?name=shipit | Adds one: the request's body, a PNG, JPEG, GIF or WebP image of at most 128 KB, under a name of lowercase letters, digits, `_`, `+` or `-`. Scanned like attachments. 201; 409 when the name is taken. Messages and reactions name it `:shipit:`. |
+| GET /timu/emoji/{name} | Its image, to anyone signed in. |
+| DELETE /timu/emoji/{name} | Whoever added it, or an administrator of the organization, takes it off: 204. |
 | GET /timu/unread | The caller's conversations with unread messages: `{"conversation_id","unread","mentions"}`. |
 | GET /timu/notifications | The caller's notifications, newest first (50, `?before=` for more), read ones included. |
 | POST /timu/notifications/read | `{"ids":["…"]}` marks those notifications read, `{}` all of them. Returns 204. |

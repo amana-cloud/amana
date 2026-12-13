@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useI18n } from '../i18n';
+import { EmojiText, useCustomEmoji } from './customEmoji';
 import { fold } from './mentions';
 
 /** An emoji as the picker offers it: what it is, its name and the words it is found by. */
@@ -57,6 +58,8 @@ async function load(lang: string) {
  */
 export function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
   const { t, lang } = useI18n();
+  const custom = useCustomEmoji();
+  const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
   const set = useQuery({ queryKey: ['emoji', lang], queryFn: () => load(lang), staleTime: Number.POSITIVE_INFINITY });
   const [lately] = useState(recent);
@@ -77,11 +80,14 @@ export function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
     <div className="timu-emoji-grid">
       {list.map((e) => (
         <button key={e.unicode} type="button" aria-label={e.label} title={e.label} onClick={() => pick(e.unicode)}>
-          {e.unicode}
+          <EmojiText emoji={e.unicode} size={24} />
         </button>
       ))}
     </div>
   );
+  const ours = custom.names
+    .filter((name) => !query.trim() || name.includes(fold(query.trim())))
+    .map((name) => ({ unicode: `:${name}:`, label: `:${name}:` }));
   const named = (unicode: string) => set.data?.emojis.find((e) => e.unicode === unicode)?.label ?? unicode;
   return (
     <div className="timu-emoji-picker">
@@ -103,13 +109,29 @@ export function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
           </p>
         )}
         {found ? (
-          found.length ? (
-            grid(found)
+          found.length || ours.length ? (
+            grid([...ours, ...found])
           ) : (
             <p className="text-fg-muted p-2 text-sm">{t.noResults(query)}</p>
           )
         ) : (
           <>
+            <section aria-label={t.timuOurEmoji}>
+              <h4>{t.timuOurEmoji}</h4>
+              {grid(ours)}
+              {adding ? (
+                <AddEmoji
+                  onDone={() => {
+                    setAdding(false);
+                    custom.refresh();
+                  }}
+                />
+              ) : (
+                <button type="button" className="text-fg-accent px-1 text-xs underline" onClick={() => setAdding(true)}>
+                  {t.timuAddEmoji}
+                </button>
+              )}
+            </section>
             {lately.length > 0 && (
               <section aria-label={t.timuRecentEmoji}>
                 <h4>{t.timuRecentEmoji}</h4>
@@ -124,6 +146,74 @@ export function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
             ))}
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Adds one of the organization's emojis: a small image under a name of its own. */
+function AddEmoji({ onDone }: { onDone: () => void }) {
+  const { t } = useI18n();
+  const { api } = useCustomEmoji();
+  const [name, setName] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState('');
+  const valid = /^[a-z0-9_+-]{1,32}$/.test(name) && !!file;
+  return (
+    // Not a form: the picker sits in the composer's own.
+    <div className="flex flex-col gap-2 py-2">
+      <label className="flex items-center gap-2 text-sm">
+        {t.timuEmojiName}
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_+-]/g, ''))}
+          maxLength={32}
+          placeholder="shipit"
+          className="border-line-emphasis bg-canvas min-w-0 flex-1 rounded-md border px-2 py-1"
+        />
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        {t.timuEmojiImage}
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          className="min-w-0 flex-1 text-xs"
+        />
+      </label>
+      <p className="text-fg-muted text-xs">{t.timuEmojiHint}</p>
+      {error && (
+        <p role="alert" className="text-fg-danger text-xs">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onDone}>
+          {t.cancel}
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={!valid}
+          onClick={() => {
+            if (!valid || !api || !file) {
+              return;
+            }
+            api
+              .addEmoji(name, file)
+              .then(onDone, (failure: Error) =>
+                setError(
+                  failure.message.endsWith('409')
+                    ? t.timuEmojiTaken
+                    : failure.message.endsWith('413')
+                      ? t.timuEmojiTooBig
+                      : t.timuEmojiFailed,
+                ),
+              );
+          }}
+        >
+          {t.timuAddEmoji}
+        </button>
       </div>
     </div>
   );

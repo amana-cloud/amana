@@ -603,6 +603,37 @@ test('a Timu emoji is found by its French name, for a message and for a reaction
   await expect(said.getByRole('button', { name: /🦄/ })).toBeVisible();
 });
 
+test('an emoji of the organization is added from the picker, written as :name: and used as a reaction', async ({
+  mailbox,
+  page,
+}) => {
+  const name = unique('fete')
+    .toLowerCase()
+    .replace(/[^a-z0-9_+-]/g, '');
+  const salon = unique('Emojis');
+  const channel = await timu(mailbox.person.username, '/conversations', { kind: 'channel', name: salon });
+  await page.goto(`/chat/${channel.id}`);
+  await page.getByRole('button', { name: 'Ajouter un émoji' }).click();
+  const menu = page.getByRole('group', { name: 'Ajouter un émoji' });
+  await menu.getByRole('button', { name: 'Ajouter un emoji' }).click();
+  await menu.getByRole('textbox', { name: 'Nom' }).fill(name);
+  // A one-pixel PNG.
+  const pixel = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  await menu.locator('input[type=file]').setInputFiles({ name: 'fete.png', mimeType: 'image/png', buffer: pixel });
+  await menu.getByRole('button', { name: 'Ajouter un emoji' }).last().click();
+  await expect(menu.getByRole('alert')).toHaveCount(0);
+  await menu.getByRole('button', { name: `:${name}:` }).click();
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await expect(input).toHaveValue(`:${name}:`);
+  await input.press('Enter');
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  await expect(history.getByRole('img', { name: `:${name}:` })).toBeVisible();
+  await timu(mailbox.person.username, `/emoji/${name}`, undefined, 'DELETE');
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,

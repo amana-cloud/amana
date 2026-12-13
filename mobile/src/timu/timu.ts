@@ -232,6 +232,13 @@ export async function connectTimu(session: Session) {
     manageChannel: (id: string, changes: ChannelChanges) =>
       call<Conversation>(room(id), { method: 'PATCH', body: JSON.stringify(changes) }),
     leaveChannel: (id: string) => post<void>(`${room(id)}/leave`, {}),
+    /** The organization's own emojis, by name. */
+    customEmoji: () => call<{ name: string }[]>('/emoji'),
+    /** One's image, as the app's images read it: with the person's session. */
+    emojiImage: async (name: string) => ({
+      uri: `${origin}/timu/emoji/${encodeURIComponent(name)}`,
+      headers: { authorization: await session.authorization() },
+    }),
     /** Who of the organization is around, and their statuses. */
     presence: () => call<Presence[]>('/presence'),
     /** The app says the person is using it. */

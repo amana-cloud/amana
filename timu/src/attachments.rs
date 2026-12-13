@@ -138,7 +138,7 @@ pub(crate) async fn download(
 }
 
 /// Image types shown in the page; anything else is downloaded.
-const INLINE: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+pub(crate) const INLINE: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// How long a file waits for a message to carry it before it is removed.
 const UNSENT: Duration = Duration::from_secs(24 * 3600);
@@ -225,13 +225,13 @@ fn disposition(inline: bool, name: &str) -> HeaderValue {
 }
 
 #[derive(Debug, PartialEq)]
-enum Verdict {
+pub(crate) enum Verdict {
     Clean,
     Infected,
 }
 
 /// Asks clamd about the file (its INSTREAM command): clean, infected, or an error when it could not tell.
-async fn scan(clamd: &str, data: &[u8]) -> Result<Verdict, String> {
+pub(crate) async fn scan(clamd: &str, data: &[u8]) -> Result<Verdict, String> {
     let exchange = async {
         let mut stream = TcpStream::connect(clamd).await.map_err(|e| e.to_string())?;
         stream.write_all(b"zINSTREAM\0").await.map_err(|e| e.to_string())?;

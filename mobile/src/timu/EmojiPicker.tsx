@@ -3,6 +3,7 @@ import { FlatList, Platform, Pressable, StyleSheet, Text, TextInput, type TextSt
 import { lang, t } from '../i18n';
 import { c, themed } from '../shared/theme';
 import { IconButton } from '../shared/ui';
+import { EmojiText, useCustomEmoji } from './customEmoji';
 
 interface Emoji {
   unicode: string;
@@ -34,14 +35,24 @@ let recent: string[] = [];
 /** Every emoji, found by its name or its words in the app's language, the recent ones first. */
 export function EmojiPicker({ pick, back }: { pick: (emoji: string) => void; back: () => void }) {
   const [query, setQuery] = useState('');
+  const { names } = useCustomEmoji();
   const shown = useMemo(() => {
     const words = fold(query.trim());
+    // The organization's own first, as `:name:`.
+    const ours: Emoji[] = names
+      .filter((name) => !words || name.includes(words))
+      .map((name) => ({ unicode: `:${name}:`, label: `:${name}:` }));
     if (!words) {
-      const lately = recent.map((u) => EMOJIS.find((e) => e.unicode === u)).filter((e): e is Emoji => !!e);
-      return [...lately, ...EMOJIS.filter((e) => !recent.includes(e.unicode))];
+      const lately = recent
+        .map((u) => [...ours, ...EMOJIS].find((e) => e.unicode === u))
+        .filter((e): e is Emoji => !!e);
+      return [...lately, ...[...ours, ...EMOJIS].filter((e) => !recent.includes(e.unicode))];
     }
-    return EMOJIS.filter((e) => fold(e.label).includes(words) || e.tags?.some((tag) => fold(tag).startsWith(words)));
-  }, [query]);
+    return [
+      ...ours,
+      ...EMOJIS.filter((e) => fold(e.label).includes(words) || e.tags?.some((tag) => fold(tag).startsWith(words))),
+    ];
+  }, [query, names]);
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
@@ -73,7 +84,9 @@ export function EmojiPicker({ pick, back }: { pick: (emoji: string) => void; bac
             }}
             style={({ pressed }) => [styles.cell, pressed && { backgroundColor: c.fill }]}
           >
-            <Text style={{ fontSize: 26 }}>{item.unicode}</Text>
+            <Text style={{ fontSize: 26 }}>
+              <EmojiText emoji={item.unicode} size={28} />
+            </Text>
           </Pressable>
         )}
       />

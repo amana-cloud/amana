@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { EmojiText } from './customEmoji';
 import { type Block, type Inline, parse } from './markup';
 
 /**
@@ -75,5 +76,7 @@ function inlineOf(item: Inline, key: number, text: (piece: string) => ReactNode)
           {item.text}
         </a>
       );
+    case 'custom':
+      return <EmojiText key={key} emoji={`:${item.name}:`} />;
   }
 }

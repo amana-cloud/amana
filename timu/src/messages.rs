@@ -489,7 +489,15 @@ pub(crate) async fn react(
     Json(input): Json<React>,
 ) -> Result<StatusCode, Error> {
     let emoji = input.emoji.trim();
-    if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(char::is_whitespace) {
+    // A Unicode emoji, or one of the organization's named between colons.
+    let custom = emoji.len() > 2
+        && emoji.starts_with(':')
+        && emoji.ends_with(':')
+        && emoji[1..emoji.len() - 1]
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_+-".contains(&b))
+        && emoji.len() <= 34;
+    if emoji.is_empty() || (emoji.len() > 32 && !custom) || emoji.chars().any(char::is_whitespace) {
         return Err(StatusCode::BAD_REQUEST.into());
     }
     writable_by(&state.db, id, &person.id).await?;

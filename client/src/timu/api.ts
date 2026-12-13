@@ -209,6 +209,13 @@ export interface TimuApi {
   /** How the person hears a conversation: a level, `default` for the conversation's own, and muting it. */
   setPreferences(id: string, preferences: { notify?: Notify | 'default'; muted?: boolean }): Promise<void>;
   doNotDisturb(): Promise<DoNotDisturb>;
+  /** The organization's own emojis, by name. */
+  customEmoji(): Promise<{ name: string; uploader_subject: string }[]>;
+  /** Adds one: an image under a name of lowercase letters, digits, _, + or -. */
+  addEmoji(name: string, image: File): Promise<void>;
+  removeEmoji(name: string): Promise<void>;
+  /** One's image, read with the person's session. */
+  emojiImage(name: string): Promise<Blob>;
   /** Who of the organization is around, and their statuses. */
   presence(): Promise<Presence[]>;
   /** The person's app says they are using it. */
@@ -428,6 +435,25 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     setPreferences: (id, preferences) => request(`/${encodeURIComponent(id)}/preferences`, preferences, 'PATCH'),
     doNotDisturb: () => fetchJson('/timu/do-not-disturb'),
     presence: () => fetchJson('/timu/presence'),
+    customEmoji: () => fetchJson('/timu/emoji'),
+    addEmoji: async (name, image) => {
+      const response = await authFetch(`/timu/emoji?name=${encodeURIComponent(name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': image.type || 'application/octet-stream' },
+        body: image,
+      });
+      if (!response.ok) {
+        throw new Error(`Timu ${response.status}`);
+      }
+    },
+    removeEmoji: (name) => send(`/timu/emoji/${encodeURIComponent(name)}`, 'DELETE'),
+    emojiImage: async (name) => {
+      const response = await authFetch(`/timu/emoji/${encodeURIComponent(name)}`);
+      if (!response.ok) {
+        throw new Error(`Timu ${response.status}`);
+      }
+      return response.blob();
+    },
     seen: () => send('/timu/presence', 'POST'),
     setStatus: (status) => send('/timu/me/status', 'PUT', status),
     clearStatus: () => send('/timu/me/status', 'DELETE'),

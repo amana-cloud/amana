@@ -2,6 +2,7 @@ mod attachments;
 mod calls;
 mod conversations;
 mod domain;
+mod emoji;
 mod error;
 mod events;
 mod messages;
@@ -122,6 +123,8 @@ fn router(
         .route("/timu/conversations/{id}/leave", post(conversations::leave))
         .route("/timu/conversations/{id}/preferences", axum::routing::patch(conversations::preferences))
         .route("/timu/do-not-disturb", get(quiet::read).put(quiet::write))
+        .route("/timu/emoji", get(emoji::list).post(emoji::add).layer(DefaultBodyLimit::max(emoji::MAX_SIZE + 1)))
+        .route("/timu/emoji/{name}", get(emoji::image).delete(emoji::remove))
         .route("/timu/presence", get(presence::everyone).post(presence::seen))
         .route("/timu/me/status", axum::routing::put(presence::set_status).delete(presence::clear_status))
         .route("/timu/me/away", axum::routing::put(presence::set_away))
