@@ -12,8 +12,10 @@ use crate::http::Result;
 
 pub struct Config {
     pub provider: ProviderConfig,
-    pub stalwart: StalwartConfig,
-    /// Mail domain whose accounts follow the realm.
+    /// The mail server, when the instance offers mail (and with it the calendar and contacts).
+    /// Without it, this service keeps the identity: signing in, the directory, people and groups.
+    pub stalwart: Option<StalwartConfig>,
+    /// Mail domain whose accounts follow the realm: each person's address, `username@domain`.
     pub domain: String,
     pub oidc: OidcConfig,
     /// Antivirus milter the mail server passes every message to, if any.
@@ -28,6 +30,22 @@ pub struct Config {
     pub api: Option<ApiConfig>,
     /// Signing in through this service (a backend for frontend), if offered.
     pub sessions: Option<SessionsConfig>,
+    /// Whether Timu is deployed beside this service.
+    pub timu: bool,
+}
+
+impl Config {
+    /// The apps this instance offers, as the apps are told before signing in: mail, calendar and
+    /// contacts with the mail server, Timu when deployed.
+    pub fn modules(&self) -> Vec<&'static str> {
+        modules(self.stalwart.is_some(), self.timu)
+    }
+}
+
+fn modules(mail: bool, timu: bool) -> Vec<&'static str> {
+    let mail: &[&str] = if mail { &["mail", "calendar", "contacts"] } else { &[] };
+    let timu: &[&str] = if timu { &["timu"] } else { &[] };
+    [mail, timu].concat()
 }
 
 /// Signing in through this service: it is the identity provider's client, keeps its tokens, and
@@ -112,6 +130,15 @@ fn parse_milter(value: &str) -> Result<Milter> {
     Ok(Milter { host: host.to_owned(), port })
 }
 
+/// `STALWART_URL` and `STALWART_ADMIN`: both, for an instance with mail, or neither.
+fn stalwart() -> Result<Option<StalwartConfig>> {
+    match (optional("STALWART_URL"), optional("STALWART_ADMIN")) {
+        (Some(url), Some(admin)) => Ok(Some(StalwartConfig { url: url.trim_end_matches('/').to_owned(), admin })),
+        (None, None) => Ok(None),
+        _ => Err("STALWART_URL and STALWART_ADMIN go together: both for mail, neither without".into()),
+    }
+}
+
 fn webhook() -> Result<Option<WebhookConfig>> {
     let Some(listen) = optional("WEBHOOK_LISTEN") else { return Ok(None) };
     let (tls_cert, tls_key) = (optional("WEBHOOK_TLS_CERT"), optional("WEBHOOK_TLS_KEY"));
@@ -172,19 +199,37 @@ pub fn load() -> Result<Config> {
         None => None,
     };
     let sessions = sessions(&provider, &oidc, api.as_ref())?;
+    let stalwart = stalwart()?;
+    let milter = optional("MILTER").as_deref().map(parse_milter).transpose()?;
+    if milter.is_some() && stalwart.is_none() {
+        return Err(
+            "MILTER: the antivirus scans the mail server's messages: set STALWART_URL, or leave it unset".into()
+        );
+    }
     Ok(Config {
         oidc,
         provider,
-        stalwart: StalwartConfig {
-            url: required("STALWART_URL")?.trim_end_matches('/').to_owned(),
-            admin: required("STALWART_ADMIN")?,
-        },
+        stalwart,
         domain: required("MAIL_DOMAIN")?,
-        milter: optional("MILTER").as_deref().map(parse_milter).transpose()?,
+        milter,
         send_limit: (send_limit > 0).then_some(send_limit),
         interval: Duration::from_secs(interval),
         webhook,
         api,
         sessions,
+        timu: optional("TIMU_URL").is_some(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::modules;
+
+    #[test]
+    fn the_mail_server_brings_mail_calendar_and_contacts_and_timu_comes_alone() {
+        assert_eq!(modules(true, true), ["mail", "calendar", "contacts", "timu"]);
+        assert_eq!(modules(false, true), ["timu"]);
+        assert_eq!(modules(true, false), ["mail", "calendar", "contacts"]);
+        assert!(modules(false, false).is_empty());
+    }
 }

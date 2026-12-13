@@ -24,13 +24,25 @@ issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not
 
 ### Mail server
 
+The mail server is optional. With it, the instance offers mail, the calendar and contacts. Without
+it (`STALWART_URL` and `STALWART_ADMIN` unset), the sync service keeps the identity alone: signing
+in, the directory, people and groups, for the apps the instance does offer, such as Timu. The
+routes about mailboxes (delegates, departures, storage, aliases, domains), the calendar, remote
+images, unsubscribing and `/jmap` then answer 404.
+
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `STALWART_URL` | yes | The mail server's HTTP, on the private network. |
-| `STALWART_ADMIN` | yes | A mail server administrator, for its management API: `user:password`, or an API key (see [Production](../README.md#production)). |
-| `MAIL_DOMAIN` | yes | The organization's main mail domain: everyone's address is `username@MAIL_DOMAIN`. |
-| `MILTER` | no | `host:port` of the antivirus milter the mail server calls on every message, received or sent. |
+| `STALWART_URL` | for mail | The mail server's HTTP, on the private network. |
+| `STALWART_ADMIN` | with `STALWART_URL` | A mail server administrator, for its management API: `user:password`, or an API key (see [Production](../README.md#production)). |
+| `MAIL_DOMAIN` | yes | The organization's main domain: everyone's address is `username@MAIL_DOMAIN`, with or without mail. |
+| `MILTER` | no, with `STALWART_URL` | `host:port` of the antivirus milter the mail server calls on every message, received or sent. |
 | `SEND_LIMIT` | no | Messages each account may send in an hour, from the web app or a mail client. Defaults to 100; `0` lifts the limit. |
+
+### Modules
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `TIMU_URL` | when Timu is deployed | Timu's address on the private network. Set, the instance offers Timu. |
 
 ### Reconciliation
 
@@ -52,6 +64,8 @@ issuerd or Keycloak: set the `ISSUERD_*` variables or the `KEYCLOAK_*` ones, not
 `GET /api/instance` answers without a token with the issuer and the web app's client id
 (`OIDC_ISSUER`, `OIDC_AUDIENCE`): the mobile app, given only Amana's address, signs in with them.
 When the service signs people in itself, it adds `signIn: { version: 1, path: "/api/auth" }`.
+It also names the apps the instance offers, in `modules`: `mail`, `calendar` and `contacts` with
+the mail server, `timu` with `TIMU_URL`. An instance with Timu alone answers `"modules": ["timu"]`.
 
 ### Signing in through the sync service
 

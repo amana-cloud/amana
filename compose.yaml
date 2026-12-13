@@ -235,6 +235,8 @@ services:
       STALWART_URL: http://stalwart:8080
       STALWART_ADMIN: admin:amana-dev
       MAIL_DOMAIN: amana.test
+      # Timu is deployed: /api/instance offers it among the modules.
+      TIMU_URL: http://timu:8591
       # Issuer as the browser sees it: tokens name it, the mail server checks it.
       OIDC_ISSUER: http://issuerd.localhost:${ISSUERD_PORT:-8592}/realms/amana
       OIDC_AUDIENCE: amana-web
