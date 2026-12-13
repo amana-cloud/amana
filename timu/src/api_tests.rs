@@ -299,6 +299,23 @@ async fn conversations_are_private_to_their_members() {
     for denied in [("GET", Value::Null), ("POST", json!({"body":"Hi"}))] {
         assert_eq!(request(&app, denied.0, &messages, "paul", denied.1).await.0, StatusCode::NOT_FOUND);
     }
+    // Search finds a member's messages, never those of a conversation the caller is not in.
+    let found = request(&app, "GET", "/timu/search?q=SALUT", "lea", Value::Null).await.1;
+    let found: Vec<_> = found.as_array().unwrap().iter().map(|hit| hit["id"].clone()).collect();
+    assert!(found.contains(&root["id"]) && found.contains(&reply["id"]), "{found:?}");
+    assert_eq!(request(&app, "GET", "/timu/search?q=SALUT", "paul", Value::Null).await, (StatusCode::OK, json!([])));
+    // Typing is told by members only.
+    let typing = format!("{path}/{}/typing", dm["id"].as_str().unwrap());
+    assert_eq!(request(&app, "POST", &typing, "lea", json!({"active":true})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(request(&app, "POST", &typing, "paul", json!({"active":true})).await.0, StatusCode::NOT_FOUND);
+    // Nobody manages a direct conversation, not even its members: its people stay who they are.
+    let dm_settings = format!("{path}/{}", dm["id"].as_str().unwrap());
+    for change in [json!({"visibility":"public"}), json!({"add_members":["paul"]})] {
+        assert_eq!(request(&app, "PATCH", &dm_settings, "alice", change).await.0, StatusCode::NOT_FOUND);
+    }
+    let alice_rooms = request(&app, "GET", path, "alice", Value::Null).await.1;
+    let unchanged = alice_rooms.as_array().unwrap().iter().find(|c| c["id"] == dm["id"]).unwrap();
+    assert_eq!((&unchanged["members"], &unchanged["visibility"]), (&json!(["alice", "lea"]), &json!("private")));
     let other = format!("{path}/{}/messages", channel.1["id"].as_str().unwrap());
     for (where_, payload) in [
         (&other, json!({"body":"Cross channel","parent_id":root["id"]})),
