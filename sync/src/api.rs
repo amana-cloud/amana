@@ -145,6 +145,8 @@ pub struct Api {
     resolver: Arc<dyn Resolver>,
     /// Makes the requests to other servers a person asks for (outbound.rs).
     outbound: Outbound,
+    /// Signing in through this service, when offered (crates/sessions).
+    sessions: Option<crate::config::SessionsConfig>,
 }
 
 #[derive(Deserialize)]
@@ -249,7 +251,23 @@ impl Api {
         let outbound = Outbound::new();
         let provider: Provider = Arc::new(std::sync::Mutex::new(directory));
         let gate = Arc::new(Gate::new(verifier, provider.clone(), domain.clone()));
-        Self { departures: DepartureLock::default(), gate, provider, domain, wake, mail, resolver, outbound }
+        Self {
+            departures: DepartureLock::default(),
+            gate,
+            provider,
+            domain,
+            wake,
+            mail,
+            resolver,
+            outbound,
+            sessions: None,
+        }
+    }
+
+    /// Offers signing in through this service: the apps get sessions, not the provider's tokens.
+    pub fn sign_people_in(mut self, sessions: crate::config::SessionsConfig) -> Self {
+        self.sessions = Some(sessions);
+        self
     }
 
     /// The identity provider, for one call.
@@ -308,9 +326,15 @@ impl Api {
             return reply;
         }
         if path.trim_end_matches('/') == "/api/instance" {
-            // What an app given only this server's address needs to sign in.
+            // What an app given only this server's address needs to sign in: the provider, as
+            // before, and signing in here (`/api/auth`, version 1), when offered.
             return if *method == Method::GET {
-                (200, json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() }))
+                let mut instance =
+                    json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() });
+                if self.sessions.is_some() {
+                    instance["signIn"] = json!({ "version": 1, "path": "/api/auth" });
+                }
+                (200, instance)
             } else {
                 not_allowed(&[Method::GET])
             };
@@ -835,9 +859,11 @@ async fn ready(
     let server_name = api.domain.clone();
     let calendar = relay.clone().map(crate::calendar::Calendar::new);
     let gate = api.gate.clone();
+    let sessions = api.sessions.clone();
     let shared = Shared { api: Arc::new(Mutex::new(api)), gate, relay, outbound, calendar };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
-    // Amana's own database: the account devices, its tables brought up to date before serving.
+    // Amana's own database: the account devices and the sessions, its tables brought up to date
+    // before serving.
     if let Some(url) = database {
         let db = amana_database::pool(&url)?;
         amana_database::migrate(&db).await?;
@@ -853,11 +879,36 @@ async fn ready(
             })
         });
         let crypto = amana_devices::Crypto { server_name, enabled };
-        let devices = amana_devices::router(db, Some(crypto))
+        let devices = amana_devices::router(db.clone(), Some(crypto))
             .route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
         app = app.nest("/api/me", devices);
+        if let Some(config) = sessions {
+            let auth = sign_in(db, &config)?;
+            // Every route so far takes a session as it takes the provider's token; the sign-in's
+            // own routes come after, outside it.
+            app = app
+                .layer(axum::middleware::from_fn_with_state(auth.clone(), amana_sessions::routes::authenticate))
+                .nest("/api/auth", auth.router());
+        }
     }
     Ok((listener, app))
+}
+
+/// Signing in through this service: the sessions, and their routes.
+fn sign_in(db: amana_database::PgPool, config: &crate::config::SessionsConfig) -> Result<amana_sessions::routes::Auth> {
+    use amana_sessions::{provider::Provider, seal::Sealer, service::Sessions};
+    let sealer = Sealer::from_base64(&config.session_key).map_err(|error| error.to_string())?;
+    let provider =
+        Provider::new(&config.issuer, &config.realm_url, &config.client_id, &config.client_secret, &config.public_url);
+    // ID tokens are issued to the client this service signs in as; access tokens name the apps'.
+    let id_tokens = Verifier::new(config.jwks_url.clone(), config.issuer.clone(), config.client_id.clone());
+    let access_tokens = Verifier::new(config.jwks_url.clone(), config.issuer.clone(), config.audience.clone());
+    let sessions = Arc::new(Sessions::new(db, sealer, provider, id_tokens));
+    sessions.expire_regularly(|| now() as i64);
+    let auth =
+        amana_sessions::routes::Auth::new(sessions, access_tokens, &config.public_url, config.trusted_proxies.clone())?;
+    println!("sync: signing people in as {}, back at {}/api/auth/callback", config.client_id, config.public_url);
+    Ok(auth)
 }
 
 /// What the server answers with: the API's routes, and the mail server's JMAP when relayed.
@@ -1846,6 +1897,34 @@ mod tests {
             (200, json!({ "issuer": ISSUER, "clientId": "amana-web" }))
         );
         assert_eq!(api.respond(&Method::POST, "/api/instance", None, b"", NOW).0, 405);
+    }
+
+    #[test]
+    fn instance_offers_signing_in_here_and_still_names_the_provider() {
+        let mut setup = Setup::new(None);
+        let sessions = crate::config::SessionsConfig {
+            public_url: "https://amana.example.org".into(),
+            client_id: "amana".into(),
+            client_secret: "secret".into(),
+            session_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
+            realm_url: "http://issuerd:8592/realms/amana".into(),
+            issuer: ISSUER.into(),
+            jwks_url: String::new(),
+            audience: "amana-web".into(),
+            trusted_proxies: vec![],
+        };
+        let api = &mut setup.api;
+        api.sessions = Some(sessions);
+        assert_eq!(
+            api.respond(&Method::GET, "/api/instance", None, b"", NOW),
+            (
+                200,
+                json!({
+                    "issuer": ISSUER, "clientId": "amana-web",
+                    "signIn": { "version": 1, "path": "/api/auth" },
+                })
+            )
+        );
     }
 
     // Over HTTP: the real server on a local port, as the web app reaches it.

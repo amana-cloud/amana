@@ -22,6 +22,20 @@ pub fn set_up(
     for name in directory.ensure_mail_scopes(&config.oidc.audience)? {
         println!("+ identity provider: scope {name} for {}", config.oidc.audience);
     }
+    if let Some(sessions) = &config.sessions {
+        // The client this service signs people in as: its tokens carry the same claims and scopes
+        // as the apps', and name the apps' client, whose tokens the mail server and the API take.
+        let client = &sessions.client_id;
+        for name in directory.ensure_token_claims(client)? {
+            println!("+ identity provider: {name} in {client} tokens");
+        }
+        for name in directory.ensure_mail_scopes(client)? {
+            println!("+ identity provider: scope {name} for {client}");
+        }
+        for name in directory.ensure_audience(client, &config.oidc.audience)? {
+            println!("+ identity provider: {name} in {client} tokens");
+        }
+    }
     for name in directory.ensure_user_attributes()? {
         println!("+ identity provider: user attribute {name}");
     }

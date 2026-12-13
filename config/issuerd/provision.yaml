@@ -3,7 +3,7 @@
 # issuerd applies this file once per marker. Bump the marker to apply new
 # objects to an existing database: objects that already exist are skipped,
 # including their group memberships (set those through the admin console).
-marker: amana-6
+marker: amana-7
 
 realms:
   # issuerd's own administration (admin console, admin API). Its storage is PostgreSQL, which, unlike
@@ -47,6 +47,27 @@ clients:
       - http://127.0.0.1:5317
       - http://localhost:8082
       - http://127.0.0.1:8082
+    default_scopes: [openid, profile, email]
+    optional_scopes: [offline_access]
+    consent_required: false
+    attributes:
+      # Shown on the sign-in page.
+      logo_uri: http://127.0.0.1:5317/amana.svg
+      # Where signing out of the provider returns to (end_session_endpoint).
+      post_logout_redirect_uris: '["http://127.0.0.1:5317/"]'
+
+  # Amana's backend (sync/) signing people in: a confidential client, code +
+  # PKCE, its secret known to the sync service only. The apps get sessions from
+  # the backend and never see its tokens. The sync service adds to its tokens
+  # the claims and scopes of amana-web, and amana-web as an audience, which the
+  # mail server and the API accept.
+  - realm: amana
+    client_id: amana-sessions
+    name: Amana
+    public_client: false
+    secret: amana-dev-sessions-secret
+    redirect_uris:
+      - http://127.0.0.1:5317/api/auth/callback
     default_scopes: [openid, profile, email]
     optional_scopes: [offline_access]
     consent_required: false

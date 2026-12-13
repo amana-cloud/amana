@@ -254,6 +254,13 @@ services:
       API_LISTEN: 0.0.0.0:8590
       # Amana's own database (the account devices): the service keeps its tables up to date.
       AMANA_DATABASE_URL: postgres://amana:amana-dev-amana@postgres/amana
+      # Signing people in (crates/sessions): the apps get sessions from this service, which keeps
+      # the identity provider's tokens, sealed with SESSION_KEY (openssl rand -base64 32). The web
+      # app's address: the provider sends people back to /api/auth/callback under it.
+      PUBLIC_URL: http://127.0.0.1:5317
+      OIDC_LOGIN_CLIENT_ID: amana-sessions
+      OIDC_LOGIN_CLIENT_SECRET: amana-dev-sessions-secret
+      SESSION_KEY: kfgDDiwT6FO+xHzUOuO1yp8sZHv3Tu1jBGse26EJuEM=
     ports:
       - "127.0.0.1:8590:8590"
     volumes:

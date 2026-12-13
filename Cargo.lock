@@ -86,6 +86,7 @@ dependencies = [
  "amana-database",
  "amana-devices",
  "amana-identity",
+ "amana-sessions",
  "axum",
  "base64 0.22.1",
  "chrono",
