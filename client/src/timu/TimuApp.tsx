@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { AppId } from '../apps';
 import { AppMenu, AppRail, type MenuMode } from '../components/AppRail';
 import { IconButton } from '../components/IconButton';
@@ -39,6 +39,7 @@ import {
   type Conversation,
   type Notify,
   nextPage,
+  type Presence,
   type QuotedMessage,
   type TimuApi,
   type TimuEvent,
@@ -47,6 +48,7 @@ import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import type { Mentionable } from './mentions';
 import { PersonAvatar as Avatar, type TimuContact } from './PersonAvatar';
+import { PresenceContext, PresenceFeed, usePresence } from './presence';
 import { chatPath } from './route';
 import { SearchDialog } from './SearchDialog';
 import './timu.css';
@@ -109,7 +111,9 @@ export default function TimuApp(props: Props) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }));
   return (
     <QueryClientProvider client={client}>
-      <Chat {...props} />
+      <PresenceFeed api={props.source.timu}>
+        <Chat {...props} />
+      </PresenceFeed>
     </QueryClientProvider>
   );
 }
@@ -117,6 +121,8 @@ export default function TimuApp(props: Props) {
 function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus, onAnswerConsumed }: Props) {
   const { t } = useI18n();
   const client = useQueryClient();
+  const presence = useContext(PresenceContext);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
   /** The dialog of how the person hears the conversation open. */
   const [hearing, setHearing] = useState(false);
@@ -194,12 +200,17 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   const contacts = new Map(
     people.data?.colleagues.map((p) => [
       p.id,
-      { name: colleagueName(p), email: p.username, photoSubject: p.hasPhoto ? p.id : undefined },
+      { name: colleagueName(p), email: p.username, photoSubject: p.hasPhoto ? p.id : undefined, subject: p.id },
     ]),
   );
   const person = (id: string): TimuContact =>
     id === people.data?.id
-      ? { ...me, photo: own?.photo, name: [own?.firstName, own?.lastName].filter(Boolean).join(' ') || me.name }
+      ? {
+          ...me,
+          photo: own?.photo,
+          name: [own?.firstName, own?.lastName].filter(Boolean).join(' ') || me.name,
+          subject: id,
+        }
       : (contacts.get(id) ?? { name: id, email: id });
   const mentionable = (id: string): Mentionable => {
     const colleague = people.data?.colleagues.find((p) => p.id === id);
@@ -302,9 +313,10 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       ) : isGroup(row) ? (
         group(row, 22)
       ) : (
-        <Avatar contact={person(peerId(row))} size={22} />
+        <Avatar contact={person(peerId(row))} size={22} presence />
       )}
       <span>{title(row)}</span>
+      {!row.name && !isGroup(row) && <StatusEmoji subject={peerId(row)} />}
       {row.muted && <BellOff size={13} className="timu-muted-mark" aria-label={t.timuMuted} />}
       {(() => {
         const counts = row.id === active?.id ? undefined : unreadOf(row);
@@ -413,6 +425,18 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
             <h1>Timu</h1>
           </header>
           <div className="timu-sidebar-body">
+            <button type="button" className="timu-me" onClick={() => setStatusOpen(true)}>
+              <Avatar contact={person(people.data?.id ?? '')} size={28} presence />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{person(people.data?.id ?? '').name}</span>
+                <small className="timu-me-status truncate">
+                  {(() => {
+                    const mine = presence.get(people.data?.id ?? '')?.status;
+                    return mine ? `${mine.emoji} ${mine.text}`.trim() : t.timuSetStatus;
+                  })()}
+                </small>
+              </span>
+            </button>
             <button type="button" className="timu-find" onClick={() => setFinding(true)}>
               <Search size={15} aria-hidden="true" />
               {t.timuSearchHint}
@@ -501,7 +525,10 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <h2>{active ? title(active) : roomId ? t.appNames.timu : t.timuNew}</h2>
+            <h2>
+              {active ? title(active) : roomId ? t.appNames.timu : t.timuNew}
+              {active && !active.name && !isGroup(active) && <StatusEmoji subject={peerId(active)} withText />}
+            </h2>
             {active && (
               <p>
                 {active.name
@@ -620,8 +647,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 <ul>
                   {active.members.map((id) => (
                     <li key={id}>
-                      <Avatar contact={person(id)} size={28} />
+                      <Avatar contact={person(id)} size={28} presence />
                       <span>{person(id).name}</span>
+                      <StatusEmoji subject={id} />
                     </li>
                   ))}
                 </ul>
@@ -769,6 +797,16 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           onClose={() => setChannelDialog(null)}
         />
       )}
+      {statusOpen && (
+        <StatusDialog
+          api={source.timu}
+          current={presence.get(people.data?.id ?? '')}
+          onDone={() => {
+            setStatusOpen(false);
+            void client.invalidateQueries({ queryKey: ['presence'] });
+          }}
+        />
+      )}
       {hearing && active && (
         <HearingDialog
           api={source.timu}
@@ -907,6 +945,163 @@ function HearingDialog({
           </p>
         )}
         <div className="flex justify-end gap-2">
+          <button type="button" className="btn btn-secondary" onClick={onDone}>
+            {t.cancel}
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={save.isPending}>
+            {t.saveChanges}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Someone's status emoji next to their name, its words in its title; with `withText`, the words too. */
+function StatusEmoji({ subject, withText = false }: { subject: string; withText?: boolean }) {
+  const status = usePresence(subject)?.status;
+  if (!status) {
+    return null;
+  }
+  return (
+    <span className="timu-status-emoji" title={status.text || undefined}>
+      {status.emoji}
+      {withText && status.text && <small className="text-fg-muted ml-1 text-sm font-normal">{status.text}</small>}
+    </span>
+  );
+}
+
+/** The end of today, and of this week (Sunday), local time. */
+function endOf(span: 'today' | 'week', now = new Date()) {
+  const end = new Date(now);
+  end.setHours(23, 59, 59, 0);
+  if (span === 'week') {
+    end.setDate(end.getDate() + ((7 - end.getDay()) % 7));
+  }
+  return end.getTime();
+}
+
+/** The person's status, cleared after a while or not, and appearing away; as Slack sets them. */
+function StatusDialog({ api, current, onDone }: { api: TimuApi; current: Presence | undefined; onDone: () => void }) {
+  const { t } = useI18n();
+  const [emoji, setEmoji] = useState(current?.status?.emoji ?? '');
+  const [text, setText] = useState(current?.status?.text ?? '');
+  const [clearAfter, setClearAfter] = useState<string>(current?.status?.until_ms ? 'keep' : 'never');
+  const [away, setAway] = useState(!!current?.away);
+  const until = (): number | null => {
+    switch (clearAfter) {
+      case 'never':
+        return null;
+      case 'keep':
+        return current?.status?.until_ms ?? null;
+      case 'today':
+        return endOf('today');
+      case 'week':
+        return endOf('week');
+      default:
+        return Date.now() + Number(clearAfter) * 60_000;
+    }
+  };
+  const save = useMutation({
+    mutationFn: async () => {
+      if (emoji.trim() || text.trim()) {
+        await api.setStatus({ emoji: emoji.trim(), text: text.trim(), until_ms: until() });
+      } else if (current?.status) {
+        await api.clearStatus();
+      }
+      if (away !== !!current?.away) {
+        await api.setAway(away);
+      }
+    },
+    onSuccess: onDone,
+  });
+  const clear = useMutation({ mutationFn: () => api.clearStatus(), onSuccess: onDone });
+  return (
+    <Modal label={t.timuSetStatus} onClose={onDone}>
+      <ModalHeader title={t.timuSetStatus} onClose={onDone} />
+      <form
+        className="flex flex-col gap-4 px-6 pt-2 pb-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <div className="flex gap-2">
+          <input
+            aria-label={t.timuStatusEmoji}
+            value={emoji}
+            maxLength={16}
+            onChange={(e) => setEmoji(e.target.value.replace(/\s/g, ''))}
+            className="border-line-emphasis bg-canvas w-14 rounded-md border px-2 text-center text-lg"
+          />
+          <input
+            data-autofocus
+            aria-label={t.timuStatusText}
+            placeholder={t.timuStatusText}
+            value={text}
+            maxLength={100}
+            onChange={(e) => setText(e.target.value)}
+            className="border-line-emphasis bg-canvas min-w-0 flex-1 rounded-md border px-3 py-2"
+          />
+        </div>
+        <ul className="flex flex-col">
+          {t.timuStatusPresets.map((preset) => (
+            <li key={preset.text}>
+              <button
+                type="button"
+                className="hover:bg-hover flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left"
+                onClick={() => {
+                  setEmoji(preset.emoji);
+                  setText(preset.text);
+                }}
+              >
+                <span aria-hidden="true">{preset.emoji}</span>
+                {preset.text}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <label className="flex items-center gap-3">
+          <span className="font-semibold">{t.timuStatusClearAfter}</span>
+          <select
+            value={clearAfter}
+            onChange={(e) => setClearAfter(e.target.value)}
+            className="border-line-emphasis bg-canvas rounded-md border px-2 py-1"
+          >
+            {current?.status?.until_ms && (
+              <option value="keep">{new Date(current.status.until_ms).toLocaleString()}</option>
+            )}
+            <option value="never">{t.timuStatusNever}</option>
+            <option value="30">{t.timuStatusMinutes(30)}</option>
+            <option value="60">{t.timuStatusMinutes(60)}</option>
+            <option value="240">{t.timuStatusMinutes(240)}</option>
+            <option value="today">{t.timuStatusToday}</option>
+            <option value="week">{t.timuStatusThisWeek}</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-3">
+          <input
+            type="checkbox"
+            className="accent-primary size-4"
+            checked={away}
+            onChange={(e) => setAway(e.target.checked)}
+          />
+          <span>
+            <strong className="block font-semibold">{t.timuAppearAway}</strong>
+            <span className="text-fg-muted text-sm">{t.timuAppearAwayHint}</span>
+          </span>
+        </label>
+        {(save.isError || clear.isError) && (
+          <p role="alert" className="text-fg-danger text-sm">
+            {t.timuChannelFailed}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          {current?.status && (
+            <button type="button" className="btn btn-secondary mr-auto" onClick={() => clear.mutate()}>
+              {t.timuStatusClear}
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={onDone}>
             {t.cancel}
           </button>

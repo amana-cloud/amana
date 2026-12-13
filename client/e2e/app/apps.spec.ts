@@ -524,6 +524,31 @@ test('a Timu channel is muted, and notifications are paused for a while', async 
   await expect(center.getByRole('combobox', { name: 'Suspendre les notifications' })).toBeVisible();
 });
 
+test('a Timu status is set from a preset, shown beside the name, and a colleague’s shows in their conversation', async ({
+  mailbox,
+  page,
+}) => {
+  await timu('hugo', '/me/status', { emoji: '🚌', text: 'En déplacement', until_ms: null }, 'PUT');
+  const me = await idOf(mailbox.person.username);
+  const direct = await timu('hugo', '/conversations', { kind: 'direct', members: [me] });
+  await page.goto(`/chat/${direct.id}`);
+  await expect(page.getByRole('heading', { level: 2 }).getByText('En déplacement')).toBeVisible();
+  await page.getByRole('button', { name: /Définir un statut/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Définir un statut' });
+  await dialog.getByRole('button', { name: /En congé/ }).click();
+  await dialog.getByRole('combobox').selectOption('today');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('button', { name: /🌴 En congé/ })).toBeVisible();
+  // Cleared, it offers to set one again.
+  await page.getByRole('button', { name: /🌴 En congé/ }).click();
+  await page
+    .getByRole('dialog', { name: 'Définir un statut' })
+    .getByRole('button', { name: 'Effacer le statut' })
+    .click();
+  await expect(page.getByRole('button', { name: /Définir un statut/ })).toBeVisible();
+  await timu('hugo', '/me/status', undefined, 'DELETE');
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,

@@ -29,6 +29,11 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 | PATCH /timu/conversations/{id}/preferences | A member chooses how they hear the conversation: `{"notify":"all"}` (every message), `"mentions"` (mentions and replies where they wrote), `"none"`, or `"default"` (every message of a direct conversation, the mentions of a channel); `{"muted":true}` hears nothing of it. 204. Their conversations list `notify` and `muted`. |
 | GET /timu/do-not-disturb | When the person is not to be disturbed: `{"paused_until_ms","schedule":{"from":"22:00","to":"08:00","days":[1,2,3,4,5],"zone":"Europe/Paris"}}`, each null when unset. |
 | PUT /timu/do-not-disturb | The same, to change it: 204. Notifications are still kept; the apps keep them silent meanwhile. |
+| POST /timu/presence | The person's app says they are using it: active for the next two and a half minutes. Apps say so every minute while someone uses them. 204. |
+| GET /timu/presence | The person's colleagues and themselves: `{"subject","active","status"?:{"emoji","text","until_ms"}}`, for those Timu knows of. Someone who chose to appear away is not active; a status past its end is gone. |
+| PUT /timu/me/status | `{"emoji":"🌴","text":"En congé","until_ms":null}` sets the person's status: an emoji, at most 100 characters, until a time or not. 204. |
+| DELETE /timu/me/status | Clears it. 204. |
+| PUT /timu/me/away | `{"away":true}`: the person appears away whatever their apps say, until `false`. 204. |
 | GET /timu/unread | The caller's conversations with unread messages: `{"conversation_id","unread","mentions"}`. |
 | GET /timu/notifications | The caller's notifications, newest first (50, `?before=` for more), read ones included. |
 | POST /timu/notifications/read | `{"ids":["…"]}` marks those notifications read, `{}` all of them. Returns 204. |

@@ -19,7 +19,7 @@ import { Action, Avatar, errorText, Icon, IconButton } from '../shared/ui';
 import { ChannelDetails } from './ChannelDetails';
 import { callsSupported } from './call/platform';
 import { Hearing } from './Hearing';
-import { type Conversation, type Message, PAGE_SIZE, type TimuSource } from './timu';
+import { type Conversation, type Message, PAGE_SIZE, type Presence, type TimuSource } from './timu';
 
 /** Messages of one author this close together show as one group, under one name. */
 const GROUP_MS = 5 * 60_000;
@@ -67,9 +67,12 @@ export function ConversationView({
   call,
   inCall,
   changedChannel,
+  peerStatus,
 }: {
   source: TimuSource;
   conversation: Conversation;
+  /** Of a direct conversation with one person: whether they are around, and their status. */
+  peerStatus?: Presence;
   /** A channel's settings changed here: the list is read again. */
   changedChannel: () => void;
   /** How many messages were unread when it opened: a line marks where they start. */
@@ -341,6 +344,16 @@ export function ConversationView({
               {title}
             </Text>
           </View>
+          {!channel && peerStatus && (
+            <Text numberOfLines={1} style={styles.subtitle}>
+              {[
+                peerStatus.active ? t.presenceActive : t.presenceAway,
+                peerStatus.status && `${peerStatus.status.emoji} ${peerStatus.status.text}`.trim(),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+          )}
           {channel && (
             <Text numberOfLines={1} style={styles.subtitle}>
               {conversation.description || t.membersCount(conversation.members.length)}

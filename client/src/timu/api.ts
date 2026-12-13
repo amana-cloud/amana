@@ -3,6 +3,22 @@ export type Posting = 'everyone' | 'managers';
 /** How the person hears a conversation: every message, mentions and replies, or nothing. */
 export type Notify = 'all' | 'mentions' | 'none';
 
+/** A status someone set: an emoji and a few words, until a time or not. */
+export interface PersonStatus {
+  emoji: string;
+  text: string;
+  until_ms: number | null;
+}
+
+/** Whether someone is around, and their status. */
+export interface Presence {
+  subject: string;
+  active: boolean;
+  status?: PersonStatus;
+  /** Whether they chose to appear away: told to the person alone. */
+  away?: boolean;
+}
+
 /** When the person is not to be disturbed, as each of their devices follows it. */
 export interface DoNotDisturb {
   /** Paused until then, in Unix milliseconds. */
@@ -193,6 +209,13 @@ export interface TimuApi {
   /** How the person hears a conversation: a level, `default` for the conversation's own, and muting it. */
   setPreferences(id: string, preferences: { notify?: Notify | 'default'; muted?: boolean }): Promise<void>;
   doNotDisturb(): Promise<DoNotDisturb>;
+  /** Who of the organization is around, and their statuses. */
+  presence(): Promise<Presence[]>;
+  /** The person's app says they are using it. */
+  seen(): Promise<void>;
+  setStatus(status: PersonStatus): Promise<void>;
+  clearStatus(): Promise<void>;
+  setAway(away: boolean): Promise<void>;
   setDoNotDisturb(quiet: DoNotDisturb): Promise<void>;
   /** Deletes a channel and all that was said in it: the organization's administrators only. */
   deleteChannel(id: string): Promise<void>;
@@ -367,6 +390,16 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     }
     return response.json();
   }
+  /** A change outside the conversations' routes, answered without a body. */
+  async function send(url: string, method: string, data?: object): Promise<void> {
+    const response = await authFetch(url, {
+      method,
+      ...(data && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+    });
+    if (!response.ok) {
+      throw new Error(`Timu ${response.status}`);
+    }
+  }
   const cursor = (before?: string) => (before ? `?before=${encodeURIComponent(before)}` : '');
   const messages = (id: string) => `/${encodeURIComponent(id)}/messages`;
   return {
@@ -394,6 +427,11 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     leaveChannel: (id) => request(`/${encodeURIComponent(id)}/leave`, {}),
     setPreferences: (id, preferences) => request(`/${encodeURIComponent(id)}/preferences`, preferences, 'PATCH'),
     doNotDisturb: () => fetchJson('/timu/do-not-disturb'),
+    presence: () => fetchJson('/timu/presence'),
+    seen: () => send('/timu/presence', 'POST'),
+    setStatus: (status) => send('/timu/me/status', 'PUT', status),
+    clearStatus: () => send('/timu/me/status', 'DELETE'),
+    setAway: (away) => send('/timu/me/away', 'PUT', { away }),
     setDoNotDisturb: async (quiet) => {
       const response = await authFetch('/timu/do-not-disturb', {
         method: 'PUT',

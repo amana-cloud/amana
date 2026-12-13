@@ -6,6 +6,7 @@ mod error;
 mod events;
 mod messages;
 mod migrations;
+mod presence;
 mod quiet;
 mod view;
 
@@ -121,6 +122,9 @@ fn router(
         .route("/timu/conversations/{id}/leave", post(conversations::leave))
         .route("/timu/conversations/{id}/preferences", axum::routing::patch(conversations::preferences))
         .route("/timu/do-not-disturb", get(quiet::read).put(quiet::write))
+        .route("/timu/presence", get(presence::everyone).post(presence::seen))
+        .route("/timu/me/status", axum::routing::put(presence::set_status).delete(presence::clear_status))
+        .route("/timu/me/away", axum::routing::put(presence::set_away))
         .route("/timu/admin/channels", get(conversations::administered))
         .route("/timu/conversations/{id}/messages", get(messages::history).post(messages::send))
         .route("/timu/conversations/{id}/read", post(messages::read))

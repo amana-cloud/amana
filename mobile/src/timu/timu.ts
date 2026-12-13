@@ -28,6 +28,21 @@ export interface Conversation {
   muted?: boolean;
 }
 
+/** A status someone set: an emoji and a few words, until a time or not. */
+export interface PersonStatus {
+  emoji: string;
+  text: string;
+  until_ms: number | null;
+}
+
+/** Whether someone is around, and their status; `away` told to the person alone. */
+export interface Presence {
+  subject: string;
+  active: boolean;
+  status?: PersonStatus;
+  away?: boolean;
+}
+
 /** How the person hears a conversation: every message, mentions and replies, or nothing. */
 export type Notify = 'all' | 'mentions' | 'none';
 
@@ -217,6 +232,13 @@ export async function connectTimu(session: Session) {
     manageChannel: (id: string, changes: ChannelChanges) =>
       call<Conversation>(room(id), { method: 'PATCH', body: JSON.stringify(changes) }),
     leaveChannel: (id: string) => post<void>(`${room(id)}/leave`, {}),
+    /** Who of the organization is around, and their statuses. */
+    presence: () => call<Presence[]>('/presence'),
+    /** The app says the person is using it. */
+    seen: () => post<void>('/presence', {}),
+    setStatus: (status: PersonStatus) => call<void>('/me/status', { method: 'PUT', body: JSON.stringify(status) }),
+    clearStatus: () => call<void>('/me/status', { method: 'DELETE' }),
+    setAway: (away: boolean) => call<void>('/me/away', { method: 'PUT', body: JSON.stringify({ away }) }),
     /** How the person hears a conversation: a level, `default` for its own, and muting it. */
     setPreferences: (id: string, preferences: { notify?: Notify | 'default'; muted?: boolean }) =>
       call<void>(`${room(id)}/preferences`, { method: 'PATCH', body: JSON.stringify(preferences) }),
