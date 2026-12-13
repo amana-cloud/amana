@@ -839,8 +839,8 @@ async fn ready(
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
     // Amana's own database: the account devices, its tables brought up to date before serving.
     if let Some(url) = database {
-        let db = amana_devices::pool(&url)?;
-        amana_devices::migrate(&db).await?;
+        let db = amana_database::pool(&url)?;
+        amana_database::migrate(&db).await?;
         // Who is enabled, from the copy of the directory the sign-in gate keeps.
         let directory = shared.gate.clone();
         let enabled: amana_devices::Enabled = Arc::new(move |subjects: Vec<String>| {

@@ -27,19 +27,6 @@ mod to_device;
 #[derive(Clone)]
 pub struct Subject(pub String);
 
-/// How long a request waits for a connection: a database that does not answer fails it soon.
-const ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// The connections to the devices' database, made as they are needed.
-pub fn pool(url: &str) -> Result<PgPool, sqlx::Error> {
-    sqlx::postgres::PgPoolOptions::new().acquire_timeout(ACQUIRE_TIMEOUT).connect_lazy(url)
-}
-
-/// Brings the device tables of this database up to date: once each, in order, whatever ran before.
-pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
-    sqlx::migrate!("./migrations").run(db).await
-}
-
 /// Of these accounts (their subjects), those enabled, as the host knows them; an error when it
 /// cannot tell.
 pub type Enabled =
@@ -592,7 +579,7 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn a_colleague_reads_a_device_s_keys_and_claims_each_one_time_key_once() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         // The name the other test of this database gives too, whichever comes first.
         let app = app_named(db.clone(), "first.test");
         let device = "0b6f2f9e-5a39-4bd4-9c63-2f0f5e8f1a01";
@@ -677,7 +664,7 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn a_message_waits_for_its_device_until_acknowledged_and_wakes_it() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
         let (lina_device, omid_device) =
             ("6c1f1d64-1111-4f4f-8a8a-000000000001", "6c1f1d64-2222-4f4f-8a8a-000000000002");
@@ -772,7 +759,7 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn a_device_that_missed_expired_changes_hears_of_everyone_even_without_devices() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
         let (yan_device, zed_device) = ("8e3f3f86-1111-4f4f-8a8a-000000000001", "8e3f3f86-2222-4f4f-8a8a-000000000002");
         let (_, yan_secret) = enroll_with_keys(&app, "yan", yan_device, 1).await;
@@ -802,7 +789,7 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn a_disabled_person_s_devices_are_served_to_no_one() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
         let (dora_device, vic_device) =
             ("a1b2c3d4-1111-4f4f-8a8a-000000000001", "a1b2c3d4-2222-4f4f-8a8a-000000000002");
@@ -828,7 +815,7 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn the_others_hear_when_a_person_is_disabled_and_enabled_again() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
         let devices =
             Devices { db: db.clone(), server_name: "first.test".into(), wake: None, enabled: Some(test_enabled()) };
@@ -868,7 +855,7 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn a_sending_to_a_full_device_is_refused_until_it_reads_and_then_goes_whole() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
         let (full, other) = ("9f404097-1111-4f4f-8a8a-000000000001", "9f404097-2222-4f4f-8a8a-000000000002");
         let (user, secret) = enroll_with_keys(&app, "tess", full, 1).await;
@@ -916,7 +903,7 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn messages_sent_at_once_all_reach_a_device_that_reads_and_acknowledges_meanwhile() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
         let reader = "7d2e2e75-1111-4f4f-8a8a-000000000001";
         let (user, secret) = enroll_with_keys(&app, "sami", reader, 1).await;
@@ -967,9 +954,9 @@ mod tests {
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn each_account_manages_its_own_devices() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         // Again: nothing to do.
-        migrate(&db).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
         let app = app(db.clone());
         let devices = "/devices";
         let id = "550e8400-e29b-41d4-a716-446655440000";
