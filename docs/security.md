@@ -27,11 +27,11 @@ the code as they are, including what is not covered yet. To report a vulnerabili
 - People sign in on the identity provider's pages (OpenID Connect, authorization code with PKCE).
   Amana never sees a person's password, except the first one and the temporary ones an
   administrator types when adding a person or resetting theirs.
-- The web app keeps the access token in the browser and sends it to `/api` and `/jmap`. Tokens are
-  short-lived (five minutes in the development realm).
+- Signing in at the provider directly, the web app keeps the access token in the browser and sends
+  it to `/api` and `/jmap`. Tokens are short-lived (five minutes in the development realm).
 - When the sync service signs people in itself (`PUBLIC_URL`, see the configuration), the apps
-  that use it never hold the provider's tokens. (They move to it one by one: until then, they
-  sign in at the provider as described above.) The sync service is the provider's confidential
+  that use it never hold the provider's tokens. (The web app uses it when it
+  is offered; the desktop and mobile apps are to follow.) The sync service is the provider's confidential
   client: the provider sends the browser back to it alone, and it redeems the code with its secret
   and the PKCE verifier and checks the ID token (signature, issuer, issue time, its own audience
   alone, expiry, nonce). Then every app gets the same thing: sent back to its own address with a

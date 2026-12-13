@@ -57,8 +57,8 @@ When the service signs people in itself, it adds `signIn: { version: 1, path: "/
 
 The sync service can sign people in itself (a backend for frontend): it is then the identity
 provider's client, keeps the provider's tokens, and gives the apps that use it a session token
-they send as a bearer token, under `/api/auth` (see `crates/sessions`). The apps move to it one by
-one; the mobile app's way back is still to be settled. The identity
+they send as a bearer token, under `/api/auth` (see `crates/sessions`). The web app uses it when it
+is offered; the desktop app is to follow, and the mobile app's way back is still to be settled. The identity
 provider then needs one redirect URI, `PUBLIC_URL` followed by `/api/auth/callback`, whatever the
 apps. Set the four variables together, with `API_LISTEN` and `AMANA_DATABASE_URL`:
 
@@ -82,7 +82,10 @@ Read by Vite when it builds or serves the app: in development from `client/.env.
 | `VITE_OIDC_CLIENT_ID` | The web app's client id in the realm (the sync service's `OIDC_AUDIENCE`). |
 | `VITE_OIDC_ACCOUNT_URL` | Optional: the provider's page where people change their password and see their sessions, linked from the account panel. |
 
-Without them, signing in cannot reach the identity provider.
+Without them, signing in cannot reach the identity provider. When the sync service signs people in
+itself (`signIn` in `/api/instance`), the app signs in through it instead, and needs neither its
+address registered at the provider nor the provider's CORS: sessions opened before keep working
+until they end.
 
 The app calls `/api` and `/jmap` on its own origin. In development, Vite passes both on to the sync
 service on port 8590; in production, the TLS proxy does.
