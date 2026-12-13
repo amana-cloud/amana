@@ -14,9 +14,11 @@ pub enum Icon {
     Moon,
     Paperclip,
     Pencil,
+    Plus,
     Reply,
     Send,
     Smile,
+    SmilePlus,
     Square,
     Sun,
     Trash,
@@ -81,6 +83,14 @@ pub fn Svg(icon: Icon) -> Element {
                     path { d: "M19 10v2a7 7 0 0 1-14 0v-2" }
                     rect { x: "9", y: "2", width: "6", height: "13", rx: "3" }
                 },
+                Icon::SmilePlus => rsx! {
+                    path { d: "M22 11v1a10 10 0 1 1-9-10" }
+                    path { d: "M8 14s1.5 2 4 2 4-2 4-2" }
+                    line { x1: "9", x2: "9.01", y1: "9", y2: "9" }
+                    line { x1: "15", x2: "15.01", y1: "9", y2: "9" }
+                    path { d: "M16 5h6" }
+                    path { d: "M19 2v6" }
+                },
                 Icon::Square => rsx! {
                     rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
                 },
@@ -90,6 +100,10 @@ pub fn Svg(icon: Icon) -> Element {
                 Icon::Pencil => rsx! {
                     path { d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" }
                     path { d: "m15 5 4 4" }
+                },
+                Icon::Plus => rsx! {
+                    path { d: "M5 12h14" }
+                    path { d: "M12 5v14" }
                 },
                 Icon::Reply => rsx! {
                     polyline { points: "9 17 4 12 9 7" }

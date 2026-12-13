@@ -124,12 +124,17 @@ impl Headless {
     /// drawn there.
     pub fn click(&mut self, selector: &str) -> Result<()> {
         let (x, y, width, height) = self.rect(selector)?;
-        let (x, y) = ((x + width / 2.0) as f32, (y + height / 2.0) as f32);
+        self.click_at((x + width / 2.0) as f32, (y + height / 2.0) as f32);
+        Ok(())
+    }
+
+    /// Presses and releases the main mouse button at `x`, `y` in the window,
+    /// on whatever is drawn there.
+    pub fn click_at(&mut self, x: f32, y: f32) {
         for (pressed, event) in [(true, UiEvent::PointerDown as fn(_) -> _), (false, UiEvent::PointerUp)] {
             self.doc.handle_ui_event(event(pointer(x, y, pressed)));
         }
         self.settle();
-        Ok(())
     }
 
     /// Drags the files at `paths` from another app over the element's middle,

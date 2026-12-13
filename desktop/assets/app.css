@@ -830,6 +830,94 @@ body {
   font-weight: var(--base-text-weight-semibold);
 }
 
+.reaction {
+  font: inherit;
+  font-size: var(--text-body-size-small);
+  cursor: pointer;
+}
+
+.reaction:hover {
+  border-color: var(--borderColor-emphasis);
+}
+
+/* Reacting with another emoji: shown on hover, as on the web. */
+.reaction-add {
+  opacity: 0;
+}
+
+.reaction-add .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.message:hover .reaction-add {
+  opacity: 1;
+}
+
+/* Every emoji, to react with, in a dialog over the window, as on the web. */
+.reaction-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay-backdrop-bgColor);
+}
+
+.reaction-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-8);
+  padding: var(--base-size-12) var(--base-size-16) var(--base-size-16);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-floating-large);
+}
+
+.reaction-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.reaction-picker-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* The emoji of a reaction, in the system's colour emojis. */
+.reaction > span:first-child {
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+
+/* The quick reactions, offered in the message's actions. */
+.message-actions.picking {
+  opacity: 1;
+}
+
+.quick-reaction {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  font-size: 17px;
+  cursor: pointer;
+}
+
+.quick-reaction:hover {
+  background: var(--control-transparent-bgColor-hover);
+}
+
+.quick-reaction[aria-pressed="true"] {
+  background: var(--bgColor-accent-muted);
+}
+
 /* A message's thread: how many replies, and when the last came. */
 .thread-summary {
   display: flex;

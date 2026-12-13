@@ -240,6 +240,8 @@ mod tests {
         admin: Mutex<bool>,
         /// The messages deleted since.
         deleted: Mutex<Vec<String>>,
+        /// The emojis Camille put on messages since: the message, the emoji.
+        reacted: Mutex<Vec<(String, String)>>,
     }
 
     impl FakeChat {
@@ -410,6 +412,14 @@ mod tests {
             })()?;
             let deleted = self.deleted.lock().unwrap();
             page.messages.retain(|message| !deleted.contains(&message.id));
+            for (id, emoji) in self.reacted.lock().unwrap().iter() {
+                if let Some(message) = page.messages.iter_mut().find(|message| message.id == *id) {
+                    match message.reactions.iter_mut().find(|reaction| reaction.emoji == *emoji) {
+                        Some(reaction) => reaction.subjects.push("u1".into()),
+                        None => message.reactions.push(Reaction { emoji: emoji.clone(), subjects: vec!["u1".into()] }),
+                    }
+                }
+            }
             // What others sent since comes last, in the newest page.
             if before.is_none() {
                 let arrived = self.arrived.lock().unwrap();
@@ -447,6 +457,16 @@ mod tests {
             let mut changed = said(message, "u1", NOON + n * MINUTE, body);
             changed.edited_at_ms = Some(NOON + 3 * DAY);
             Ok(changed)
+        }
+
+        fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("react {conversation} {message} {emoji} {active}"));
+            let mut reacted = self.reacted.lock().unwrap();
+            reacted.retain(|(id, it)| !(id == message && it == emoji));
+            if active {
+                reacted.push((message.into(), emoji.into()));
+            }
+            Ok(())
         }
 
         fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
@@ -1465,5 +1485,53 @@ mod tests {
         app.click(r#"[data-action="emoji"]"#).unwrap();
         app.click(r#"[data-emoji=":shipit:"]"#).unwrap();
         assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("🚀:shipit:"));
+    }
+
+    #[test]
+    fn reacts_to_a_message_and_takes_the_reaction_back() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let message = r#"[data-message="m59"]"#;
+        app.click(&format!("{message} [data-action=\"react\"]")).unwrap();
+        assert_eq!(app.count(&format!("{message} .quick-reaction")), 8);
+        assert_eq!(
+            app.attr(&format!("{message} [data-react=\"🎉\"]"), "aria-label").unwrap().as_deref(),
+            Some("Réagir avec 🎉")
+        );
+        app.click(&format!("{message} [data-react=\"🎉\"]")).unwrap();
+        assert!(!app.exists(".quick-reaction"), "closed once chosen");
+        assert!(app.wait_until(|app| app.exists(&format!("{message} .reaction[data-mine=\"true\"]"))), "shown");
+        assert!(fake.chat.asked().contains(&"react a1 m59 🎉 true".to_owned()));
+        assert_eq!(app.attr(&format!("{message} .reaction"), "aria-label").unwrap().as_deref(), Some("vous\u{a0}: 🎉"));
+
+        // The person's own reaction, pressed again, is taken back.
+        app.click(&format!("{message} .reaction[data-mine=\"true\"]")).unwrap();
+        assert!(app.wait_until(|app| !app.exists(&format!("{message} .reaction[data-mine=\"true\"]"))), "gone");
+        assert!(fake.chat.asked().contains(&"react a1 m59 🎉 false".to_owned()));
+    }
+
+    #[test]
+    fn reacts_with_any_emoji() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let message = r#"[data-message="m59"]"#;
+        app.click(&format!("{message} [data-action=\"react\"]")).unwrap();
+        app.click(&format!("{message} [data-action=\"more-emoji\"]")).unwrap();
+        assert!(app.exists(".reaction-picker .emoji-picker"));
+        app.type_into(r#"[data-field="emoji-search"]"#, "fusée").unwrap();
+        app.click(r#".reaction-picker [data-emoji="🚀"]"#).unwrap();
+        assert!(!app.exists(".reaction-picker"), "closed once chosen");
+        assert!(app.wait_until(|app| app.exists(&format!("{message} .reaction"))), "shown");
+        assert!(fake.chat.asked().contains(&"react a1 m59 🚀 true".to_owned()));
+
+        // A click beside the dialog closes it, nothing chosen.
+        app.click(&format!("{message} [data-action=\"add-reaction\"]")).unwrap();
+        assert!(app.exists(".reaction-picker"));
+        app.click(".reaction-picker-header h3").unwrap();
+        assert!(app.exists(".reaction-picker"), "a click in it keeps it open");
+        let reacted = fake.chat.asked().len();
+        app.click_at(5.0, 5.0);
+        assert!(!app.exists(".reaction-picker"));
+        assert_eq!(fake.chat.asked().len(), reacted, "nothing chosen");
     }
 }

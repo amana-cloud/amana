@@ -502,6 +502,17 @@ impl Timu {
         self.server.patch(&path, token, &Edit { body })
     }
 
+    /// Puts `emoji` on a message for the person, or takes theirs off.
+    pub fn react(&self, token: &str, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Reacting<'a> {
+            emoji: &'a str,
+            active: bool,
+        }
+        let path = format!("/timu/conversations/{}/messages/{}/reactions", segment(conversation)?, segment(message)?);
+        self.server.post_empty(&path, token, &Reacting { emoji, active })
+    }
+
     /// Deletes a message: the person's own, or anyone's in a channel for an
     /// administrator.
     pub fn delete(&self, token: &str, conversation: &str, message: &str) -> Result<()> {

@@ -673,6 +673,30 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // The message offered the quick reactions, and the one offered every emoji.
+    let mut picking = use_signal(|| None::<String>);
+    let mut reacting = use_signal(|| None::<String>);
+
+    // Puts an emoji on a message, or takes the person's off, then reads the
+    // conversation again to show it.
+    let react = use_callback({
+        let chat = chat.clone();
+        move |(message, emoji, active): (String, String, bool)| {
+            picking.set(None);
+            let Load::Ready(shown) = thread() else { return };
+            let (chat, conversation) = (chat.clone(), shown.conversation.clone());
+            spawn(async move {
+                let asked = conversation.clone();
+                match off_thread(move || chat.react(&asked, &message, &emoji, active)).await {
+                    Ok(()) => refresh_thread.call(conversation),
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    // Shown as it was: nothing changed.
+                    Err(ChatFailure::Unavailable) => {}
+                }
+            });
+        }
+    });
+
     let changes = Changes {
         edit: EventHandler::new(move |edit: Option<(String, String)>| match edit {
             Some((id, text)) => {
@@ -686,11 +710,19 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             deleting.set(id.map(|id| Deleting { id, busy: false, failed: false }));
         }),
         delete: EventHandler::new(move |id: String| delete.call(id)),
+        react: EventHandler::new(move |reaction| react.call(reaction)),
+        pick: EventHandler::new(move |id: Option<String>| picking.set(id)),
+        more: EventHandler::new(move |id: Option<String>| {
+            picking.set(None);
+            reacting.set(id);
+        }),
     };
 
     let choose = use_callback(move |conversation: String| {
         editing.set(None);
         deleting.set(None);
+        picking.set(None);
+        reacting.set(None);
         selected.set(Some(conversation.clone()));
         read.call((conversation, false));
     });
@@ -820,6 +852,8 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             moderate: it.admin && conversation.kind == Kind::Channel,
                             editing: editing(),
                             deleting: deleting(),
+                            picking: picking(),
+                            reacting: reacting(),
                             changes,
                             on_reply: {
                                 let conversation = shown.conversation.clone();

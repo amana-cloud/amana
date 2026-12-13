@@ -9,6 +9,7 @@ use dioxus::prelude::*;
 
 use super::avatar::Avatar;
 use super::composer::Quoted;
+use super::emoji_picker::EmojiPicker;
 use super::i18n::{Date, Lang, Texts};
 use super::icons::{Icon, Svg};
 use super::markup::{Body, EmojiText};
@@ -42,7 +43,16 @@ pub struct Changes {
     /// Asks to delete a message; takes it back with none.
     pub ask_delete: EventHandler<Option<String>>,
     pub delete: EventHandler<String>,
+    /// Puts an emoji on a message for the person (true), or takes theirs off.
+    pub react: EventHandler<(String, String, bool)>,
+    /// Offers the quick reactions on a message, or no longer with none.
+    pub pick: EventHandler<Option<String>>,
+    /// Opens every emoji to react to a message with, or closes them with none.
+    pub more: EventHandler<Option<String>>,
 }
+
+/// The reactions offered at once, as on the web.
+const QUICK: [&str; 8] = ["👍", "❤️", "😂", "🎉", "👀", "🙏", "✅", "🔥"];
 
 /// Where a message stands among those around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +138,9 @@ pub fn Messages(
     moderate: bool,
     editing: Option<Editing>,
     deleting: Option<Deleting>,
+    /// The message offered the quick reactions, and the one offered every emoji.
+    picking: Option<String>,
+    reacting: Option<String>,
     changes: Changes,
     on_reply: EventHandler<Quoted>,
 ) -> Element {
@@ -149,8 +162,43 @@ pub fn Messages(
                     moderate,
                     editing: editing.clone().filter(|it| it.id == message.id),
                     deleting: deleting.clone().filter(|it| it.id == message.id),
+                    picking: picking.as_deref() == Some(message.id.as_str()),
                     changes,
                     on_reply,
+                }
+            }
+        }
+        if let Some(message) = reacting.and_then(|id| messages.iter().find(|message| message.id == id)) {
+            // Over the whole window, as the web's dialog: a click beside it closes it.
+            div { class: "reaction-overlay", onclick: move |_| changes.more.call(None),
+                div {
+                    class: "reaction-picker",
+                    role: "dialog",
+                    "aria-label": t.react,
+                    onclick: |event: MouseEvent| event.stop_propagation(),
+                    header { class: "reaction-picker-header",
+                        h3 { {t.react} }
+                        button {
+                            class: "icon-action",
+                            "data-action": "close-picker",
+                            title: t.close,
+                            "aria-label": t.close,
+                            onclick: move |_| changes.more.call(None),
+                            Svg { icon: Icon::X }
+                        }
+                    }
+                    EmojiPicker {
+                        on_pick: {
+                            let id = message.id.clone();
+                            let reactions = message.reactions.clone();
+                            let me = me.clone();
+                            move |emoji: String| {
+                                let had = reactions.iter().any(|it| it.emoji == emoji && it.subjects.contains(&me));
+                                changes.react.call((id.clone(), emoji, !had));
+                                changes.more.call(None);
+                            }
+                        },
+                    }
                 }
             }
         }
@@ -170,12 +218,15 @@ fn MessageRow(
     editing: Option<Editing>,
     /// This message, its deletion asked.
     deleting: Option<Deleting>,
+    /// Offered the quick reactions.
+    picking: bool,
     changes: Changes,
     on_reply: EventHandler<Quoted>,
 ) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
     let own = message.author_subject == me;
+    let mine = |emoji: &str| message.reactions.iter().any(|it| it.emoji == emoji && it.subjects.contains(&me));
     let edited = message.edited_at_ms.filter(|_| !message.deleted).map(|ms| {
         let when = sent(ms, &zone).format(t.date_time_format).to_string();
         (t.edited_at)(&when)
@@ -202,10 +253,51 @@ fn MessageRow(
             div { class: if for_me { "message for-me" } else { "message" },
                 // Shown on hover, as on the web; none on a deleted message.
                 div {
-                    class: "message-actions",
+                    class: if picking { "message-actions picking" } else { "message-actions" },
                     role: "toolbar",
                     "aria-label": t.message_actions,
                     hidden: message.deleted,
+                    if picking && !message.deleted {
+                        for emoji in QUICK {
+                            button {
+                                key: "{emoji}",
+                                class: "quick-reaction",
+                                "data-react": emoji,
+                                "aria-label": (t.react_with)(emoji),
+                                "aria-pressed": if mine(emoji) { "true" } else { "false" },
+                                onclick: {
+                                    let (id, active) = (message.id.clone(), !mine(emoji));
+                                    move |_| changes.react.call((id.clone(), emoji.to_owned(), active))
+                                },
+                                {emoji}
+                            }
+                        }
+                        button {
+                            class: "icon-action",
+                            "data-action": "more-emoji",
+                            title: t.more_emoji,
+                            "aria-label": t.more_emoji,
+                            onclick: {
+                                let id = message.id.clone();
+                                move |_| changes.more.call(Some(id.clone()))
+                            },
+                            Svg { icon: Icon::Plus }
+                        }
+                    }
+                    if !message.deleted {
+                        button {
+                            class: "icon-action",
+                            "data-action": "react",
+                            title: t.react,
+                            "aria-label": t.react,
+                            "aria-expanded": if picking { "true" } else { "false" },
+                            onclick: {
+                                let id = message.id.clone();
+                                move |_| changes.pick.call(if picking { None } else { Some(id.clone()) })
+                            },
+                            Svg { icon: Icon::SmilePlus }
+                        }
+                    }
                     if own && !message.deleted {
                         button {
                             class: "icon-action",
@@ -335,18 +427,35 @@ fn MessageRow(
                                         .map(|subject| if *subject == me { t.you } else { people.name(subject) })
                                         .collect();
                                     let said = (t.reacted_by)(&names, &reaction.emoji);
+                                    let is_mine = reaction.subjects.contains(&me);
                                     rsx! {
-                                        span {
+                                        button {
                                             key: "{reaction.emoji}",
                                             class: "reaction",
-                                            "data-mine": reaction.subjects.contains(&me),
+                                            "data-mine": is_mine,
+                                            "aria-pressed": if is_mine { "true" } else { "false" },
                                             title: "{said}",
                                             "aria-label": "{said}",
+                                            onclick: {
+                                                let (id, emoji) = (message.id.clone(), reaction.emoji.clone());
+                                                move |_| changes.react.call((id.clone(), emoji.clone(), !is_mine))
+                                            },
                                             span { "aria-hidden": "true", EmojiText { emoji: reaction.emoji.clone() } }
                                             span { "aria-hidden": "true", {reaction.subjects.len().to_string()} }
                                         }
                                     }
                                 }
+                            }
+                            button {
+                                class: "reaction reaction-add",
+                                "data-action": "add-reaction",
+                                title: t.react,
+                                "aria-label": t.react,
+                                onclick: {
+                                    let id = message.id.clone();
+                                    move |_| changes.more.call(Some(id.clone()))
+                                },
+                                Svg { icon: Icon::SmilePlus }
                             }
                         }
                     }

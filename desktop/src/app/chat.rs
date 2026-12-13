@@ -74,6 +74,8 @@ pub trait Chat: Send + Sync + 'static {
     fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, ChatFailure>;
     /// Deletes a message.
     fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
+    /// Puts an emoji on a message for the person, or takes theirs off.
+    fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure>;
     /// Sends the file at `path` to the conversation, for a message to carry.
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure>;
 }
@@ -167,6 +169,10 @@ impl Chat for Live {
 
     fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
         self.session.call(|token| self.timu.delete(token, conversation, message)).map_err(failed)
+    }
+
+    fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.react(token, conversation, message, emoji, active)).map_err(failed)
     }
 
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure> {
