@@ -16,6 +16,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::postgres::PgListener;
@@ -33,8 +34,11 @@ const MAX_WAIT: Duration = Duration::from_secs(30);
 const KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How often what is older than `KEPT` goes.
 const EXPIRY_ROUND: Duration = Duration::from_secs(3600);
-/// The most messages waiting for one device: a full device is skipped, the others still get theirs.
+/// The most messages waiting for one device: a sending to a full device is refused whole, and the
+/// sender tries again after `RETRY_AFTER`, the device having read some meanwhile or its oldest
+/// messages having expired.
 const MAX_WAITING: i64 = 1000;
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 /// The most recipient devices of one sending, `*` unfolded, and the largest message.
 const MAX_RECIPIENTS: usize = 1000;
 const MAX_CONTENT: usize = 64 * 1024;
@@ -189,30 +193,33 @@ pub(crate) struct Delivery<'a> {
 }
 
 /// What a sending does: the message for each device it names, or for every device of a person
-/// for `*`; and the devices skipped because they are full.
+/// for `*`. `None` when one of them is full: nothing is sent, so that a retry sends it all.
 pub(crate) fn deliveries<'a>(
     messages: &'a BTreeMap<String, BTreeMap<String, Value>>,
     devices: &'a [Recipient],
-) -> (Vec<Delivery<'a>>, usize) {
-    let mut full = 0;
-    let going = devices
+) -> Option<Vec<Delivery<'a>>> {
+    let going: Vec<(&Recipient, &Value)> = devices
         .iter()
         .filter_map(|recipient| {
             let theirs = messages.get(&recipient.user_id)?;
             let content = theirs.get(&recipient.device.to_string()).or_else(|| theirs.get("*"))?;
-            if recipient.waiting >= MAX_WAITING {
-                full += 1;
-                return None;
-            }
-            Some(Delivery {
+            Some((recipient, content))
+        })
+        .collect();
+    if going.iter().any(|(recipient, _)| recipient.waiting >= MAX_WAITING) {
+        return None;
+    }
+    Some(
+        going
+            .into_iter()
+            .map(|(recipient, content)| Delivery {
                 subject: &recipient.subject,
                 device: recipient.device,
                 position: recipient.last_position + 1,
                 content,
             })
-        })
-        .collect();
-    (going, full)
+            .collect(),
+    )
 }
 
 /// How long a sync may wait, from its `timeout` in milliseconds: not at all when none is given.
@@ -226,8 +233,30 @@ pub(crate) struct Sending {
 }
 
 /// Sends a message of `kind` to each device named, once per transaction of the sending device. A
-/// device with too many messages waiting is skipped: the others get theirs.
+/// sending to a device with too many messages waiting is refused whole, as Matrix's rate limit
+/// (`M_LIMIT_EXCEEDED`): its transaction is not recorded, and the SDK sends it again later.
 pub(crate) async fn send(
+    devices: State<Devices>,
+    subject: Extension<Subject>,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    sending: Json<Sending>,
+) -> Response {
+    match deliver(devices, subject, path, headers, sending).await {
+        Err(StatusCode::TOO_MANY_REQUESTS) => {
+            let retry_after = RETRY_AFTER.as_millis() as u64;
+            let refusal = json!({
+                "errcode": "M_LIMIT_EXCEEDED",
+                "error": "A device has too many messages waiting",
+                "retry_after_ms": retry_after,
+            });
+            (StatusCode::TOO_MANY_REQUESTS, Json(refusal)).into_response()
+        }
+        answer => answer.into_response(),
+    }
+}
+
+async fn deliver(
     State(devices): State<Devices>,
     Extension(Subject(subject)): Extension<Subject>,
     Path((kind, txn)): Path<(String, String)>,
@@ -291,12 +320,9 @@ pub(crate) async fn send(
             .find(|(subject, device, _)| *subject == recipient.subject && *device == recipient.device)
             .map_or(0, |(_, _, count)| *count);
     }
-    let (going, full) = deliveries(&sending.messages, &found);
-    if going.len() + full > MAX_RECIPIENTS {
+    let going = deliveries(&sending.messages, &found).ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+    if going.len() > MAX_RECIPIENTS {
         return Err(StatusCode::BAD_REQUEST);
-    }
-    if full > 0 {
-        eprintln!("devices: {full} full device(s) skipped by a sending");
     }
     let subjects: Vec<&str> = going.iter().map(|d| d.subject).collect();
     let ids: Vec<Uuid> = going.iter().map(|d| d.device).collect();
@@ -495,20 +521,19 @@ mod tests {
             ("@alice:x".to_owned(), BTreeMap::from([(b.to_string(), json!({ "n": 1 }))])),
             ("@bob:x".to_owned(), BTreeMap::from([("*".to_owned(), json!({ "n": 2 }))])),
         ]);
-        let (going, full) = deliveries(&messages, &devices);
+        let going = deliveries(&messages, &devices).unwrap();
         let going: Vec<(Uuid, i64, &Value)> = going.into_iter().map(|d| (d.device, d.position, d.content)).collect();
         assert_eq!(going, [(b, 5, &json!({ "n": 1 })), (c, 10, &json!({ "n": 2 }))]);
-        assert_eq!(full, 0);
     }
 
     #[test]
-    fn a_full_device_is_skipped_and_the_others_still_get_theirs() {
+    fn a_sending_to_a_full_device_sends_nothing_and_one_not_to_it_goes() {
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let devices = [recipient("@alice:x", a, 3, MAX_WAITING), recipient("@alice:x", b, 0, 0)];
-        let messages = BTreeMap::from([("@alice:x".to_owned(), BTreeMap::from([("*".to_owned(), json!({}))]))]);
-        let (going, full) = deliveries(&messages, &devices);
-        assert_eq!(going.iter().map(|d| d.device).collect::<Vec<_>>(), [b]);
-        assert_eq!(full, 1);
+        let to_all = BTreeMap::from([("@alice:x".to_owned(), BTreeMap::from([("*".to_owned(), json!({}))]))]);
+        assert!(deliveries(&to_all, &devices).is_none());
+        let to_b = BTreeMap::from([("@alice:x".to_owned(), BTreeMap::from([(b.to_string(), json!({}))]))]);
+        assert_eq!(deliveries(&to_b, &devices).unwrap().iter().map(|d| d.device).collect::<Vec<_>>(), [b]);
     }
 
     #[test]

@@ -727,6 +727,54 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_sending_to_a_full_device_is_refused_until_it_reads_and_then_goes_whole() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (full, other) = ("9f404097-1111-4f4f-8a8a-000000000001", "9f404097-2222-4f4f-8a8a-000000000002");
+        let (user, secret) = enroll_with_keys(&app, "tess", full, 1).await;
+        let (_, other_secret) = enroll_with_keys(&app, "tess", other, 1).await;
+        let sender = "9f404097-3333-4f4f-8a8a-000000000003";
+        let (_, sender_secret) = enroll_with_keys(&app, "ugo", sender, 1).await;
+        let as_sender = Some((sender, sender_secret.as_str()));
+        // A thousand messages wait for one of Tess's devices.
+        sqlx::query(
+            "INSERT INTO to_device (subject, device_id, position, sender, sender_device, type, content)
+             SELECT 'tess', $1, n, '@x:first.test', $2, 'm.test', '{}' FROM generate_series(1, 1000) AS n",
+        )
+        .bind(Uuid::parse_str(full).unwrap())
+        .bind(Uuid::parse_str(sender).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE device SET last_position = 1000 WHERE id = $1::uuid")
+            .bind(full)
+            .execute(&db)
+            .await
+            .unwrap();
+        let message = json!({ "messages": { &user: { "*": { "key": 1 } } } });
+        let path = "/crypto/sendToDevice/m.room_key/k1";
+        let (status, refusal) = request_as(&app, "PUT", path, "ugo", as_sender, message.clone()).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refusal["errcode"], json!("M_LIMIT_EXCEEDED"));
+        assert!(refusal["retry_after_ms"].as_u64().unwrap() > 0);
+        // Not even to Tess's other device.
+        let other_sync = format!("/devices/{other}/sync");
+        let (_, got) = request_as(&app, "GET", &other_sync, "tess", Some((other, &other_secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"], json!([]));
+        // Once the full device read its messages, the same transaction goes to both.
+        let sync = format!("/devices/{full}/sync?since=1000_0");
+        request_as(&app, "GET", &sync, "tess", Some((full, &secret)), Value::Null).await;
+        let (status, _) = request_as(&app, "PUT", path, "ugo", as_sender, message).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, got) = request_as(&app, "GET", &sync, "tess", Some((full, &secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"][0]["content"], json!({ "key": 1 }));
+        let (_, got) = request_as(&app, "GET", &other_sync, "tess", Some((other, &other_secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"][0]["content"], json!({ "key": 1 }));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn messages_sent_at_once_all_reach_a_device_that_reads_and_acknowledges_meanwhile() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
         migrate(&db).await.unwrap();
