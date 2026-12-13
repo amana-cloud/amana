@@ -1,5 +1,5 @@
 //! Signing in through Amana's backend (a backend for frontend): the identity provider's tokens
-//! stay here, the web app holds a session cookie and the native apps an opaque session token.
+//! stay here, every app holds an opaque session token it sends as a bearer token.
 
 pub mod provider;
 pub mod routes;

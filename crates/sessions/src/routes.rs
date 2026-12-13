@@ -1,18 +1,18 @@
 //! The sign-in over HTTP, under `/api/auth`, and the layer that lets every other route take a
-//! session as it takes the provider's token.
+//! session token as it takes the provider's token.
 //!
-//!   GET  /api/auth/login?return=/path      the web app signs in, then comes back to that page
 //!   GET  /api/auth/authorize?redirect_uri&state&code_challenge&code_challenge_method=S256
-//!                                          a native app signs in, back to its loopback port
-//!   GET  /api/auth/callback                where the identity provider sends the browser back
-//!   POST /api/auth/consent                 the person allows a native app, or not (consent, answer)
-//!   POST /api/auth/token                   a native app claims its session token
-//!                                          (grant_type=authorization_code, code, code_verifier, redirect_uri)
-//!   GET  /api/auth/session                 who the session is
-//!   POST /api/auth/logout                  ends the session: { endSession } to end the provider's too
+//!                                  an app signs in: the web app back on Amana's own address, a
+//!                                  desktop app back on its loopback port
+//!   GET  /api/auth/callback        where the identity provider sends the browser back
+//!   POST /api/auth/consent         the person allows an installed app, or not (consent, answer)
+//!   POST /api/auth/token           the app claims its session token
+//!                                  (grant_type=authorization_code, code, code_verifier, redirect_uri)
+//!   GET  /api/auth/session         who the session is
+//!   POST /api/auth/logout          ends the session: { endSession } to end the provider's too
 //!
-//! The web app holds an HttpOnly cookie, the native apps a token they send as `Bearer`. Neither
-//! ever sees the provider's tokens.
+//! Every app sends its session token as `Authorization: Bearer`, and never sees the provider's
+//! tokens.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Form, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -29,12 +29,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::rules;
-use crate::seal::random_secret;
 use crate::service::{Back, Callback, Client, Refused, Sessions};
-
-/// How long a browser keeps its sign-in cookie, renewed at each sign-in: longer than any sign-in,
-/// so that one started now is never cut short by the cookie expiring.
-const BROWSER_TTL: i64 = 30 * 24 * 60 * 60;
 
 /// Says who holds an access token, as the API sees them: their claims, or the status and error
 /// the API answers with (a disabled person, a provider that does not answer).
@@ -44,11 +39,8 @@ pub type Who = Arc<dyn Fn(&str) -> Result<Value, (u16, Value)> + Send + Sync>;
 pub struct Auth {
     sessions: Arc<Sessions>,
     who: Who,
-    /// Amana's origin, as the browser opens it: the only one whose pages may change things with
-    /// the session cookie.
+    /// Amana's origin, as the browser opens it: where the web app is sent back.
     origin: String,
-    /// Served over HTTPS: cookies are `Secure` and host-only (`__Host-`).
-    secure: bool,
     limits: Arc<Limits>,
     /// Proxies whose X-Forwarded-For is believed, as for the rest of the API.
     trusted_proxies: Arc<Vec<IpAddr>>,
@@ -62,14 +54,13 @@ impl Auth {
         public_url: &str,
         trusted_proxies: Vec<IpAddr>,
     ) -> Result<Self, String> {
-        let (origin, secure) = public_origin(public_url)?;
-        Ok(Self { sessions, who, origin, secure, limits: Arc::default(), trusted_proxies: Arc::new(trusted_proxies) })
+        let origin = public_origin(public_url)?;
+        Ok(Self { sessions, who, origin, limits: Arc::default(), trusted_proxies: Arc::new(trusted_proxies) })
     }
 
     /// The routes under `/api/auth`.
     pub fn router(&self) -> Router {
         Router::new()
-            .route("/login", get(login))
             .route("/authorize", get(authorize))
             .route("/callback", get(callback))
             .route("/consent", post(consent))
@@ -79,100 +70,26 @@ impl Auth {
             .with_state(self.clone())
     }
 
-    fn session_cookie(&self) -> &'static str {
-        if self.secure { "__Host-amana-session" } else { "amana-session" }
-    }
-
-    fn sign_in_cookie(&self) -> &'static str {
-        if self.secure { "__Host-amana-sign-in" } else { "amana-sign-in" }
-    }
-
-    fn set_cookie(&self, name: &str, value: &str, same_site: &str, max_age: i64) -> HeaderValue {
-        let secure = if self.secure { "; Secure" } else { "" };
-        let cookie = format!("{name}={value}; Path=/; HttpOnly; SameSite={same_site}; Max-Age={max_age}{secure}");
-        HeaderValue::from_str(&cookie).expect("a cookie of safe characters")
-    }
-
-    /// The session a request carries, and whether it came by cookie (the web app). A request may
-    /// not carry two: whose would it be?
-    fn credential(&self, headers: &HeaderMap) -> Result<Option<(String, bool)>, TwoCredentials> {
-        let cookie = cookie(headers, self.session_cookie());
-        let authorization = headers.get(header::AUTHORIZATION);
-        match (cookie, authorization) {
-            (Some(_), Some(_)) => Err(TwoCredentials),
-            (Some(handle), None) => Ok(Some((handle, true))),
-            (None, Some(value)) => {
-                // A session token is 43 characters of base64url; the provider's tokens are JWTs,
-                // which the routes check as before.
-                let token = value.to_str().ok().and_then(bearer).filter(|t| t.len() == 43 && !t.contains('.'));
-                Ok(token.map(|token| (token.to_owned(), false)))
-            }
-            (None, None) => Ok(None),
-        }
-    }
-
     fn client_ip(&self, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
         client_ip(headers, peer.ip(), &self.trusted_proxies)
     }
-
-    /// Removes Amana's own cookies from a request on its way to the routes behind, and the
-    /// servers they relay to: they are for this service alone.
-    fn strip_cookies(&self, headers: &mut HeaderMap) {
-        let own = [self.session_cookie(), self.sign_in_cookie()];
-        let kept: Vec<String> = headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(';'))
-            .map(str::trim)
-            .filter(|pair| {
-                !pair.is_empty() && !own.iter().any(|name| pair.split_once('=').is_some_and(|(k, _)| k == *name))
-            })
-            .map(str::to_owned)
-            .collect();
-        headers.remove(header::COOKIE);
-        if !kept.is_empty()
-            && let Ok(value) = HeaderValue::from_str(&kept.join("; "))
-        {
-            headers.insert(header::COOKIE, value);
-        }
-    }
 }
 
-/// A request carrying the session cookie and a token: whose would it be?
-struct TwoCredentials;
-
-impl TwoCredentials {
-    fn refused(self) -> Response {
-        error(StatusCode::BAD_REQUEST, "a request carries the session cookie or a token, not both")
-    }
-}
-
-/// The token of an `Authorization: Bearer` header, whatever the case of the scheme (RFC 9110).
-fn bearer(value: &str) -> Option<&str> {
+/// The session token a request carries: 43 characters of base64url sent as a bearer token. The
+/// provider's tokens, JWTs, are not one: the routes check them as before.
+fn session_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
-    scheme.eq_ignore_ascii_case("Bearer").then(|| token.trim())
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("Bearer") && token.len() == 43 && !token.contains('.')).then(|| token.to_owned())
 }
 
-/// Lets the routes after it take a session: the cookie or session token is swapped for the
-/// provider's access token, which they check as they always did. Requests without a session go
-/// through with the provider's token they carry, if any, never with Amana's cookies.
+/// Lets the routes after it take a session token: it is swapped for the provider's access
+/// token, which they check as they always did. Requests without one go through untouched.
 pub async fn authenticate(State(auth): State<Auth>, mut request: Request, next: Next) -> Response {
-    let credential = match auth.credential(request.headers()) {
-        Ok(credential) => credential,
-        Err(two) => return two.refused(),
-    };
-    auth.strip_cookies(request.headers_mut());
-    let Some((handle, by_cookie)) = credential else {
+    let Some(handle) = session_token(request.headers()) else {
         return next.run(request).await;
     };
-    if by_cookie {
-        let safe = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-        let origin = request.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok());
-        if !rules::same_origin(safe, origin, &auth.origin) {
-            return error(StatusCode::FORBIDDEN, "this request does not come from Amana's own pages");
-        }
-    }
     match auth.sessions.resolve(&handle, now()).await {
         Ok(signed) => {
             let Ok(bearer) = HeaderValue::from_str(&format!("Bearer {}", signed.access_token)) else {
@@ -181,36 +98,9 @@ pub async fn authenticate(State(auth): State<Auth>, mut request: Request, next: 
             request.headers_mut().insert(header::AUTHORIZATION, bearer);
             next.run(request).await
         }
-        Err(Refused::Invalid) => {
-            let mut response = error(StatusCode::UNAUTHORIZED, "the session is over: sign in again");
-            if by_cookie {
-                response
-                    .headers_mut()
-                    .insert(header::SET_COOKIE, auth.set_cookie(auth.session_cookie(), "", "Strict", 0));
-            }
-            response
-        }
+        Err(Refused::Invalid) => error(StatusCode::UNAUTHORIZED, "the session is over: sign in again"),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "signing in is unavailable for now"),
     }
-}
-
-#[derive(Deserialize)]
-struct Login {
-    #[serde(rename = "return")]
-    return_to: Option<String>,
-}
-
-async fn login(
-    State(auth): State<Auth>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Query(asked): Query<Login>,
-) -> Response {
-    if !auth.limits.start.allow(auth.client_ip(&headers, peer)) {
-        return page(&headers, StatusCode::TOO_MANY_REQUESTS, Text::Busy);
-    }
-    let client = Client::Web { return_to: rules::return_path(asked.return_to.as_deref()) };
-    begin(&auth, &headers, client).await
 }
 
 #[derive(Deserialize)]
@@ -231,7 +121,7 @@ async fn authorize(
         return page(&headers, StatusCode::TOO_MANY_REQUESTS, Text::Busy);
     }
     // Shown here rather than sent anywhere: a redirect that is not allowed is not followed.
-    let Some(redirect) = asked.redirect_uri.as_deref().and_then(rules::native_redirect) else {
+    let Some((redirect, kind)) = asked.redirect_uri.as_deref().and_then(|r| rules::redirect(r, &auth.origin)) else {
         return page(&headers, StatusCode::BAD_REQUEST, Text::Invalid);
     };
     let (Some(state), Some(challenge), Some("S256")) =
@@ -242,23 +132,10 @@ async fn authorize(
     if !rules::is_client_state(&state) || !rules::is_challenge(&challenge) {
         return page(&headers, StatusCode::BAD_REQUEST, Text::Invalid);
     }
-    begin(&auth, &headers, Client::Native { redirect, state, challenge }).await
-}
-
-async fn begin(auth: &Auth, headers: &HeaderMap, client: Client) -> Response {
-    // The browser keeps one sign-in cookie, renewed each time: its sign-ins in several tabs share
-    // it.
-    let browser = cookie(headers, auth.sign_in_cookie()).filter(|b| b.len() == 43).unwrap_or_else(random_secret);
-    match auth.sessions.begin(&browser, client, now()).await {
-        Ok(location) => {
-            let mut response = redirect(&location);
-            // Lax: it must come along when the provider sends the browser back.
-            let cookie = auth.set_cookie(auth.sign_in_cookie(), &browser, "Lax", BROWSER_TTL);
-            response.headers_mut().insert(header::SET_COOKIE, cookie);
-            response
-        }
-        Err(Refused::Busy) => page(headers, StatusCode::SERVICE_UNAVAILABLE, Text::Busy),
-        Err(_) => page(headers, StatusCode::SERVICE_UNAVAILABLE, Text::Unavailable),
+    match auth.sessions.begin(Client { kind, redirect, state, challenge }, now()).await {
+        Ok(location) => redirect_to(&location),
+        Err(Refused::Busy) => page(&headers, StatusCode::SERVICE_UNAVAILABLE, Text::Busy),
+        Err(_) => page(&headers, StatusCode::SERVICE_UNAVAILABLE, Text::Unavailable),
     }
 }
 
@@ -271,9 +148,8 @@ async fn callback(
     if !auth.limits.back.allow(auth.client_ip(&headers, peer)) {
         return page(&headers, StatusCode::TOO_MANY_REQUESTS, Text::Busy);
     }
-    let browser = cookie(&headers, auth.sign_in_cookie());
-    let back = auth.sessions.finish(browser.as_deref(), back, now()).await;
-    answer(&auth, &headers, back)
+    let back = auth.sessions.finish(back, now()).await;
+    answer(&headers, back)
 }
 
 #[derive(Deserialize)]
@@ -291,31 +167,15 @@ async fn consent(
     if !auth.limits.back.allow(auth.client_ip(&headers, peer)) {
         return page(&headers, StatusCode::TOO_MANY_REQUESTS, Text::Busy);
     }
-    // Answered on Amana's own page: another site cannot answer for the person.
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    if !rules::same_origin(false, origin, &auth.origin) {
-        return page(&headers, StatusCode::FORBIDDEN, Text::Invalid);
-    }
-    let browser = cookie(&headers, auth.sign_in_cookie());
-    let allow = answered.answer == "allow";
-    let back = auth.sessions.answer(browser.as_deref(), &answered.consent, allow, now()).await;
-    answer(&auth, &headers, back)
+    let back = auth.sessions.answer(&answered.consent, answered.answer == "allow", now()).await;
+    answer(&headers, back)
 }
 
 /// Where the browser goes next.
-fn answer(auth: &Auth, headers: &HeaderMap, back: Back) -> Response {
+fn answer(headers: &HeaderMap, back: Back) -> Response {
     match back {
-        Back::Web { handle, expires_at, return_to } => {
-            let mut response = redirect(&return_to);
-            let max_age = expires_at - now();
-            response
-                .headers_mut()
-                .insert(header::SET_COOKIE, auth.set_cookie(auth.session_cookie(), &handle, "Strict", max_age));
-            response
-        }
-        Back::WebFailed { return_to, error } => redirect(&with_sign_in_error(&return_to, &error)),
+        Back::App { location } => redirect_to(&location),
         Back::Consent { id, username } => consent_page(headers, &id, &username),
-        Back::Native { location } => redirect(&location),
         Back::Lost(_) => page(headers, StatusCode::BAD_REQUEST, Text::Lost),
         Back::Unavailable => page(headers, StatusCode::SERVICE_UNAVAILABLE, Text::Unavailable),
     }
@@ -352,10 +212,8 @@ async fn token(
 }
 
 async fn session(State(auth): State<Auth>, headers: HeaderMap) -> Response {
-    let handle = match auth.credential(&headers) {
-        Ok(Some((handle, _))) => handle,
-        Ok(None) => return error(StatusCode::UNAUTHORIZED, "not signed in"),
-        Err(two) => return two.refused(),
+    let Some(handle) = session_token(&headers) else {
+        return error(StatusCode::UNAUTHORIZED, "not signed in");
     };
     let signed = match auth.sessions.resolve(&handle, now()).await {
         Ok(signed) => signed,
@@ -372,56 +230,25 @@ async fn session(State(auth): State<Auth>, headers: HeaderMap) -> Response {
 }
 
 async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
-    let (handle, by_cookie) = match auth.credential(&headers) {
-        Ok(Some(credential)) => credential,
-        Ok(None) => return no_store(StatusCode::OK, json!({ "endSession": null })),
-        Err(two) => return two.refused(),
+    let Some(handle) = session_token(&headers) else {
+        return no_store(StatusCode::OK, json!({ "endSession": null }));
     };
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    // Signing someone out is a change too: not from another site's page.
-    if by_cookie && !rules::same_origin(false, origin, &auth.origin) {
-        return error(StatusCode::FORBIDDEN, "this request does not come from Amana's own pages");
-    }
     if auth.sessions.sign_out(&handle).await.is_err() {
         return error(StatusCode::SERVICE_UNAVAILABLE, "signing out is unavailable for now");
     }
-    let end_session = by_cookie.then(|| auth.sessions.provider().end_session_url());
-    let mut response = no_store(StatusCode::OK, json!({ "endSession": end_session }));
-    if by_cookie {
-        response.headers_mut().insert(header::SET_COOKIE, auth.set_cookie(auth.session_cookie(), "", "Strict", 0));
-    }
-    response
+    // Where to end the browser's session at the provider too, for the app that wants it.
+    no_store(StatusCode::OK, json!({ "endSession": auth.sessions.provider().end_session_url() }))
 }
 
-/// Amana's origin from its public address, and whether it is served over HTTPS: required, but
-/// for an address of this machine, as in development.
-fn public_origin(public_url: &str) -> Result<(String, bool), String> {
+/// Amana's origin from its public address, which must be HTTPS but for an address of this
+/// machine, as in development.
+fn public_origin(public_url: &str) -> Result<String, String> {
     let url = url::Url::parse(public_url).map_err(|_| format!("PUBLIC_URL is not a URL: {public_url}"))?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     if url.scheme() != "https" && !(url.scheme() == "http" && local) {
         return Err("PUBLIC_URL must be https (plain http only for 127.0.0.1 or localhost)".into());
     }
-    Ok((url.origin().ascii_serialization(), url.scheme() == "https"))
-}
-
-/// The value of a cookie of the request.
-fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(key, _)| *key == name)
-        .map(|(_, value)| value.to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-/// The web app's page with why signing in did not work, as `signInError`.
-fn with_sign_in_error(return_to: &str, error: &str) -> String {
-    let mut url = url::Url::parse(&format!("https://amana.invalid{return_to}")).expect("a path checked by the rules");
-    url.query_pairs_mut().append_pair("signInError", error);
-    url[url::Position::BeforePath..].to_owned()
+    Ok(url.origin().ascii_serialization())
 }
 
 /// The person's address: the peer, or what trusted proxies say it is.
@@ -444,12 +271,12 @@ fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn redirect(location: &str) -> Response {
+fn redirect_to(location: &str) -> Response {
     let mut response = StatusCode::SEE_OTHER.into_response();
     let headers = response.headers_mut();
     headers.insert(header::LOCATION, HeaderValue::from_str(location).expect("a URL"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    // The provider's address carries the sign-in's state: it must not leak to the next page.
+    // The address carries a code or a state: it must not leak to the next page.
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     response
 }
@@ -547,7 +374,7 @@ fn html(status: StatusCode, body: &str) -> Response {
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; form-action 'self'; frame-ancestors 'none'"),
+        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
     );
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     response
@@ -601,29 +428,20 @@ impl<const N: u32> Limit<N> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn reads_a_cookie_among_others() {
+    fn with_authorization(value: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
-        headers.append(header::COOKIE, HeaderValue::from_static("a=1; amana-session=h1"));
-        headers.append(header::COOKIE, HeaderValue::from_static("b=2"));
-        assert_eq!(cookie(&headers, "amana-session").as_deref(), Some("h1"));
-        assert_eq!(cookie(&headers, "b").as_deref(), Some("2"));
-        assert_eq!(cookie(&headers, "amana"), None);
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_str(value).unwrap());
+        headers
     }
 
     #[test]
-    fn reads_a_bearer_token_whatever_the_case_of_its_scheme() {
-        assert_eq!(bearer("Bearer abc"), Some("abc"));
-        assert_eq!(bearer("bearer abc"), Some("abc"));
-        assert_eq!(bearer("BEARER abc"), Some("abc"));
-        assert_eq!(bearer("Basic abc"), None);
-        assert_eq!(bearer("Bearer"), None);
-    }
-
-    #[test]
-    fn tells_the_web_app_why_it_is_back_without_signing_in() {
-        assert_eq!(with_sign_in_error("/", "access_denied"), "/?signInError=access_denied");
-        assert_eq!(with_sign_in_error("/mail?x=1#top", "server_error"), "/mail?x=1&signInError=server_error#top");
+    fn takes_a_session_token_whatever_the_case_of_the_scheme_and_leaves_jwts_alone() {
+        let token = "A".repeat(43);
+        assert_eq!(session_token(&with_authorization(&format!("Bearer {token}"))), Some(token.clone()));
+        assert_eq!(session_token(&with_authorization(&format!("bearer {token}"))), Some(token.clone()));
+        assert_eq!(session_token(&with_authorization("Bearer a.b.c")), None);
+        assert_eq!(session_token(&with_authorization(&format!("Basic {token}"))), None);
+        assert_eq!(session_token(&HeaderMap::new()), None);
     }
 
     #[test]
@@ -652,9 +470,9 @@ mod tests {
 
     #[test]
     fn takes_only_an_https_address_or_a_local_one() {
-        assert_eq!(public_origin("https://amana.example.org/"), Ok(("https://amana.example.org".into(), true)));
-        assert_eq!(public_origin("http://127.0.0.1:5317"), Ok(("http://127.0.0.1:5317".into(), false)));
-        assert_eq!(public_origin("http://localhost:5317/"), Ok(("http://localhost:5317".into(), false)));
+        assert_eq!(public_origin("https://amana.example.org/"), Ok("https://amana.example.org".into()));
+        assert_eq!(public_origin("http://127.0.0.1:5317"), Ok("http://127.0.0.1:5317".into()));
+        assert_eq!(public_origin("http://localhost:5317/"), Ok("http://localhost:5317".into()));
         assert!(public_origin("http://amana.example.org").is_err());
         assert!(public_origin("not a url").is_err());
     }

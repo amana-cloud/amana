@@ -11,7 +11,6 @@ pub type Result<T> = std::result::Result<T, sqlx::Error>;
 pub async fn start_sign_in(
     db: &PgPool,
     state: &[u8],
-    browser: &[u8],
     sealed: &[u8],
     expires_at: i64,
     now: i64,
@@ -24,9 +23,8 @@ pub async fn start_sign_in(
     if running >= cap {
         return Ok(false);
     }
-    sqlx::query("INSERT INTO sign_in (state_digest, browser_digest, sealed, expires_at) VALUES ($1, $2, $3, $4)")
+    sqlx::query("INSERT INTO sign_in (state_digest, sealed, expires_at) VALUES ($1, $2, $3)")
         .bind(state)
-        .bind(browser)
         .bind(sealed)
         .bind(expires_at)
         .execute(&mut *tx)
@@ -35,21 +33,18 @@ pub async fn start_sign_in(
     Ok(true)
 }
 
-/// Takes away the sign-in of that state that this browser started: it comes back once, and only
-/// to the browser that started it. Another browser, or a request without the cookie, leaves it.
-pub async fn take_sign_in(db: &PgPool, state: &[u8], browser: &[u8]) -> Result<Option<(Vec<u8>, i64)>> {
-    sqlx::query_as("DELETE FROM sign_in WHERE state_digest = $1 AND browser_digest = $2 RETURNING sealed, expires_at")
+/// Takes away the sign-in of that state: it comes back once.
+pub async fn take_sign_in(db: &PgPool, state: &[u8]) -> Result<Option<(Vec<u8>, i64)>> {
+    sqlx::query_as("DELETE FROM sign_in WHERE state_digest = $1 RETURNING sealed, expires_at")
         .bind(state)
-        .bind(browser)
         .fetch_optional(db)
         .await
 }
 
-/// Keeps a native app's sign-in until the person allows the app or not.
-pub async fn ask_consent(db: &PgPool, consent: &[u8], browser: &[u8], sealed: &[u8], expires_at: i64) -> Result<()> {
-    sqlx::query("INSERT INTO consent (consent_digest, browser_digest, sealed, expires_at) VALUES ($1, $2, $3, $4)")
+/// Keeps an app's sign-in until the person allows it or not.
+pub async fn ask_consent(db: &PgPool, consent: &[u8], sealed: &[u8], expires_at: i64) -> Result<()> {
+    sqlx::query("INSERT INTO consent (consent_digest, sealed, expires_at) VALUES ($1, $2, $3)")
         .bind(consent)
-        .bind(browser)
         .bind(sealed)
         .bind(expires_at)
         .execute(db)
@@ -57,16 +52,15 @@ pub async fn ask_consent(db: &PgPool, consent: &[u8], browser: &[u8], sealed: &[
     Ok(())
 }
 
-/// Takes away the consent asked of this browser: answered once.
-pub async fn take_consent(db: &PgPool, consent: &[u8], browser: &[u8]) -> Result<Option<(Vec<u8>, i64)>> {
-    sqlx::query_as("DELETE FROM consent WHERE consent_digest = $1 AND browser_digest = $2 RETURNING sealed, expires_at")
+/// Takes away the consent: answered once.
+pub async fn take_consent(db: &PgPool, consent: &[u8]) -> Result<Option<(Vec<u8>, i64)>> {
+    sqlx::query_as("DELETE FROM consent WHERE consent_digest = $1 RETURNING sealed, expires_at")
         .bind(consent)
-        .bind(browser)
         .fetch_optional(db)
         .await
 }
 
-/// A native app's sign-in waiting to be claimed, as kept.
+/// An app's sign-in waiting to be claimed, as kept.
 pub struct Handoff {
     pub redirect: String,
     pub challenge: String,
@@ -119,15 +113,16 @@ pub struct Session {
     pub sealed: Vec<u8>,
     pub renew_at: i64,
     pub generation: i64,
-    pub renewing_until: Option<i64>,
+    /// The renewal under way, and until when it may run.
+    pub renewal: Option<(Uuid, i64)>,
     pub expires_at: i64,
 }
 
-type SessionRow = (Uuid, String, Vec<u8>, i64, i64, Option<i64>, i64);
-const SESSION: &str = "id, subject, sealed, renew_at, generation, renewing_until, expires_at";
+type SessionRow = (Uuid, String, Vec<u8>, i64, i64, Option<Uuid>, Option<i64>, i64);
+const SESSION: &str = "id, subject, sealed, renew_at, generation, renewal, renewal_until, expires_at";
 
-fn session((id, subject, sealed, renew_at, generation, renewing_until, expires_at): SessionRow) -> Session {
-    Session { id, subject, sealed, renew_at, generation, renewing_until, expires_at }
+fn session((id, subject, sealed, renew_at, generation, renewal, until, expires_at): SessionRow) -> Session {
+    Session { id, subject, sealed, renew_at, generation, renewal: renewal.zip(until), expires_at }
 }
 
 pub struct NewSession<'a> {
@@ -140,7 +135,8 @@ pub struct NewSession<'a> {
     pub expires_at: i64,
 }
 
-pub async fn open_session(db: &PgPool, new: NewSession<'_>) -> Result<()> {
+/// Opens a session, in the transaction that claims what it starts from.
+pub async fn open_session(tx: &mut Transaction<'_, Postgres>, new: NewSession<'_>) -> Result<()> {
     sqlx::query(
         "INSERT INTO session (id, handle_digest, subject, kind, sealed, renew_at, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -152,7 +148,7 @@ pub async fn open_session(db: &PgPool, new: NewSession<'_>) -> Result<()> {
     .bind(new.sealed)
     .bind(new.renew_at)
     .bind(new.expires_at)
-    .execute(db)
+    .execute(&mut **tx)
     .await?;
     Ok(())
 }
@@ -171,31 +167,39 @@ pub async fn session_by_id(db: &PgPool, id: Uuid) -> Result<Option<Session>> {
     Ok(row.map(session))
 }
 
-/// Takes the renewal of the session at this generation, until `until`, unless another request
-/// holds it: its tokens if taken. Held without a transaction: the provider is called meanwhile.
-pub async fn claim_renewal(db: &PgPool, id: Uuid, generation: i64, now: i64, until: i64) -> Result<Option<Vec<u8>>> {
+/// Takes the renewal of the session at this generation for this attempt, until `until`, unless
+/// a renewal is under way: its tokens if taken. Held without a transaction: the provider is
+/// called meanwhile.
+pub async fn claim_renewal(
+    db: &PgPool,
+    id: Uuid,
+    generation: i64,
+    attempt: Uuid,
+    until: i64,
+) -> Result<Option<Vec<u8>>> {
     sqlx::query_scalar(
-        "UPDATE session SET renewing_until = $4
-         WHERE id = $1 AND generation = $2 AND (renewing_until IS NULL OR renewing_until < $3)
+        "UPDATE session SET renewal = $3, renewal_until = $4
+         WHERE id = $1 AND generation = $2 AND renewal IS NULL
          RETURNING sealed",
     )
     .bind(id)
     .bind(generation)
-    .bind(now)
+    .bind(attempt)
     .bind(until)
     .fetch_optional(db)
     .await
 }
 
-/// Keeps the renewed tokens, if the session is still at the generation the renewal started from:
-/// whether it was. Signing out meanwhile makes it false.
-pub async fn finish_renewal(db: &PgPool, id: Uuid, generation: i64, sealed: &[u8], renew_at: i64) -> Result<bool> {
+/// Keeps the renewed tokens, if the renewal is still this attempt's: whether it was. Signing out
+/// meanwhile makes it false.
+pub async fn finish_renewal(db: &PgPool, id: Uuid, attempt: Uuid, sealed: &[u8], renew_at: i64) -> Result<bool> {
     let updated = sqlx::query(
-        "UPDATE session SET sealed = $3, renew_at = $4, generation = generation + 1, renewing_until = NULL
-         WHERE id = $1 AND generation = $2",
+        "UPDATE session
+         SET sealed = $3, renew_at = $4, generation = generation + 1, renewal = NULL, renewal_until = NULL
+         WHERE id = $1 AND renewal = $2",
     )
     .bind(id)
-    .bind(generation)
+    .bind(attempt)
     .bind(sealed)
     .bind(renew_at)
     .execute(db)
@@ -203,14 +207,23 @@ pub async fn finish_renewal(db: &PgPool, id: Uuid, generation: i64, sealed: &[u8
     Ok(updated.rows_affected() == 1)
 }
 
-/// Gives up the renewal, for another request to try.
-pub async fn release_renewal(db: &PgPool, id: Uuid, generation: i64) -> Result<()> {
-    sqlx::query("UPDATE session SET renewing_until = NULL WHERE id = $1 AND generation = $2")
+/// Gives up this attempt's renewal, for another request to try.
+pub async fn release_renewal(db: &PgPool, id: Uuid, attempt: Uuid) -> Result<()> {
+    sqlx::query("UPDATE session SET renewal = NULL, renewal_until = NULL WHERE id = $1 AND renewal = $2")
         .bind(id)
-        .bind(generation)
+        .bind(attempt)
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// Ends the session if the renewal under way is still that attempt's: what it kept.
+pub async fn end_abandoned(db: &PgPool, id: Uuid, attempt: Uuid) -> Result<Option<Vec<u8>>> {
+    sqlx::query_scalar("DELETE FROM session WHERE id = $1 AND renewal = $2 RETURNING sealed")
+        .bind(id)
+        .bind(attempt)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn drop_session(db: &PgPool, id: Uuid) -> Result<()> {
@@ -218,25 +231,26 @@ pub async fn drop_session(db: &PgPool, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Ends the session of that handle; what it kept, to revoke at the provider.
-pub async fn close_session(db: &PgPool, handle: &[u8]) -> Result<Option<Session>> {
-    let row: Option<SessionRow> =
-        sqlx::query_as(&format!("DELETE FROM session WHERE handle_digest = $1 RETURNING {SESSION}"))
-            .bind(handle)
-            .fetch_optional(db)
-            .await?;
-    Ok(row.map(session))
+/// Ends the session of that handle: what it kept, to revoke at the provider.
+pub async fn close_session(db: &PgPool, handle: &[u8]) -> Result<Option<Vec<u8>>> {
+    sqlx::query_scalar("DELETE FROM session WHERE handle_digest = $1 RETURNING sealed")
+        .bind(handle)
+        .fetch_optional(db)
+        .await
 }
 
-/// Forgets what expired before `now`.
-pub async fn expire(db: &PgPool, now: i64) -> Result<u64> {
-    let mut gone = 0;
-    for table in ["sign_in", "consent", "handoff", "session"] {
-        gone += sqlx::query(&format!("DELETE FROM {table} WHERE expires_at < $1"))
-            .bind(now)
-            .execute(db)
-            .await?
-            .rows_affected();
+/// Forgets what expired before `now`: what the consents, handoffs and sessions kept, sealed, by
+/// table, for their tokens to be revoked.
+pub async fn expire(db: &PgPool, now: i64) -> Result<Vec<(&'static str, Vec<u8>)>> {
+    sqlx::query("DELETE FROM sign_in WHERE expires_at < $1").bind(now).execute(db).await?;
+    let mut kept = Vec::new();
+    for table in ["consent", "handoff", "session"] {
+        let sealed: Vec<Vec<u8>> =
+            sqlx::query_scalar(&format!("DELETE FROM {table} WHERE expires_at < $1 RETURNING sealed"))
+                .bind(now)
+                .fetch_all(db)
+                .await?;
+        kept.extend(sealed.into_iter().map(|s| (table, s)));
     }
-    Ok(gone)
+    Ok(kept)
 }

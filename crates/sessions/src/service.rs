@@ -1,8 +1,8 @@
-//! The sign-in, step by step: a browser is sent to the identity provider and comes back; the web
-//! app gets a session; a native app, once the person allows it, claims its sign-in with its PKCE
-//! verifier and gets a session token. A session is turned into the provider's access token for
-//! every request, renewed by one request at a time when it is due; signing out ends it here and at
-//! the provider.
+//! The sign-in, step by step, the same for every app: the browser is sent to the identity provider
+//! and comes back here; the app is sent back with a code (an installed app once the person allows it),
+//! which it claims with its PKCE verifier for a session token. A session is turned into the
+//! provider's access token for every request, renewed by one request at a time when it is due;
+//! signing out ends it here and at the provider.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,20 +16,21 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::provider::{Failure, Provider, Tokens};
-use crate::rules;
+use crate::rules::{self, Kind};
 use crate::seal::{Sealer, digest, random_secret};
 use crate::store;
 
 /// How long a sign-in may stay at the provider.
 pub const SIGN_IN_TTL: i64 = 10 * 60;
-/// How long the person has to allow a native app.
+/// How long the person has to allow an installed app.
 pub const CONSENT_TTL: i64 = 5 * 60;
-/// How long a native app has to claim its sign-in once allowed.
+/// How long an app has to claim its sign-in once back.
 pub const HANDOFF_TTL: i64 = 60;
 /// How long a session lasts at most, renewed or not: then the person signs in again.
 pub const SESSION_TTL: i64 = 90 * 24 * 60 * 60;
-/// How long a request may hold a session's renewal: past it, another may take it over.
-const RENEWAL_LEASE: i64 = 30;
+/// How long a request may hold a session's renewal. Past it, the renewal was abandoned (the
+/// service stopped): the refresh token may be spent, so the session ends.
+const RENEWAL_LEASE: i64 = 60;
 /// How long a request waits for another to renew the session it needs.
 const RENEWAL_WAIT: Duration = Duration::from_secs(25);
 /// Sign-ins under way past which new ones are refused: pages that start sign-ins without end
@@ -42,14 +43,14 @@ const CONSENT: &str = "amana consent";
 const GRANT: &str = "amana handoff";
 const TOKENS: &str = "amana session";
 
-/// Who is signing in, and where they go back.
+/// Who is signing in, and where they go back: the app's redirect, its own state and its PKCE
+/// challenge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Client {
-    /// The web app, back to one of its pages.
-    Web { return_to: String },
-    /// A native app, back to its loopback redirect with its own state, claiming the sign-in
-    /// with the verifier of its challenge.
-    Native { redirect: String, state: String, challenge: String },
+pub struct Client {
+    pub kind: Kind,
+    pub redirect: String,
+    pub state: String,
+    pub challenge: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,19 +60,18 @@ struct Pending {
     client: Client,
 }
 
-/// A native app's sign-in, waiting for the person to allow the app.
+/// An installed app's sign-in, waiting for the person to allow it.
 #[derive(Serialize, Deserialize)]
 struct Consent {
-    redirect: String,
-    state: String,
-    challenge: String,
+    client: Client,
     grant: Grant,
 }
 
-/// Who signed in, and the provider's tokens: what a native app's session starts from.
+/// Who signed in, with which app, and the provider's tokens: what a session starts from.
 #[derive(Serialize, Deserialize)]
 struct Grant {
     subject: String,
+    kind: Kind,
     tokens: Tokens,
 }
 
@@ -88,15 +88,11 @@ pub struct Callback {
 /// Where the browser goes once back from the provider, or once the person answered.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Back {
-    /// Signed in: the session cookie, then the page it left from.
-    Web { handle: String, expires_at: i64, return_to: String },
-    /// Back to the web app's page with why signing in did not work.
-    WebFailed { return_to: String, error: String },
-    /// A native app asks to sign in as this person: ask them, with this consent's secret.
+    /// To the app, with its code or why there is none.
+    App { location: String },
+    /// An installed app asks to sign in as this person: ask them, with this consent's secret.
     Consent { id: String, username: String },
-    /// To the native app, with its code or why there is none.
-    Native { location: String },
-    /// Not a sign-in this browser started, or one that expired: nowhere to send it.
+    /// Not a sign-in under way, or one that expired: nowhere to send the browser.
     Lost(&'static str),
     /// The provider or the database did not answer.
     Unavailable,
@@ -135,23 +131,15 @@ impl Sessions {
         &self.provider
     }
 
-    /// Starts a sign-in for the browser of this sign-in cookie: where to send it.
-    pub async fn begin(&self, browser: &str, client: Client, now: i64) -> Result<String, Refused> {
+    /// Starts a sign-in: where to send the browser.
+    pub async fn begin(&self, client: Client, now: i64) -> Result<String, Refused> {
         let (state, verifier, nonce) = (random_secret(), random_secret(), random_secret());
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
         let pending = serde_json::to_vec(&Pending { verifier, nonce: nonce.clone(), client }).expect("JSON");
         let sealed = self.sealer.seal(PENDING, &pending);
-        let started = store::start_sign_in(
-            &self.db,
-            &digest(&state),
-            &digest(browser),
-            &sealed,
-            now + SIGN_IN_TTL,
-            now,
-            MAX_SIGN_INS,
-        )
-        .await
-        .map_err(unavailable)?;
+        let started = store::start_sign_in(&self.db, &digest(&state), &sealed, now + SIGN_IN_TTL, now, MAX_SIGN_INS)
+            .await
+            .map_err(unavailable)?;
         if !started {
             return Err(Refused::Busy);
         }
@@ -159,15 +147,11 @@ impl Sessions {
     }
 
     /// The browser is back from the provider.
-    pub async fn finish(&self, browser: Option<&str>, back: Callback, now: i64) -> Back {
-        let (Some(state), Some(browser)) = (back.state.as_deref(), browser) else {
-            return Back::Lost("no sign-in started in this browser");
-        };
-        // Only the browser that started it may finish it: another one was sent here by someone
-        // else, to sign it in as them (login CSRF). It does not spend the sign-in either.
-        let (sealed, expires_at) = match store::take_sign_in(&self.db, &digest(state), &digest(browser)).await {
+    pub async fn finish(&self, back: Callback, now: i64) -> Back {
+        let Some(state) = back.state.as_deref() else { return Back::Lost("no state") };
+        let (sealed, expires_at) = match store::take_sign_in(&self.db, &digest(state)).await {
             Ok(Some(taken)) => taken,
-            Ok(None) => return Back::Lost("no such sign-in in this browser, or it already ended"),
+            Ok(None) => return Back::Lost("no such sign-in, or it already ended"),
             Err(error) => return log(error, Back::Unavailable),
         };
         if expires_at < now {
@@ -177,56 +161,45 @@ impl Sessions {
         else {
             return Back::Lost("this sign-in cannot be read");
         };
+        let client = pending.client;
         let error = match (&back.iss, &back.error, &back.code) {
             (Some(iss), _, _) if iss != self.provider.issuer() => Some("invalid_request".to_owned()),
-            (_, Some(error), _) => Some(error.clone()),
+            (_, Some(error), _) => Some(plain_error(error)),
             (_, None, None) => Some("invalid_request".to_owned()),
             _ => None,
         };
+        if let Some(error) = error {
+            return failed(&client, &error);
+        }
         let code = back.code.unwrap_or_default();
-        let redeemed = match error {
-            Some(error) => Err(plain_error(&error)),
-            None => match self.redeem(&code, &pending.verifier, &pending.nonce, now).await {
-                Ok(redeemed) => Ok(redeemed),
-                Err(Refused::Invalid) => Err("access_denied".to_owned()),
-                Err(_) => return Back::Unavailable,
-            },
+        let (claims, tokens) = match self.redeem(&code, &pending.verifier, &pending.nonce, now).await {
+            Ok(redeemed) => redeemed,
+            Err(Refused::Invalid) => return failed(&client, "access_denied"),
+            Err(_) => return Back::Unavailable,
         };
-        match (pending.client, redeemed) {
-            (Client::Web { return_to }, Err(error)) => Back::WebFailed { return_to, error },
-            (Client::Native { redirect, state, .. }, Err(error)) => {
-                Back::Native { location: with_query(&redirect, &[("error", &error), ("state", &state)]) }
-            }
-            (Client::Web { return_to }, Ok((claims, tokens))) => {
-                match self.start_session(&claims.subject, "web", &tokens, now).await {
-                    Ok((handle, expires_at)) => Back::Web { handle, expires_at, return_to },
-                    Err(_) => Back::Unavailable,
-                }
-            }
-            // An app on this computer started it: it gets nothing until the person allows it.
-            (Client::Native { redirect, state, challenge }, Ok((claims, tokens))) => {
-                let username = claims.username.clone().unwrap_or_else(|| claims.subject.clone());
-                let consent = Consent { redirect, state, challenge, grant: Grant { subject: claims.subject, tokens } };
-                let id = random_secret();
-                let sealed = self.sealer.seal(CONSENT, &serde_json::to_vec(&consent).expect("JSON"));
-                match store::ask_consent(&self.db, &digest(&id), &digest(browser), &sealed, now + CONSENT_TTL).await {
-                    Ok(()) => Back::Consent { id, username },
-                    Err(error) => log(error, Back::Unavailable),
-                }
-            }
+        let grant = Grant { subject: claims.subject.clone(), kind: client.kind, tokens };
+        if !client.kind.installed() {
+            return self.hand_off(client, grant, now).await;
+        }
+        // Any program of the device can start such a sign-in: it gets nothing until the person
+        // allows it.
+        let username = claims.username.unwrap_or(claims.subject);
+        let id = random_secret();
+        let sealed = self.sealer.seal(CONSENT, &serde_json::to_vec(&Consent { client, grant }).expect("JSON"));
+        match store::ask_consent(&self.db, &digest(&id), &sealed, now + CONSENT_TTL).await {
+            Ok(()) => Back::Consent { id, username },
+            Err(error) => log(error, Back::Unavailable),
         }
     }
 
-    /// The person allows the native app, or not.
-    pub async fn answer(&self, browser: Option<&str>, consent: &str, allow: bool, now: i64) -> Back {
-        let Some(browser) = browser else { return Back::Lost("no sign-in started in this browser") };
-        let (sealed, expires_at) = match store::take_consent(&self.db, &digest(consent), &digest(browser)).await {
+    /// The person allows the installed app, or not.
+    pub async fn answer(&self, consent: &str, allow: bool, now: i64) -> Back {
+        let (sealed, expires_at) = match store::take_consent(&self.db, &digest(consent)).await {
             Ok(Some(taken)) => taken,
-            Ok(None) => return Back::Lost("no such request in this browser, or it was already answered"),
+            Ok(None) => return Back::Lost("no such request, or it was already answered"),
             Err(error) => return log(error, Back::Unavailable),
         };
-        let Some(consent) =
-            self.sealer.open(CONSENT, &sealed).and_then(|plain| serde_json::from_slice::<Consent>(&plain).ok())
+        let Some(consent) = self.sealer.open(CONSENT, &sealed).and_then(|p| serde_json::from_slice::<Consent>(&p).ok())
         else {
             return Back::Lost("this request cannot be read");
         };
@@ -236,30 +209,28 @@ impl Sessions {
             if expires_at < now {
                 return Back::Lost("this request took too long");
             }
-            let pairs = [("error", "access_denied"), ("state", consent.state.as_str())];
-            return Back::Native { location: with_query(&consent.redirect, &pairs) };
+            return failed(&consent.client, "access_denied");
         }
+        self.hand_off(consent.client, consent.grant, now).await
+    }
+
+    /// Sends the app back with a code for its sign-in, good once, for a minute.
+    async fn hand_off(&self, client: Client, grant: Grant, now: i64) -> Back {
         let code = random_secret();
-        let sealed = self.sealer.seal(GRANT, &serde_json::to_vec(&consent.grant).expect("JSON"));
-        let handed = store::hand_off(
-            &self.db,
-            &digest(&code),
-            &consent.redirect,
-            &consent.challenge,
-            &sealed,
-            now + HANDOFF_TTL,
-        )
-        .await;
+        let sealed = self.sealer.seal(GRANT, &serde_json::to_vec(&grant).expect("JSON"));
+        let handed =
+            store::hand_off(&self.db, &digest(&code), &client.redirect, &client.challenge, &sealed, now + HANDOFF_TTL)
+                .await;
         match handed {
             Ok(()) => {
-                Back::Native { location: with_query(&consent.redirect, &[("code", &code), ("state", &consent.state)]) }
+                Back::App { location: with_query(&client.redirect, &[("code", &code), ("state", &client.state)]) }
             }
             Err(error) => log(error, Back::Unavailable),
         }
     }
 
-    /// A native app claims its sign-in: the session token, given once, to the app that proves
-    /// it started the sign-in.
+    /// An app claims its sign-in: the session token, given once, to the app that proves it
+    /// started the sign-in. The code is spent and the session opened together.
     pub async fn claim(&self, code: &str, verifier: &str, redirect: &str, now: i64) -> Result<(String, i64), Refused> {
         let code = digest(code);
         let mut tx = self.db.begin().await.map_err(unavailable)?;
@@ -267,8 +238,6 @@ impl Sessions {
             return Err(Refused::Invalid);
         };
         if handoff.expires_at < now {
-            store::drop_handoff(&mut tx, &code).await.map_err(unavailable)?;
-            tx.commit().await.map_err(unavailable)?;
             return Err(Refused::Invalid);
         }
         // A wrong verifier or redirect leaves the handoff where it is: the app that started the
@@ -276,14 +245,26 @@ impl Sessions {
         if handoff.redirect != redirect || !rules::answers(verifier, &handoff.challenge) {
             return Err(Refused::Invalid);
         }
-        store::drop_handoff(&mut tx, &code).await.map_err(unavailable)?;
-        tx.commit().await.map_err(unavailable)?;
         let grant = self
             .sealer
             .open(GRANT, &handoff.sealed)
             .and_then(|plain| serde_json::from_slice::<Grant>(&plain).ok())
             .ok_or(Refused::Invalid)?;
-        self.start_session(&grant.subject, "native", &grant.tokens, now).await
+        let handle = random_secret();
+        let expires_at = now + SESSION_TTL;
+        let new = store::NewSession {
+            id: Uuid::new_v4(),
+            handle: &digest(&handle),
+            subject: &grant.subject,
+            kind: grant.kind.name(),
+            sealed: &self.seal_tokens(&grant.tokens),
+            renew_at: grant.tokens.renew_at,
+            expires_at,
+        };
+        store::drop_handoff(&mut tx, &code).await.map_err(unavailable)?;
+        store::open_session(&mut tx, new).await.map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok((handle, expires_at))
     }
 
     /// Redeems the provider's code and checks its ID token.
@@ -299,49 +280,46 @@ impl Sessions {
         .await?
     }
 
-    /// Opens a session: its handle and when it ends.
-    async fn start_session(
-        &self,
-        subject: &str,
-        kind: &str,
-        tokens: &Tokens,
-        now: i64,
-    ) -> Result<(String, i64), Refused> {
-        let handle = random_secret();
-        let expires_at = now + SESSION_TTL;
-        let new = store::NewSession {
-            id: Uuid::new_v4(),
-            handle: &digest(&handle),
-            subject,
-            kind,
-            sealed: &self.seal_tokens(tokens),
-            renew_at: tokens.renew_at,
-            expires_at,
-        };
-        store::open_session(&self.db, new).await.map_err(unavailable)?;
-        Ok((handle, expires_at))
-    }
-
     /// The provider's access token for the session of this handle, renewed first when it is due.
     /// One request renews it; the others wait for it without holding a database connection.
     pub async fn resolve(&self, handle: &str, now: i64) -> Result<Signed, Refused> {
         let found = store::session_by_handle(&self.db, &digest(handle)).await.map_err(unavailable)?;
-        let mut session = found.filter(|s| s.expires_at >= now).ok_or(Refused::Invalid)?;
-        let deadline = Instant::now() + RENEWAL_WAIT;
+        let mut session = found.ok_or(Refused::Invalid)?;
+        let started = Instant::now();
         loop {
+            // The clock moves while waiting.
+            let now = now + started.elapsed().as_secs() as i64;
+            if session.expires_at < now {
+                return Err(Refused::Invalid);
+            }
             if session.renew_at > now {
                 return Ok(Signed { access_token: self.open_tokens(&session.sealed)?.access });
             }
-            let free = session.renewing_until.is_none_or(|until| until < now);
-            if free {
-                let claimed = store::claim_renewal(&self.db, session.id, session.generation, now, now + RENEWAL_LEASE)
-                    .await
-                    .map_err(unavailable)?;
-                if let Some(sealed) = claimed {
-                    return self.renew(session.id, session.generation, &sealed, now).await;
+            match session.renewal {
+                None => {
+                    let attempt = Uuid::new_v4();
+                    let claimed =
+                        store::claim_renewal(&self.db, session.id, session.generation, attempt, now + RENEWAL_LEASE)
+                            .await
+                            .map_err(unavailable)?;
+                    if let Some(sealed) = claimed {
+                        return self.renew(session.id, attempt, &sealed, now).await;
+                    }
                 }
+                // Abandoned: the request renewing it stopped, maybe after the provider spent the
+                // refresh token. Sending it again could get every token of the session revoked.
+                Some((attempt, until)) if until < now => {
+                    eprintln!("sessions: a session ends, its renewal was abandoned");
+                    if let Some(sealed) =
+                        store::end_abandoned(&self.db, session.id, attempt).await.map_err(unavailable)?
+                    {
+                        self.revoke(self.open_tokens(&sealed)?);
+                    }
+                    return Err(Refused::Invalid);
+                }
+                Some(_) => {}
             }
-            if Instant::now() > deadline {
+            if started.elapsed() > RENEWAL_WAIT {
                 return Err(Refused::Unavailable);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -349,16 +327,15 @@ impl Sessions {
         }
     }
 
-    /// Renews the session's tokens, the renewal being this request's.
-    async fn renew(&self, id: Uuid, generation: i64, sealed: &[u8], now: i64) -> Result<Signed, Refused> {
+    /// Renews the session's tokens, the renewal being this attempt's.
+    async fn renew(&self, id: Uuid, attempt: Uuid, sealed: &[u8], now: i64) -> Result<Signed, Refused> {
         let tokens = self.open_tokens(sealed)?;
         let provider = self.provider.clone();
         match blocking(move || provider.refresh(&tokens, now)).await? {
             Ok(renewed) => {
-                let kept =
-                    store::finish_renewal(&self.db, id, generation, &self.seal_tokens(&renewed), renewed.renew_at)
-                        .await
-                        .map_err(unavailable)?;
+                let kept = store::finish_renewal(&self.db, id, attempt, &self.seal_tokens(&renewed), renewed.renew_at)
+                    .await
+                    .map_err(unavailable)?;
                 if kept {
                     Ok(Signed { access_token: renewed.access })
                 } else {
@@ -382,7 +359,7 @@ impl Sessions {
             // Not the session's fault: it stays, for another request to renew.
             Err(failure) => {
                 eprintln!("sessions: {failure}");
-                store::release_renewal(&self.db, id, generation).await.map_err(unavailable)?;
+                store::release_renewal(&self.db, id, attempt).await.map_err(unavailable)?;
                 Err(Refused::Unavailable)
             }
         }
@@ -391,8 +368,8 @@ impl Sessions {
     /// Ends the session of this handle here, and asks the provider to revoke its refresh token.
     /// A renewal under way finds it gone, and revokes what it got.
     pub async fn sign_out(&self, handle: &str) -> Result<(), Refused> {
-        if let Some(session) = store::close_session(&self.db, &digest(handle)).await.map_err(unavailable)? {
-            self.revoke(self.open_tokens(&session.sealed)?);
+        if let Some(sealed) = store::close_session(&self.db, &digest(handle)).await.map_err(unavailable)? {
+            self.revoke(self.open_tokens(&sealed)?);
         }
         Ok(())
     }
@@ -409,6 +386,31 @@ impl Sessions {
         });
     }
 
+    /// Forgets what expired, and revokes the tokens nobody claimed or used.
+    pub async fn expire(&self, now: i64) -> Result<usize, Refused> {
+        let expired = store::expire(&self.db, now).await.map_err(unavailable)?;
+        let count = expired.len();
+        for (table, sealed) in expired {
+            let tokens = match table {
+                "consent" => self
+                    .sealer
+                    .open(CONSENT, &sealed)
+                    .and_then(|p| serde_json::from_slice::<Consent>(&p).ok())
+                    .map(|c| c.grant.tokens),
+                "handoff" => self
+                    .sealer
+                    .open(GRANT, &sealed)
+                    .and_then(|p| serde_json::from_slice::<Grant>(&p).ok())
+                    .map(|g| g.tokens),
+                _ => self.open_tokens(&sealed).ok(),
+            };
+            if let Some(tokens) = tokens {
+                self.revoke(tokens);
+            }
+        }
+        Ok(count)
+    }
+
     /// Forgets what expired, every few minutes.
     pub fn expire_regularly(self: &Arc<Self>, now: fn() -> i64) {
         let sessions = self.clone();
@@ -416,8 +418,8 @@ impl Sessions {
             let mut every = tokio::time::interval(Duration::from_secs(300));
             loop {
                 every.tick().await;
-                if let Err(error) = store::expire(&sessions.db, now()).await {
-                    eprintln!("sessions: could not forget expired sign-ins: {error}");
+                if sessions.expire(now()).await.is_err() {
+                    eprintln!("sessions: could not forget what expired");
                 }
             }
         });
@@ -431,6 +433,11 @@ impl Sessions {
         // Sealed under another key (SESSION_KEY changed): the session is lost, not broken.
         self.sealer.open(TOKENS, sealed).and_then(|plain| serde_json::from_slice(&plain).ok()).ok_or(Refused::Invalid)
     }
+}
+
+/// Back to the app with why there is no code.
+fn failed(client: &Client, error: &str) -> Back {
+    Back::App { location: with_query(&client.redirect, &[("error", error), ("state", &client.state)]) }
 }
 
 /// An error code fit for a URL the app reads: the provider's, if it is one of OAuth's.
@@ -497,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn sends_a_native_app_its_code_and_state_in_the_query() {
+    fn sends_an_app_its_code_and_state_in_the_query() {
         assert_eq!(
             with_query("http://127.0.0.1:5000/", &[("code", "c d"), ("state", "s&t")]),
             "http://127.0.0.1:5000/?code=c+d&state=s%26t"

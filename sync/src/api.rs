@@ -2006,24 +2006,23 @@ mod tests {
     #[ignore = "requires AMANA_DATABASE_URL, a disposable database"]
     fn sessions_guard_the_real_routes_once_offered() {
         let served = Served::signing_in();
-        // A session the database does not know: the layer in front of every route says so.
-        let unknown = "amana-session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        // A session token the database does not know: the layer in front of every route says so.
+        let unknown = format!("Bearer {}", "A".repeat(43));
         for path in ["/api/me", "/api/me/devices", "/jmap"] {
-            let refused = served.agent.get(served.url(path)).header("Cookie", unknown).call().unwrap();
+            let refused = served.agent.get(served.url(path)).header("Authorization", &unknown).call().unwrap();
             let (status, _, body) = read(refused);
             assert_eq!((status, body["error"].as_str()), (401, Some("the session is over: sign in again")), "{path}");
         }
-        // The cookie and a token at once: whose would it be?
+        // The provider's token works as before.
         let token = served.token(&[]);
-        let both = served.agent.get(served.url("/api/me")).header("Cookie", unknown).header("Authorization", &token);
-        assert_eq!(both.call().unwrap().status(), 400);
-        // The provider's token alone works as before.
         assert_eq!(
             served.agent.get(served.url("/api/me")).header("Authorization", &token).call().unwrap().status(),
             200
         );
         // The sign-in's own routes are served, outside the layer.
-        let start = served.url("/api/auth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2F&state=s&code_challenge=c&code_challenge_method=S256");
+        let start = served.url(
+            "/api/auth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2F&state=s&code_challenge=c&code_challenge_method=S256",
+        );
         assert_eq!(served.agent.get(start).call().unwrap().status(), 400);
         let (status, _, instance) = read(served.agent.get(served.url("/api/instance")).call().unwrap());
         assert_eq!((status, &instance["signIn"]["path"]), (200, &json!("/api/auth")));

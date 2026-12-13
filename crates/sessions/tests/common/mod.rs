@@ -153,12 +153,30 @@ pub async fn database() -> PgPool {
     db
 }
 
-pub async fn bench(expires_in: u64) -> (Arc<Sessions>, Arc<Mutex<Provided>>) {
+pub struct Bench {
+    pub sessions: Arc<Sessions>,
+    pub provided: Arc<Mutex<Provided>>,
+    pub db: PgPool,
+}
+
+pub async fn bench(expires_in: u64) -> Bench {
     let (url, provided) = fake_provider(expires_in);
     let provider = Provider::new(ISSUER, &url, "amana", "s3cret", "https://amana.example.org");
     let id_tokens = SIGNER.verifier(ISSUER, "amana");
-    let sessions = Sessions::new(database().await, Sealer::from_base64(KEY).unwrap(), provider, id_tokens);
-    (Arc::new(sessions), provided)
+    let db = database().await;
+    let sessions = Sessions::new(db.clone(), Sealer::from_base64(KEY).unwrap(), provider, id_tokens);
+    Bench { sessions: Arc::new(sessions), provided, db }
+}
+
+/// Waits until the fake provider was asked to renew a session.
+pub async fn renewal_asked(provided: &Mutex<Provided>) {
+    for _ in 0..100 {
+        if provided.lock().unwrap().refresh_attempts > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the provider was never asked to renew");
 }
 
 pub fn query(url: &str) -> HashMap<String, String> {

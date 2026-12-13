@@ -1,15 +1,51 @@
-//! What the sign-in accepts, decided here and nowhere else: where a native app may be sent back,
-//! where the web app may return, whether a PKCE verifier answers its challenge, whether a request
-//! carried by the session cookie comes from the app's own pages. No I/O: every rule is tested.
+//! What the sign-in accepts, decided here and nowhere else: where an app may be sent back, and
+//! whether a PKCE verifier answers its challenge. No I/O: every rule is tested.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 
-/// A native app's redirect: exactly `http://127.0.0.1:<port>/`, the loopback interface the app
+/// Which app signs in, as its redirect says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Kind {
+    /// The web app, back on Amana's own address.
+    Web,
+    /// The desktop app, back on a port of the computer it runs on.
+    Desktop,
+    /// The mobile app. No redirect is taken for it yet: how a phone sends the browser back to the
+    /// app alone (a verified link, or the app's own scheme, which another app may claim) is still
+    /// to be settled.
+    Mobile,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Web => "web",
+            Self::Desktop => "desktop",
+            Self::Mobile => "mobile",
+        }
+    }
+
+    /// An app installed on the person's device, which any program there could pose as: the person
+    /// allows it before it gets its code.
+    pub fn installed(self) -> bool {
+        self != Self::Web
+    }
+}
+
+/// Where an app may be sent back, and which app that makes it; none when it may not be sent
+/// there. `origin` is Amana's own, as the browser opens it.
+pub fn redirect(redirect: &str, origin: &str) -> Option<(String, Kind)> {
+    desktop_redirect(redirect)
+        .map(|r| (r, Kind::Desktop))
+        .or_else(|| web_redirect(redirect, origin).map(|r| (r, Kind::Web)))
+}
+
+/// The desktop app's redirect: exactly `http://127.0.0.1:<port>/`, the loopback interface the app
 /// listens on (RFC 8252 §7.3). Nothing else: no other host spelling, path, query or fragment, no
 /// user information. The port is the app's, chosen when it starts listening.
-pub fn native_redirect(redirect: &str) -> Option<String> {
+pub fn desktop_redirect(redirect: &str) -> Option<String> {
     let rest = redirect.strip_prefix("http://127.0.0.1:")?;
     let port = rest.strip_suffix('/')?;
     // Digits only: `+80`, ` 80` or `0x50` are other spellings.
@@ -20,21 +56,18 @@ pub fn native_redirect(redirect: &str) -> Option<String> {
     (port > 0).then(|| format!("http://127.0.0.1:{port}/"))
 }
 
-/// Where the web app returns after signing in: a path of this site, never another site. `/` when
-/// none is given or it is not one. Checked as the browser will read it, dot segments resolved:
-/// `/a/..//host` is `//host`, another site.
-pub fn return_path(asked: Option<&str>) -> String {
-    let Some(path) = asked else { return "/".into() };
-    if !path.starts_with('/') || path.len() > 2048 || path.chars().any(|c| c.is_control() || c == '\\') {
-        return "/".into();
+/// The web app's redirect: a page of Amana's own address, as the browser will read it (dot
+/// segments resolved), without user information, query or fragment.
+pub fn web_redirect(redirect: &str, origin: &str) -> Option<String> {
+    if redirect.len() > 2048 || redirect.chars().any(|c| c.is_control() || c == '\\') {
+        return None;
     }
-    let base = url::Url::parse("https://amana.invalid/").expect("a URL");
-    let Ok(url) = base.join(path) else { return "/".into() };
-    let normalized = &url[url::Position::BeforePath..];
-    if url.origin() != base.origin() || normalized.starts_with("//") {
-        return "/".into();
-    }
-    normalized.to_owned()
+    let url = url::Url::parse(redirect).ok()?;
+    let own = url::Url::parse(origin).ok()?;
+    let plain =
+        url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
+    // `//host` as a path is another site to the browser.
+    (plain && url.origin() == own.origin() && !url.path().starts_with("//")).then(|| url.into())
 }
 
 /// A PKCE challenge as RFC 7636 makes it with S256: 43 characters of base64url.
@@ -50,16 +83,9 @@ pub fn answers(verifier: &str, challenge: &str) -> bool {
     valid && constant_time_eq(URL_SAFE_NO_PAD.encode(Sha256::digest(verifier)).as_bytes(), challenge.as_bytes())
 }
 
-/// The state a native app gives, sent back to it untouched: printable, short.
+/// The state an app gives, sent back to it untouched: printable, short.
 pub fn is_client_state(state: &str) -> bool {
     !state.is_empty() && state.len() <= 512 && state.bytes().all(|b| b.is_ascii_graphic())
-}
-
-/// Whether a request carried by the session cookie comes from the app's own pages: browsers send
-/// `Origin` on every request that changes something, and another site cannot forge it. Requests
-/// that only read are allowed without it, as the cookie is `SameSite=Strict` anyway.
-pub fn same_origin(method_is_safe: bool, origin: Option<&str>, own: &str) -> bool {
-    method_is_safe || origin.is_some_and(|origin| origin == own)
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -70,9 +96,11 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    const AMANA: &str = "https://amana.example.org";
+
     #[test]
-    fn sends_a_native_app_back_to_its_loopback_port_only() {
-        assert_eq!(native_redirect("http://127.0.0.1:53682/").as_deref(), Some("http://127.0.0.1:53682/"));
+    fn sends_the_desktop_app_back_to_its_loopback_port_only() {
+        assert_eq!(desktop_redirect("http://127.0.0.1:53682/").as_deref(), Some("http://127.0.0.1:53682/"));
         for refused in [
             "http://127.0.0.1:53682",
             "http://127.0.0.1:53682/callback",
@@ -92,28 +120,41 @@ mod tests {
             "amana://auth",
             "",
         ] {
-            assert_eq!(native_redirect(refused), None, "{refused}");
+            assert_eq!(desktop_redirect(refused), None, "{refused}");
         }
     }
 
     #[test]
-    fn returns_to_a_path_of_this_site_only() {
-        assert_eq!(return_path(Some("/mail/inbox?x=1#top")), "/mail/inbox?x=1#top");
-        assert_eq!(return_path(None), "/");
-        assert_eq!(return_path(Some("/mail/./inbox/../sent")), "/mail/sent");
+    fn sends_the_web_app_back_to_its_own_pages_only() {
+        assert_eq!(web_redirect("https://amana.example.org/", AMANA).as_deref(), Some("https://amana.example.org/"));
+        assert_eq!(
+            web_redirect("https://amana.example.org/mail/./x/../signed-in", AMANA).as_deref(),
+            Some("https://amana.example.org/mail/signed-in")
+        );
         for refused in [
-            "//evil.example/",
-            "/\\evil.example",
             "https://evil.example/",
-            "mail",
-            "/a\nb",
-            "/a\\b",
-            "/a/..//evil.example",
-            "/././/evil.example",
-            "/%2e%2e//evil.example",
+            "http://amana.example.org/",
+            "https://amana.example.org:8443/",
+            "https://amana.example.org.evil.example/",
+            "https://user@amana.example.org/",
+            "https://amana.example.org/?x=1",
+            "https://amana.example.org/#x",
+            "https://amana.example.org/a/..//evil.example",
+            "https://amana.example.org/a\\b",
+            "/mail",
+            "",
         ] {
-            assert_eq!(return_path(Some(refused)), "/", "{refused}");
+            assert_eq!(web_redirect(refused, AMANA), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn tells_which_app_a_redirect_belongs_to() {
+        assert_eq!(redirect("http://127.0.0.1:5000/", AMANA).map(|(_, kind)| kind), Some(Kind::Desktop));
+        // The mobile app's way back is not settled yet.
+        assert_eq!(redirect("amana://auth", AMANA), None);
+        assert_eq!(redirect("https://amana.example.org/", AMANA).map(|(_, kind)| kind), Some(Kind::Web));
+        assert_eq!(redirect("https://evil.example/", AMANA), None);
     }
 
     #[test]
@@ -132,20 +173,10 @@ mod tests {
     }
 
     #[test]
-    fn takes_a_native_app_s_state_as_it_is_if_printable() {
+    fn takes_an_app_s_state_as_it_is_if_printable() {
         assert!(is_client_state("Zr9-_.~x"));
         assert!(!is_client_state(""));
         assert!(!is_client_state("a b"));
         assert!(!is_client_state(&"a".repeat(513)));
-    }
-
-    #[test]
-    fn lets_only_the_app_s_own_pages_change_things_with_the_cookie() {
-        let own = "https://amana.example.org";
-        assert!(same_origin(true, None, own));
-        assert!(same_origin(false, Some(own), own));
-        assert!(!same_origin(false, None, own));
-        assert!(!same_origin(false, Some("https://evil.example"), own));
-        assert!(!same_origin(false, Some("null"), own));
     }
 }

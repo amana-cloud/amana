@@ -223,6 +223,8 @@ impl Provider {
                 let refusal: Refusal = response.body_mut().read_json().unwrap_or_default();
                 Err(Failure::Refused(refusal.error))
             }
+            // A gateway between: the provider may have granted, its answer lost on the way.
+            status @ (502 | 504) => Err(Failure::Ambiguous(format!("the token endpoint answered {status}"))),
             status => Err(Failure::Unavailable(format!("the token endpoint answered {status}"))),
         }
     }
@@ -381,6 +383,9 @@ mod tests {
         served.join().unwrap();
         let (url, served) = token_endpoint("503 Service Unavailable", "{}");
         assert!(matches!(provider(&url).refresh(&previous(), 10), Err(Failure::Unavailable(_))));
+        served.join().unwrap();
+        let (url, served) = token_endpoint("504 Gateway Timeout", "{}");
+        assert!(matches!(provider(&url).refresh(&previous(), 10), Err(Failure::Ambiguous(_))));
         served.join().unwrap();
         // Nobody listening: never sent.
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
