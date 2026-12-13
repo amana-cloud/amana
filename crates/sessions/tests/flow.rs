@@ -17,7 +17,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{ISSUER, NOW, back_from, bench, generation, query, renewal_asked, revoked};
 use sha2::{Digest, Sha256};
 
-const WEB: &str = "https://amana.example.org/signed-in";
+const WEB: &str = "https://amana.example.org/";
 const DESKTOP: &str = "http://127.0.0.1:5000/";
 
 /// An app's sign-in request, and the verifier it keeps.
@@ -102,10 +102,10 @@ async fn a_sign_in_expires_and_the_provider_s_errors_reach_the_app() {
 async fn desktop_sign_in(sessions: &Sessions) -> (String, String) {
     let (client, verifier) = client(Kind::Desktop);
     let authorize = sessions.begin(client, *NOW).await.unwrap();
-    let Back::Consent { id, username } = sessions.finish(back_from(&authorize), *NOW).await else {
+    let Back::Consent { id, username, app } = sessions.finish(back_from(&authorize), *NOW).await else {
         panic!("the person is asked");
     };
-    assert_eq!(username, "camille");
+    assert_eq!((username.as_str(), app.as_str()), ("camille", DESKTOP));
     (id, verifier)
 }
 
@@ -280,13 +280,15 @@ async fn a_renewal_abandoned_midway_ends_the_session_rather_than_replay_its_toke
 async fn signing_out_during_a_renewal_revokes_what_the_renewal_got() {
     let bench = bench(1).await;
     let handle = signed_in(&bench.sessions).await;
+    // The provider answers the renewal only once signed out.
+    bench.provided.lock().unwrap().hold_refresh = true;
     let renewing = {
         let (sessions, handle) = (bench.sessions.clone(), handle.clone());
         tokio::spawn(async move { sessions.resolve(&handle, *NOW + 1).await })
     };
-    // The provider takes 200 ms to answer: sign out once it was asked.
     renewal_asked(&bench.provided).await;
     bench.sessions.sign_out(&handle).await.unwrap();
+    bench.provided.lock().unwrap().hold_refresh = false;
     assert_eq!(renewing.await.unwrap(), Err(Refused::Invalid));
     let mut gone = revoked(&bench.provided, 2).await;
     gone.sort();
@@ -302,4 +304,22 @@ async fn a_session_ends_after_its_lifetime_however_renewed() {
     let end = *NOW + amana_sessions::service::SESSION_TTL;
     assert!(bench.sessions.resolve(&handle, end).await.is_ok());
     assert_eq!(bench.sessions.resolve(&handle, end + 1).await, Err(Refused::Invalid));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn a_renewal_that_ends_after_the_session_did_gives_nothing() {
+    let bench = bench(1).await;
+    let handle = signed_in(&bench.sessions).await;
+    bench.provided.lock().unwrap().hold_refresh = true;
+    let renewing = {
+        let (sessions, handle) = (bench.sessions.clone(), handle.clone());
+        tokio::spawn(async move { sessions.resolve(&handle, *NOW + 1).await })
+    };
+    renewal_asked(&bench.provided).await;
+    // The session reaches its end while the provider renews it.
+    sqlx::query("UPDATE session SET expires_at = $1").bind(*NOW).execute(&bench.db).await.unwrap();
+    bench.provided.lock().unwrap().hold_refresh = false;
+    assert_eq!(renewing.await.unwrap(), Err(Refused::Invalid));
+    assert_eq!(revoked(&bench.provided, 1).await, ["refresh-1"]);
 }

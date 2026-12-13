@@ -38,6 +38,8 @@ pub struct Provided {
     /// How it answers the next refresh request, instead of granting it: `invalid_client`,
     /// `invalid_grant` or `unreadable`.
     pub next_refresh: Option<&'static str>,
+    /// Holds its answers to renewals while set, as a slow provider.
+    pub hold_refresh: bool,
 }
 
 /// A token endpoint and a revocation endpoint. A code it redeems is taken as the nonce of the ID
@@ -79,12 +81,12 @@ pub fn fake_provider(expires_in: u64) -> (String, Arc<Mutex<Provided>>) {
 }
 
 fn answer(
-    state: &Mutex<Provided>,
+    shared: &Mutex<Provided>,
     path: &str,
     form: &HashMap<String, String>,
     expires_in: u64,
 ) -> (&'static str, String) {
-    let mut state = state.lock().unwrap();
+    let mut state = shared.lock().unwrap();
     if form.get("client_secret").map(String::as_str) != Some("s3cret") {
         return ("401 Unauthorized", json!({ "error": "invalid_client" }).to_string());
     }
@@ -97,7 +99,7 @@ fn answer(
         state.latest_refresh = "refresh-0".into();
         let id_token = SIGNER.token(&json!({
             "iss": ISSUER, "aud": "amana", "sub": "u1", "typ": "ID", "preferred_username": "camille",
-            "exp": *NOW as u64 + 300, "nonce": form["code"],
+            "exp": *NOW as u64 + 300, "iat": *NOW as u64, "nonce": form["code"],
         }));
         let tokens = json!({
             "access_token": access_token(0), "refresh_token": "refresh-0",
@@ -106,6 +108,11 @@ fn answer(
         return ("200 OK", tokens.to_string());
     }
     state.refresh_attempts += 1;
+    while state.hold_refresh {
+        drop(state);
+        std::thread::sleep(Duration::from_millis(10));
+        state = shared.lock().unwrap();
+    }
     match state.next_refresh.take() {
         Some("invalid_client") => return ("401 Unauthorized", json!({ "error": "invalid_client" }).to_string()),
         Some("invalid_grant") => return ("400 Bad Request", json!({ "error": "invalid_grant" }).to_string()),

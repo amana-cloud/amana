@@ -90,8 +90,9 @@ pub struct Callback {
 pub enum Back {
     /// To the app, with its code or why there is none.
     App { location: String },
-    /// An installed app asks to sign in as this person: ask them, with this consent's secret.
-    Consent { id: String, username: String },
+    /// An installed app asks to sign in as this person: ask them, with this consent's secret and
+    /// the address the app will be sent back to.
+    Consent { id: String, username: String, app: String },
     /// Not a sign-in under way, or one that expired: nowhere to send the browser.
     Lost(&'static str),
     /// The provider or the database did not answer.
@@ -184,10 +185,11 @@ impl Sessions {
         // Any program of the device can start such a sign-in: it gets nothing until the person
         // allows it.
         let username = claims.username.unwrap_or(claims.subject);
+        let app = client.redirect.clone();
         let id = random_secret();
         let sealed = self.sealer.seal(CONSENT, &serde_json::to_vec(&Consent { client, grant }).expect("JSON"));
         match store::ask_consent(&self.db, &digest(&id), &sealed, now + CONSENT_TTL).await {
-            Ok(()) => Back::Consent { id, username },
+            Ok(()) => Back::Consent { id, username, app },
             Err(error) => log(error, Back::Unavailable),
         }
     }
@@ -333,13 +335,14 @@ impl Sessions {
         let provider = self.provider.clone();
         match blocking(move || provider.refresh(&tokens, now)).await? {
             Ok(renewed) => {
-                let kept = store::finish_renewal(&self.db, id, attempt, &self.seal_tokens(&renewed), renewed.renew_at)
+                let sealed = self.seal_tokens(&renewed);
+                let kept = store::finish_renewal(&self.db, id, attempt, &sealed, renewed.renew_at, now)
                     .await
                     .map_err(unavailable)?;
                 if kept {
                     Ok(Signed { access_token: renewed.access })
                 } else {
-                    // Signed out while renewing: the new tokens are nobody's.
+                    // Signed out, or ended, while renewing: the new tokens are nobody's.
                     self.revoke(renewed);
                     Err(Refused::Invalid)
                 }
@@ -386,29 +389,30 @@ impl Sessions {
         });
     }
 
-    /// Forgets what expired, and revokes the tokens nobody claimed or used.
+    /// Forgets what expired, and revokes the tokens nobody claimed or used: table by table, each
+    /// one's tokens revoked before the next is forgotten.
     pub async fn expire(&self, now: i64) -> Result<usize, Refused> {
-        let expired = store::expire(&self.db, now).await.map_err(unavailable)?;
-        let count = expired.len();
-        for (table, sealed) in expired {
-            let tokens = match table {
-                "consent" => self
-                    .sealer
-                    .open(CONSENT, &sealed)
-                    .and_then(|p| serde_json::from_slice::<Consent>(&p).ok())
-                    .map(|c| c.grant.tokens),
-                "handoff" => self
-                    .sealer
-                    .open(GRANT, &sealed)
-                    .and_then(|p| serde_json::from_slice::<Grant>(&p).ok())
-                    .map(|g| g.tokens),
-                _ => self.open_tokens(&sealed).ok(),
-            };
-            if let Some(tokens) = tokens {
-                self.revoke(tokens);
+        let mut count = 0;
+        for table in store::EXPIRING {
+            let expired = store::expire(&self.db, table, now).await.map_err(unavailable)?;
+            count += expired.len();
+            for sealed in expired {
+                let tokens = match table {
+                    "consent" => self.open::<Consent>(CONSENT, &sealed).map(|c| c.grant.tokens),
+                    "handoff" => self.open::<Grant>(GRANT, &sealed).map(|g| g.tokens),
+                    "session" => self.open_tokens(&sealed).ok(),
+                    _ => None,
+                };
+                if let Some(tokens) = tokens {
+                    self.revoke(tokens);
+                }
             }
         }
         Ok(count)
+    }
+
+    fn open<T: serde::de::DeserializeOwned>(&self, context: &str, sealed: &[u8]) -> Option<T> {
+        self.sealer.open(context, sealed).and_then(|plain| serde_json::from_slice(&plain).ok())
     }
 
     /// Forgets what expired, every few minutes.

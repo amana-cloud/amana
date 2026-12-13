@@ -190,18 +190,26 @@ pub async fn claim_renewal(
     .await
 }
 
-/// Keeps the renewed tokens, if the renewal is still this attempt's: whether it was. Signing out
-/// meanwhile makes it false.
-pub async fn finish_renewal(db: &PgPool, id: Uuid, attempt: Uuid, sealed: &[u8], renew_at: i64) -> Result<bool> {
+/// Keeps the renewed tokens, if the renewal is still this attempt's and the session has not
+/// ended meanwhile: whether it was. Signing out meanwhile makes it false.
+pub async fn finish_renewal(
+    db: &PgPool,
+    id: Uuid,
+    attempt: Uuid,
+    sealed: &[u8],
+    renew_at: i64,
+    now: i64,
+) -> Result<bool> {
     let updated = sqlx::query(
         "UPDATE session
          SET sealed = $3, renew_at = $4, generation = generation + 1, renewal = NULL, renewal_until = NULL
-         WHERE id = $1 AND renewal = $2",
+         WHERE id = $1 AND renewal = $2 AND expires_at >= $5",
     )
     .bind(id)
     .bind(attempt)
     .bind(sealed)
     .bind(renew_at)
+    .bind(now)
     .execute(db)
     .await?;
     Ok(updated.rows_affected() == 1)
@@ -239,18 +247,15 @@ pub async fn close_session(db: &PgPool, handle: &[u8]) -> Result<Option<Vec<u8>>
         .await
 }
 
-/// Forgets what expired before `now`: what the consents, handoffs and sessions kept, sealed, by
-/// table, for their tokens to be revoked.
-pub async fn expire(db: &PgPool, now: i64) -> Result<Vec<(&'static str, Vec<u8>)>> {
-    sqlx::query("DELETE FROM sign_in WHERE expires_at < $1").bind(now).execute(db).await?;
-    let mut kept = Vec::new();
-    for table in ["consent", "handoff", "session"] {
-        let sealed: Vec<Vec<u8>> =
-            sqlx::query_scalar(&format!("DELETE FROM {table} WHERE expires_at < $1 RETURNING sealed"))
-                .bind(now)
-                .fetch_all(db)
-                .await?;
-        kept.extend(sealed.into_iter().map(|s| (table, s)));
-    }
-    Ok(kept)
+/// What expires: in the order they are forgotten. A sign-in under way keeps no tokens.
+pub const EXPIRING: [&str; 4] = ["sign_in", "consent", "handoff", "session"];
+
+/// Forgets what expired before `now` in one of `EXPIRING`: what each row kept, sealed, for its
+/// tokens to be revoked.
+pub async fn expire(db: &PgPool, table: &str, now: i64) -> Result<Vec<Vec<u8>>> {
+    assert!(EXPIRING.contains(&table), "a table of the sign-in");
+    sqlx::query_scalar(&format!("DELETE FROM {table} WHERE expires_at < $1 RETURNING sealed"))
+        .bind(now)
+        .fetch_all(db)
+        .await
 }

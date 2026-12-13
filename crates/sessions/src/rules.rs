@@ -35,11 +35,13 @@ impl Kind {
 }
 
 /// Where an app may be sent back, and which app that makes it; none when it may not be sent
-/// there. `origin` is Amana's own, as the browser opens it.
-pub fn redirect(redirect: &str, origin: &str) -> Option<(String, Kind)> {
-    desktop_redirect(redirect)
-        .map(|r| (r, Kind::Desktop))
-        .or_else(|| web_redirect(redirect, origin).map(|r| (r, Kind::Web)))
+/// there. `root` is Amana's own address, as the browser opens it, ending with `/`: the web app's
+/// one way back. It comes first: in development, Amana itself may answer on the loopback.
+pub fn redirect(redirect: &str, root: &str) -> Option<(String, Kind)> {
+    if redirect == root {
+        return Some((root.to_owned(), Kind::Web));
+    }
+    desktop_redirect(redirect).map(|r| (r, Kind::Desktop))
 }
 
 /// The desktop app's redirect: exactly `http://127.0.0.1:<port>/`, the loopback interface the app
@@ -54,20 +56,6 @@ pub fn desktop_redirect(redirect: &str) -> Option<String> {
     }
     let port: u16 = port.parse().ok()?;
     (port > 0).then(|| format!("http://127.0.0.1:{port}/"))
-}
-
-/// The web app's redirect: a page of Amana's own address, as the browser will read it (dot
-/// segments resolved), without user information, query or fragment.
-pub fn web_redirect(redirect: &str, origin: &str) -> Option<String> {
-    if redirect.len() > 2048 || redirect.chars().any(|c| c.is_control() || c == '\\') {
-        return None;
-    }
-    let url = url::Url::parse(redirect).ok()?;
-    let own = url::Url::parse(origin).ok()?;
-    let plain =
-        url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
-    // `//host` as a path is another site to the browser.
-    (plain && url.origin() == own.origin() && !url.path().starts_with("//")).then(|| url.into())
 }
 
 /// A PKCE challenge as RFC 7636 makes it with S256: 43 characters of base64url.
@@ -96,7 +84,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    const AMANA: &str = "https://amana.example.org";
+    const AMANA: &str = "https://amana.example.org/";
 
     #[test]
     fn sends_the_desktop_app_back_to_its_loopback_port_only() {
@@ -125,36 +113,24 @@ mod tests {
     }
 
     #[test]
-    fn sends_the_web_app_back_to_its_own_pages_only() {
-        assert_eq!(web_redirect("https://amana.example.org/", AMANA).as_deref(), Some("https://amana.example.org/"));
-        assert_eq!(
-            web_redirect("https://amana.example.org/mail/./x/../signed-in", AMANA).as_deref(),
-            Some("https://amana.example.org/mail/signed-in")
-        );
+    fn sends_the_web_app_back_to_amana_s_own_address_only_and_before_any_desktop_app() {
+        assert_eq!(redirect(AMANA, AMANA), Some((AMANA.into(), Kind::Web)));
         for refused in [
-            "https://evil.example/",
-            "http://amana.example.org/",
-            "https://amana.example.org:8443/",
-            "https://amana.example.org.evil.example/",
-            "https://user@amana.example.org/",
+            "https://amana.example.org",
+            "https://amana.example.org/mail",
             "https://amana.example.org/?x=1",
             "https://amana.example.org/#x",
-            "https://amana.example.org/a/..//evil.example",
-            "https://amana.example.org/a\\b",
-            "/mail",
-            "",
+            "https://evil.example/",
+            "http://amana.example.org/",
         ] {
-            assert_eq!(web_redirect(refused, AMANA), None, "{refused}");
+            assert_eq!(redirect(refused, AMANA), None, "{refused}");
         }
-    }
-
-    #[test]
-    fn tells_which_app_a_redirect_belongs_to() {
-        assert_eq!(redirect("http://127.0.0.1:5000/", AMANA).map(|(_, kind)| kind), Some(Kind::Desktop));
+        // In development, Amana answers on the loopback: its own address is the web app's.
+        let local = "http://127.0.0.1:5317/";
+        assert_eq!(redirect(local, local), Some((local.into(), Kind::Web)));
+        assert_eq!(redirect("http://127.0.0.1:53682/", local).map(|(_, kind)| kind), Some(Kind::Desktop));
         // The mobile app's way back is not settled yet.
         assert_eq!(redirect("amana://auth", AMANA), None);
-        assert_eq!(redirect("https://amana.example.org/", AMANA).map(|(_, kind)| kind), Some(Kind::Web));
-        assert_eq!(redirect("https://evil.example/", AMANA), None);
     }
 
     #[test]

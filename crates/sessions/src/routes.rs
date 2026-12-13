@@ -19,6 +19,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::extract::rejection::FormRejection;
 use axum::extract::{ConnectInfo, Form, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -39,8 +40,8 @@ pub type Who = Arc<dyn Fn(&str) -> Result<Value, (u16, Value)> + Send + Sync>;
 pub struct Auth {
     sessions: Arc<Sessions>,
     who: Who,
-    /// Amana's origin, as the browser opens it: where the web app is sent back.
-    origin: String,
+    /// Amana's address as the browser opens it, ending with `/`: where the web app is sent back.
+    root: String,
     limits: Arc<Limits>,
     /// Proxies whose X-Forwarded-For is believed, as for the rest of the API.
     trusted_proxies: Arc<Vec<IpAddr>>,
@@ -54,8 +55,8 @@ impl Auth {
         public_url: &str,
         trusted_proxies: Vec<IpAddr>,
     ) -> Result<Self, String> {
-        let origin = public_origin(public_url)?;
-        Ok(Self { sessions, who, origin, limits: Arc::default(), trusted_proxies: Arc::new(trusted_proxies) })
+        let root = public_root(public_url)?;
+        Ok(Self { sessions, who, root, limits: Arc::default(), trusted_proxies: Arc::new(trusted_proxies) })
     }
 
     /// The routes under `/api/auth`.
@@ -75,20 +76,34 @@ impl Auth {
     }
 }
 
+/// A request with several `Authorization` headers: which one would count?
+struct Doubled;
+
+impl Doubled {
+    fn refused(self) -> Response {
+        error(StatusCode::BAD_REQUEST, "a request carries one Authorization header at most")
+    }
+}
+
 /// The session token a request carries: 43 characters of base64url sent as a bearer token. The
 /// provider's tokens, JWTs, are not one: the routes check them as before.
-fn session_token(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let (scheme, token) = value.split_once(' ')?;
+fn session_token(headers: &HeaderMap) -> Result<Option<String>, Doubled> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let (value, None) = (values.next(), values.next()) else { return Err(Doubled) };
+    let Some(value) = value.and_then(|v| v.to_str().ok()) else { return Ok(None) };
+    let Some((scheme, token)) = value.split_once(' ') else { return Ok(None) };
     let token = token.trim();
-    (scheme.eq_ignore_ascii_case("Bearer") && token.len() == 43 && !token.contains('.')).then(|| token.to_owned())
+    let session = scheme.eq_ignore_ascii_case("Bearer") && token.len() == 43 && !token.contains('.');
+    Ok(session.then(|| token.to_owned()))
 }
 
 /// Lets the routes after it take a session token: it is swapped for the provider's access
 /// token, which they check as they always did. Requests without one go through untouched.
 pub async fn authenticate(State(auth): State<Auth>, mut request: Request, next: Next) -> Response {
-    let Some(handle) = session_token(request.headers()) else {
-        return next.run(request).await;
+    let handle = match session_token(request.headers()) {
+        Ok(Some(handle)) => handle,
+        Ok(None) => return next.run(request).await,
+        Err(doubled) => return doubled.refused(),
     };
     match auth.sessions.resolve(&handle, now()).await {
         Ok(signed) => {
@@ -121,7 +136,7 @@ async fn authorize(
         return page(&headers, StatusCode::TOO_MANY_REQUESTS, Text::Busy);
     }
     // Shown here rather than sent anywhere: a redirect that is not allowed is not followed.
-    let Some((redirect, kind)) = asked.redirect_uri.as_deref().and_then(|r| rules::redirect(r, &auth.origin)) else {
+    let Some((redirect, kind)) = asked.redirect_uri.as_deref().and_then(|r| rules::redirect(r, &auth.root)) else {
         return page(&headers, StatusCode::BAD_REQUEST, Text::Invalid);
     };
     let (Some(state), Some(challenge), Some("S256")) =
@@ -175,7 +190,7 @@ async fn consent(
 fn answer(headers: &HeaderMap, back: Back) -> Response {
     match back {
         Back::App { location } => redirect_to(&location),
-        Back::Consent { id, username } => consent_page(headers, &id, &username),
+        Back::Consent { id, username, app } => consent_page(headers, &id, &username, &app),
         Back::Lost(_) => page(headers, StatusCode::BAD_REQUEST, Text::Lost),
         Back::Unavailable => page(headers, StatusCode::SERVICE_UNAVAILABLE, Text::Unavailable),
     }
@@ -193,11 +208,13 @@ async fn token(
     State(auth): State<Auth>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Form(claim): Form<Claim>,
+    claim: Result<Form<Claim>, FormRejection>,
 ) -> Response {
     if !auth.limits.claim.allow(auth.client_ip(&headers, peer)) {
         return oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down");
     }
+    // A form that is not OAuth's gets OAuth's answer (RFC 6749 §5.2).
+    let Ok(Form(claim)) = claim else { return oauth_error(StatusCode::BAD_REQUEST, "invalid_request") };
     if claim.grant_type != "authorization_code" {
         return oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type");
     }
@@ -212,8 +229,10 @@ async fn token(
 }
 
 async fn session(State(auth): State<Auth>, headers: HeaderMap) -> Response {
-    let Some(handle) = session_token(&headers) else {
-        return error(StatusCode::UNAUTHORIZED, "not signed in");
+    let handle = match session_token(&headers) {
+        Ok(Some(handle)) => handle,
+        Ok(None) => return error(StatusCode::UNAUTHORIZED, "not signed in"),
+        Err(doubled) => return doubled.refused(),
     };
     let signed = match auth.sessions.resolve(&handle, now()).await {
         Ok(signed) => signed,
@@ -230,8 +249,10 @@ async fn session(State(auth): State<Auth>, headers: HeaderMap) -> Response {
 }
 
 async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
-    let Some(handle) = session_token(&headers) else {
-        return no_store(StatusCode::OK, json!({ "endSession": null }));
+    let handle = match session_token(&headers) {
+        Ok(Some(handle)) => handle,
+        Ok(None) => return no_store(StatusCode::OK, json!({ "endSession": null })),
+        Err(doubled) => return doubled.refused(),
     };
     if auth.sessions.sign_out(&handle).await.is_err() {
         return error(StatusCode::SERVICE_UNAVAILABLE, "signing out is unavailable for now");
@@ -240,15 +261,19 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
     no_store(StatusCode::OK, json!({ "endSession": auth.sessions.provider().end_session_url() }))
 }
 
-/// Amana's origin from its public address, which must be HTTPS but for an address of this
-/// machine, as in development.
-fn public_origin(public_url: &str) -> Result<String, String> {
+/// Amana's address from `PUBLIC_URL`, ending with `/`. It must be HTTPS, but for an address of
+/// this machine, as in development.
+fn public_root(public_url: &str) -> Result<String, String> {
     let url = url::Url::parse(public_url).map_err(|_| format!("PUBLIC_URL is not a URL: {public_url}"))?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     if url.scheme() != "https" && !(url.scheme() == "http" && local) {
         return Err("PUBLIC_URL must be https (plain http only for 127.0.0.1 or localhost)".into());
     }
-    Ok(url.origin().ascii_serialization())
+    if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() {
+        return Err("PUBLIC_URL must be a plain address, without query, fragment or user".into());
+    }
+    let root = url.as_str();
+    Ok(if root.ends_with('/') { root.to_owned() } else { format!("{root}/") })
 }
 
 /// The person's address: the peer, or what trusted proxies say it is.
@@ -283,7 +308,10 @@ fn redirect_to(location: &str) -> Response {
 
 fn no_store(status: StatusCode, body: Value) -> Response {
     let mut response = (status, Json(body)).into_response();
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // For HTTP/1.0 caches too (RFC 6749 §5.1).
+    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
     response
 }
 
@@ -330,13 +358,13 @@ fn page(headers: &HeaderMap, status: StatusCode, text: Text) -> Response {
 }
 
 /// Asks the person whether the app that started this sign-in may use their account.
-fn consent_page(headers: &HeaderMap, consent: &str, username: &str) -> Response {
-    let username = escape(username);
+fn consent_page(headers: &HeaderMap, consent: &str, username: &str, app: &str) -> Response {
+    let (username, app) = (escape(username), escape(app));
     let (title, said, allow, deny) = if french(headers) {
         (
             "Autoriser une application ?",
             format!(
-                "Une application de cet ordinateur demande à se connecter à Amana avec le compte <strong>{username}</strong>. \
+                "Une application de cet ordinateur demande à se connecter à Amana avec le compte <strong>{username}</strong>, qui lui sera transmis à l’adresse <code>{app}</code>. \
                  Autorisez-la seulement si vous venez de lancer cette connexion depuis une application Amana."
             ),
             "Autoriser",
@@ -346,7 +374,7 @@ fn consent_page(headers: &HeaderMap, consent: &str, username: &str) -> Response 
         (
             "Allow an app?",
             format!(
-                "An app on this computer asks to sign in to Amana as <strong>{username}</strong>. \
+                "An app on this computer asks to sign in to Amana as <strong>{username}</strong>, sent to it at <code>{app}</code>. \
                  Allow it only if you just started this sign-in from an Amana app."
             ),
             "Allow",
@@ -437,11 +465,16 @@ mod tests {
     #[test]
     fn takes_a_session_token_whatever_the_case_of_the_scheme_and_leaves_jwts_alone() {
         let token = "A".repeat(43);
-        assert_eq!(session_token(&with_authorization(&format!("Bearer {token}"))), Some(token.clone()));
-        assert_eq!(session_token(&with_authorization(&format!("bearer {token}"))), Some(token.clone()));
-        assert_eq!(session_token(&with_authorization("Bearer a.b.c")), None);
-        assert_eq!(session_token(&with_authorization(&format!("Basic {token}"))), None);
-        assert_eq!(session_token(&HeaderMap::new()), None);
+        let read = |headers: &HeaderMap| session_token(headers).ok().flatten();
+        assert_eq!(read(&with_authorization(&format!("Bearer {token}"))), Some(token.clone()));
+        assert_eq!(read(&with_authorization(&format!("bearer {token}"))), Some(token.clone()));
+        assert_eq!(read(&with_authorization("Bearer a.b.c")), None);
+        assert_eq!(read(&with_authorization(&format!("Basic {token}"))), None);
+        assert_eq!(read(&HeaderMap::new()), None);
+        // Two of them: neither counts, the request is refused.
+        let mut two = with_authorization(&format!("Bearer {token}"));
+        two.append(header::AUTHORIZATION, HeaderValue::from_static("Bearer a.b.c"));
+        assert!(session_token(&two).is_err());
     }
 
     #[test]
@@ -470,11 +503,13 @@ mod tests {
 
     #[test]
     fn takes_only_an_https_address_or_a_local_one() {
-        assert_eq!(public_origin("https://amana.example.org/"), Ok("https://amana.example.org".into()));
-        assert_eq!(public_origin("http://127.0.0.1:5317"), Ok("http://127.0.0.1:5317".into()));
-        assert_eq!(public_origin("http://localhost:5317/"), Ok("http://localhost:5317".into()));
-        assert!(public_origin("http://amana.example.org").is_err());
-        assert!(public_origin("not a url").is_err());
+        assert_eq!(public_root("https://amana.example.org"), Ok("https://amana.example.org/".into()));
+        assert_eq!(public_root("https://example.org/amana"), Ok("https://example.org/amana/".into()));
+        assert_eq!(public_root("http://127.0.0.1:5317"), Ok("http://127.0.0.1:5317/".into()));
+        assert_eq!(public_root("http://localhost:5317/"), Ok("http://localhost:5317/".into()));
+        assert!(public_root("http://amana.example.org").is_err());
+        assert!(public_root("https://amana.example.org/?x=1").is_err());
+        assert!(public_root("not a url").is_err());
     }
 
     #[test]

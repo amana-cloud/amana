@@ -122,7 +122,7 @@ async fn session_token(app: &Router, code: &str, redirect: &str) -> String {
 #[ignore = "requires AMANA_TEST_DATABASE_URL"]
 async fn the_web_app_signs_in_and_the_routes_behind_get_the_provider_s_token() {
     let app = app().await;
-    let redirect = "https://amana.example.org/signed-in";
+    let redirect = "https://amana.example.org/";
     let back = start(&app, redirect).await;
     let code = code_in(&get_(&app, &back, &[]).await, redirect);
     let bearer = session_token(&app, &code, redirect).await;
@@ -167,6 +167,7 @@ async fn the_desktop_app_signs_in_once_the_person_allows_it() {
     assert!(header(&asked, header::CONTENT_SECURITY_POLICY).contains("frame-ancestors 'none'"));
     let page = text(asked).await;
     assert!(page.contains("<strong>camille</strong>") && page.contains("Autoriser"));
+    assert!(page.contains("<code>http://127.0.0.1:5000/</code>"));
 
     let allow = format!("consent={}&answer=allow", consent_of(&page));
     let code = code_in(&send(&app, "POST", "/api/auth/consent", &[], &allow).await, redirect);
@@ -189,6 +190,7 @@ async fn a_sign_in_goes_nowhere_but_amana_or_a_loopback_port() {
     for redirect in [
         "https://evil.example/",
         "https://amana.example.org/a/..//evil.example",
+        "https://amana.example.org/mail",
         "https://amana.example.org/?x=1",
         "http://127.0.0.1:5000/x",
         "amana://auth",
@@ -203,6 +205,30 @@ async fn a_sign_in_goes_nowhere_but_amana_or_a_loopback_port() {
     }
     let plain = "/api/auth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2F&state=s1&code_challenge=abc&code_challenge_method=plain";
     assert_eq!(get_(&app, plain, &[]).await.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn the_token_endpoint_answers_as_oauth_says() {
+    let app = app().await;
+    let malformed = send(&app, "POST", "/api/auth/token", &[], "grant_type=authorization_code").await;
+    assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(header(&malformed, header::PRAGMA), "no-cache");
+    assert_eq!(text(malformed).await, r#"{"error":"invalid_request"}"#);
+    let other = "grant_type=password&code=c&code_verifier=v&redirect_uri=r";
+    assert_eq!(
+        text(send(&app, "POST", "/api/auth/token", &[], other).await).await,
+        r#"{"error":"unsupported_grant_type"}"#
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn a_request_with_two_authorization_headers_is_refused() {
+    let app = app().await;
+    let unknown = format!("Bearer {}", "A".repeat(43));
+    let both = get_(&app, "/api/echo", &[("authorization", &unknown), ("authorization", "Bearer a.b.c")]).await;
+    assert_eq!(both.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
