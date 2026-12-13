@@ -3,6 +3,7 @@
 mod account;
 mod avatar;
 mod chat;
+mod composer;
 pub mod i18n;
 mod icons;
 mod sign_in;
@@ -190,6 +191,8 @@ mod tests {
         open: Mutex<Option<ChatFailure>>,
         /// How asking for older messages fails, if it does.
         older: Mutex<Option<ChatFailure>>,
+        /// How sending fails, if it does.
+        send: Mutex<Option<ChatFailure>>,
         asked: Mutex<Vec<String>>,
     }
 
@@ -283,6 +286,15 @@ mod tests {
                 None => Page { messages: (11..=60).map(message).collect(), older: true },
                 Some(_) => Page { messages: (1..=10).map(message).collect(), older: false },
             })
+        }
+
+        fn send(&self, conversation: &str, body: &str, mentions: &[String]) -> Result<Message, ChatFailure> {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(format!("send {conversation} {body:?} {mentions:?}"));
+            if let Some(failure) = *self.send.lock().unwrap() {
+                return Err(failure);
+            }
+            Ok(said(&format!("sent{}", asked.len()), "u1", NOON + 2 * DAY, body))
         }
     }
     use super::{Start, root};
@@ -630,6 +642,85 @@ mod tests {
         assert_eq!(app.text(".first-note").unwrap(), "Écrivez le premier message.");
         assert_eq!(app.text(".content-title").unwrap(), "Hugo Bernard");
         assert_eq!(app.text(".content-subtitle").unwrap(), "@hugo");
+    }
+
+    /// Signed in, the channel open on its newest messages.
+    fn in_channel(fake: &Arc<Fake>) -> Headless {
+        let mut app = on_timu(fake);
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        app
+    }
+
+    const FIELD: &str = r#"[data-field="message"]"#;
+
+    #[test]
+    fn sends_on_enter_and_shows_the_message_in_the_thread() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        assert_eq!(app.attr(FIELD, "placeholder").unwrap().as_deref(), Some("Écrire dans #produit…"));
+        assert!(app.attr(r#"[data-action="send"]"#, "disabled").unwrap().is_some(), "nothing to send yet");
+        app.type_into(FIELD, "Tu as vu @hugo ?").unwrap();
+        assert!(app.attr(r#"[data-action="send"]"#, "disabled").unwrap().is_none());
+        app.press_enter();
+        assert!(app.wait_until(|app| app.count(".message") == 51), "the message joins the thread");
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"send a1 "Tu as vu @hugo ?" ["u2"]"#));
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some(""), "the field is emptied");
+        assert!(!app.exists(".pending-message"));
+        assert_eq!(app.text(".message-row:last-child .message-body").unwrap(), "Tu as vu @hugo ?");
+    }
+
+    #[test]
+    fn goes_to_a_new_line_on_shift_enter() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "Un").unwrap();
+        app.press_shift_enter();
+        app.type_into(FIELD, "deux").unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Un\ndeux"));
+        assert_eq!(app.attr(FIELD, "rows").unwrap().as_deref(), Some("2"));
+        assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("send")), "nothing sent");
+    }
+
+    #[test]
+    fn sends_no_blank_message() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "   ").unwrap();
+        app.press_enter();
+        app.click(r#"[data-action="send"]"#).unwrap();
+        assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("send")));
+        assert!(app.attr(r#"[data-action="send"]"#, "disabled").unwrap().is_some());
+    }
+
+    #[test]
+    fn gives_back_a_message_that_did_not_go() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.send.lock().unwrap() = Some(ChatFailure::Unavailable);
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "Bonjour").unwrap();
+        app.click(r#"[data-action="send"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="restore-draft"]"#)));
+        assert_eq!(app.text(".send-status").unwrap(), "Le message n’a pas pu être envoyé.");
+        assert_eq!(app.text(".pending-message .message-body").unwrap(), "Bonjour");
+        assert_eq!(app.count(".message"), 50, "not in the thread");
+        app.click(r#"[data-action="restore-draft"]"#).unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Bonjour"));
+        assert!(!app.exists(".pending-message"));
+    }
+
+    #[test]
+    fn keeps_a_draft_per_conversation() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "À finir").unwrap();
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".first")));
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some(""));
+        assert_eq!(app.attr(FIELD, "placeholder").unwrap().as_deref(), Some("Écrire à Hugo Bernard…"));
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("À finir"));
     }
 
     #[test]

@@ -165,6 +165,20 @@ impl People {
         self.0.iter().find(|(subject, _)| self.username(subject).to_lowercase() == username).map(|(id, _)| id.as_str())
     }
 
+    /// The people `body` mentions among `members`, each once, in order.
+    pub fn mentioned(&self, body: &str, members: &[String]) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        for part in self.split_mentions(body) {
+            if let Part::Mention { subject, .. } = part
+                && members.contains(&subject)
+                && !found.contains(&subject)
+            {
+                found.push(subject);
+            }
+        }
+        found
+    }
+
     /// A message's text cut at the people it mentions, as `@username`.
     pub fn split_mentions<'a>(&self, body: &'a str) -> Vec<Part<'a>> {
         let mut parts = Vec::new();
@@ -226,7 +240,12 @@ struct Me {
 #[derive(Serialize)]
 struct Send<'a> {
     body: &'a str,
+    /// The members the text names, who are notified.
+    mentions: &'a [String],
 }
+
+/// The most bytes a message's text holds, as Timu takes it.
+pub const MAX_BODY: usize = 16 * 1024;
 
 #[derive(Serialize)]
 struct ReadUpTo<'a> {
@@ -306,9 +325,10 @@ impl Timu {
         Ok(Page { messages, older })
     }
 
-    pub fn send(&self, token: &str, conversation: &str, body: &str) -> Result<Message> {
+    /// Sends `body` to the conversation, notifying the members it `mentions`.
+    pub fn send(&self, token: &str, conversation: &str, body: &str, mentions: &[String]) -> Result<Message> {
         let path = format!("/timu/conversations/{}/messages", segment(conversation)?);
-        self.server.post(&path, token, &Send { body })
+        self.server.post(&path, token, &Send { body, mentions })
     }
 
     /// Everything up to `message` is read.
@@ -422,6 +442,13 @@ mod tests {
         assert_eq!(people.split_mentions("«@moi»"), [text("«"), mention("u3", "@moi"), text("»")]);
         assert_eq!(people.split_mentions("Sans personne."), [text("Sans personne.")]);
         assert_eq!(people.split_mentions(""), []);
+    }
+
+    #[test]
+    fn notifies_the_members_a_message_mentions_once() {
+        let members = ["u1".to_owned(), "u2".to_owned()];
+        assert_eq!(people().mentioned("@hugo @moi @Hugo et @camille", &members), ["u2", "u1"]);
+        assert!(people().mentioned("Personne ici.", &members).is_empty());
     }
 
     #[test]
@@ -580,7 +607,7 @@ mod stack {
         });
         listens.recv_timeout(Duration::from_secs(10)).expect("Hugo's event stream opens");
         let body = format!("Test du client desktop {}", std::process::id());
-        let sent = timu.send(&camille, &shared.id, &body).unwrap();
+        let sent = timu.send(&camille, &shared.id, &body, &[]).unwrap();
         assert_eq!(sent.body, body);
 
         let messages = timu.messages(&camille, &shared.id, None).unwrap().messages;

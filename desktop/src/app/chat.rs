@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use amana_desktop::core::http::{Error, Server};
 use amana_desktop::core::session::Session;
-use amana_desktop::core::timu::{Conversation, Page, People, Timu};
+use amana_desktop::core::timu::{Conversation, Message, Page, People, Timu};
 
 /// Why Timu could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +31,9 @@ pub trait Chat: Send + Sync + 'static {
     fn open(&self) -> Result<Opened, ChatFailure>;
     /// The newest messages of a conversation, or those before `before`.
     fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure>;
+    /// Sends `body` to the conversation, notifying the members it `mentions`;
+    /// the message as Timu kept it.
+    fn send(&self, conversation: &str, body: &str, mentions: &[String]) -> Result<Message, ChatFailure>;
 }
 
 /// A `Chat` a component takes: the same one is the same Timu.
@@ -66,6 +69,10 @@ impl Chat for Live {
 
     fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {
         self.session.call(|token| self.timu.messages(token, conversation, before)).map_err(failed)
+    }
+
+    fn send(&self, conversation: &str, body: &str, mentions: &[String]) -> Result<Message, ChatFailure> {
+        self.session.call(|token| self.timu.send(token, conversation, body, mentions)).map_err(failed)
     }
 }
 

@@ -11,6 +11,7 @@ pub enum Icon {
     MessageSquareText,
     MessagesSquare,
     Moon,
+    Send,
     Sun,
 }
 
@@ -66,6 +67,10 @@ pub fn Svg(icon: Icon) -> Element {
                 },
                 Icon::Moon => rsx! {
                     path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }
+                },
+                Icon::Send => rsx! {
+                    path { d: "M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" }
+                    path { d: "m21.854 2.147-10.94 10.939" }
                 },
                 Icon::Sun => rsx! {
                     circle { cx: "12", cy: "12", r: "4" }

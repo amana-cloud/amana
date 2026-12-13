@@ -2,6 +2,7 @@
 //! direct messages, and the messages of the one they open, oldest first,
 //! older ones on request.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use amana_desktop::core::timu::{Conversation, Message, Page, People, Visibility};
@@ -10,6 +11,7 @@ use dioxus::prelude::*;
 use super::account::off_thread;
 use super::avatar::{Avatar, Badge, Group, channel_icon};
 use super::chat::{ChatFailure, Opened, Shared};
+use super::composer::Composer;
 use super::i18n::{Lang, Texts};
 use super::icons::Svg;
 use super::thread::Messages;
@@ -35,6 +37,15 @@ struct Thread {
     older_failed: bool,
 }
 
+/// A message on its way to Timu, or that did not go.
+#[derive(Clone, PartialEq)]
+struct Outgoing {
+    key: u32,
+    conversation: String,
+    body: String,
+    failed: bool,
+}
+
 #[component]
 pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let chat: Arc<_> = chat.0;
@@ -44,6 +55,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let mut thread = use_signal(|| Load::<Thread>::Loading);
     // Which read is the current one: a later one makes the earlier ones' answers stale.
     let mut reading = use_signal(|| 0_u32);
+    // What is written in each conversation, not sent yet.
+    let mut drafts = use_signal(HashMap::<String, String>::new);
+    let mut outgoing = use_signal(Vec::<Outgoing>::new);
+    let mut next_key = use_signal(|| 0_u32);
 
     let open = use_callback({
         let chat = chat.clone();
@@ -116,6 +131,55 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                     (Err(_), None) => thread.set(Load::Failed),
                 }
             });
+        }
+    });
+
+    // Sends a message: shown on its way at once, the draft emptied, then put in
+    // the thread as Timu kept it; one that did not go waits to be taken back.
+    let send = use_callback({
+        let chat = chat.clone();
+        move |(conversation, body, mentions): (String, String, Vec<String>)| {
+            let key = next_key();
+            next_key.set(key + 1);
+            outgoing.write().push(Outgoing {
+                key,
+                conversation: conversation.clone(),
+                body: body.clone(),
+                failed: false,
+            });
+            drafts.write().remove(&conversation);
+            let chat = chat.clone();
+            spawn(async move {
+                let asked = conversation.clone();
+                match off_thread(move || chat.send(&asked, &body, &mentions)).await {
+                    Ok(message) => {
+                        outgoing.write().retain(|it| it.key != key);
+                        if let Load::Ready(shown) = &mut *thread.write()
+                            && shown.conversation == conversation
+                            && !shown.messages.iter().any(|it| it.id == message.id)
+                        {
+                            shown.messages.push(message);
+                        }
+                    }
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {
+                        if let Some(it) = outgoing.write().iter_mut().find(|it| it.key == key) {
+                            it.failed = true;
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    // Puts a message that did not go back in its conversation's empty field.
+    let restore = use_callback(move |key: u32| {
+        let Some(failed) = outgoing().into_iter().find(|it| it.key == key) else { return };
+        let mut drafts = drafts.write();
+        let draft = drafts.entry(failed.conversation).or_default();
+        if draft.trim().is_empty() {
+            *draft = failed.body;
+            outgoing.write().retain(|it| it.key != key);
         }
     });
 
@@ -241,11 +305,80 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             }
                         }
                         Messages { messages: shown.messages.clone(), me: it.me.clone(), people: it.people.clone() }
+                        Pending {
+                            outgoing: outgoing().into_iter().filter(|it| it.conversation == shown.conversation).collect::<Vec<_>>(),
+                            author: it.people.name(&it.me).to_owned(),
+                            draft_empty: drafts().get(&shown.conversation).is_none_or(|draft| draft.trim().is_empty()),
+                            on_restore: move |key| restore.call(key),
+                        }
                     },
                 }
                 }
             }
+            if let (Some(it), Some(conversation)) = (&ready, &current) {
+                Composer {
+                    key: "{conversation.id}",
+                    draft: drafts().get(&conversation.id).cloned().unwrap_or_default(),
+                    placeholder: placeholder(t, conversation, &it.me, &it.people),
+                    on_input: {
+                        let id = conversation.id.clone();
+                        move |text| {
+                            drafts.write().insert(id.clone(), text);
+                        }
+                    },
+                    on_send: {
+                        let (id, members, people) = (conversation.id.clone(), conversation.members.clone(), it.people.clone());
+                        move |body: String| {
+                            let mentions = people.mentioned(&body, &members);
+                            send.call((id.clone(), body, mentions));
+                        }
+                    },
+                }
+            }
         }
+    }
+}
+
+/// The person's messages on their way to Timu, under the thread; one that did
+/// not go can be taken back into the empty field.
+#[component]
+fn Pending(outgoing: Vec<Outgoing>, author: String, draft_empty: bool, on_restore: EventHandler<u32>) -> Element {
+    let t = use_context::<Lang>().texts();
+    if outgoing.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        ol { class: "messages pending",
+            for message in outgoing.iter() {
+                li { key: "{message.key}", class: "pending-message", "data-pending": "{message.key}",
+                    strong { class: "message-author", {author.clone()} }
+                    p { class: "message-body", {message.body.clone()} }
+                    span { class: "send-status", role: "status",
+                        if message.failed { {t.send_failed} } else { {t.sending} }
+                    }
+                    if message.failed {
+                        button {
+                            class: "restore-draft",
+                            "data-action": "restore-draft",
+                            disabled: !draft_empty,
+                            onclick: {
+                                let key = message.key;
+                                move |_| on_restore.call(key)
+                            },
+                            {t.restore_draft}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the field suggests: to write to the others, or in the channel.
+fn placeholder(t: &Texts, conversation: &Conversation, me: &str, people: &People) -> String {
+    match &conversation.name {
+        Some(name) => (t.write_in_channel)(name),
+        None => (t.write_to)(&conversation.title(me, people)),
     }
 }
 
