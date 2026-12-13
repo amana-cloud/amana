@@ -942,9 +942,8 @@ mod tests {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
         amana_database::migrate(&db).await.unwrap();
         let app = app_named(db.clone(), "first.test");
-        let (waiter, sender) = ("d4e5f6a7-1111-4f4f-8a8a-000000000001", "d4e5f6a7-2222-4f4f-8a8a-000000000002");
+        let waiter = "d4e5f6a7-1111-4f4f-8a8a-000000000001";
         let (_, yan_secret) = enroll_with_keys(&app, "yan", waiter, 1).await;
-        enroll_with_keys(&app, "zoe", sender, 1).await;
         let sync = format!("/devices/{waiter}/sync");
         let as_waiter = Some((waiter, yan_secret.as_str()));
         let mut since = request_as(&app, "GET", &sync, "yan", as_waiter, Value::Null).await.1["next_batch"]
@@ -965,18 +964,19 @@ mod tests {
             since = waiting.await.unwrap().1["next_batch"].as_str().unwrap().to_owned();
         };
         DISABLED.lock().unwrap().insert("yan".to_owned());
-        // A message comes in meanwhile, sent before the others heard: it wakes the device.
-        sqlx::query(
-            "INSERT INTO to_device (subject, device_id, position, sender, sender_device, type, content)
-             VALUES ('yan', $1, 1, '@x:first.test', $2, 'm.room_key', '{\"key\": 1}')",
-        )
-        .bind(Uuid::parse_str(waiter).unwrap())
-        .bind(Uuid::parse_str(sender).unwrap())
-        .execute(&db)
-        .await
-        .unwrap();
-        sqlx::query("SELECT pg_notify($1, '')").bind(to_device::CHANNEL).execute(&db).await.unwrap();
+        // Woken again and again, with nothing for it: once it waits, a wake ends its wait. Waking it
+        // with a message instead could hand the message over before it waited.
+        let waking = tokio::spawn({
+            let db = db.clone();
+            async move {
+                loop {
+                    sqlx::query("SELECT pg_notify($1, '')").bind(to_device::CHANNEL).execute(&db).await.unwrap();
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
+        });
         let (status, got) = tokio::time::timeout(std::time::Duration::from_secs(10), waiting).await.unwrap().unwrap();
+        waking.abort();
         assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
     }
 
