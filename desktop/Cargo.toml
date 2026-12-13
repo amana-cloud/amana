@@ -13,6 +13,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+base64 = "0.23"
 # Dioxus and Blitz are pinned: Dioxus Native requires these exact versions,
 # and their APIs still change between pre-releases.
 dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"] }
@@ -37,18 +38,45 @@ blitz-dom = "=0.3.0-beta.6"
 blitz-paint = "=0.3.0-beta.6"
 blitz-traits = "=0.3.0-beta.6"
 dioxus-native-dom = "=0.8.0-alpha.4"
+# The system's configuration folder, where the last server is kept.
+dirs = "6"
 env_logger = "0.11"
+# The answer of work done on another thread, awaited by the interface.
+futures-channel = "0.3"
+getrandom = "0.4"
+# The session token, in the system's secret store (Keychain, Credential Manager, Secret Service).
+keyring = "4"
+# The keys Blitz's events name, to press them in tests.
+keyboard-types = "0.8"
 log = "0.4"
 # Blitz's text engine, to add Onest to the system's fonts.
 parley = "=0.13.0"
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 # The system's language, which the app speaks if it can.
 sys-locale = "0.3"
 # Blocking HTTP, on threads of its own: the app needs no async runtime.
 ureq = { version = "3", features = ["json"] }
 url = "2"
+webbrowser = "1"
+
+# Blitz 0.3.0-beta.6 with two fixes not yet released, every crate of its
+# repository taken from the same commit so that their types stay one:
+# - password inputs mask their value (DioxusLabs/blitz#1943);
+# - a form control dropped in the batch of mutations that made it no longer
+#   panics when the batch is flushed (DioxusLabs/blitz#1944).
+# Back to crates.io once a release has both.
+[patch.crates-io]
+accesskit_xplat = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+blitz-dom = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+blitz-html = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+blitz-paint = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+blitz-shell = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+blitz-traits = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+debug_timer = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+stylo_taffy = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
 
 # Style, layout and painting are far too slow unoptimized, even while
 # developing: optimize dependencies in debug builds too.

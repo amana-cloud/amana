@@ -46,6 +46,10 @@ impl Server {
     pub fn new(origin: &str) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(10)))
+            // An answer that never comes must not hold the app: the event stream lifts it.
+            .timeout_global(Some(Duration::from_secs(30)))
+            // Not followed: a redirect could take the token elsewhere, or to plain HTTP.
+            .max_redirects(0)
             // An error status is an answer to read, not a failure of the call.
             .http_status_as_error(false)
             .build()

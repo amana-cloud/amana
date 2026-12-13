@@ -269,17 +269,9 @@ mod stack {
 
     const ORIGIN: &str = "http://127.0.0.1:5317";
 
+    /// A session token of the sync service, as the app gets one.
     fn token(instance: &Instance, username: &str) -> String {
-        let mut response = ureq::post(format!("{}/protocol/openid-connect/token", instance.issuer))
-            .send_form([
-                ("grant_type", "password"),
-                ("client_id", instance.client_id.as_str()),
-                ("username", username),
-                ("password", "amana-dev"),
-            ])
-            .expect("the development provider answers");
-        let body: serde_json::Value = response.body_mut().read_json().unwrap();
-        body["access_token"].as_str().expect("an access token").to_owned()
+        crate::core::auth::sign_in_with_password(instance, username, "amana-dev").expect("signed in")
     }
 
     #[test]

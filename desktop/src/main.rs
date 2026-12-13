@@ -8,6 +8,7 @@
 mod app;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use amana_desktop::ui::fonts;
 use amana_desktop::ui::headless::Headless;
@@ -16,21 +17,30 @@ use anyhow::{Context, Result, bail};
 use dioxus::prelude::VirtualDom;
 use dioxus_native::{Config, LogicalSize, WindowAttributes};
 
-use app::Start;
 use app::i18n::Lang;
+use app::{Account, Live, Offline, Start};
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let (start, capture) = arguments(std::env::args().skip(1))?;
     if let Some(path) = capture {
-        let vdom = VirtualDom::new(app::root).with_root_context(start);
+        // A capture shows the app as it opens before anyone signs in.
+        let account: Arc<dyn Account> = Arc::new(Offline);
+        let vdom = VirtualDom::new(app::root).with_root_context(start).with_root_context(account);
         let mut window = Headless::new(vdom, 1200, 800, 2.0, fonts::system_and_shipped());
+        // Opening asks for the kept session off the interface's thread.
+        window.wait_until(|window| !window.exists(".starting"));
         return window.save_png(&path);
     }
     let config = Config::new().with_font_ctx(fonts::system_and_shipped()).with_window_attributes(
         WindowAttributes::default().with_title("Amana").with_surface_size(LogicalSize::new(1200.0, 800.0)),
     );
-    dioxus_native::launch_cfg(app::root, vec![Box::new(move || Box::new(start))], vec![Box::new(config)]);
+    let account: Arc<dyn Account> = Arc::new(Live::new(start.lang));
+    dioxus_native::launch_cfg(
+        app::root,
+        vec![Box::new(move || Box::new(start)), Box::new(move || Box::new(account.clone()))],
+        vec![Box::new(config)],
+    );
     Ok(())
 }
 

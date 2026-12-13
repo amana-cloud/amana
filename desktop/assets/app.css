@@ -139,3 +139,109 @@ body {
   padding: var(--base-size-20);
   color: var(--fgColor-muted);
 }
+
+/* Opening: the kept session is being renewed. */
+.starting {
+  align-items: center;
+  justify-content: center;
+}
+
+.starting-text {
+  color: var(--fgColor-muted);
+}
+
+/* Signing in: the server's address, then the provider's page in the browser. */
+.sign-in {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: var(--base-size-24);
+}
+
+.sign-in-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-12);
+  width: 100%;
+  max-width: calc(var(--base-size-40) * 10);
+  padding: var(--base-size-32);
+  background: var(--bgColor-default);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  box-shadow: var(--shadow-resting-small);
+}
+
+.sign-in-title {
+  margin: 0;
+  font-size: var(--text-title-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.sign-in-intro,
+.sign-in-waiting {
+  margin: 0;
+  color: var(--fgColor-muted);
+}
+
+.sign-in-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-4);
+  font-weight: var(--base-text-weight-semibold);
+}
+.sign-in-field {
+  height: var(--control-medium-size);
+  font-weight: normal;
+  padding: 0 var(--control-paddingInline-normal);
+  border: 1px solid var(--control-borderColor-rest);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+}
+
+.sign-in-field:focus {
+  outline: 2px solid var(--focus-outlineColor);
+  outline-offset: -1px;
+}
+
+.sign-in-error {
+  margin: 0;
+  color: var(--fgColor-danger);
+}
+
+.sign-in-button {
+  height: var(--control-medium-size);
+  border: 0;
+  border-radius: var(--borderRadius-medium);
+  background: var(--button-primary-bgColor-rest);
+  color: var(--button-primary-fgColor-rest);
+  font: inherit;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.sign-in-button:hover {
+  background: var(--button-primary-bgColor-hover);
+}
+
+.sign-in-button:disabled {
+  opacity: 0.5;
+}
+
+.sign-in-button.secondary {
+  background: transparent;
+  border: 1px solid var(--borderColor-default);
+  color: var(--fgColor-default);
+}
+.sign-in-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fgColor-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.sign-in-link:hover {
+  text-decoration: underline;
+}

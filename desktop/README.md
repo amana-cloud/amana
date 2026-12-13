@@ -20,6 +20,15 @@ License 1.1), and draws with the system's fonts what Onest lacks.
 Dioxus Native is built without its network feature: nothing a page points to
 is fetched.
 
+The app talks to the Amana server alone, never to the identity provider. It
+asks for the server first, which says how it signs people in, then signs in
+through the server's sync service (`/api/auth`, see `docs/security.md`): with
+the username and password typed in the app where the server takes them, or
+on the provider's page in the system's browser, back on a loopback port. It
+keeps the session token the service gives in the system's secret store
+(Keychain, Credential Manager or Secret Service), and the server it signed in
+to in the system's configuration folder.
+
 The app speaks English and French, as the web and mobile apps: the system's
 language chooses, English otherwise. Every text it shows is in
 `src/app/i18n.rs`, in both.

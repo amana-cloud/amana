@@ -2,7 +2,10 @@
 //! talks to, the session, and its APIs. Nothing here depends on how it is
 //! shown; calls block, and the app makes them off its interface's thread.
 
+pub mod auth;
 pub mod events;
 pub mod http;
 pub mod instance;
+pub mod server;
+pub mod session;
 pub mod timu;

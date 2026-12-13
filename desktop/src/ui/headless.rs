@@ -5,6 +5,7 @@
 use std::io::BufWriter;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use anyrender::ImageRenderer;
@@ -12,11 +13,13 @@ use anyrender_vello_cpu::VelloCpuImageRenderer;
 use atomic_refcell::AtomicRefCell;
 use blitz_dom::{BaseDocument, Document, DocumentConfig, FontContext, NodeId};
 use blitz_traits::events::{
-    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
+    BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton, MouseEventButtons,
+    PointerCoords, PointerDetails, UiEvent,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 use dioxus::prelude::VirtualDom;
 use dioxus_native_dom::DioxusDocument;
+use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 
 pub struct Headless {
     doc: DioxusDocument,
@@ -106,6 +109,47 @@ impl Headless {
         }
         self.settle();
         Ok(())
+    }
+
+    /// Types `text` in the field `selector` names, after clicking it, as an
+    /// input method would commit it.
+    pub fn type_into(&mut self, selector: &str, text: &str) -> Result<()> {
+        self.click(selector)?;
+        self.doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Commit(text.to_owned())));
+        self.settle();
+        Ok(())
+    }
+
+    /// Presses and releases Enter in the focused element.
+    pub fn press_enter(&mut self) {
+        for state in [KeyState::Pressed, KeyState::Released] {
+            let event = BlitzKeyEvent {
+                key: Key::Named(NamedKey::Enter),
+                code: Code::Enter,
+                modifiers: Modifiers::empty(),
+                location: Location::Standard,
+                is_auto_repeating: false,
+                is_composing: false,
+                state,
+                text: None,
+            };
+            self.doc.handle_ui_event(if state.is_pressed() { UiEvent::KeyDown(event) } else { UiEvent::KeyUp(event) });
+        }
+        self.settle();
+    }
+
+    /// Lets the app run until `done` says so, for two seconds at most: work
+    /// it does on other threads wakes it up when it ends. Whether it ended.
+    pub fn wait_until(&mut self, done: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !done(self) {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            self.settle();
+        }
+        true
     }
 
     /// The app painted: RGBA, alpha premultiplied, row after row.

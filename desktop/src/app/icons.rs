@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    LogOut,
     MessagesSquare,
     Moon,
     Sun,
@@ -27,6 +28,11 @@ pub fn Svg(icon: Icon) -> Element {
             stroke_linejoin: "round",
             "aria-hidden": "true",
             match icon {
+                Icon::LogOut => rsx! {
+                    path { d: "m16 17 5-5-5-5" }
+                    path { d: "M21 12H9" }
+                    path { d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" }
+                },
                 Icon::MessagesSquare => rsx! {
                     path { d: "M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" }
                     path { d: "M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" }
