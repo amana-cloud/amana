@@ -46,6 +46,7 @@ import {
 } from './api';
 import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
+import { CustomEmojiFeed } from './customEmoji';
 import type { Mentionable } from './mentions';
 import { PersonAvatar as Avatar, type TimuContact } from './PersonAvatar';
 import { PresenceContext, PresenceFeed, usePresence } from './presence';
@@ -112,7 +113,9 @@ export default function TimuApp(props: Props) {
   return (
     <QueryClientProvider client={client}>
       <PresenceFeed api={props.source.timu}>
-        <Chat {...props} />
+        <CustomEmojiFeed api={props.source.timu}>
+          <Chat {...props} />
+        </CustomEmojiFeed>
       </PresenceFeed>
     </QueryClientProvider>
   );

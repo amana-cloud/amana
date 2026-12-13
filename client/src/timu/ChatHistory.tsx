@@ -42,6 +42,7 @@ import {
   type TimuApi,
   UploadError,
 } from './api';
+import { EmojiText } from './customEmoji';
 import { EmojiPicker } from './EmojiPicker';
 import { type Edit, fence, prefix, wrap } from './format';
 import { Markup } from './Markup';
@@ -693,7 +694,9 @@ export function ChatHistory({
                                 title={reactedBy(reaction)}
                                 onClick={() => toggle(m.id, reaction.emoji, mine)}
                               >
-                                <span aria-hidden="true">{reaction.emoji}</span>
+                                <span aria-hidden="true">
+                                  <EmojiText emoji={reaction.emoji} size={16} />
+                                </span>
                                 <span aria-hidden="true">{reaction.subjects.length}</span>
                               </button>
                             );

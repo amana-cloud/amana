@@ -626,6 +626,23 @@ async fn conversations_are_private_to_their_members() {
     assert!(presence_of("paul", "lea").await.unwrap().get("status").is_none());
     let empty = json!({"emoji":"","text":"","until_ms":null});
     assert_eq!(request(&app, "PUT", "/timu/me/status", "lea", empty).await.0, StatusCode::BAD_REQUEST);
+    // The organization's own emojis: anyone adds one under a free name; its author or an administrator takes it off.
+    let (status, added) = upload(&app, "/timu/emoji?name=shipit", "lea", "image/png", b"\x89PNG").await;
+    assert_eq!((status, &added["name"]), (StatusCode::CREATED, &json!("shipit")));
+    assert_eq!(upload(&app, "/timu/emoji?name=shipit", "paul", "image/png", b"\x89PNG").await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        upload(&app, "/timu/emoji?name=Ship%20it", "paul", "image/png", b"\x89PNG").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(upload(&app, "/timu/emoji?name=texte", "paul", "text/plain", b"x").await.0, StatusCode::BAD_REQUEST);
+    let listed = request(&app, "GET", "/timu/emoji", "paul", Value::Null).await.1;
+    assert_eq!(listed, json!([{"name":"shipit","uploader_subject":"lea"}]));
+    let (status, headers, body) = download(&app, "/timu/emoji/shipit", "paul").await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, &b"\x89PNG"[..]));
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(request(&app, "DELETE", "/timu/emoji/shipit", "paul", Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "DELETE", "/timu/emoji/shipit", "root", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(download(&app, "/timu/emoji/shipit", "paul").await.0, StatusCode::NOT_FOUND);
     // Its author changes a message, which shows as edited; nobody else changes it.
     let said_path = format!("{team_messages}/{}", said["id"].as_str().unwrap());
     let (status, fixed) = request(&app, "PATCH", &said_path, "lea", json!({"body":"Bonjour à toute l'équipe"})).await;

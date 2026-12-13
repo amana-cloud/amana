@@ -7,6 +7,7 @@ import { Action, Avatar, errorText, Icon, Loading, useLoad } from '../shared/ui'
 import { ConversationView } from './ConversationView';
 import { CallScreen } from './call/CallScreen';
 import { IncomingCall } from './call/IncomingCall';
+import { CustomEmojiFeed } from './customEmoji';
 import { StatusScreen } from './StatusScreen';
 import {
   type Admission,
@@ -40,7 +41,11 @@ export function TimuScreen({ session }: { session: Session }) {
   if (!source.value) {
     return <Loading {...source} />;
   }
-  return <Chat source={source.value} />;
+  return (
+    <CustomEmojiFeed source={source.value}>
+      <Chat source={source.value} />
+    </CustomEmojiFeed>
+  );
 }
 
 /** How often the app says the person is around, and reads who else is. */

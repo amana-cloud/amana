@@ -1321,3 +1321,10 @@
 .timu-emoji-grid button:focus-visible {
   background: var(--bgColor-muted);
 }
+
+/* One of the organization's own emojis, inline with the text around it. */
+.timu-custom-emoji {
+  display: inline-block;
+  vertical-align: text-bottom;
+  object-fit: contain;
+}

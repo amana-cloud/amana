@@ -55,3 +55,9 @@ test('blocks: paragraphs, code, quotes and lists', () => {
 test('the plain text is what shows once the marks are read', () => {
   assert.equal(plain('**Important** : voir `README`\n- un'), 'Important : voir README\nun');
 });
+
+test('the organization’s own emojis are named between colons, a time is not', () => {
+  assert.deepEqual(inline('Bravo :shipit: !'), [text('Bravo '), { kind: 'custom', name: 'shipit' }, text(' !')]);
+  assert.deepEqual(inline('à 10:30:00'), [text('à 10:30:00')]);
+  assert.equal(plain('**Go** :shipit:'), 'Go :shipit:');
+});

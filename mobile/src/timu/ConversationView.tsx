@@ -18,6 +18,7 @@ import { c, themed } from '../shared/theme';
 import { Action, Avatar, errorText, Icon, IconButton } from '../shared/ui';
 import { ChannelDetails } from './ChannelDetails';
 import { callsSupported } from './call/platform';
+import { EmojiText } from './customEmoji';
 import { EmojiPicker } from './EmojiPicker';
 import { Hearing } from './Hearing';
 import { plain as plainText } from './markup';
@@ -750,7 +751,7 @@ function MessageRow({
                     onPress={() => toggle?.(r.emoji, mine)}
                     style={[styles.reaction, mine && { borderColor: c.accent, backgroundColor: c.accentSoft }]}
                   >
-                    <Text style={{ fontSize: 14 }}>{r.emoji}</Text>
+                    <EmojiText emoji={r.emoji} size={16} />
                     <Text style={[styles.time, { fontWeight: '700', color: mine ? c.accent : c.soft }]}>
                       {r.subjects.length}
                     </Text>

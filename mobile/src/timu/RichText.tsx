@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
 import { c, themed } from '../shared/theme';
+import { EmojiText } from './customEmoji';
 import { type Block, type Inline, parse } from './markup';
 
 const MONO = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
@@ -91,6 +92,8 @@ function inlineOf(item: Inline, key: number): ReactNode {
           {item.text}
         </Text>
       );
+    case 'custom':
+      return <EmojiText key={key} emoji={`:${item.name}:`} />;
     case 'link':
       return (
         <Text

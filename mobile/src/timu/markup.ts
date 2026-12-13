@@ -1,7 +1,8 @@
 /**
  * The formatting a Timu message carries, as people type it (Markdown's most common marks):
  * **bold**, *italic* or _italic_, ~~struck~~, `code`, ``` blocks of code ```, > quotes, and lists
- * started with "- " or "1. ". Web addresses become links. Nothing else is read as markup: the
+ * started with "- " or "1. ". Web addresses become links, and :name: the organization's own emojis.
+ * Nothing else is read as markup: the
  * text is never taken for HTML.
  *
  * The same file is in client/src/timu/markup.ts: change both.
@@ -11,7 +12,9 @@ export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'bold' | 'italic' | 'strike'; children: Inline[] }
   | { kind: 'code'; text: string }
-  | { kind: 'link'; text: string; href: string };
+  | { kind: 'link'; text: string; href: string }
+  /** One of the organization's own emojis, by its name; shown as text when there is none by that name. */
+  | { kind: 'custom'; name: string };
 
 export type Block =
   /** Lines of text, kept as they were broken. */
@@ -154,22 +157,39 @@ function emphasis(text: string): Inline[] {
     }
   }
   if (!first) {
-    return [{ kind: 'text', text }];
+    return customs(text);
   }
   const { kind, match } = first;
   const before = text.slice(0, match.index);
   const after = text.slice(match.index + match[0].length);
-  return [
-    ...(before ? [{ kind: 'text' as const, text: before }] : []),
-    { kind, children: emphasis(match[1]) },
-    ...emphasis(after),
-  ];
+  return [...customs(before), { kind, children: emphasis(match[1]) }, ...emphasis(after)];
+}
+
+/** The organization's own emojis in a text, named between colons, apart from the words around (not 10:30:00). */
+const CUSTOM = /(?<![\p{L}\p{N}:]):([a-z0-9_+-]{1,32}):(?![\p{L}\p{N}:])/gu;
+
+function customs(text: string): Inline[] {
+  const out: Inline[] = [];
+  let last = 0;
+  for (const match of text.matchAll(CUSTOM)) {
+    if (match.index > last) {
+      out.push({ kind: 'text', text: text.slice(last, match.index) });
+    }
+    out.push({ kind: 'custom', name: match[1] });
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) {
+    out.push({ kind: 'text', text: text.slice(last) });
+  }
+  return out;
 }
 
 /** The text a message shows once its marks are read: for excerpts, notifications and search. */
 export function plain(body: string): string {
   const flat = (items: Inline[]): string =>
-    items.map((item) => ('children' in item ? flat(item.children) : item.text)).join('');
+    items
+      .map((item) => ('children' in item ? flat(item.children) : item.kind === 'custom' ? `:${item.name}:` : item.text))
+      .join('');
   const block = (b: Block): string =>
     b.kind === 'paragraph'
       ? b.lines.map(flat).join('\n')
