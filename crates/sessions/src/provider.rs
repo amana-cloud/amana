@@ -182,6 +182,19 @@ impl Provider {
         Ok(tokens(answer, None, now))
     }
 
+    /// The tokens for a person's username and password (the password grant, RFC 6749 §4.3): this
+    /// service signs them in as its own client. Refused, with the provider's error code and
+    /// description, for the rules to tell why.
+    pub fn password(&self, username: &str, password: &str, now: i64) -> Result<Tokens, (Failure, String)> {
+        let answer = self.exchange(&[
+            ("grant_type", "password"),
+            ("username", username),
+            ("password", password),
+            ("scope", SCOPE),
+        ])?;
+        Ok(tokens(answer, None, now))
+    }
+
     /// New tokens for a session. The provider may keep the refresh token, or the ID token, without
     /// sending them again.
     pub fn refresh(&self, previous: &Tokens, now: i64) -> Result<Tokens, Failure> {
@@ -209,28 +222,40 @@ impl Provider {
     }
 
     fn token(&self, fields: &[(&str, &str)]) -> Result<Answer, Failure> {
+        self.exchange(fields).map_err(|(failure, _)| failure)
+    }
+
+    /// A request to the token endpoint; refused, with the error's description too.
+    fn exchange(&self, fields: &[(&str, &str)]) -> Result<Answer, (Failure, String)> {
+        let unexplained = |failure| (failure, String::new());
         let client = [("client_id", self.client_id.as_str()), ("client_secret", self.client_secret.as_str())];
         let mut response = self
             .agent
             .post(format!("{}/protocol/openid-connect/token", self.internal))
             .send_form(fields.iter().copied().chain(client))
-            .map_err(failed)?;
+            .map_err(|error| unexplained(failed(error)))?;
         match response.status().as_u16() {
             // Answered, but unreadable: the provider did grant, so the tokens are lost.
-            200..=299 => response.body_mut().read_json().map_err(|error| Failure::Ambiguous(error.to_string())),
+            200..=299 => {
+                response.body_mut().read_json().map_err(|error| unexplained(Failure::Ambiguous(error.to_string())))
+            }
             // RFC 6749 §5.2: the grant is spent, or the client was refused.
             400 | 401 => {
                 #[derive(Deserialize, Default)]
                 struct Refusal {
                     #[serde(default)]
                     error: String,
+                    #[serde(default)]
+                    error_description: String,
                 }
                 let refusal: Refusal = response.body_mut().read_json().unwrap_or_default();
-                Err(Failure::Refused(refusal.error))
+                Err((Failure::Refused(refusal.error), refusal.error_description))
             }
             // A gateway between: the provider may have granted, its answer lost on the way.
-            status @ (502 | 504) => Err(Failure::Ambiguous(format!("the token endpoint answered {status}"))),
-            status => Err(Failure::Unavailable(format!("the token endpoint answered {status}"))),
+            status @ (502 | 504) => {
+                Err(unexplained(Failure::Ambiguous(format!("the token endpoint answered {status}"))))
+            }
+            status => Err(unexplained(Failure::Unavailable(format!("the token endpoint answered {status}")))),
         }
     }
 }

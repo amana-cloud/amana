@@ -8,6 +8,8 @@
 //!   POST /api/auth/consent         the person allows an installed app, or not (consent, answer)
 //!   POST /api/auth/token           the app claims its session token
 //!                                  (grant_type=authorization_code, code, code_verifier, redirect_uri)
+//!   POST /api/auth/password        an installed app signs in on its own screen, for its session
+//!                                  token (username, password, app=desktop|mobile)
 //!   GET  /api/auth/session         who the session is
 //!   POST /api/auth/logout          ends the session: { endSession } to end the provider's too
 //!
@@ -29,8 +31,8 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rules;
-use crate::service::{Back, Callback, Client, Refused, Sessions};
+use crate::rules::{self, Kind, PasswordRefusal};
+use crate::service::{Back, Callback, Client, PasswordRefused, Refused, Sessions};
 
 /// Says who holds an access token, as the API sees them: their claims, or the status and error
 /// the API answers with (a disabled person, a provider that does not answer).
@@ -66,6 +68,7 @@ impl Auth {
             .route("/callback", get(callback))
             .route("/consent", post(consent))
             .route("/token", post(token))
+            .route("/password", post(password))
             .route("/session", get(session))
             .route("/logout", post(logout))
             .with_state(self.clone())
@@ -225,6 +228,52 @@ async fn token(
         ),
         Err(Refused::Invalid) => oauth_error(StatusCode::BAD_REQUEST, "invalid_grant"),
         Err(_) => oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+struct Credentials {
+    username: String,
+    password: String,
+    /// The installed app signing in: `desktop` or `mobile`.
+    app: String,
+}
+
+/// An installed app signs a person in on its own screen: their username and password, for a
+/// session token, answered as the token endpoint answers (RFC 6749 §5). `interaction_required`
+/// and `unsupported_grant_type` send the person to the provider's page, through `/authorize`.
+async fn password(
+    State(auth): State<Auth>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    credentials: Result<Form<Credentials>, FormRejection>,
+) -> Response {
+    if !auth.limits.password.allow(auth.client_ip(&headers, peer)) {
+        return oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down");
+    }
+    let Ok(Form(credentials)) = credentials else { return oauth_error(StatusCode::BAD_REQUEST, "invalid_request") };
+    let kind = match credentials.app.as_str() {
+        "desktop" => Kind::Desktop,
+        "mobile" => Kind::Mobile,
+        _ => return oauth_error(StatusCode::BAD_REQUEST, "invalid_request"),
+    };
+    let signed = auth.sessions.sign_in_with_password(&credentials.username, &credentials.password, kind, now()).await;
+    match signed {
+        Ok((handle, expires_at)) => no_store(
+            StatusCode::OK,
+            json!({ "access_token": handle, "token_type": "Bearer", "expires_in": expires_at - now() }),
+        ),
+        Err(PasswordRefused::Person(PasswordRefusal::Wrong)) => oauth_error(StatusCode::BAD_REQUEST, "invalid_grant"),
+        Err(PasswordRefused::Person(PasswordRefusal::Disabled)) => {
+            oauth_error(StatusCode::BAD_REQUEST, "account_disabled")
+        }
+        Err(PasswordRefused::Person(PasswordRefusal::NotReady)) => {
+            oauth_error(StatusCode::BAD_REQUEST, "interaction_required")
+        }
+        Err(PasswordRefused::Person(PasswordRefusal::NotOffered) | PasswordRefused::NotOffered) => {
+            oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type")
+        }
+        Err(PasswordRefused::Unavailable) => oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"),
     }
 }
 
@@ -413,12 +462,14 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
-/// Requests a client may make in a minute, on the routes that start, finish and claim sign-ins.
+/// Requests a client may make in a minute, on the routes that start, finish and claim sign-ins,
+/// and that take a password: few there, as each is a guess.
 #[derive(Default)]
 struct Limits {
     start: Limit<30>,
     back: Limit<30>,
     claim: Limit<30>,
+    password: Limit<10>,
 }
 
 /// At most `N` requests a minute per address, and `N * 50` in all.

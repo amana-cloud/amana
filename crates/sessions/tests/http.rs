@@ -210,6 +210,49 @@ async fn a_sign_in_goes_nowhere_but_amana_or_a_loopback_port() {
 
 #[tokio::test]
 #[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn an_installed_app_signs_in_with_a_password_as_oauth_answers() {
+    let app = app().await;
+    let password = |body: &'static str| send(&app, "POST", "/api/auth/password", &[], body);
+
+    let signed = password("username=camille&password=right&app=desktop").await;
+    assert_eq!(signed.status(), StatusCode::OK);
+    assert_eq!(signed.headers()[header::CACHE_CONTROL], "no-store");
+    let body: serde_json::Value = serde_json::from_str(&text(signed).await).unwrap();
+    assert_eq!(body["token_type"], "Bearer");
+    let handle = body["access_token"].as_str().unwrap().to_owned();
+    // The routes behind get the provider's token for it.
+    let echoed = text(get_(&app, "/api/echo", &[("authorization", &format!("Bearer {handle}"))]).await).await;
+    assert_eq!(generation(echoed.strip_prefix("Bearer ").unwrap()), 0);
+
+    let error = |response: Response| async move {
+        let status = response.status();
+        let body: serde_json::Value = serde_json::from_str(&text(response).await).unwrap();
+        (status, body["error"].as_str().unwrap().to_owned())
+    };
+    let bad = |code: &str| (StatusCode::BAD_REQUEST, code.to_owned());
+    assert_eq!(error(password("username=camille&password=wrong&app=mobile").await).await, bad("invalid_grant"));
+    assert_eq!(error(password("username=temporary&password=x&app=mobile").await).await, bad("interaction_required"));
+    assert_eq!(error(password("username=disabled&password=x&app=mobile").await).await, bad("account_disabled"));
+    // The web app signs in on the provider's page; an app must say which it is.
+    assert_eq!(error(password("username=camille&password=right&app=web").await).await, bad("invalid_request"));
+    assert_eq!(error(password("username=camille&password=right").await).await, bad("invalid_request"));
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn passwords_are_guessed_ten_times_a_minute_at_most() {
+    let app = app().await;
+    for _ in 0..10 {
+        let response =
+            send(&app, "POST", "/api/auth/password", &[], "username=camille&password=wrong&app=mobile").await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let response = send(&app, "POST", "/api/auth/password", &[], "username=camille&password=right&app=mobile").await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
 async fn the_token_endpoint_answers_as_oauth_says() {
     let app = app().await;
     let malformed = send(&app, "POST", "/api/auth/token", &[], "grant_type=authorization_code").await;

@@ -80,9 +80,67 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |differ, (x, y)| differ | (x ^ y)) == 0
 }
 
+/// Why the provider refused a password, as the app tells the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordRefusal {
+    /// The username or the password is wrong.
+    Wrong,
+    /// The account is disabled, or locked for a while after too many attempts.
+    Disabled,
+    /// The account needs a step only the provider's page offers: a temporary password to change,
+    /// a second factor to set up or give.
+    NotReady,
+    /// The provider does not take passwords from this service: signing in goes through its page.
+    NotOffered,
+}
+
+/// What the provider's refusal of the password grant means, from its OAuth error code and
+/// description (RFC 6749 §5.2); none when the refusal is about this service, not the person.
+/// issuerd and Keycloak word the account's state alike.
+pub fn password_refusal(code: &str, description: &str) -> Option<PasswordRefusal> {
+    let description = description.to_ascii_lowercase();
+    match code {
+        "invalid_grant" if description.contains("not fully set up") => Some(PasswordRefusal::NotReady),
+        "invalid_grant" if description.contains("disabled") => Some(PasswordRefusal::Disabled),
+        "invalid_grant" => Some(PasswordRefusal::Wrong),
+        "unauthorized_client" | "unsupported_grant_type" => Some(PasswordRefusal::NotOffered),
+        _ => None,
+    }
+}
+
+/// A username and a password the provider may be asked about: not empty, and of a sane size.
+pub fn is_credentials(username: &str, password: &str) -> bool {
+    !username.trim().is_empty() && username.len() <= 255 && !password.is_empty() && password.len() <= 1024
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_why_the_provider_refused_a_password() {
+        use PasswordRefusal::*;
+        assert_eq!(password_refusal("invalid_grant", "Invalid user credentials"), Some(Wrong));
+        assert_eq!(password_refusal("invalid_grant", ""), Some(Wrong));
+        assert_eq!(password_refusal("invalid_grant", "Account disabled"), Some(Disabled));
+        assert_eq!(password_refusal("invalid_grant", "Account temporarily disabled"), Some(Disabled));
+        assert_eq!(password_refusal("invalid_grant", "Account is not fully set up"), Some(NotReady));
+        assert_eq!(password_refusal("unauthorized_client", ""), Some(NotOffered));
+        assert_eq!(password_refusal("unsupported_grant_type", ""), Some(NotOffered));
+        // This service's own fault: not the person's.
+        assert_eq!(password_refusal("invalid_client", ""), None);
+        assert_eq!(password_refusal("invalid_scope", ""), None);
+    }
+
+    #[test]
+    fn asks_the_provider_only_about_sane_credentials() {
+        assert!(is_credentials("camille", "secret"));
+        assert!(!is_credentials("", "secret"));
+        assert!(!is_credentials("  ", "secret"));
+        assert!(!is_credentials("camille", ""));
+        assert!(!is_credentials(&"a".repeat(256), "secret"));
+        assert!(!is_credentials("camille", &"a".repeat(1025)));
+    }
 
     const AMANA: &str = "https://amana.example.org/";
 
