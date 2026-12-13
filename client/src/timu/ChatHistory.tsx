@@ -6,7 +6,26 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { Archive, MessageSquareText, Paperclip, Pencil, Reply, Send, Smile, SmilePlus, Trash2, X } from 'lucide-react';
+import {
+  Archive,
+  Bold,
+  Code,
+  Italic,
+  List,
+  ListOrdered,
+  MessageSquareText,
+  Paperclip,
+  Pencil,
+  Reply,
+  Send,
+  Smile,
+  SmilePlus,
+  SquareCode,
+  Strikethrough,
+  TextQuote,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -21,6 +40,9 @@ import {
   type TimuApi,
   UploadError,
 } from './api';
+import { type Edit, fence, prefix, wrap } from './format';
+import { Markup } from './Markup';
+import { plain } from './markup';
 import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
 import { PersonAvatar as Avatar } from './PersonAvatar';
 import { useTyping } from './useTyping';
@@ -311,10 +333,64 @@ export function ChatHistory({
     <blockquote className="timu-quote">
       <strong>{t.timuInReplyTo(person(source.author_subject).name)}</strong>
       <span className="timu-quote-excerpt">
-        {source.deleted ? <em>{t.timuDeletedQuote}</em> : source.excerpt || t.timuAttachments}
+        {source.deleted ? <em>{t.timuDeletedQuote}</em> : plain(source.excerpt) || t.timuAttachments}
       </span>
     </blockquote>
   );
+  /** A plain piece of a message, its mentions standing out. */
+  const withMentions = (piece: string) =>
+    splitMentions(piece, people).map((part, i) =>
+      typeof part === 'string' ? (
+        part
+      ) : (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text.
+          key={i}
+          className={cx('timu-mention', part.person.id === me?.id && 'timu-mention-me')}
+          title={part.person.name}
+        >
+          {part.text}
+        </span>
+      ),
+    );
+  /** Applies a formatting button or shortcut to the composer's selection, and keeps it selected. */
+  const format = (apply: (text: string, start: number, end: number) => Edit) => {
+    const field = input.current;
+    if (!field) {
+      return;
+    }
+    const next = apply(field.value, field.selectionStart, field.selectionEnd);
+    setBody(next.text);
+    typing.change(next.text);
+    requestAnimationFrame(() => {
+      field.focus();
+      field.setSelectionRange(next.start, next.end);
+    });
+  };
+  const formats = [
+    { label: t.timuBold, icon: Bold, shortcut: 'B', apply: (x: string, a: number, b: number) => wrap(x, a, b, '**') },
+    {
+      label: t.timuItalic,
+      icon: Italic,
+      shortcut: 'I',
+      apply: (x: string, a: number, b: number) => wrap(x, a, b, '_'),
+    },
+    {
+      label: t.timuStrike,
+      icon: Strikethrough,
+      shortcut: '⇧X',
+      apply: (x: string, a: number, b: number) => wrap(x, a, b, '~~'),
+    },
+    { label: t.timuInlineCode, icon: Code, apply: (x: string, a: number, b: number) => wrap(x, a, b, '`') },
+    { label: t.timuBullets, icon: List, apply: (x: string, a: number, b: number) => prefix(x, a, b, 'bullet') },
+    {
+      label: t.timuNumbers,
+      icon: ListOrdered,
+      apply: (x: string, a: number, b: number) => prefix(x, a, b, 'numbered'),
+    },
+    { label: t.timuQuote, icon: TextQuote, apply: (x: string, a: number, b: number) => prefix(x, a, b, 'quote') },
+    { label: t.timuCodeBlock, icon: SquareCode, apply: fence },
+  ];
   const today = new Date().toDateString();
   return (
     <>
@@ -369,7 +445,6 @@ export function ChatHistory({
                 prev.author_subject === m.author_subject &&
                 m.created_at_ms - prev.created_at_ms < 5 * 60_000;
               const author = person(m.author_subject);
-              const parts = splitMentions(m.body, people);
               const forMe = !!me && m.author_subject !== me.id && mentionsIn(m.body, [me]).length > 0;
               const clock = time.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
               return (
@@ -461,7 +536,7 @@ export function ChatHistory({
                             setQuote({
                               id: m.id,
                               author_subject: m.author_subject,
-                              excerpt: m.body.slice(0, 160) || m.attachments?.[0]?.name || '',
+                              excerpt: plain(m.body).slice(0, 160) || m.attachments?.[0]?.name || '',
                             });
                             input.current?.focus();
                           }}
@@ -551,31 +626,17 @@ export function ChatHistory({
                         </form>
                       ) : (
                         !!m.body && (
-                          <p className="timu-body wrap-anywhere whitespace-pre-wrap">
-                            {parts.map((part, i) =>
-                              typeof part === 'string' ? (
-                                part
-                              ) : (
-                                <span
-                                  // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text.
-                                  key={i}
-                                  className={cx('timu-mention', part.person.id === me?.id && 'timu-mention-me')}
-                                  title={part.person.name}
-                                >
-                                  {part.text}
-                                </span>
-                              ),
-                            )}
+                          <div className="timu-body timu-rich wrap-anywhere">
+                            <Markup body={m.body} text={withMentions} />
                             {grouped && m.edited_at_ms && (
                               <span
                                 className="timu-edited"
                                 title={t.timuEditedAt(new Date(m.edited_at_ms).toLocaleString(lang))}
                               >
-                                {' '}
                                 {t.timuEdited}
                               </span>
                             )}
-                          </p>
+                          </div>
                         )
                       )}
                       {confirming === m.id && (
@@ -849,6 +910,16 @@ export function ChatHistory({
                     return;
                   }
                 }
+                if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+                  const key = e.key.toLowerCase();
+                  const shortcut =
+                    key === 'b' ? formats[0] : key === 'i' ? formats[1] : key === 'x' && e.shiftKey ? formats[2] : null;
+                  if (shortcut) {
+                    e.preventDefault();
+                    format(shortcut.apply);
+                    return;
+                  }
+                }
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit();
@@ -857,6 +928,24 @@ export function ChatHistory({
             />
             <div className="timu-compose-tools">
               <div className="flex">
+                <div role="toolbar" aria-label={t.timuFormatting} className="timu-format">
+                  {formats.map(({ label, icon: Icon, shortcut, apply }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="timu-emoji-trigger"
+                      aria-label={label}
+                      title={
+                        shortcut ? `${label} (${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+'}${shortcut})` : label
+                      }
+                      // Keeps the selection in the composer.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => format(apply)}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
                 <input
                   ref={picker}
                   type="file"

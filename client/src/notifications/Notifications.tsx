@@ -17,6 +17,7 @@ import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { DoNotDisturb, IncomingCall, TimuApi, TimuNotification } from '../timu/api';
 import { TIMU_READ } from '../timu/ChatHistory';
+import { plain } from '../timu/markup';
 import { isQuiet } from '../timu/quiet';
 import { IncomingCallAlert } from './IncomingCallAlert';
 
@@ -343,7 +344,9 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
 
 type Strings = ReturnType<typeof useI18n>['t'];
 
-function textOf(a: TimuNotification, who: Map<string, string>, t: Strings) {
+function textOf(notice: TimuNotification, who: Map<string, string>, t: Strings) {
+  // What the message says once its formatting is read.
+  const a = { ...notice, body: plain(notice.body) };
   const author = who.get(a.author_subject) ?? a.author_subject;
   const where = a.name ? `#${a.name}` : t.notifConversation;
   if (a.kind === 'reply') {

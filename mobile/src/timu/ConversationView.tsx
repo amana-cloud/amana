@@ -19,6 +19,8 @@ import { Action, Avatar, errorText, Icon, IconButton } from '../shared/ui';
 import { ChannelDetails } from './ChannelDetails';
 import { callsSupported } from './call/platform';
 import { Hearing } from './Hearing';
+import { plain as plainText } from './markup';
+import { RichText } from './RichText';
 import { type Conversation, type Message, PAGE_SIZE, type Presence, type TimuSource } from './timu';
 
 /** Messages of one author this close together show as one group, under one name. */
@@ -633,15 +635,15 @@ function MessageRow({
             <View style={styles.quote}>
               <Text style={[styles.time, { fontWeight: '700' }]}>{nameOf(m.quote.author_subject)}</Text>
               <Text numberOfLines={2} style={styles.quoteText}>
-                {m.quote.deleted ? t.messageDeletedQuote : m.quote.excerpt}
+                {m.quote.deleted ? t.messageDeletedQuote : plainText(m.quote.excerpt)}
               </Text>
             </View>
           )}
           {!!m.body && (
-            <Text selectable style={styles.body}>
-              {m.body}
-              {edited && !first && <Text style={styles.time}> {t.messageEdited}</Text>}
-            </Text>
+            <RichText
+              body={m.body}
+              after={edited && !first ? <Text style={styles.time}> {t.messageEdited}</Text> : undefined}
+            />
           )}
           {(m.attachments ?? []).map((a) => (
             <View key={a.id} style={styles.file}>

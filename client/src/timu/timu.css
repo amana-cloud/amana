@@ -1238,3 +1238,53 @@
   color: var(--fgColor-muted);
   font-size: 12px;
 }
+
+/* A message's formatting: paragraphs, lists, quotes and code, as Slack draws them. */
+.timu-rich > p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.timu-rich > * + * {
+  margin-top: 4px;
+}
+.timu-list {
+  margin: 0;
+  padding-inline-start: 22px;
+  list-style: disc;
+}
+.timu-list-ordered {
+  list-style: decimal;
+}
+.timu-blockquote {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--borderColor-emphasis);
+  color: var(--fgColor-muted);
+}
+.timu-code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bgColor-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+.timu-code-block {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bgColor-muted);
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  white-space: pre;
+}
+.timu-link {
+  color: var(--fgColor-accent);
+  text-decoration: underline;
+}
+.timu-format {
+  display: flex;
+  border-inline-end: 1px solid var(--borderColor-default);
+  margin-inline-end: 4px;
+  padding-inline-end: 4px;
+}
