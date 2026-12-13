@@ -554,6 +554,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                 me={self}
                 closed={closed(active, false)}
+                moderate={admin && !!active.name}
                 onOpenThread={(message) => {
                   setThread(message.id);
                   setMembersOpen(false);
@@ -582,6 +583,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                   members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                   me={self}
                   closed={closed(active, true)}
+                  moderate={admin && !!active.name}
                 />
               </aside>
             )}

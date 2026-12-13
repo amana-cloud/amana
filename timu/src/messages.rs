@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
-use crate::conversations::{Page, Visibility, may_post_in, member_of, writable_by};
+use crate::conversations::{Kind, Page, Visibility, may_post_in, member_of, writable_by};
 use crate::domain::{self, File, Waiting};
 use crate::error::Error;
 use crate::events::{self, Event};
@@ -64,12 +64,14 @@ pub(crate) async fn send(
     let quoted = match input.reply_to_id {
         None => None,
         Some(quoted) => {
-            let found: Option<(Option<Uuid>, String)> =
-                sqlx::query_as("SELECT parent_id, author_subject FROM message WHERE id = $1 AND conversation_id = $2")
-                    .bind(quoted)
-                    .bind(id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            let found: Option<(Option<Uuid>, String)> = sqlx::query_as(
+                "SELECT parent_id, author_subject FROM message
+                     WHERE id = $1 AND conversation_id = $2 AND deleted_at IS NULL",
+            )
+            .bind(quoted)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
             match found {
                 Some((thread, author)) if domain::may_quote(input.parent_id, quoted, thread) => Some(author),
                 _ => return Err(StatusCode::NOT_FOUND.into()),
@@ -197,7 +199,7 @@ pub(crate) async fn search(
     let hits: Vec<SearchHit> = sqlx::query_as(
         "SELECT m.id, m.parent_id, m.author_subject, m.created_at, m.conversation_id, m.body
          FROM conversation_member cm JOIN message m ON m.conversation_id=cm.conversation_id
-         WHERE cm.subject=$1 AND strpos(lower(convert_from(m.body,'UTF8')), lower($2)) > 0
+         WHERE cm.subject=$1 AND m.deleted_at IS NULL AND strpos(lower(convert_from(m.body,'UTF8')), lower($2)) > 0
            AND ($3::uuid IS NULL OR m.id<$3)
          ORDER BY m.id DESC LIMIT 25",
     )
@@ -248,6 +250,7 @@ pub(crate) async fn history(
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM message
          WHERE conversation_id=$1 AND parent_id IS NULL AND ($2::uuid IS NULL OR id < $2)
+           AND (deleted_at IS NULL OR EXISTS (SELECT FROM message r WHERE r.parent_id=message.id AND r.deleted_at IS NULL))
          ORDER BY id DESC LIMIT 50"
     ))
     .bind(id)
@@ -332,7 +335,8 @@ pub(crate) async fn unread(person: Person, State(state): State<App>) -> Result<J
                     SELECT FROM notification
                     WHERE message_id=m.id AND recipient=$1 AND kind='mention')) AS mentions
          FROM message m JOIN conversation_member cm ON cm.conversation_id=m.conversation_id AND cm.subject=$1
-         WHERE m.author_subject<>$1 AND m.parent_id IS NULL AND (cm.last_read IS NULL OR m.id > cm.last_read)
+         WHERE m.author_subject<>$1 AND m.parent_id IS NULL AND m.deleted_at IS NULL
+           AND (cm.last_read IS NULL OR m.id > cm.last_read)
          GROUP BY m.conversation_id",
     )
     .bind(person.id)
@@ -430,7 +434,7 @@ pub(crate) async fn replies(
     member_of(&state.db, id, &person.id).await?;
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM message
-         WHERE conversation_id=$1 AND (id=$2 OR (parent_id=$2 AND ($3::uuid IS NULL OR id >= $3)))
+         WHERE conversation_id=$1 AND (id=$2 OR (parent_id=$2 AND deleted_at IS NULL AND ($3::uuid IS NULL OR id >= $3)))
            AND EXISTS (SELECT FROM message WHERE id=$2 AND conversation_id=$1 AND parent_id IS NULL)
          ORDER BY id LIMIT 500"
     ))
@@ -486,11 +490,13 @@ pub(crate) async fn react(
         return Err(StatusCode::BAD_REQUEST.into());
     }
     writable_by(&state.db, id, &person.id).await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM message WHERE id = $1 AND conversation_id = $2)")
-        .bind(message)
-        .bind(id)
-        .fetch_one(&state.db)
-        .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM message WHERE id = $1 AND conversation_id = $2 AND deleted_at IS NULL)",
+    )
+    .bind(message)
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
     if !exists {
         return Err(StatusCode::NOT_FOUND.into());
     }
@@ -502,6 +508,120 @@ pub(crate) async fn react(
     let changed = sqlx::query(query).bind(message).bind(person.id).bind(emoji).execute(&state.db).await?;
     if changed.rows_affected() > 0 {
         events::publish(&state.db, Event::reaction(id, message)).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Change {
+    body: String,
+}
+
+/// A message, as someone means to change or delete it: who wrote it, whether it is gone, its
+/// thread, and the conversation's kind, archiving and whether they are in it.
+struct Target {
+    author: String,
+    deleted: bool,
+    parent_id: Option<Uuid>,
+    kind: Kind,
+    archived: bool,
+    member: bool,
+}
+
+async fn target(tx: &mut PgConnection, id: Uuid, message: Uuid, subject: &str) -> Result<Target, Error> {
+    let found: Option<(String, bool, Option<Uuid>, Kind, bool, bool)> = sqlx::query_as(
+        "SELECT m.author_subject, m.deleted_at IS NOT NULL, m.parent_id, c.kind, c.archived_at IS NOT NULL,
+                EXISTS (SELECT FROM conversation_member WHERE conversation_id=c.id AND subject=$3)
+         FROM message m JOIN conversation c ON c.id = m.conversation_id
+         WHERE m.id=$2 AND m.conversation_id=$1 FOR UPDATE OF m",
+    )
+    .bind(id)
+    .bind(message)
+    .bind(subject)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (author, deleted, parent_id, kind, archived, member) = found.ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Target { author, deleted, parent_id, kind, archived, member })
+}
+
+/// Its author changes a message's text: it shows as edited.
+pub(crate) async fn change(
+    person: Person,
+    State(state): State<App>,
+    Path((id, message)): Path<(Uuid, Uuid)>,
+    Json(input): Json<Change>,
+) -> Result<Json<Message>, Error> {
+    if input.body.len() > 16 * 1024 || input.body.contains('\0') {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
+    let mut tx = state.db.begin().await?;
+    let found = target(&mut tx, id, message, &person.id).await?;
+    if !found.member {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    if !domain::may_edit(&person.id, &found.author, found.deleted) {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    if !domain::may_write(found.archived) {
+        return Err(StatusCode::CONFLICT.into());
+    }
+    // Emptied of its text, a message still says something with its files; else it is deleted instead.
+    let files: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM attachment WHERE message_id=$1)")
+        .bind(message)
+        .fetch_one(&mut *tx)
+        .await?;
+    if input.body.trim().is_empty() && !files {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
+    sqlx::query("UPDATE message SET body=$2, edited_at=now() WHERE id=$1")
+        .bind(message)
+        .bind(input.body.as_bytes())
+        .execute(&mut *tx)
+        .await?;
+    let row: Row = sqlx::query_as(&format!("SELECT {COLUMNS} FROM message WHERE id = $1"))
+        .bind(message)
+        .fetch_one(&mut *tx)
+        .await?;
+    events::publish(&mut *tx, Event::message(id, message, found.parent_id)).await?;
+    let shown = view::show(&mut tx, vec![row]).await?.remove(0);
+    tx.commit().await?;
+    Ok(Json(shown))
+}
+
+/// Its author deletes a message, or an administrator in a channel: its text, files, reactions and
+/// notifications go. It stays, emptied, while a thread answers it.
+pub(crate) async fn delete(
+    person: Person,
+    State(state): State<App>,
+    Path((id, message)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, Error> {
+    let mut tx = state.db.begin().await?;
+    let found = target(&mut tx, id, message, &person.id).await?;
+    // Seen by its members, and a channel's by the administrators.
+    if !found.member && !(person.admin && found.kind == Kind::Channel) {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    if found.deleted {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if !domain::may_delete_message(&person.id, &found.author, found.kind, person.admin) {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    if !domain::may_write(found.archived) {
+        return Err(StatusCode::CONFLICT.into());
+    }
+    sqlx::query("DELETE FROM reaction WHERE message_id=$1").bind(message).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM notification WHERE message_id=$1").bind(message).execute(&mut *tx).await?;
+    let files: Vec<Uuid> = sqlx::query_scalar("DELETE FROM attachment WHERE message_id=$1 RETURNING id")
+        .bind(message)
+        .fetch_all(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE message SET body='', deleted_at=now() WHERE id=$1").bind(message).execute(&mut *tx).await?;
+    events::publish(&mut *tx, Event::message(id, message, found.parent_id)).await?;
+    tx.commit().await?;
+    if let Some(store) = &state.files {
+        crate::attachments::forget(store, &files).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

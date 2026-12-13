@@ -50,6 +50,17 @@ pub(crate) fn may_post(posting: Posting, in_thread: bool, standing: Standing) ->
     posting == Posting::Everyone || in_thread || standing.manager || standing.admin
 }
 
+/// A message is changed by its author alone, until it is deleted.
+pub(crate) fn may_edit(person: &str, author: &str, deleted: bool) -> bool {
+    person == author && !deleted
+}
+
+/// A message is deleted by its author, and in a channel by the organization's administrators (a
+/// direct conversation stays out of their reach).
+pub(crate) fn may_delete_message(person: &str, author: &str, kind: Kind, admin: bool) -> bool {
+    person == author || (admin && kind == Kind::Channel)
+}
+
 /// An archived channel is read, not written to: no message, reaction or file, until it is brought
 /// back. Its settings change only by bringing it back.
 pub(crate) fn may_write(archived: bool) -> bool {
@@ -190,6 +201,16 @@ mod tests {
         assert!(!may_post(Posting::Managers, false, member));
         assert!(may_post(Posting::Managers, true, member));
         assert!(may_post(Posting::Managers, false, manager) && may_post(Posting::Managers, false, admin));
+    }
+
+    #[test]
+    fn a_message_is_changed_by_its_author_and_deleted_by_them_or_an_administrator_of_a_channel() {
+        assert!(may_edit("alice", "alice", false));
+        assert!(!may_edit("lea", "alice", false) && !may_edit("alice", "alice", true));
+        assert!(may_delete_message("alice", "alice", Kind::Direct, false));
+        assert!(!may_delete_message("lea", "alice", Kind::Channel, false));
+        assert!(may_delete_message("root", "alice", Kind::Channel, true));
+        assert!(!may_delete_message("root", "alice", Kind::Direct, true));
     }
 
     #[test]

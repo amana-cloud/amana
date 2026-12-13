@@ -1141,3 +1141,47 @@
   justify-content: space-between;
   padding: 4px 10px;
 }
+
+/* A message changed by its author, one deleted, and the editing in place. */
+.timu-edited {
+  font-size: 12px;
+  color: var(--fgColor-muted);
+}
+.timu-deleted {
+  font-style: italic;
+  color: var(--fgColor-muted);
+}
+.timu-editing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.timu-editing textarea {
+  min-height: 60px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--borderColor-emphasis, currentColor);
+  border-radius: 8px;
+  background: var(--bgColor-default);
+  font: inherit;
+}
+.timu-editing-actions,
+.timu-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--fgColor-muted);
+}
+.timu-grow {
+  flex: 1;
+}
+.timu-confirm {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bgColor-muted);
+  color: var(--fgColor-default);
+}

@@ -54,6 +54,8 @@ export interface QuotedMessage {
   id: string;
   author_subject: string;
   excerpt: string;
+  /** The quoted message was deleted since. */
+  deleted?: boolean;
 }
 
 export interface ChatMessage {
@@ -62,6 +64,10 @@ export interface ChatMessage {
   author_subject: string;
   created_at_ms: number;
   body: string;
+  /** When its author last changed it, if they did. */
+  edited_at_ms?: number;
+  /** Deleted: shown as such while its thread has replies. */
+  deleted?: boolean;
   /** Of a reply: the message it answers. */
   parent_id?: string | null;
   /** Of a message with a thread: how many replies, and when the last one came. */
@@ -194,6 +200,10 @@ export interface TimuApi {
   readThread(id: string, root: string): Promise<void>;
   /** Puts an emoji on a message, or takes the person's off. */
   react(id: string, messageId: string, emoji: string, active: boolean): Promise<void>;
+  /** Its author changes a message's text. */
+  editMessage(id: string, messageId: string, body: string): Promise<ChatMessage>;
+  /** Its author deletes a message, or an administrator in a channel. */
+  deleteMessage(id: string, messageId: string): Promise<void>;
   /** Everything up to this message is read. */
   markRead(id: string, messageId: string): Promise<void>;
   unread(): Promise<Unread[]>;
@@ -411,6 +421,9 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     replies: (id, root, from) =>
       request(`${messages(id)}/${encodeURIComponent(root)}/replies${from ? `?from=${encodeURIComponent(from)}` : ''}`),
     readThread: (id, root) => request(`${messages(id)}/${encodeURIComponent(root)}/read`, {}),
+    editMessage: (id, messageId, body) =>
+      request(`${messages(id)}/${encodeURIComponent(messageId)}`, { body }, 'PATCH'),
+    deleteMessage: (id, messageId) => request(`${messages(id)}/${encodeURIComponent(messageId)}`, {}, 'DELETE'),
     react: (id, messageId, emoji, active) =>
       request(`${messages(id)}/${encodeURIComponent(messageId)}/reactions`, { emoji, active }),
     markRead: (id, messageId) => request(`/${encodeURIComponent(id)}/read`, { message_id: messageId }),
