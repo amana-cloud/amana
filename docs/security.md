@@ -136,6 +136,14 @@ no password from that client, or the sync service signs no one in, the keys cann
 Whoever replaces the master key replaces the two others with it, and the other devices hear that
 the account's keys changed.
 
+The account keeps its secrets on the server for its devices (Matrix's account data): the private
+cross-signing keys and, later, the key backup's key, each encrypted on a device by the account's
+recovery key, which never leaves the person. The server can neither read nor check them. Only the
+account's devices, each giving its own secret, read, write and remove them, and a device forgotten
+meanwhile does none of it. The first write is free; replacing or removing a secret already kept asks
+for the person's password, as replacing the account's keys does, so that a stolen token cannot take
+away the account's way back.
+
 A new device gets a secret when it is registered, the only time the server gives it; the server
 keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
 acknowledging what other devices sent it all ask for that secret. Another session of the account,
