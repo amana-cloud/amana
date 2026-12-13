@@ -30,6 +30,7 @@ export const fr = {
     'Votre compte demande une étape de plus, par exemple changer un mot de passe temporaire. Continuez dans le navigateur.',
   browserNeededProvider: 'Votre organisation demande de se connecter dans le navigateur.',
   signInRefused: 'La connexion a été refusée.',
+  tooManyAttempts: 'Trop de tentatives. Patientez une minute avant de réessayer.',
   sessionExpired: 'Session expirée. Reconnectez-vous.',
   sessionRefused: 'Session refusée. Reconnectez-vous.',
   openFromExpoGo: 'Ouvrez le projet depuis le QR code d’Expo Go.',

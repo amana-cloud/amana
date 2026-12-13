@@ -2,6 +2,8 @@
 
 use std::env;
 use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 pub use amana_identity::config::{OidcConfig, ProviderConfig, ProviderKind};
@@ -44,6 +46,9 @@ pub struct SessionsConfig {
     pub issuer: String,
     pub jwks_url: String,
     pub trusted_proxies: Vec<IpAddr>,
+    /// Whether the provider takes passwords from that client, as the setup last read it: the
+    /// installed apps are offered to sign in with theirs only then. Shared by the setup and the API.
+    pub passwords: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -142,6 +147,7 @@ fn sessions(provider: &ProviderConfig, oidc: &OidcConfig, api: Option<&ApiConfig
         issuer: oidc.issuer.clone(),
         jwks_url: oidc.jwks_url.clone(),
         trusted_proxies: api.trusted_proxies.clone(),
+        passwords: Arc::default(),
     }))
 }
 

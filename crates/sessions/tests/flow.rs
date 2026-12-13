@@ -9,9 +9,9 @@ mod common;
 
 use std::sync::Arc;
 
-use amana_sessions::rules::Kind;
+use amana_sessions::rules::{Kind, PasswordRefusal};
 use amana_sessions::seal::random_secret;
-use amana_sessions::service::{Back, Callback, Client, Refused, Sessions};
+use amana_sessions::service::{Back, Callback, Client, PasswordRefused, Refused, Sessions};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{ISSUER, NOW, back_from, bench, generation, query, renewal_asked, revoked};
@@ -73,6 +73,51 @@ async fn the_web_app_signs_in_uses_its_session_and_signs_out() {
     sessions.sign_out(&handle).await.unwrap();
     assert_eq!(revoked(&bench.provided, 1).await, ["refresh-0"]);
     assert_eq!(sessions.resolve(&handle, *NOW).await, Err(Refused::Invalid));
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn an_installed_app_signs_in_with_a_password_and_gets_a_session_alone() {
+    let bench = bench(300).await;
+    let sessions = &bench.sessions;
+    let (handle, _) = sessions.sign_in_with_password("camille", "right", Kind::Mobile, *NOW).await.unwrap();
+    assert_eq!(handle.len(), 43);
+    assert_eq!(kinds(&bench.db).await, ["mobile"]);
+    assert_eq!(generation(&sessions.resolve(&handle, *NOW).await.unwrap().access_token), 0);
+    let (desktop, _) = sessions.sign_in_with_password("camille", "right", Kind::Desktop, *NOW).await.unwrap();
+    assert_eq!(kinds(&bench.db).await, ["desktop", "mobile"]);
+
+    // Renewed and ended as any other session.
+    sessions.sign_out(&desktop).await.unwrap();
+    assert_eq!(revoked(&bench.provided, 1).await, ["refresh-0"]);
+    assert_eq!(sessions.resolve(&desktop, *NOW).await, Err(Refused::Invalid));
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn a_refused_password_says_why_and_opens_nothing() {
+    let bench = bench(300).await;
+    let sessions = &bench.sessions;
+    let refused = |username: &'static str, password: &'static str, kind| async move {
+        sessions.sign_in_with_password(username, password, kind, *NOW).await.unwrap_err()
+    };
+    let person = PasswordRefused::Person;
+    assert_eq!(refused("camille", "wrong", Kind::Mobile).await, person(PasswordRefusal::Wrong));
+    assert_eq!(refused("temporary", "x", Kind::Mobile).await, person(PasswordRefusal::NotReady));
+    assert_eq!(refused("disabled", "x", Kind::Desktop).await, person(PasswordRefusal::Disabled));
+    // An ID token with a nonce nobody sent is someone else's sign-in: its tokens are revoked.
+    assert_eq!(refused("with-nonce", "x", Kind::Mobile).await, PasswordRefused::Unavailable);
+    assert_eq!(revoked(&bench.provided, 1).await, ["refresh-0"]);
+    // Nothing asked of the provider without credentials, or for the web app, which signs in on
+    // the provider's page.
+    let asked = bench.provided.lock().unwrap().passwords;
+    assert_eq!(refused("", "right", Kind::Mobile).await, person(PasswordRefusal::Wrong));
+    assert_eq!(refused("camille", "right", Kind::Web).await, PasswordRefused::NotOffered);
+    assert_eq!(bench.provided.lock().unwrap().passwords, asked);
+
+    bench.provided.lock().unwrap().no_password_grant = true;
+    assert_eq!(refused("camille", "right", Kind::Mobile).await, person(PasswordRefusal::NotOffered));
+    assert!(kinds(&bench.db).await.is_empty());
 }
 
 #[tokio::test]

@@ -273,6 +273,13 @@ pub trait DirectoryProvider: DirectoryAdmin + Send {
     /// tokens issued to `audience` accepts them. Returns what it added, nothing when it was there.
     fn ensure_audience(&mut self, client_id: &str, audience: &str) -> Result<Vec<String>>;
 
+    /// Whether `client_id` may sign people in with their password (the password grant). issuerd
+    /// takes it from every client; Keycloak from a client with direct access grants on.
+    fn takes_passwords(&mut self, client_id: &str) -> Result<bool> {
+        let _ = client_id;
+        Ok(true)
+    }
+
     /// Makes the provider keep Amana's user attributes (delegates, departure), for one that only
     /// keeps those it is told of. Returns those it was told of now.
     fn ensure_user_attributes(&mut self) -> Result<Vec<String>> {

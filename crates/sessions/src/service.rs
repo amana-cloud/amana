@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::provider::{Failure, Provider, Tokens};
-use crate::rules::{self, Kind};
+use crate::rules::{self, Kind, PasswordRefusal};
 use crate::seal::{Sealer, digest, random_secret};
 use crate::store;
 
@@ -106,6 +106,17 @@ pub enum Refused {
     /// Too many sign-ins under way.
     Busy,
     /// The provider or the database did not answer: try again.
+    Unavailable,
+}
+
+/// Why signing in with a password gave no session.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PasswordRefused {
+    /// The provider refused the person, for this reason.
+    Person(PasswordRefusal),
+    /// This app may not sign in with a password: it signs in on the provider's page.
+    NotOffered,
+    /// The provider or the database did not answer, or answered wrong: try again later.
     Unavailable,
 }
 
@@ -252,6 +263,19 @@ impl Sessions {
             .open(GRANT, &handoff.sealed)
             .and_then(|plain| serde_json::from_slice::<Grant>(&plain).ok())
             .ok_or(Refused::Invalid)?;
+        store::drop_handoff(&mut tx, &code).await.map_err(unavailable)?;
+        let opened = self.open_session(&mut tx, &grant, now).await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(opened)
+    }
+
+    /// Opens a session for this grant: its token, given once, and when it ends.
+    async fn open_session(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        grant: &Grant,
+        now: i64,
+    ) -> Result<(String, i64), Refused> {
         let handle = random_secret();
         let expires_at = now + SESSION_TTL;
         let new = store::NewSession {
@@ -263,10 +287,72 @@ impl Sessions {
             renew_at: grant.tokens.renew_at,
             expires_at,
         };
-        store::drop_handoff(&mut tx, &code).await.map_err(unavailable)?;
-        store::open_session(&mut tx, new).await.map_err(unavailable)?;
-        tx.commit().await.map_err(unavailable)?;
+        store::open_session(tx, new).await.map_err(unavailable)?;
         Ok((handle, expires_at))
+    }
+
+    /// Signs a person in with their username and password, for an installed app that asked for
+    /// them on its own screen: this service asks the provider, as its client, and the app gets a
+    /// session token, never the provider's tokens. The web app signs in on the provider's page.
+    pub async fn sign_in_with_password(
+        &self,
+        username: &str,
+        password: &str,
+        kind: Kind,
+        now: i64,
+    ) -> Result<(String, i64), PasswordRefused> {
+        if !kind.installed() {
+            return Err(PasswordRefused::NotOffered);
+        }
+        if !rules::is_credentials(username, password) {
+            return Err(PasswordRefused::Person(PasswordRefusal::Wrong));
+        }
+        let (provider, id_tokens) = (self.provider.clone(), self.id_tokens.clone());
+        let (username, password) = (username.to_owned(), password.to_owned());
+        let granted = blocking(move || {
+            let tokens = provider.password(&username, &password, now).map_err(|(failure, description)| {
+                let refusal = match &failure {
+                    Failure::Refused(code) => rules::password_refusal(code, &description),
+                    _ => None,
+                };
+                refusal.map(PasswordRefused::Person).unwrap_or_else(|| {
+                    // This service's configuration, or the provider's state: not the person's doing.
+                    eprintln!("sessions: signing in with a password: {failure}");
+                    PasswordRefused::Unavailable
+                })
+            })?;
+            let checked = tokens
+                .id_token
+                .as_deref()
+                .ok_or(Rejection::Invalid("no ID token"))
+                .and_then(|id_token| id_tokens.verify_id_token(id_token, None, now.max(0) as u64));
+            match checked {
+                Ok(claims) => Ok((claims, tokens)),
+                Err(rejection) => {
+                    eprintln!("sessions: the provider's ID token was refused: {rejection:?}");
+                    // Nobody will use these tokens.
+                    if let Some(refresh) = &tokens.refresh {
+                        let _ = provider.revoke(refresh);
+                    }
+                    Err(PasswordRefused::Unavailable)
+                }
+            }
+        })
+        .await
+        .map_err(|_| PasswordRefused::Unavailable)?;
+        let (claims, tokens) = granted?;
+        let grant = Grant { subject: claims.subject, kind, tokens };
+        let opened = async {
+            let mut tx = self.db.begin().await.map_err(unavailable)?;
+            let opened = self.open_session(&mut tx, &grant, now).await?;
+            tx.commit().await.map_err(unavailable)?;
+            Ok::<_, Refused>(opened)
+        }
+        .await;
+        opened.map_err(|_| {
+            self.revoke(grant.tokens);
+            PasswordRefused::Unavailable
+        })
     }
 
     /// Redeems the provider's code and checks its ID token.
@@ -276,7 +362,7 @@ impl Sessions {
         blocking(move || {
             let tokens = provider.redeem(&code, &verifier, now).map_err(refused)?;
             let id_token = tokens.id_token.as_deref().ok_or(Refused::Invalid)?;
-            let claims = id_tokens.verify_id_token(id_token, &nonce, now.max(0) as u64).map_err(rejected)?;
+            let claims = id_tokens.verify_id_token(id_token, Some(&nonce), now.max(0) as u64).map_err(rejected)?;
             Ok((claims, tokens))
         })
         .await?

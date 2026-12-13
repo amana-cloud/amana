@@ -40,6 +40,10 @@ pub struct Provided {
     pub next_refresh: Option<&'static str>,
     /// Holds its answers to renewals while set, as a slow provider.
     pub hold_refresh: bool,
+    /// Password grants asked for.
+    pub passwords: usize,
+    /// Refuses the password grant to this service, as a provider that does not offer it.
+    pub no_password_grant: bool,
 }
 
 /// A token endpoint and a revocation endpoint. A code it redeems is taken as the nonce of the ID
@@ -93,6 +97,37 @@ fn answer(
     if path.ends_with("/revoke") {
         state.revoked.push(form["token"].clone());
         return ("200 OK", "{}".into());
+    }
+    if form["grant_type"] == "password" {
+        state.passwords += 1;
+        if state.no_password_grant {
+            return ("400 Bad Request", json!({ "error": "unauthorized_client" }).to_string());
+        }
+        // camille's password is "right"; the other people's accounts each have a problem.
+        let refusal = match (form["username"].as_str(), form["password"].as_str()) {
+            ("camille", "right") | ("with-nonce", _) => None,
+            ("temporary", _) => Some("Account is not fully set up"),
+            ("disabled", _) => Some("Account disabled"),
+            _ => Some("Invalid user credentials"),
+        };
+        if let Some(description) = refusal {
+            let refusal = json!({ "error": "invalid_grant", "error_description": description });
+            return ("400 Bad Request", refusal.to_string());
+        }
+        state.latest_refresh = "refresh-0".into();
+        let mut claims = json!({
+            "iss": ISSUER, "aud": "amana", "sub": "u1", "typ": "ID", "preferred_username": "camille",
+            "exp": *NOW as u64 + 300, "iat": *NOW as u64,
+        });
+        // A nonce nobody sent: the ID token of another sign-in.
+        if form["username"] == "with-nonce" {
+            claims["nonce"] = json!("replayed");
+        }
+        let tokens = json!({
+            "access_token": access_token(0), "refresh_token": "refresh-0",
+            "id_token": SIGNER.token(&claims), "expires_in": expires_in,
+        });
+        return ("200 OK", tokens.to_string());
     }
     if form["grant_type"] == "authorization_code" {
         state.redeemed += 1;

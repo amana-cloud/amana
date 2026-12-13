@@ -7,6 +7,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use amana_sessions::routes::{Auth, Who, authenticate};
 use axum::Router;
@@ -36,7 +37,7 @@ async fn app() -> Router {
             .map(|claims| json!({ "subject": claims.subject, "username": claims.username, "roles": claims.roles }))
             .map_err(|_| (401, json!({ "error": "invalid token" })))
     });
-    let auth = Auth::new(bench.sessions, who, AMANA, vec![]).unwrap();
+    let auth = Auth::new(bench.sessions, who, AMANA, vec![]).unwrap().taking_passwords(Arc::new(AtomicBool::new(true)));
     let echo = |headers: HeaderMap| async move {
         headers.get(header::AUTHORIZATION).map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default()
     };
@@ -206,6 +207,70 @@ async fn a_sign_in_goes_nowhere_but_amana_or_a_loopback_port() {
     }
     let plain = "/api/auth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2F&state=s1&code_challenge=abc&code_challenge_method=plain";
     assert_eq!(get_(&app, plain, &[]).await.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn an_installed_app_signs_in_with_a_password_as_oauth_answers() {
+    let app = app().await;
+    let password = |body: &'static str| send(&app, "POST", "/api/auth/password", &[], body);
+
+    let signed = password("username=camille&password=right&app=desktop").await;
+    assert_eq!(signed.status(), StatusCode::OK);
+    assert_eq!(signed.headers()[header::CACHE_CONTROL], "no-store");
+    let body: serde_json::Value = serde_json::from_str(&text(signed).await).unwrap();
+    assert_eq!(body["token_type"], "Bearer");
+    let handle = body["access_token"].as_str().unwrap().to_owned();
+    // The routes behind get the provider's token for it.
+    let echoed = text(get_(&app, "/api/echo", &[("authorization", &format!("Bearer {handle}"))]).await).await;
+    assert_eq!(generation(echoed.strip_prefix("Bearer ").unwrap()), 0);
+
+    let error = |response: Response| async move {
+        let status = response.status();
+        let body: serde_json::Value = serde_json::from_str(&text(response).await).unwrap();
+        (status, body["error"].as_str().unwrap().to_owned())
+    };
+    let bad = |code: &str| (StatusCode::BAD_REQUEST, code.to_owned());
+    assert_eq!(error(password("username=camille&password=wrong&app=mobile").await).await, bad("invalid_grant"));
+    assert_eq!(error(password("username=temporary&password=x&app=mobile").await).await, bad("interaction_required"));
+    // Disabled or unknown, the answer is the same: nobody learns which accounts exist.
+    assert_eq!(error(password("username=disabled&password=x&app=mobile").await).await, bad("invalid_grant"));
+    // The web app signs in on the provider's page; an app must say which it is.
+    assert_eq!(error(password("username=camille&password=right&app=web").await).await, bad("invalid_request"));
+    assert_eq!(error(password("username=camille&password=right").await).await, bad("invalid_request"));
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn no_password_is_taken_while_the_provider_takes_none_from_this_service() {
+    let bench = bench(300).await;
+    let provided = bench.provided.clone();
+    let who: Who = Arc::new(|_| Ok(json!({})));
+    let passwords = Arc::new(AtomicBool::new(false));
+    let auth = Auth::new(bench.sessions, who, AMANA, vec![]).unwrap().taking_passwords(passwords.clone());
+    let app = Router::new().nest("/api/auth", auth.router());
+    let password = || send(&app, "POST", "/api/auth/password", &[], "username=camille&password=right&app=mobile");
+
+    let refused = password().await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert!(text(refused).await.contains("unsupported_grant_type"));
+    assert_eq!(provided.lock().unwrap().passwords, 0);
+    // Once the provider takes them, as the setup reads it.
+    passwords.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(password().await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn passwords_are_guessed_ten_times_a_minute_at_most() {
+    let app = app().await;
+    for _ in 0..10 {
+        let response =
+            send(&app, "POST", "/api/auth/password", &[], "username=camille&password=wrong&app=mobile").await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let response = send(&app, "POST", "/api/auth/password", &[], "username=camille&password=right&app=mobile").await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

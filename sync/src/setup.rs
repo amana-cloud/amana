@@ -35,6 +35,12 @@ pub fn set_up(
         for name in directory.ensure_audience(client, &config.oidc.audience)? {
             println!("+ identity provider: {name} in {client} tokens");
         }
+        // Read, not set: a client the administrator keeps from taking passwords stays so.
+        let takes = directory.takes_passwords(client)?;
+        if sessions.passwords.swap(takes, std::sync::atomic::Ordering::Relaxed) != takes {
+            let state = if takes { "offered" } else { "not offered: the provider's page only" };
+            println!("+ identity provider: signing in with a password {state}");
+        }
     }
     for name in directory.ensure_user_attributes()? {
         println!("+ identity provider: user attribute {name}");

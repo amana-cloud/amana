@@ -186,6 +186,17 @@ impl DirectoryProvider for Keycloak {
         Ok(changed)
     }
 
+    fn takes_passwords(&mut self, client_id: &str) -> Result<bool> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Grants {
+            #[serde(default)]
+            direct_access_grants_enabled: bool,
+        }
+        let client = self.client(client_id)?;
+        Ok(self.get::<Grants>(&format!("clients/{client}"))?.direct_access_grants_enabled)
+    }
+
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
         #[derive(Deserialize)]
         struct Scope {
