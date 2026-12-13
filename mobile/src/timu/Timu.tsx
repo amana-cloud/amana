@@ -193,7 +193,10 @@ function Chat({ source }: { source: TimuSource }) {
               name: null,
               visibility: 'private' as const,
               owner_subject: null,
+              description: '',
+              archived: false,
               members: [source.me, ring.caller],
+              managers: [],
             };
             setSilenced((all) => [...all, ring.id]);
             call(conversation, false, ring.id).catch((e) => setError(errorText(e)));
@@ -220,13 +223,19 @@ function Chat({ source }: { source: TimuSource }) {
     </>
   );
 
-  if (open) {
+  // The conversation open as the list now has it: renamed, archived, or gone once left or deleted.
+  const shown = open && (conversations?.find((c) => c.id === open.id) ?? (conversations ? null : open));
+  if (open && !shown) {
+    setOpen(null);
+  }
+  if (open && shown) {
     return (
       <>
         {overlays}
         <ConversationView
           source={source}
-          conversation={open}
+          conversation={shown}
+          changedChannel={() => void readList()}
           unreadAtOpen={unreadOf(open.id)?.unread ?? 0}
           changed={(changed[open.id] ?? 0) + (changed['*'] ?? 0)}
           typers={Object.keys(typing[open.id] ?? {})}

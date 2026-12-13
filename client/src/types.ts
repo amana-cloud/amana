@@ -121,6 +121,8 @@ export interface PersonalSettings {
   email?: string | null;
   firstName?: string | null;
   lastName?: string | null;
+  /** Administers the organization (absent from an older sync service). */
+  admin?: boolean;
   colleagues: Colleague[];
   delegates: Delegate[];
 }

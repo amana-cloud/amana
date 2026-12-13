@@ -80,14 +80,15 @@ async fn conversations_are_private_to_their_members() {
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
-            let users = ["alice", "lea", "paul"];
+            let users = ["alice", "lea", "paul", "root"];
             let token = headers[header::AUTHORIZATION].to_str().unwrap();
             let id = token.strip_prefix("Bearer ").unwrap();
             if !users.contains(&id) {
                 return Err(StatusCode::UNAUTHORIZED);
             }
             let colleagues: Vec<_> = users.iter().filter(|user| **user != id).map(|id| json!({"id":id})).collect();
-            Ok(Json(json!({"id": id, "colleagues":colleagues})))
+            // Root administers the organization.
+            Ok(Json(json!({"id": id, "colleagues":colleagues, "admin": id == "root"})))
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -334,7 +335,7 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(request(&app, "PATCH", &room, "alice", public).await.1["visibility"], "public");
     assert_eq!(
         request(&app, "GET", &browse, "lea", Value::Null).await.1,
-        json!([{"id":channel.1["id"],"name":"Support"}])
+        json!([{"id":channel.1["id"],"name":"Support","description":""}])
     );
     assert_eq!(request(&app, "GET", &other, "lea", Value::Null).await.0, StatusCode::NOT_FOUND);
     for _ in 0..2 {
@@ -508,5 +509,77 @@ async fn conversations_are_private_to_their_members() {
     let earlier = json!({"message_id":question["id"]});
     assert_eq!(request(&app, "POST", &read, "lea", earlier).await.0, StatusCode::NO_CONTENT);
     assert_eq!(unread("lea").await, None);
+
+    // A channel is managed by its managers, its creator first, and by the organization's administrators.
+    let open = json!({"kind":"channel","name":"Équipe","description":" Pour l'équipe ","members":["lea","paul"]});
+    let (_, team) = request(&app, "POST", path, "alice", open).await;
+    assert_eq!((&team["description"], &team["managers"]), (&json!("Pour l'équipe"), &json!(["alice"])));
+    let team_path = format!("{path}/{}", team["id"].as_str().unwrap());
+    let team_messages = format!("{team_path}/messages");
+    let (_, said) = request(&app, "POST", &team_messages, "lea", json!({"body":"Bonjour l'équipe"})).await;
+    let answer = json!({"body":"Bonjour","parent_id":said["id"],"reply_to_id":said["id"]});
+    request(&app, "POST", &team_messages, "paul", answer).await;
+    let said_reactions = format!("{team_messages}/{}/reactions", said["id"].as_str().unwrap());
+    request(&app, "POST", &said_reactions, "alice", json!({"emoji":"👍","active":true})).await;
+    // A member who does not manage it cannot change it.
+    assert_eq!(request(&app, "PATCH", &team_path, "lea", json!({"name":"Mien"})).await.0, StatusCode::NOT_FOUND);
+    let change = json!({"name":" Produit ","description":"Le produit","add_managers":["lea"]});
+    let (status, renamed) = request(&app, "PATCH", &team_path, "alice", change).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((&renamed["name"], &renamed["description"]), (&json!("Produit"), &json!("Le produit")));
+    assert_eq!(renamed["managers"], json!(["alice", "lea"]));
+    // Managers are named among its members.
+    let outsider = json!({"add_managers":["root"]});
+    assert_eq!(request(&app, "PATCH", &team_path, "alice", outsider).await.0, StatusCode::BAD_REQUEST);
+    // Léa, a manager now, takes Paul out: he no longer reads it.
+    let (_, without) = request(&app, "PATCH", &team_path, "lea", json!({"remove_members":["paul"]})).await;
+    assert_eq!(without["members"], json!(["alice", "lea"]));
+    assert_eq!(request(&app, "GET", &team_messages, "paul", Value::Null).await.0, StatusCode::NOT_FOUND);
+    // An administrator manages a private channel they are not in, and lists every channel; nobody else does.
+    let (status, back) = request(&app, "PATCH", &team_path, "root", json!({"add_members":["paul"]})).await;
+    assert_eq!((status, &back["members"]), (StatusCode::OK, &json!(["alice", "lea", "paul"])));
+    let everything = request(&app, "GET", "/timu/admin/channels", "root", Value::Null).await.1;
+    let listed = everything.as_array().unwrap().iter().find(|c| c["id"] == team["id"]).unwrap().clone();
+    assert_eq!((&listed["member_count"], &listed["member"]), (&json!(3), &json!(false)));
+    assert_eq!(request(&app, "GET", "/timu/admin/channels", "alice", Value::Null).await.0, StatusCode::FORBIDDEN);
+    // They read its settings, not a direct conversation's; a member reads theirs.
+    assert_eq!(request(&app, "GET", &team_path, "root", Value::Null).await.1["name"], "Produit");
+    assert_eq!(request(&app, "GET", &team_path, "lea", Value::Null).await.0, StatusCode::OK);
+    let dm_path = format!("{path}/{}", dm["id"].as_str().unwrap());
+    assert_eq!(request(&app, "GET", &dm_path, "root", Value::Null).await.0, StatusCode::NOT_FOUND);
+    // Nor does an administrator manage a direct conversation.
+    let dm_settings = format!("{path}/{}", dm["id"].as_str().unwrap());
+    assert_eq!(request(&app, "PATCH", &dm_settings, "root", json!({"name":"x"})).await.0, StatusCode::NOT_FOUND);
+    // Archived, it is read and not written to, until it is brought back.
+    let (_, archived) = request(&app, "PATCH", &team_path, "alice", json!({"archived":true})).await;
+    assert_eq!(archived["archived"], true);
+    assert_eq!(request(&app, "GET", &team_messages, "lea", Value::Null).await.0, StatusCode::OK);
+    assert_eq!(request(&app, "POST", &team_messages, "lea", json!({"body":"Encore"})).await.0, StatusCode::CONFLICT);
+    let thumbs = json!({"emoji":"🎉","active":true});
+    assert_eq!(request(&app, "POST", &said_reactions, "lea", thumbs).await.0, StatusCode::CONFLICT);
+    let typing = format!("{team_path}/typing");
+    assert_eq!(request(&app, "POST", &typing, "lea", json!({"active":true})).await.0, StatusCode::CONFLICT);
+    assert_eq!(request(&app, "PATCH", &team_path, "alice", json!({"name":"X"})).await.0, StatusCode::CONFLICT);
+    let reopen = json!({"archived":false,"name":"Produit 2"});
+    let (_, reopened) = request(&app, "PATCH", &team_path, "alice", reopen).await;
+    assert_eq!((&reopened["archived"], &reopened["name"]), (&json!(false), &json!("Produit 2")));
+    // Paul leaves it; nobody leaves a direct conversation.
+    assert_eq!(
+        request(&app, "POST", &format!("{team_path}/leave"), "paul", Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let paul_rooms = request(&app, "GET", path, "paul", Value::Null).await.1;
+    assert!(paul_rooms.as_array().unwrap().iter().all(|c| c["id"] != team["id"]));
+    assert_eq!(
+        request(&app, "POST", &format!("{dm_settings}/leave"), "alice", Value::Null).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // Only an administrator deletes it, with all that was said in it; a direct conversation, never.
+    assert_eq!(request(&app, "DELETE", &team_path, "alice", Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "DELETE", &dm_settings, "root", Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(request(&app, "DELETE", &team_path, "root", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(request(&app, "GET", &team_messages, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
+    let alice_rooms = request(&app, "GET", path, "alice", Value::Null).await.1;
+    assert!(alice_rooms.as_array().unwrap().iter().all(|c| c["id"] != team["id"]));
     server.abort();
 }

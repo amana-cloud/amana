@@ -13,7 +13,23 @@ export interface Conversation {
   name: string | null;
   visibility: 'public' | 'private';
   owner_subject: string | null;
+  /** A channel's topic; empty when none is given. */
+  description: string;
+  /** Archived: read, not written to. */
+  archived: boolean;
   members: string[];
+  /** Those of the members who manage the channel. */
+  managers: string[];
+}
+
+/** What a channel's managers change of it; anything left out stays as it is. */
+export interface ChannelChanges {
+  name?: string;
+  description?: string;
+  remove_members?: string[];
+  add_managers?: string[];
+  remove_managers?: string[];
+  archived?: boolean;
 }
 
 export interface Reaction {
@@ -127,8 +143,8 @@ export async function connectTimu(session: Session) {
   const room = (id: string) => `/conversations/${encodeURIComponent(id)}`;
 
   // Who the person is, and everyone they may meet in Timu, named as the directory names them.
-  const [{ id: me }, settings, profile] = await Promise.all([
-    call<{ id: string }>('/me'),
+  const [{ id: me, admin = false }, settings, profile] = await Promise.all([
+    call<{ id: string; admin?: boolean }>('/me'),
     directory('/api/me').then(
       (r) =>
         r.json() as Promise<{ colleagues: { id: string; username: string; firstName?: string; lastName?: string }[] }>,
@@ -152,7 +168,15 @@ export async function connectTimu(session: Session) {
 
   return {
     me,
+    /** Administers the organization: manages every channel, and deletes them. */
+    admin,
     personOf,
+    /** Whether the person manages this channel: one of its managers, or an administrator. */
+    manages: (c: Conversation) => !!c.name && (admin || (c.managers ?? []).includes(me)),
+    manageChannel: (id: string, changes: ChannelChanges) =>
+      call<Conversation>(room(id), { method: 'PATCH', body: JSON.stringify(changes) }),
+    leaveChannel: (id: string) => post<void>(`${room(id)}/leave`, {}),
+    deleteChannel: (id: string) => call<void>(room(id), { method: 'DELETE' }),
     colleagues: () => [...people.values()],
     /** A conversation's name: the channel's, or the people in it but the person. */
     titleOf: (c: Conversation) =>

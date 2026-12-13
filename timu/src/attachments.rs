@@ -17,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
 
-use crate::conversations::member_of;
+use crate::conversations::{member_of, writable_by};
 use crate::domain::{self, File};
 use crate::error::Error;
 use crate::{App, Person};
@@ -65,7 +65,7 @@ pub(crate) async fn upload(
     if body.is_empty() {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    member_of(&state.db, id, &person.id).await?;
+    writable_by(&state.db, id, &person.id).await?;
     if let Some(clamd) = &files.clamd {
         match scan(clamd, &body).await {
             Ok(Verdict::Clean) => {}
@@ -157,13 +157,19 @@ pub(crate) async fn remove_unsent(db: PgPool, files: Files) {
         .await;
         match removed {
             Ok(ids) => {
-                for id in ids {
-                    if let Err(error) = files.store.delete(&key(id)).await {
-                        eprintln!("Timu: removing unsent attachment {id}: {error}");
-                    }
-                }
+                forget(&files, &ids).await;
             }
             Err(error) => eprintln!("Timu: listing unsent attachments: {error}"),
+        }
+    }
+}
+
+/// Removes the stored content of files no message carries any more; one that cannot be removed
+/// is told of and left behind.
+pub(crate) async fn forget(files: &Files, ids: &[Uuid]) {
+    for id in ids {
+        if let Err(error) = files.store.delete(&key(*id)).await {
+            eprintln!("Timu: removing attachment {id}: {error}");
         }
     }
 }

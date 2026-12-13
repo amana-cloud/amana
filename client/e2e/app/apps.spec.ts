@@ -410,6 +410,43 @@ test('Timu creates a private channel, changes its visibility and joins a public 
   await expect(page.getByRole('button', { name: 'Paramètres du canal' })).toHaveCount(0);
 });
 
+test('a Timu channel is described, gets a second manager, is archived, brought back and left', async ({
+  mailbox,
+  page,
+}) => {
+  const salle = unique('Salle');
+  await (await mailbox.sidebarButton('Applications')).click();
+  await page.getByRole('link', { name: 'Timu' }).click();
+  await page.getByRole('button', { name: 'Créer un canal' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Créer un canal' });
+  await dialog.getByRole('textbox', { name: 'Nom du canal' }).fill(salle);
+  await dialog.getByRole('textbox', { name: 'Description' }).fill('Les réunions de la semaine');
+  await dialog.getByRole('checkbox', { name: 'Camille Laurent' }).check();
+  await dialog.getByRole('button', { name: 'Créer', exact: true }).click();
+  await expect(page.getByRole('heading', { name: salle, level: 2 })).toBeVisible();
+  await expect(page.getByText('Les réunions de la semaine', { exact: true })).toBeVisible();
+  // Its creator names Camille a manager too.
+  await page.getByRole('button', { name: 'Paramètres du canal' }).click();
+  dialog = page.getByRole('dialog', { name: 'Paramètres du canal' });
+  await dialog.getByRole('button', { name: 'Nommer Camille Laurent gestionnaire' }).click();
+  await expect(dialog.getByRole('button', { name: 'Retirer Camille Laurent des gestionnaires' })).toBeVisible();
+  // Archived, it is read and no longer written to, until it is brought back.
+  await dialog.getByRole('button', { name: 'Archiver le canal' }).click();
+  const notice = page.getByRole('status').filter({ hasText: 'Ce canal est archivé' }).first();
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Écrire un message…' })).toHaveCount(0);
+  await notice.getByRole('button', { name: 'Restaurer le canal' }).click();
+  await expect(page.getByRole('textbox', { name: 'Écrire un message…' })).toBeVisible();
+  // Left, it is no longer among the person's channels.
+  await page.getByRole('button', { name: 'Paramètres du canal' }).click();
+  await page
+    .getByRole('dialog', { name: 'Paramètres du canal' })
+    .getByRole('button', { name: 'Quitter le canal' })
+    .click();
+  await expect(page.getByRole('heading', { name: salle, level: 2 })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: new RegExp(salle) })).toHaveCount(0);
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,

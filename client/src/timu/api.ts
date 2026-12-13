@@ -5,7 +5,36 @@ export interface Conversation {
   owner_subject: string | null;
   id: string;
   name: string | null;
+  /** A channel's topic; empty when none is given. */
+  description: string;
+  /** Archived: read, not written to. */
+  archived: boolean;
   members: string[];
+  /** Those of the members who manage the channel. */
+  managers: string[];
+}
+
+/** What a channel's managers change of it; anything left out stays as it is. */
+export interface ChannelChanges {
+  name?: string;
+  description?: string;
+  visibility?: Visibility;
+  add_members?: string[];
+  remove_members?: string[];
+  add_managers?: string[];
+  remove_managers?: string[];
+  archived?: boolean;
+}
+
+/** A channel as the organization's administrators list it, member or not. */
+export interface AdministeredChannel {
+  id: string;
+  name: string;
+  description: string;
+  visibility: Visibility;
+  archived: boolean;
+  member_count: number;
+  member: boolean;
 }
 
 export interface SearchHit {
@@ -122,10 +151,17 @@ export interface TimuApi {
   startCall(id: string): Promise<string>;
   joinCall(id: string, call: string): Promise<Admission>;
   list(before?: string): Promise<Conversation[]>;
-  discover(before?: string): Promise<{ id: string; name: string }[]>;
+  discover(before?: string): Promise<{ id: string; name: string; description: string }[]>;
+  /** Every channel, private ones included: the organization's administrators only. */
+  administered(before?: string): Promise<AdministeredChannel[]>;
+  /** One conversation: to its members, and a channel to the organization's administrators. */
+  conversation(id: string): Promise<Conversation>;
   joinChannel(id: string): Promise<Conversation>;
-  createChannel(name: string, visibility: Visibility, members: string[]): Promise<Conversation>;
-  manageChannel(id: string, visibility: Visibility | undefined, members: string[]): Promise<Conversation>;
+  createChannel(name: string, visibility: Visibility, members: string[], description?: string): Promise<Conversation>;
+  manageChannel(id: string, changes: ChannelChanges): Promise<Conversation>;
+  leaveChannel(id: string): Promise<void>;
+  /** Deletes a channel and all that was said in it: the organization's administrators only. */
+  deleteChannel(id: string): Promise<void>;
   /** The conversation of exactly these people (and the person): opened again if it exists. */
   openDirect(members: string[]): Promise<Conversation>;
   history(id: string, before?: string): Promise<ChatMessage[]>;
@@ -311,10 +347,14 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     joinCall: (id, call) => request(`/${encodeURIComponent(id)}/call/${encodeURIComponent(call)}/join`, {}),
     list: (before) => request(cursor(before)),
     discover: (before) => request(`/public${cursor(before)}`),
+    administered: (before) => fetchJson(`/timu/admin/channels${cursor(before)}`),
+    conversation: (id) => request(`/${encodeURIComponent(id)}`),
     joinChannel: (id) => request(`/${encodeURIComponent(id)}/join`, {}),
-    createChannel: (name, visibility, members) => request('', { kind: 'channel', name, visibility, members }),
-    manageChannel: (id, visibility, members) =>
-      request(`/${encodeURIComponent(id)}`, { visibility, add_members: members }, 'PATCH'),
+    createChannel: (name, visibility, members, description = '') =>
+      request('', { kind: 'channel', name, description, visibility, members }),
+    manageChannel: (id, changes) => request(`/${encodeURIComponent(id)}`, changes, 'PATCH'),
+    leaveChannel: (id) => request(`/${encodeURIComponent(id)}/leave`, {}),
+    deleteChannel: (id) => request(`/${encodeURIComponent(id)}`, {}, 'DELETE'),
     openDirect: (members) => request('', { kind: 'direct', members }),
     history: (id, before) => request(messages(id) + cursor(before)),
     send: (id, body, mentions = [], parentId, attachments = [], replyToId) =>

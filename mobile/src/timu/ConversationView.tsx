@@ -15,7 +15,8 @@ import {
 } from 'react-native';
 import { locale, t } from '../i18n';
 import { c, themed } from '../shared/theme';
-import { Avatar, errorText, Icon, IconButton } from '../shared/ui';
+import { Action, Avatar, errorText, Icon, IconButton } from '../shared/ui';
+import { ChannelDetails } from './ChannelDetails';
 import { callsSupported } from './call/platform';
 import { type Conversation, type Message, PAGE_SIZE, type TimuSource } from './timu';
 
@@ -64,9 +65,12 @@ export function ConversationView({
   callChanged,
   call,
   inCall,
+  changedChannel,
 }: {
   source: TimuSource;
   conversation: Conversation;
+  /** A channel's settings changed here: the list is read again. */
+  changedChannel: () => void;
   /** How many messages were unread when it opened: a line marks where they start. */
   unreadAtOpen: number;
   /** Bumped when its messages changed on the server. */
@@ -262,6 +266,22 @@ export function ConversationView({
 
   const title = source.titleOf(conversation);
   const channel = !!conversation.name;
+  const [details, setDetails] = useState(false);
+  if (details) {
+    return (
+      <ChannelDetails
+        source={source}
+        channel={conversation}
+        back={() => setDetails(false)}
+        changed={changedChannel}
+        gone={() => {
+          setDetails(false);
+          changedChannel();
+          back();
+        }}
+      />
+    );
+  }
   const typingNames = typers.filter((who) => who !== source.me).map((who) => source.personOf(who).name);
 
   return (
@@ -275,8 +295,13 @@ export function ConversationView({
               {title}
             </Text>
           </View>
-          {channel && <Text style={styles.subtitle}>{t.membersCount(conversation.members.length)}</Text>}
+          {channel && (
+            <Text numberOfLines={1} style={styles.subtitle}>
+              {conversation.description || t.membersCount(conversation.members.length)}
+            </Text>
+          )}
         </View>
+        {channel && <IconButton label={t.channelDetails} icon="info" color={c.ink} onPress={() => setDetails(true)} />}
         {direct && current.enabled && (
           <>
             <IconButton
@@ -360,52 +385,66 @@ export function ConversationView({
           );
         }}
       />
-      <View style={styles.composer}>
-        {replyTo && (
-          <View style={styles.replying}>
-            <Icon name="corner-up-left" size={16} color={c.accentText} />
-            <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={[styles.time, { color: c.accentText, fontWeight: '700' }]}>
-                {t.replyTo(source.personOf(replyTo.author_subject).name)}
-              </Text>
-              <Text numberOfLines={1} style={styles.quoteText}>
-                {replyTo.body}
-              </Text>
-            </View>
-            <IconButton label={t.cancelReply} icon="x" color={c.muted} onPress={() => setReplyTo(null)} />
-          </View>
-        )}
-        {typingNames.length > 0 && (
-          <Text style={styles.typing}>{typingNames.length > 1 ? t.typingMany : t.typingOne(typingNames[0])}</Text>
-        )}
-        <View style={styles.field}>
-          <TextInput
-            accessibilityLabel={channel ? t.messageIn(title) : t.messageTo(title)}
-            placeholder={channel ? t.messageIn(title) : t.messageTo(title)}
-            placeholderTextColor={c.faint}
-            value={text}
-            onChangeText={change}
-            onBlur={stopTyping}
-            multiline
-            numberOfLines={1}
-            style={[styles.input, plain]}
-          />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t.send}
-            accessibilityState={{ disabled: !text.trim() }}
-            disabled={!text.trim()}
-            onPress={() => void send(text.trim())}
-            style={({ pressed }) => [
-              styles.send,
-              !text.trim() && { backgroundColor: c.edge },
-              pressed && { opacity: 0.7 },
-            ]}
-          >
-            <Icon name="arrow-up" size={20} color={c.onAccent} />
-          </Pressable>
+      {conversation.archived ? (
+        <View style={styles.archived}>
+          <Text style={[styles.subtitle, { flex: 1 }]}>{t.channelArchived}</Text>
+          {source.manages(conversation) && (
+            <Action
+              label={t.channelRestore}
+              onPress={() =>
+                void source.manageChannel(conversation.id, { archived: false }).then(changedChannel, () => undefined)
+              }
+            />
+          )}
         </View>
-      </View>
+      ) : (
+        <View style={styles.composer}>
+          {replyTo && (
+            <View style={styles.replying}>
+              <Icon name="corner-up-left" size={16} color={c.accentText} />
+              <View style={{ flex: 1 }}>
+                <Text numberOfLines={1} style={[styles.time, { color: c.accentText, fontWeight: '700' }]}>
+                  {t.replyTo(source.personOf(replyTo.author_subject).name)}
+                </Text>
+                <Text numberOfLines={1} style={styles.quoteText}>
+                  {replyTo.body}
+                </Text>
+              </View>
+              <IconButton label={t.cancelReply} icon="x" color={c.muted} onPress={() => setReplyTo(null)} />
+            </View>
+          )}
+          {typingNames.length > 0 && (
+            <Text style={styles.typing}>{typingNames.length > 1 ? t.typingMany : t.typingOne(typingNames[0])}</Text>
+          )}
+          <View style={styles.field}>
+            <TextInput
+              accessibilityLabel={channel ? t.messageIn(title) : t.messageTo(title)}
+              placeholder={channel ? t.messageIn(title) : t.messageTo(title)}
+              placeholderTextColor={c.faint}
+              value={text}
+              onChangeText={change}
+              onBlur={stopTyping}
+              multiline
+              numberOfLines={1}
+              style={[styles.input, plain]}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.send}
+              accessibilityState={{ disabled: !text.trim() }}
+              disabled={!text.trim()}
+              onPress={() => void send(text.trim())}
+              style={({ pressed }) => [
+                styles.send,
+                !text.trim() && { backgroundColor: c.edge },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Icon name="arrow-up" size={20} color={c.onAccent} />
+            </Pressable>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -656,6 +695,15 @@ const styles = themed(() => ({
     borderWidth: 1,
     borderColor: c.line,
     backgroundColor: c.canvas,
+  },
+  archived: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    margin: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: c.fill,
   },
   composer: {
     paddingHorizontal: 12,

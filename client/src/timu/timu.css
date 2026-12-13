@@ -472,6 +472,24 @@
   color: var(--fgColor-muted);
 }
 
+/* In an archived channel, the composer gives way to a notice. */
+.timu-archived {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 1040px;
+  margin: 0 auto 16px;
+  width: calc(100% - 2 * var(--room-gap));
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+  font-size: 14px;
+}
+.timu-archived span {
+  flex: 1;
+}
+
 /* The history: anchored to the composer, like any chat. */
 .timu-stream,
 .timu-compose {

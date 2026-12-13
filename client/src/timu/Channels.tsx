@@ -1,11 +1,26 @@
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
-import { Compass, Globe, Hash, LockKeyhole, Plus, Search } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  Compass,
+  Globe,
+  Hash,
+  LockKeyhole,
+  LogOut,
+  Plus,
+  Search,
+  Shield,
+  ShieldOff,
+  Trash2,
+  UserMinus,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Avatar } from '../components/Avatar';
+import { IconButton } from '../components/IconButton';
 import { Modal, ModalHeader } from '../components/Modal';
 import { useI18n } from '../i18n';
 import type { Colleague, Contact } from '../types';
-import { type Conversation, nextPage, type TimuApi, type Visibility } from './api';
+import { type ChannelChanges, type Conversation, nextPage, type TimuApi, type Visibility } from './api';
 
 interface Props {
   api: TimuApi;
@@ -40,9 +55,22 @@ function Filter({ value, onChange, label }: { value: string; onChange: (value: s
   );
 }
 
-export function BrowseChannels({ api, onClose, onOpen, onCreate }: Props & { onCreate: () => void }) {
+export function BrowseChannels({
+  api,
+  onClose,
+  onOpen,
+  onCreate,
+  admin = false,
+  onManage,
+}: Props & {
+  onCreate: () => void;
+  /** An administrator also sees every channel, private ones included, to manage it. */
+  admin?: boolean;
+  onManage?: (row: Conversation) => void;
+}) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
+  const [everything, setEverything] = useState(false);
   const result = useInfiniteQuery({
     queryKey: ['publicChannels'],
     initialPageParam: undefined as string | undefined,
@@ -56,6 +84,9 @@ export function BrowseChannels({ api, onClose, onOpen, onCreate }: Props & { onC
   });
   const all = result.data?.pages.flat() ?? [];
   const rows = all.filter((row) => fold(row.name).includes(fold(query.trim())));
+  if (admin && everything) {
+    return <AllChannels api={api} onClose={onClose} onManage={onManage} onBack={() => setEverything(false)} />;
+  }
   return (
     <Modal label={t.timuBrowse} onClose={onClose}>
       <ModalHeader title={t.timuBrowse} onClose={onClose} />
@@ -123,7 +154,13 @@ export function BrowseChannels({ api, onClose, onOpen, onCreate }: Props & { onC
         )}
       </div>
       <footer className="border-line flex items-center justify-between gap-3 border-t px-6 py-3">
-        <span className="text-fg-muted text-sm">{t.timuCreateHint}</span>
+        {admin ? (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEverything(true)}>
+            {t.timuAllChannels}
+          </button>
+        ) : (
+          <span className="text-fg-muted text-sm">{t.timuCreateHint}</span>
+        )}
         <button type="button" className="btn btn-secondary btn-sm shrink-0" onClick={onCreate}>
           <Plus size={15} aria-hidden="true" />
           {t.timuCreateChannel}
@@ -133,32 +170,176 @@ export function BrowseChannels({ api, onClose, onOpen, onCreate }: Props & { onC
   );
 }
 
+/** Every channel of the organization, for its administrators: each one opened to be managed. */
+function AllChannels({
+  api,
+  onClose,
+  onManage,
+  onBack,
+}: {
+  api: TimuApi;
+  onClose: () => void;
+  onManage?: (row: Conversation) => void;
+  onBack: () => void;
+}) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const result = useInfiniteQuery({
+    queryKey: ['administered'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.administered(pageParam),
+    getNextPageParam: nextPage,
+  });
+  const open = useMutation({ mutationFn: (id: string) => api.conversation(id), onSuccess: onManage });
+  const all = result.data?.pages.flat() ?? [];
+  const rows = all.filter((row) => fold(row.name).includes(fold(query.trim())));
+  return (
+    <Modal label={t.timuAllChannels} onClose={onClose}>
+      <ModalHeader title={t.timuAllChannels} onClose={onClose} />
+      <p className="text-fg-muted px-6 text-sm">{t.timuAllChannelsHint}</p>
+      <div className="px-6 pt-2 pb-1">
+        <Filter value={query} onChange={setQuery} label={t.timuFindChannel} />
+      </div>
+      <div className="min-h-0 overflow-y-auto px-3 pt-2 pb-4">
+        {result.isPending && (
+          <p role="status" className="text-fg-muted px-3 py-2 text-sm">
+            {t.loadingList}
+          </p>
+        )}
+        {(result.isError || open.isError) && (
+          <p role="alert" className="px-3 py-2 text-sm">
+            {t.timuUnavailable}
+          </p>
+        )}
+        {!!all.length && !rows.length && <p className="text-fg-muted px-3 py-2 text-sm">{t.noResults(query)}</p>}
+        <ul>
+          {rows.map((row) => (
+            <li key={row.id} className="hover:bg-hover flex items-center gap-3 rounded-lg px-3 py-2">
+              <span className="bg-accent-muted text-fg-accent grid size-8 shrink-0 place-items-center rounded-md">
+                {row.visibility === 'public' ? (
+                  <Hash size={16} aria-hidden="true" />
+                ) : (
+                  <LockKeyhole size={15} aria-hidden="true" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <strong className="block truncate font-semibold">{row.name}</strong>
+                <span className="text-fg-muted text-xs">
+                  {t.timuMemberCount(row.member_count)}
+                  {row.archived && ` · ${t.timuArchivedBadge}`}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={open.isPending}
+                onClick={() => open.mutate(row.id)}
+              >
+                {t.timuManage}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {result.hasNextPage && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm mx-3 mt-2"
+            disabled={result.isFetchingNextPage}
+            onClick={() => void result.fetchNextPage()}
+          >
+            {t.timuMore}
+          </button>
+        )}
+      </div>
+      <footer className="border-line flex justify-start border-t px-6 py-3">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
+          {t.timuBrowse}
+        </button>
+      </footer>
+    </Modal>
+  );
+}
+
+interface SettingsProps extends Props {
+  /** The channel to show and manage; none to create one. */
+  channel?: Conversation;
+  colleagues: Colleague[];
+  person: (id: string) => Contact;
+  /** Who is looking: their id, and whether they administer the organization. */
+  me: string | undefined;
+  admin: boolean;
+  /** The channel is gone for the person: they left it, or it was deleted. */
+  onGone?: () => void;
+  /** A change applied at once, the dialog staying open: a member out, a manager named. */
+  onChanged?: (row: Conversation) => void;
+}
+
+/**
+ * A channel's details, to every member: its name, topic and members, and leaving it. Its managers
+ * and the organization's administrators also change it, take people out, name managers, archive it;
+ * administrators delete it. Without a channel, creates one.
+ */
 export function ChannelSettings({
   api,
-  channel,
+  channel: initial,
   colleagues,
   person,
+  me,
+  admin,
   onClose,
   onOpen,
-}: Props & { channel?: Conversation; colleagues: Colleague[]; person: (id: string) => Contact }) {
+  onGone,
+  onChanged,
+}: SettingsProps) {
   const { t } = useI18n();
+  /** The channel as the last change left it. */
+  const [channel, setChannel] = useState(initial);
+  const canManage = !channel || admin || (!!me && channel.managers.includes(me));
+  const member = !!channel && !!me && channel.members.includes(me);
   const [name, setName] = useState(channel?.name ?? '');
+  const [description, setDescription] = useState(channel?.description ?? '');
   const [visibility, setVisibility] = useState<Visibility>(channel?.visibility ?? 'private');
   const [members, setMembers] = useState<string[]>([]);
   const [query, setQuery] = useState('');
-  const title = channel ? t.timuSettings : t.timuCreateChannel;
+  const [deleting, setDeleting] = useState(false);
+  const title = !channel ? t.timuCreateChannel : canManage ? t.timuSettings : t.timuDetails;
+  const changes = (): ChannelChanges => ({
+    ...(name.trim() !== channel?.name && { name: name.trim() }),
+    ...(description.trim() !== channel?.description && { description: description.trim() }),
+    ...(visibility !== channel?.visibility && { visibility }),
+    ...(members.length > 0 && { add_members: members }),
+  });
   const save = useMutation({
     mutationFn: () =>
       channel
-        ? api.manageChannel(channel.id, visibility === channel.visibility ? undefined : visibility, members)
-        : api.createChannel(name.trim(), visibility, members),
+        ? api.manageChannel(channel.id, changes())
+        : api.createChannel(name.trim(), visibility, members, description.trim()),
     onSuccess: onOpen,
   });
+  /** A change that applies at once: a member out, a manager named. The dialog stays open. */
+  const change = useMutation({
+    mutationFn: (next: ChannelChanges) => api.manageChannel(channel?.id ?? '', next),
+    onSuccess: (row) => {
+      setChannel(row);
+      onChanged?.(row);
+    },
+  });
+  /** Archived or brought back: the dialog closes on the channel as it now is. */
+  const archive = useMutation({
+    mutationFn: (archived: boolean) => api.manageChannel(channel?.id ?? '', { archived }),
+    onSuccess: onOpen,
+  });
+  const leave = useMutation({ mutationFn: () => api.leaveChannel(channel?.id ?? ''), onSuccess: onGone });
+  const remove = useMutation({ mutationFn: () => api.deleteChannel(channel?.id ?? ''), onSuccess: onGone });
   const people = colleagues.filter((p) => !channel?.members.includes(p.id));
   const shown = people.filter((p) => fold(`${colleagueName(p)} ${p.username}`).includes(fold(query.trim())));
   const tooLong = new TextEncoder().encode(name.trim()).length > 255;
-  const valid = !!name.trim() && !tooLong;
-  const unchanged = !!channel && visibility === channel.visibility && !members.length;
+  const descriptionTooLong = [...description.trim()].length > 1000;
+  const valid = !!name.trim() && !tooLong && !descriptionTooLong;
+  const unchanged = !!channel && Object.keys(changes()).length === 0;
+  const failed = save.isError || change.isError || archive.isError || leave.isError || remove.isError;
+  const busy = save.isPending || change.isPending || archive.isPending || leave.isPending || remove.isPending;
+  const editable = canManage && !channel?.archived;
   return (
     <Modal label={title} onClose={onClose}>
       <ModalHeader title={title} onClose={onClose} />
@@ -166,34 +347,18 @@ export function ChannelSettings({
         className="flex min-h-0 flex-col"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid && !unchanged && !save.isPending) {
+          if (editable && valid && !unchanged && !busy) {
             save.mutate();
           }
         }}
       >
         <div className="space-y-6 overflow-y-auto px-6 pt-3 pb-5">
-          {channel ? (
-            <div className="bg-canvas-muted flex items-center gap-3 rounded-lg px-3 py-2.5">
-              <span className="bg-accent-muted text-fg-accent grid size-9 shrink-0 place-items-center rounded-md">
-                {channel.visibility === 'public' ? (
-                  <Hash size={17} aria-hidden="true" />
-                ) : (
-                  <LockKeyhole size={16} aria-hidden="true" />
-                )}
-              </span>
-              <span className="min-w-0 flex-1">
-                <strong className="block truncate font-semibold">{channel.name}</strong>
-                <span className="text-fg-muted text-sm">{t.timuMemberCount(channel.members.length)}</span>
-              </span>
-              <span className="flex -space-x-1.5" aria-hidden="true">
-                {channel.members.slice(0, 4).map((id) => (
-                  <span key={id} className="ring-canvas-muted rounded-full ring-2">
-                    <Avatar contact={person(id)} size={24} />
-                  </span>
-                ))}
-              </span>
-            </div>
-          ) : (
+          {channel?.archived && (
+            <p className="bg-canvas-muted rounded-lg px-3 py-2.5 text-sm" role="status">
+              {t.timuArchived}
+            </p>
+          )}
+          {editable ? (
             <div>
               <label htmlFor="timu-channel-name" className="mb-1.5 block font-semibold">
                 {t.timuChannelName}
@@ -220,39 +385,136 @@ export function ChannelSettings({
                 {tooLong ? t.timuNameTooLong : t.timuChannelNameHint}
               </p>
             </div>
+          ) : (
+            channel && (
+              <div className="bg-canvas-muted flex items-center gap-3 rounded-lg px-3 py-2.5">
+                <span className="bg-accent-muted text-fg-accent grid size-9 shrink-0 place-items-center rounded-md">
+                  {channel.visibility === 'public' ? (
+                    <Hash size={17} aria-hidden="true" />
+                  ) : (
+                    <LockKeyhole size={16} aria-hidden="true" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <strong className="block truncate font-semibold">{channel.name}</strong>
+                  <span className="text-fg-muted text-sm">{t.timuMemberCount(channel.members.length)}</span>
+                </span>
+              </div>
+            )
           )}
-          <fieldset>
-            <legend className="mb-2 font-semibold">{t.timuVisibility}</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(['private', 'public'] as const).map((value) => {
-                const Icon = value === 'private' ? LockKeyhole : Globe;
-                return (
-                  <label
-                    key={value}
-                    className="border-line has-checked:border-focus has-checked:bg-accent-muted hover:border-line-emphasis has-focus-visible:outline-focus relative flex cursor-pointer flex-col gap-1 rounded-lg border p-3 has-focus-visible:outline-2"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Icon size={16} className="text-fg-muted shrink-0" aria-hidden="true" />
-                      <strong className="flex-1 font-semibold">
-                        {value === 'private' ? t.timuPrivate : t.timuPublic}
-                      </strong>
-                      <input
-                        type="radio"
-                        name="visibility"
-                        checked={visibility === value}
-                        onChange={() => setVisibility(value)}
-                        className="accent-primary"
-                      />
-                    </span>
-                    <span className="text-fg-muted text-sm leading-snug">
-                      {value === 'private' ? t.timuPrivateHint : t.timuPublicHint}
-                    </span>
-                  </label>
-                );
-              })}
+          {editable ? (
+            <div>
+              <label htmlFor="timu-channel-description" className="mb-1.5 block font-semibold">
+                {t.timuDescription}
+              </label>
+              <textarea
+                id="timu-channel-description"
+                rows={2}
+                aria-invalid={descriptionTooLong || undefined}
+                aria-describedby="timu-channel-description-hint"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="border-line-emphasis bg-canvas focus:border-focus w-full resize-y rounded-md border px-3 py-2 outline-none"
+              />
+              <p
+                id="timu-channel-description-hint"
+                className={descriptionTooLong ? 'text-fg-danger mt-1.5 text-sm' : 'text-fg-muted mt-1.5 text-sm'}
+              >
+                {descriptionTooLong ? t.timuDescriptionTooLong : t.timuDescriptionHint}
+              </p>
             </div>
-          </fieldset>
-          {!!people.length && (
+          ) : (
+            channel?.description && (
+              <div>
+                <h3 className="mb-1.5 font-semibold">{t.timuDescription}</h3>
+                <p className="text-fg-muted text-sm whitespace-pre-line">{channel.description}</p>
+              </div>
+            )
+          )}
+          {editable && (
+            <fieldset>
+              <legend className="mb-2 font-semibold">{t.timuVisibility}</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(['private', 'public'] as const).map((value) => {
+                  const Icon = value === 'private' ? LockKeyhole : Globe;
+                  return (
+                    <label
+                      key={value}
+                      className="border-line has-checked:border-focus has-checked:bg-accent-muted hover:border-line-emphasis has-focus-visible:outline-focus relative flex cursor-pointer flex-col gap-1 rounded-lg border p-3 has-focus-visible:outline-2"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon size={16} className="text-fg-muted shrink-0" aria-hidden="true" />
+                        <strong className="flex-1 font-semibold">
+                          {value === 'private' ? t.timuPrivate : t.timuPublic}
+                        </strong>
+                        <input
+                          type="radio"
+                          name="visibility"
+                          checked={visibility === value}
+                          onChange={() => setVisibility(value)}
+                          className="accent-primary"
+                        />
+                      </span>
+                      <span className="text-fg-muted text-sm leading-snug">
+                        {value === 'private' ? t.timuPrivateHint : t.timuPublicHint}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
+          {channel && (
+            <section aria-labelledby="timu-channel-members">
+              <h3 id="timu-channel-members" className="mb-2 font-semibold">
+                {t.timuMembers} <span className="text-fg-muted font-normal">{channel.members.length}</span>
+              </h3>
+              <ul className="border-line max-h-60 overflow-y-auto rounded-lg border p-1">
+                {channel.members.map((id) => {
+                  const who = person(id);
+                  const manager = channel.managers.includes(id);
+                  return (
+                    <li key={id} className="flex items-center gap-3 rounded-md px-2 py-1.5">
+                      <Avatar contact={who} size={28} />
+                      <span className="min-w-0 flex-1 truncate">{who.name}</span>
+                      {manager && (
+                        <span className="bg-accent-muted text-fg-accent rounded-full px-2 py-0.5 text-xs">
+                          {t.timuManager}
+                        </span>
+                      )}
+                      {editable && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busy}
+                            aria-label={manager ? t.timuUnmakeManager(who.name) : t.timuMakeManager(who.name)}
+                            title={manager ? t.timuUnmakeManager(who.name) : t.timuMakeManager(who.name)}
+                            onClick={() => change.mutate(manager ? { remove_managers: [id] } : { add_managers: [id] })}
+                          >
+                            {manager ? (
+                              <ShieldOff size={14} aria-hidden="true" />
+                            ) : (
+                              <Shield size={14} aria-hidden="true" />
+                            )}
+                          </button>
+                          {id !== me && (
+                            <IconButton
+                              icon={UserMinus}
+                              label={t.timuRemoveMember(who.name)}
+                              disabled={busy}
+                              onClick={() => change.mutate({ remove_members: [id] })}
+                            />
+                          )}
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+          {editable && !!people.length && (
             <fieldset>
               <legend className="mb-2 flex w-full items-baseline justify-between font-semibold">
                 {t.timuAddMembers}
@@ -287,7 +549,65 @@ export function ChannelSettings({
               </div>
             </fieldset>
           )}
-          {save.isError && (
+          {channel && (canManage || member) && (
+            <div className="flex flex-wrap gap-2">
+              {canManage && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  title={channel.archived ? undefined : t.timuArchiveHint}
+                  onClick={() => archive.mutate(!channel.archived)}
+                >
+                  {channel.archived ? (
+                    <ArchiveRestore size={15} aria-hidden="true" />
+                  ) : (
+                    <Archive size={15} aria-hidden="true" />
+                  )}
+                  {channel.archived ? t.timuRestore : t.timuArchive}
+                </button>
+              )}
+              {member && (
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => leave.mutate()}>
+                  <LogOut size={15} aria-hidden="true" />
+                  {t.timuLeave}
+                </button>
+              )}
+              {admin && !deleting && (
+                <button
+                  type="button"
+                  className="btn btn-secondary text-fg-danger"
+                  disabled={busy}
+                  onClick={() => setDeleting(true)}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  {t.timuDeleteChannel}
+                </button>
+              )}
+            </div>
+          )}
+          {channel && deleting && (
+            <div
+              className="border-danger-emphasis bg-danger-muted flex flex-col gap-3 rounded-lg border p-3"
+              role="alert"
+            >
+              <p className="text-sm">{t.timuDeleteConfirm(channel.name ?? '')}</p>
+              <div className="flex gap-2">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDeleting(false)}>
+                  {t.cancel}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm bg-danger-emphasis text-canvas hover:opacity-90"
+                  disabled={busy}
+                  onClick={() => remove.mutate()}
+                >
+                  {t.timuDeleteForGood}
+                </button>
+              </div>
+            </div>
+          )}
+          {failed && (
             <p role="alert" className="text-fg-danger text-sm">
               {t.timuChannelFailed}
             </p>
@@ -295,11 +615,13 @@ export function ChannelSettings({
         </div>
         <footer className="border-line flex justify-end gap-2 border-t px-6 py-3">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
-            {t.cancel}
+            {editable ? t.cancel : t.close}
           </button>
-          <button type="submit" className="btn btn-primary" disabled={!valid || unchanged || save.isPending}>
-            {channel ? t.saveChanges : t.create}
-          </button>
+          {editable && (
+            <button type="submit" className="btn btn-primary" disabled={!valid || unchanged || busy}>
+              {channel ? t.saveChanges : t.create}
+            </button>
+          )}
         </footer>
       </form>
     </Modal>
