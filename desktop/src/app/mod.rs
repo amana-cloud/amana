@@ -10,9 +10,9 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
-use crate::ui::color::Rgb;
-use crate::ui::gpu::Gpu;
-use crate::ui::renderer::{Frame, Renderer};
+use amana_desktop::ui::color::Rgb;
+use amana_desktop::ui::gpu::Gpu;
+use amana_desktop::ui::renderer::{Frame, Renderer};
 
 /// The page's background in the light theme, `--bgColor-inset`, until the
 /// theme comes from the web client's tokens.

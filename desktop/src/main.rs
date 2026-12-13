@@ -4,8 +4,6 @@
 //! picture and quits; `RUST_LOG=info` tells what the app is doing.
 
 mod app;
-mod core;
-mod ui;
 
 use anyhow::{Context, Result};
 use winit::event_loop::EventLoop;
