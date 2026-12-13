@@ -333,9 +333,10 @@ impl Api {
             return if *method == Method::GET {
                 let mut instance =
                     json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() });
-                if self.sessions.is_some() {
+                if let Some(sessions) = &self.sessions {
                     // `password`: the installed apps may sign in on their own screen, at `{path}/password`.
-                    instance["signIn"] = json!({ "version": 1, "path": "/api/auth", "password": true });
+                    let password = sessions.passwords.load(std::sync::atomic::Ordering::Relaxed);
+                    instance["signIn"] = json!({ "version": 1, "path": "/api/auth", "password": password });
                 }
                 (200, instance)
             } else {
@@ -917,7 +918,8 @@ fn sign_in(
         gate.signed_in(Some(&format!("Bearer {token}")), now())
             .map(|claims| json!({ "subject": claims.subject, "username": claims.username, "roles": claims.roles }))
     });
-    let auth = amana_sessions::routes::Auth::new(sessions, who, &config.public_url, config.trusted_proxies.clone())?;
+    let auth = amana_sessions::routes::Auth::new(sessions, who, &config.public_url, config.trusted_proxies.clone())?
+        .taking_passwords(config.passwords.clone());
     println!("sync: signing people in as {}, back at {}/api/auth/callback", config.client_id, config.public_url);
     Ok(auth)
 }
@@ -1922,19 +1924,21 @@ mod tests {
             issuer: ISSUER.into(),
             jwks_url: String::new(),
             trusted_proxies: vec![],
+            passwords: Arc::default(),
         };
+        let passwords = sessions.passwords.clone();
         let api = &mut setup.api;
         api.sessions = Some(sessions);
-        assert_eq!(
-            api.respond(&Method::GET, "/api/instance", None, b"", NOW),
-            (
-                200,
-                json!({
-                    "issuer": ISSUER, "clientId": "amana-web",
-                    "signIn": { "version": 1, "path": "/api/auth", "password": true },
-                })
-            )
-        );
+        let instance = |password: bool| {
+            json!({
+                "issuer": ISSUER, "clientId": "amana-web",
+                "signIn": { "version": 1, "path": "/api/auth", "password": password },
+            })
+        };
+        // Passwords offered only once the provider is known to take them.
+        assert_eq!(api.respond(&Method::GET, "/api/instance", None, b"", NOW), (200, instance(false)));
+        passwords.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(api.respond(&Method::GET, "/api/instance", None, b"", NOW), (200, instance(true)));
     }
 
     // Over HTTP: the real server on a local port, as the web app reaches it.
@@ -1969,6 +1973,7 @@ mod tests {
                 issuer: ISSUER.into(),
                 jwks_url: String::new(),
                 trusted_proxies: vec![],
+                passwords: Arc::default(),
             };
             Self::serving(None, Some(sessions))
         }
