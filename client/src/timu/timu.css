@@ -1288,3 +1288,36 @@
   margin-inline-end: 4px;
   padding-inline-end: 4px;
 }
+
+/* Every emoji, searched or by group. */
+.timu-emoji-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(352px, calc(100vw - 48px));
+}
+.timu-emoji-scroll {
+  max-height: 300px;
+  overflow-y: auto;
+}
+.timu-emoji-scroll h4 {
+  margin: 6px 2px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fgColor-muted);
+  text-transform: capitalize;
+}
+.timu-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+}
+.timu-emoji-grid button {
+  height: 36px;
+  border-radius: 6px;
+  font-size: 22px;
+  line-height: 1;
+}
+.timu-emoji-grid button:hover,
+.timu-emoji-grid button:focus-visible {
+  background: var(--bgColor-muted);
+}
