@@ -4,7 +4,7 @@
 //! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
-//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn?, modules }, no token needed
+//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn?, publicUrl?, modules }, no token needed
 //!   …      /api/auth/…                               signing in through this service, when offered (crates/sessions):
 //!                                                    every route below then also takes a session
 //!   GET    /api/admin/directory                      the organization's people and groups
@@ -359,6 +359,9 @@ impl Api {
                     // `password`: the installed apps may sign in on their own screen, at `{path}/password`.
                     let password = sessions.passwords.load(std::sync::atomic::Ordering::Relaxed);
                     instance["signIn"] = json!({ "version": 1, "path": "/api/auth", "password": password });
+                    // Where Amana is opened: an app given another address of this service (its
+                    // own port, behind the proxy) goes there, where every route and TLS are.
+                    instance["publicUrl"] = json!(sessions.public_url);
                 }
                 (200, instance)
             } else {
@@ -2028,6 +2031,7 @@ mod tests {
             json!({
                 "issuer": ISSUER, "clientId": "amana-web", "modules": [],
                 "signIn": { "version": 1, "path": "/api/auth", "password": password },
+                "publicUrl": "https://amana.example.org",
             })
         };
         // Passwords offered only once the provider is known to take them.
