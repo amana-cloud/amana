@@ -358,18 +358,22 @@ pub(crate) struct SigningKeys {
     auth: Option<Value>,
 }
 
-fn refused(status: StatusCode) -> Box<Response> {
+pub(crate) fn refused(status: StatusCode) -> Box<Response> {
     Box::new(status.into_response())
 }
 
 /// A refusal the person can act on: `reason` says what to do.
-fn conflict(reason: &str, error: &str) -> Box<Response> {
+pub(crate) fn conflict(reason: &str, error: &str) -> Box<Response> {
     let body = json!({ "errcode": "M_FORBIDDEN", "reason": reason, "error": error });
     Box::new((StatusCode::CONFLICT, Json(body)).into_response())
 }
 
 /// The person's password, checked: refused unless it is theirs.
-async fn check_password(devices: &Devices, subject: &str, auth: Option<&Value>) -> Result<(), Box<Response>> {
+pub(crate) async fn check_password(
+    devices: &Devices,
+    subject: &str,
+    auth: Option<&Value>,
+) -> Result<(), Box<Response>> {
     let password = password_given(auth)
         .ok_or_else(|| conflict("password-needed", "Replacing the account's keys asks for its password"))?;
     let check = devices

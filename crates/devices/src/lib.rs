@@ -18,6 +18,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 pub use sqlx::PgPool;
 
+mod account_data;
 mod accounts;
 mod cross_signing;
 mod crypto;
@@ -76,6 +77,10 @@ pub fn router(db: PgPool, crypto: Option<Crypto>) -> Router {
             .route("/crypto/keys/claim", post(crypto::claim))
             .route("/crypto/keys/device_signing/upload", post(cross_signing::upload_signing_keys))
             .route("/crypto/keys/signatures/upload", post(cross_signing::upload_signatures))
+            .route(
+                "/crypto/account_data/{kind}",
+                get(account_data::read).put(account_data::keep).delete(account_data::remove),
+            )
             .route("/crypto/sendToDevice/{kind}/{txn}", put(to_device::send))
             .route("/devices/{id}/sync", get(to_device::sync))
             .route("/devices/{id}/keys", put(publish_keys))
@@ -1322,6 +1327,62 @@ mod tests {
         let again = json!({ &max: { &max_public: his_master_again } });
         request(&app, "POST", "/crypto/keys/signatures/upload", "leane", again).await;
         assert_eq!(count().bind(&max).fetch_one(&db).await.unwrap(), before);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn an_account_keeps_its_secrets_for_its_devices_and_replaces_them_with_its_password() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let device = "b8c9d0e1-1111-4f4f-8a8a-000000000001";
+        let secret = enroll(&app, "rosa", device).await;
+        let theirs = "b8c9d0e1-2222-4f4f-8a8a-000000000002";
+        let their_secret = enroll(&app, "sven", theirs).await;
+        let as_device = Some((device, secret.as_str()));
+        let path = "/crypto/account_data/m.secret_storage.default_key";
+        let kept = |key: &str| json!({ "content": { "key": key } });
+        // Kept the first time, and read back, by the account's devices alone.
+        assert_eq!(request_as(&app, "PUT", path, "rosa", as_device, kept("a")).await.0, StatusCode::OK);
+        let (status, read) = request_as(&app, "GET", path, "rosa", as_device, Value::Null).await;
+        assert_eq!((status, &read["content"]), (StatusCode::OK, &json!({ "key": "a" })));
+        assert_eq!(request(&app, "GET", path, "rosa", Value::Null).await.0, StatusCode::GONE);
+        let (status, _) = request_as(&app, "GET", path, "sven", Some((theirs, &their_secret)), Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // The same again changes nothing; another secret in its place asks for the password.
+        assert_eq!(request_as(&app, "PUT", path, "rosa", as_device, kept("a")).await.0, StatusCode::OK);
+        for (body, reason) in [
+            (kept("b"), "password-needed"),
+            (
+                json!({ "content": { "key": "b" }, "auth": { "type": "m.login.password", "password": "wrong" } }),
+                "password-wrong",
+            ),
+        ] {
+            let (status, refusal) = request_as(&app, "PUT", path, "rosa", as_device, body).await;
+            assert_eq!((status, &refusal["reason"]), (StatusCode::CONFLICT, &json!(reason)));
+        }
+        let with_password =
+            json!({ "content": { "key": "b" }, "auth": { "type": "m.login.password", "password": "right" } });
+        assert_eq!(request_as(&app, "PUT", path, "rosa", as_device, with_password).await.0, StatusCode::OK);
+        let (_, read) = request_as(&app, "GET", path, "rosa", as_device, Value::Null).await;
+        assert_eq!(read["content"], json!({ "key": "b" }));
+        // Anything else changes freely; contents are objects.
+        let other = "/crypto/account_data/org.example.settings";
+        for key in ["a", "b"] {
+            assert_eq!(request_as(&app, "PUT", other, "rosa", as_device, kept(key)).await.0, StatusCode::OK);
+        }
+        let not_object = json!({ "content": "text" });
+        assert_eq!(request_as(&app, "PUT", other, "rosa", as_device, not_object).await.0, StatusCode::BAD_REQUEST);
+        let nul = json!({ "content": { "key": "a\u{0}b" } });
+        assert_eq!(request_as(&app, "PUT", other, "rosa", as_device, nul).await.0, StatusCode::BAD_REQUEST);
+        // Removed: anything else freely, a secret with the password; its type is then free again.
+        assert_eq!(request_as(&app, "DELETE", other, "rosa", as_device, Value::Null).await.0, StatusCode::NO_CONTENT);
+        let (status, refusal) = request_as(&app, "DELETE", path, "rosa", as_device, Value::Null).await;
+        assert_eq!((status, &refusal["reason"]), (StatusCode::CONFLICT, &json!("password-needed")));
+        let auth = json!({ "auth": { "type": "m.login.password", "password": "right" } });
+        assert_eq!(request_as(&app, "DELETE", path, "rosa", as_device, auth).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(request_as(&app, "GET", path, "rosa", as_device, Value::Null).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(request_as(&app, "PUT", path, "rosa", as_device, kept("c")).await.0, StatusCode::OK);
     }
 
     #[tokio::test]
