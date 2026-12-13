@@ -120,18 +120,21 @@ export async function createIdentity(device: KeptDevice, recoveryKey: Bytes): Pr
   if (!privateKeys) {
     throw new Error('This browser holds no private key of the identity');
   }
+  // Every secret kept checked first: one of another identity stops it before anything is added.
   for (const [index, [key, name]] of SECRETS.entries()) {
     const existing = secrets[index];
     if (existing) {
-      // Kept already: left as it is if it is this identity's key, under this recovery key.
-      const kept = existing[keyId] && (await decrypt(recoveryKey, name, existing[keyId]));
-      if (kept !== privateKeys[key]) {
+      const opened = existing[keyId] && (await decrypt(recoveryKey, name, existing[keyId]));
+      if (opened !== privateKeys[key]) {
         throw new Error(STORAGE_ELSEWHERE);
       }
-      continue;
     }
-    const encrypted = await encrypt(recoveryKey, name, privateKeys[key]);
-    await api.keepAccountData(id, secret, name, { encrypted: { [keyId]: encrypted } });
+  }
+  for (const [index, [key, name]] of SECRETS.entries()) {
+    if (!secrets[index]) {
+      const encrypted = await encrypt(recoveryKey, name, privateKeys[key]);
+      await api.keepAccountData(id, secret, name, { encrypted: { [keyId]: encrypted } });
+    }
   }
   return identityState(device);
 }
