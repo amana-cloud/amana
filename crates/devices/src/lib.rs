@@ -1194,8 +1194,41 @@ mod tests {
         for status in wrong {
             assert_eq!(status.await.unwrap(), StatusCode::CONFLICT);
         }
-        // Then not even the right one.
-        assert_eq!(request(&app, "POST", upload, "pia", keys(120, "right")).await.0, StatusCode::TOO_MANY_REQUESTS);
+        // Then not even the right one, for a while.
+        let (status, refusal) = request(&app, "POST", upload, "pia", keys(120, "right")).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refusal["reason"], json!("too-many"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn the_right_password_is_not_held_against_the_account() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let user =
+            request(&app, "GET", "/crypto", "quinn", Value::Null).await.1["user_id"].as_str().unwrap().to_owned();
+        let upload = "/crypto/keys/device_signing/upload";
+        let keys = |byte: u8, password: &str| {
+            let (_, master) = signing_key(&user, "master", byte);
+            let (_, self_signing) = signing_key(&user, "self_signing", byte + 1);
+            let (_, user_signing) = signing_key(&user, "user_signing", byte + 2);
+            json!({
+                "master_key": master, "self_signing_key": self_signing, "user_signing_key": user_signing,
+                "auth": { "type": "m.login.password", "password": password },
+            })
+        };
+        assert_eq!(request(&app, "POST", upload, "quinn", keys(130, "")).await.0, StatusCode::OK);
+        // A wrong one counts; the right one, as often as a reset asks for it, does not.
+        assert_eq!(request(&app, "POST", upload, "quinn", keys(140, "wrong")).await.0, StatusCode::CONFLICT);
+        for byte in [150, 160, 170, 180, 190, 200] {
+            assert_eq!(request(&app, "POST", upload, "quinn", keys(byte, "right")).await.0, StatusCode::OK);
+        }
+        let held: i64 = sqlx::query_scalar("SELECT count(*) FROM password_attempt WHERE subject = 'quinn'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(held, 1);
     }
 
     #[tokio::test]
