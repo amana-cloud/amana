@@ -41,6 +41,8 @@ const marker = (subject: string, id: string) => `amana.device.v2.${subject}.${id
 /** The secret the server gave this browser when it registered it: the device acts as itself with it. */
 const secretKey = (subject: string, id: string) => `amana.device.secret.${subject}.${id}`;
 
+const gone = (error: unknown) => error instanceof AdminError && error.refusal === 'gone';
+
 /** A forgotten browser stays forgotten until the next explicit sign-in, then comes back as a new device. */
 export async function registerBrowser(api: PersonalApi, fallback: string, signedIn = false) {
   const { id: subject } = await api.settings();
@@ -60,22 +62,33 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
     // Keys published before devices had a secret: the server no longer serves them, and the device
     // can read no message. It starts again as a new device.
     const secretless = published && localStorage.getItem(secretKey(subject, id)) === null;
-    // Published keys whose store is still here: no need to load the crypto SDK.
-    if (!signedIn && published && !secretless && (await hasDeviceStore(subject, id))) {
-      return id;
+    if (published && !secretless) {
+      const store = await hasDeviceStore(subject, id);
+      if (store === false) {
+        // Its keys lost: the SDK makes others. Until the registry holds them, no fingerprint is known
+        // published, and a reload does not take them for the published ones.
+        registered = '1';
+        localStorage.setItem(marker(subject, id), registered);
+      } else if (store && !signedIn) {
+        // Published keys whose store is still here: no need to load the crypto SDK.
+        return id;
+      }
     }
     let keys = await openKeys(api, subject, id);
     try {
       if (!signedIn && registered && !secretless && (!keys || registered === keys.ed25519)) {
         return id;
       }
-      const rows = await api.devices();
-      let known = rows.find((device) => device.id === id);
+      let known = (await api.devices()).find((device) => device.id === id);
       if (!known && registered && !signedIn) {
         return id;
       }
-      // Starts again as a new device, with new keys: the server refuses a forgotten ID.
+      // The name the person gave this browser, kept by the device that replaces it.
+      const name = known?.name ?? suggestedName(fallback);
+      // Starts again as a new device, with new keys: the server refuses a forgotten ID. The one it
+      // replaces, if registered, is forgotten: no one shares keys with it anymore.
       const renew = async () => {
+        const replaced = known && id;
         keys?.close();
         localStorage.removeItem(marker(subject, id));
         localStorage.removeItem(secretKey(subject, id));
@@ -85,6 +98,9 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
         registered = null;
         known = undefined;
         keys = await openKeys(api, subject, id);
+        if (replaced) {
+          await api.forgetDevice(replaced).catch((error) => console.warn('The replaced device stays listed', error));
+        }
       };
       // A missing IndexedDB store can leave the old identifier in localStorage. Both the last published
       // fingerprint and the registry bind it to its original keys, which the registry must hold.
@@ -98,26 +114,40 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
       }
       const enroll = async () => {
         if (known?.id !== id) {
-          const secret = await api.registerDevice(id, suggestedName(fallback));
+          const secret = await api.registerDevice(id, name);
           if (secret) {
             localStorage.setItem(secretKey(subject, id), secret);
           }
         }
-        if (keys && (known?.id !== id || !known.ed25519)) {
+        if (keys) {
           const current = id;
           // Registered before devices had a secret, or its answer lost: it starts again as a new device.
           const secret = localStorage.getItem(secretKey(subject, current));
           if (!secret) {
             throw new AdminError('gone', 'This browser has no device secret');
           }
+          // Sent again when an answer was lost, though the registry already has the keys: the SDK
+          // sends nothing once it had them acknowledged.
           await keys.publish((upload) => api.publishDeviceKeys(current, secret, upload));
+          if (known?.ed25519 !== keys.ed25519) {
+            // An SDK that had its keys acknowledged sends none: the registry must hold them.
+            const row = (await api.devices()).find((device) => device.id === current);
+            if (row?.ed25519 !== keys.ed25519) {
+              throw new AdminError('gone', "The registry does not hold this browser's keys");
+            }
+          }
         }
       };
       try {
         await enroll();
       } catch (error) {
-        if (!(error instanceof AdminError && error.refusal === 'gone')) {
+        if (!gone(error)) {
           throw error;
+        }
+        known = (await api.devices()).find((device) => device.id === id);
+        // Forgotten by another session meanwhile: it stays forgotten until the next explicit sign-in.
+        if (!known && !signedIn) {
+          return id;
         }
         await renew();
         await enroll();

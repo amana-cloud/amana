@@ -40,15 +40,34 @@ const USER_ID = '@2bd806c97f0e00af1a1fc3328fa763a9269723c8db8fac4f93af71db186d6e
 /** The secret the registry gives each device it creates, and asks for when the device publishes keys. */
 const secretOf = (id: string) => `secret-${id}`;
 
-/** Registers the page's browser against a registry kept here, which refuses forgotten IDs. */
-function enrollment(registry: Map<string, Row>, subject = 'alice', forgotten = new Set<string>()) {
+/**
+ * Registers the page's browser against a registry kept here, which refuses forgotten IDs. A device
+ * in `forgottenAtUpload` is forgotten by another session when it publishes its keys.
+ */
+function enrollment(
+  registry: Map<string, Row>,
+  subject = 'alice',
+  forgotten = new Set<string>(),
+  forgottenAtUpload = new Set<string>(),
+) {
   return async (tab: Page, signedIn = false) => {
     await tab.route('**/registry', async (route) => {
       const request = route.request();
+      if (request.method() === 'DELETE') {
+        const { id } = request.postDataJSON();
+        if (registry.delete(id)) {
+          forgotten.add(id);
+        }
+        return route.fulfill({ status: 204 });
+      }
       if (request.method() !== 'PUT') {
         return route.fulfill({ json: [...registry.values()] });
       }
       const { id, name, upload, secret } = request.postDataJSON();
+      if (upload && forgottenAtUpload.has(id)) {
+        registry.delete(id);
+        forgotten.add(id);
+      }
       if (forgotten.has(id) || (upload && secret !== secretOf(id))) {
         return route.fulfill({ status: 410, json: {} });
       }
@@ -87,6 +106,9 @@ function enrollment(registry: Map<string, Row>, subject = 'alice', forgotten = n
             devices: () => fetch('/registry').then((r) => r.json()),
             registerDevice: async (id: string, name: string) => (await put({ id, name })).secret ?? null,
             publishDeviceKeys: (id: string, secret: string, upload: unknown) => put({ id, secret, upload }),
+            forgetDevice: async (id: string) => {
+              await fetch('/registry', { method: 'DELETE', body: JSON.stringify({ id }) });
+            },
           },
           'Browser',
           signedIn,
@@ -118,7 +140,7 @@ test('a browser that cannot run the crypto SDK is registered without keys', asyn
   expect(registry.get(id)?.oneTimeKeys).toBeGreaterThan(0);
 });
 
-test('device keys survive a reload, upgrade a legacy device and rotate its ID after key loss', async ({
+test('device keys survive a reload, upgrade a legacy device and replace it after key loss', async ({
   page,
   browser,
 }) => {
@@ -166,21 +188,13 @@ test('device keys survive a reload, upgrade a legacy device and rotate its ID af
   expect(secondId).not.toBe(legacy);
   expect(registry.get(secondId)?.ed25519).not.toBe(original.ed25519);
   await other.close();
-  await page.evaluate(async () => {
-    for (const { name } of await indexedDB.databases()) {
-      if (name?.includes('amana.crypto.')) {
-        await new Promise<void>((resolve, reject) => {
-          const deletion = indexedDB.deleteDatabase(name);
-          deletion.onsuccess = () => resolve();
-          deletion.onerror = () => reject(deletion.error);
-        });
-      }
-    }
-  });
+  await dropStores(page);
   const replacement = await enroll(page);
   expect(replacement).not.toBe(legacy);
   expect(registry.get(replacement)?.ed25519).not.toBe(original.ed25519);
-  expect(registry.get(legacy)).toEqual(original);
+  // The device it replaces, its keys lost, is forgotten; its name goes on.
+  expect(registry.has(legacy)).toBe(false);
+  expect(registry.get(replacement)?.name).toBe('Portable');
   expect((await stores(page)).filter((name) => name.includes(legacy))).toEqual([]);
   expect(await marker(page, legacy)).toBeNull();
 });
@@ -225,8 +239,12 @@ test('a browser registered before devices had a secret starts again as a new dev
   }, old);
   const renewed = await enroll(page);
   expect(renewed).not.toBe(old);
-  expect(registry.get(renewed)).toMatchObject({ ed25519: expect.stringMatching(/^.{43}$/), userId: USER_ID });
-  expect(registry.get(old)).toEqual({ id: old, name: 'Portable' });
+  expect(registry.get(renewed)).toMatchObject({
+    name: 'Portable',
+    ed25519: expect.stringMatching(/^.{43}$/),
+    userId: USER_ID,
+  });
+  expect(registry.has(old)).toBe(false);
   expect(await page.evaluate((id) => localStorage.getItem(`amana.device.secret.alice.${id}`), renewed)).toBe(
     `secret-${renewed}`,
   );
@@ -243,8 +261,81 @@ test('a browser that published its keys before devices had a secret starts again
   const renewed = await enroll(page);
   expect(renewed).not.toBe(old);
   expect(registry.get(renewed)?.ed25519).not.toBe(original.ed25519);
-  expect(registry.get(old)).toEqual(original);
+  expect(registry.has(old)).toBe(false);
   expect(await enroll(page)).toBe(renewed);
+});
+
+const dropStores = (page: Page) =>
+  page.evaluate(async () => {
+    for (const { name } of await indexedDB.databases()) {
+      if (name?.includes('amana.crypto.')) {
+        await new Promise<void>((resolve, reject) => {
+          const deletion = indexedDB.deleteDatabase(name);
+          deletion.onsuccess = () => resolve();
+          deletion.onerror = () => reject(deletion.error);
+        });
+      }
+    }
+  });
+
+test('a browser whose keys were lost is replaced at a later load when the registry could not be read', async ({
+  page,
+}) => {
+  const registry = new Map<string, Row>();
+  const enroll = enrollment(registry);
+  await page.goto('/');
+  const old = await enroll(page);
+  await dropStores(page);
+  // The SDK makes new keys, then the registry cannot be read.
+  await page.evaluate(async (userId) => {
+    const path = '/src/account/registerBrowser.ts';
+    const { registerBrowser } = await import(/* @vite-ignore */ path);
+    const api = {
+      settings: () => ({ id: 'alice' }),
+      cryptoIdentity: async () => ({ user_id: userId }),
+      devices: async () => {
+        throw new Error('unavailable');
+      },
+    };
+    await registerBrowser(api, 'Browser').catch(() => undefined);
+  }, USER_ID);
+  await page.reload();
+  const renewed = await enroll(page);
+  expect(renewed).not.toBe(old);
+  expect(registry.has(old)).toBe(false);
+  expect(await marker(page, renewed)).toBe(registry.get(renewed)?.ed25519);
+});
+
+test('a browser whose row the registry lost, its keys already acknowledged, starts again at sign-in', async ({
+  page,
+}) => {
+  const registry = new Map<string, Row>();
+  const enroll = enrollment(registry);
+  await page.goto('/');
+  const old = await enroll(page);
+  // Restored from before this browser registered.
+  registry.delete(old);
+  const renewed = await enroll(page, true);
+  expect(renewed).not.toBe(old);
+  expect(registry.get(renewed)?.ed25519).toMatch(/^.{43}$/);
+  expect(await marker(page, renewed)).toBe(registry.get(renewed)?.ed25519);
+  expect(registry.size).toBe(1);
+});
+
+test('a browser forgotten while it publishes its keys stays forgotten until sign-in', async ({ page }) => {
+  const registry = new Map<string, Row>();
+  const forgotten = new Set<string>();
+  const forgottenAtUpload = new Set<string>();
+  const enroll = enrollment(registry, 'alice', forgotten, forgottenAtUpload);
+  await page.goto('/');
+  const id = await identifier(page, 'alice');
+  forgottenAtUpload.add(id);
+  expect(await enroll(page)).toBe(id);
+  expect(registry.size).toBe(0);
+  forgottenAtUpload.clear();
+  const renewed = await enroll(page, true);
+  expect(renewed).not.toBe(id);
+  expect(registry.get(renewed)?.ed25519).toMatch(/^.{43}$/);
 });
 
 test('a browser without storage nor locks is still registered, without keys', async ({ page }) => {
