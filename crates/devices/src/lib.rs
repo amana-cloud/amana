@@ -906,6 +906,38 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_device_forgotten_while_it_sends_sends_nothing() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (sender, reader) = ("c3d4e5f6-1111-4f4f-8a8a-000000000001", "c3d4e5f6-2222-4f4f-8a8a-000000000002");
+        let (_, sender_secret) = enroll_with_keys(&app, "rex", sender, 1).await;
+        let (ida, _) = enroll_with_keys(&app, "ida", reader, 1).await;
+        // The sender is being forgotten, not yet committed.
+        let mut forgetting = db.begin().await.unwrap();
+        sqlx::query("DELETE FROM device WHERE id = $1::uuid").bind(sender).execute(&mut *forgetting).await.unwrap();
+        let sending = tokio::spawn({
+            let app = app.clone();
+            let message = json!({ "messages": { &ida: { "*": { "key": 1 } } } });
+            async move {
+                let as_sender = Some((sender, sender_secret.as_str()));
+                request_as(&app, "PUT", "/crypto/sendToDevice/m.room_key/f1", "rex", as_sender, message).await.0
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!sending.is_finished(), "the sending waits for the forgetting");
+        forgetting.commit().await.unwrap();
+        assert_eq!(sending.await.unwrap(), StatusCode::GONE);
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM to_device WHERE device_id = $1::uuid")
+            .bind(reader)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(waiting, 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn messages_sent_at_once_all_reach_a_device_that_reads_and_acknowledges_meanwhile() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
         amana_database::migrate(&db).await.unwrap();

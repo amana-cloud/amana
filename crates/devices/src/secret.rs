@@ -40,8 +40,27 @@ pub(crate) fn presented(headers: &HeaderMap) -> Option<(Uuid, String)> {
 
 /// The device of the account a request acts as, once it gave that device's secret.
 pub(crate) async fn acting(db: &mut PgConnection, subject: &str, headers: &HeaderMap) -> Result<Uuid, StatusCode> {
+    acting_as(db, subject, headers, "SELECT secret FROM device WHERE subject = $1 AND id = $2").await
+}
+
+/// The same, the device then kept until the transaction ends: forgetting it waits. Its key share
+/// lock lets the sendings that lock it as a recipient go on.
+pub(crate) async fn acting_held(
+    tx: &mut PgConnection,
+    subject: &str,
+    headers: &HeaderMap,
+) -> Result<Uuid, StatusCode> {
+    acting_as(tx, subject, headers, "SELECT secret FROM device WHERE subject = $1 AND id = $2 FOR KEY SHARE").await
+}
+
+async fn acting_as(
+    db: &mut PgConnection,
+    subject: &str,
+    headers: &HeaderMap,
+    read: &'static str,
+) -> Result<Uuid, StatusCode> {
     let (id, given) = presented(headers).ok_or_else(refused)?;
-    let kept: Option<Option<Vec<u8>>> = sqlx::query_scalar("SELECT secret FROM device WHERE subject = $1 AND id = $2")
+    let kept: Option<Option<Vec<u8>>> = sqlx::query_scalar(read)
         .bind(subject)
         .bind(id)
         .fetch_optional(db)

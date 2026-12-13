@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::{ALGORITHM, Devices, Subject, crypto_user_id, enabled_among, failed, secret, server_name, user_id};
 
 /// The notifications channel: a message was sent, or a device list changed.
-const CHANNEL: &str = "amana_crypto";
+pub(crate) const CHANNEL: &str = "amana_crypto";
 /// The longest a device waits for something new.
 const MAX_WAIT: Duration = Duration::from_secs(30);
 /// How long a message waits for its device, and a transaction or a device list change is kept.
@@ -289,7 +289,8 @@ async fn deliver(
     }
     let sender = user_id(&devices, &subject).await?;
     let mut tx = devices.db.begin().await.map_err(failed)?;
-    let sender_device = secret::acting(&mut tx, &subject, &headers).await?;
+    // Held until the sending commits: a sender forgotten meanwhile sends nothing.
+    let sender_device = secret::acting_held(&mut tx, &subject, &headers).await?;
     let first =
         sqlx::query("INSERT INTO to_device_txn (subject, device_id, txn) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
             .bind(&subject)
@@ -327,7 +328,7 @@ async fn deliver(
     let mut found: Vec<Recipient> = sqlx::query_as(
         "SELECT keys->>'user_id' AS user_id, subject, id AS device, last_position, 0::bigint AS waiting
          FROM device JOIN unnest($1::text[], $2::uuid[]) AS m(s, d) ON device.subject = m.s AND device.id = m.d
-         WHERE keys IS NOT NULL AND secret IS NOT NULL ORDER BY subject, id FOR UPDATE OF device",
+         WHERE keys IS NOT NULL AND secret IS NOT NULL ORDER BY subject, id FOR NO KEY UPDATE OF device",
     )
     .bind(&subjects)
     .bind(&ids)
@@ -477,6 +478,7 @@ pub(crate) async fn sync(
             let _ = tokio::time::timeout(pause, woken.recv()).await;
             // Forgotten while it waited, or its secret no longer the one: nothing more for it.
             device_acting(devices.db.clone(), subject.clone(), headers.clone()).await?;
+
             continue;
         }
         let next = Cursor {
