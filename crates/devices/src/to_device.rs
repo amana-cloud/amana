@@ -476,9 +476,12 @@ pub(crate) async fn sync(
         if nothing && !waited && !pause.is_zero() {
             waited = true;
             let _ = tokio::time::timeout(pause, woken.recv()).await;
-            // Forgotten while it waited, or its secret no longer the one: nothing more for it.
+            // Forgotten while it waited, or its secret no longer the one: nothing more for it. Nor
+            // for a person disabled meanwhile.
             device_acting(devices.db.clone(), subject.clone(), headers.clone()).await?;
-
+            if devices.enabled.is_some() && enabled_among(&devices, [subject.as_str()]).await?.is_empty() {
+                return Err(StatusCode::FORBIDDEN);
+            }
             continue;
         }
         let next = Cursor {

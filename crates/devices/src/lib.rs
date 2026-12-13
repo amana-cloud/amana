@@ -938,6 +938,50 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_person_disabled_while_their_device_waits_gets_nothing_more() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (waiter, sender) = ("d4e5f6a7-1111-4f4f-8a8a-000000000001", "d4e5f6a7-2222-4f4f-8a8a-000000000002");
+        let (_, yan_secret) = enroll_with_keys(&app, "yan", waiter, 1).await;
+        enroll_with_keys(&app, "zoe", sender, 1).await;
+        let sync = format!("/devices/{waiter}/sync");
+        let as_waiter = Some((waiter, yan_secret.as_str()));
+        let mut since = request_as(&app, "GET", &sync, "yan", as_waiter, Value::Null).await.1["next_batch"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Waiting, as the other tests' changes may wake it first: then it waits again.
+        let waiting = loop {
+            let waiting = tokio::spawn({
+                let (app, path, secret) =
+                    (app.clone(), format!("{sync}?since={since}&timeout=20000"), yan_secret.clone());
+                async move { request_as(&app, "GET", &path, "yan", Some((waiter, secret.as_str())), Value::Null).await }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            if !waiting.is_finished() {
+                break waiting;
+            }
+            since = waiting.await.unwrap().1["next_batch"].as_str().unwrap().to_owned();
+        };
+        DISABLED.lock().unwrap().insert("yan".to_owned());
+        // A message comes in meanwhile, sent before the others heard: it wakes the device.
+        sqlx::query(
+            "INSERT INTO to_device (subject, device_id, position, sender, sender_device, type, content)
+             VALUES ('yan', $1, 1, '@x:first.test', $2, 'm.room_key', '{\"key\": 1}')",
+        )
+        .bind(Uuid::parse_str(waiter).unwrap())
+        .bind(Uuid::parse_str(sender).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("SELECT pg_notify($1, '')").bind(to_device::CHANNEL).execute(&db).await.unwrap();
+        let (status, got) = tokio::time::timeout(std::time::Duration::from_secs(10), waiting).await.unwrap().unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn messages_sent_at_once_all_reach_a_device_that_reads_and_acknowledges_meanwhile() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
         amana_database::migrate(&db).await.unwrap();
