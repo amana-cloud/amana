@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{ALGORITHM, Devices, failed};
+use crate::{ALGORITHM, Devices, failed, lock};
 
 /// The most people one request asks about, and the most devices of each.
 const MAX_PEOPLE: usize = 1000;
@@ -122,6 +122,8 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
         .await
         .map_err(failed)?;
         let Some(owner) = owner else { continue };
+        // As a key upload does: one sent again cannot bring back a key handed out meanwhile.
+        lock(&mut tx, &owner, id).await?;
         let one_time: Option<(String, Value)> = sqlx::query_as(
             "SELECT key_id, key FROM one_time_key WHERE subject = $1 AND device_id = $2
              ORDER BY key_id LIMIT 1 FOR UPDATE SKIP LOCKED",
@@ -144,6 +146,13 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
             None => continue,
             Some(Claimed::OneTime((key_id, key))) => {
                 sqlx::query("DELETE FROM one_time_key WHERE subject = $1 AND device_id = $2 AND key_id = $3")
+                    .bind(&owner)
+                    .bind(id)
+                    .bind(&key_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                sqlx::query("INSERT INTO claimed_one_time_key (subject, device_id, key_id) VALUES ($1, $2, $3)")
                     .bind(&owner)
                     .bind(id)
                     .bind(&key_id)

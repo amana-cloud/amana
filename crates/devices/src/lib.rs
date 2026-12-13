@@ -347,7 +347,18 @@ async fn publish_keys(
         }
         _ => {}
     }
-    for (key_id, key) in &upload.one_time_keys {
+    // A key handed out already, sent again by an upload whose answer was lost, is not taken back.
+    let uploaded: Vec<&str> = upload.one_time_keys.keys().map(String::as_str).collect();
+    let claimed: Vec<String> = sqlx::query_scalar(
+        "SELECT key_id FROM claimed_one_time_key WHERE subject = $1 AND device_id = $2 AND key_id = ANY($3)",
+    )
+    .bind(&subject)
+    .bind(id)
+    .bind(&uploaded)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(failed)?;
+    for (key_id, key) in unclaimed(&upload.one_time_keys, &claimed) {
         // The same key again, from an upload whose answer was lost, changes nothing.
         sqlx::query(
             "INSERT INTO one_time_key (subject, device_id, key_id, key) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
@@ -397,6 +408,11 @@ async fn publish_keys(
     }
     tx.commit().await.map_err(failed)?;
     Ok(Json(json!({ "one_time_key_counts": { ALGORITHM: count } })))
+}
+
+/// The one-time keys of an upload not handed out already.
+fn unclaimed<'a>(uploaded: &'a BTreeMap<String, Value>, claimed: &[String]) -> Vec<(&'a String, &'a Value)> {
+    uploaded.iter().filter(|(key_id, _)| !claimed.contains(key_id)).collect()
 }
 
 /// Whether a device's fallback key counts as used once it publishes one: the same key again keeps
@@ -587,6 +603,11 @@ mod tests {
             .await
             .unwrap();
         assert!(used);
+        // The upload sent again, its answer lost after the claims: the keys handed out stay gone.
+        let path = format!("/devices/{device}/keys");
+        let (status, counts) =
+            request_as(&app, "PUT", &path, "nina", Some((device, &secret)), upload(&nina, device, 3)).await;
+        assert_eq!((status, &counts["one_time_key_counts"]["signed_curve25519"]), (StatusCode::OK, &json!(0)));
         // A device registered before secrets existed: its keys are no longer served nor claimed.
         sqlx::query("UPDATE device SET secret = NULL WHERE id = $1::uuid").bind(device).execute(&db).await.unwrap();
         let (_, found) =
@@ -863,6 +884,14 @@ mod tests {
             let user_id = request(&crypto, "GET", "/crypto", "alice", Value::Null).await.1["user_id"].clone();
             assert!(user_id.as_str().unwrap().ends_with(":first.test"), "{user_id}");
         }
+    }
+
+    #[test]
+    fn a_one_time_key_handed_out_is_not_taken_back() {
+        let uploaded = BTreeMap::from([("k0".to_owned(), json!(0)), ("k1".to_owned(), json!(1))]);
+        let kept: Vec<&String> = unclaimed(&uploaded, &["k0".to_owned()]).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(kept, ["k1"]);
+        assert_eq!(unclaimed(&uploaded, &[]).len(), 2);
     }
 
     #[test]
