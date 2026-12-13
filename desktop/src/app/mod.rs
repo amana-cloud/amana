@@ -838,8 +838,10 @@ mod tests {
         *fake.picker.0.lock().unwrap() = files("picker", &[("devis.pdf", 2048), ("gros.bin", 10), ("virus.exe", 10)]);
         let mut app = in_channel(&fake);
         app.click(r#"[data-action="attach"]"#).unwrap();
+        // A file being sent is a status too: waited for until none is.
         assert!(app.wait_until(|app| app.count(".pending-file") == 3
             && app.count(r#".pending-file [role="status"]"#) + app.count(r#".pending-file [role="alert"]"#) == 3
+            && !app.text(".pending-files").unwrap_or_default().contains("Envoi de")
             && app.text(r#"[data-file="devis.pdf"] .file-detail"#).ok().as_deref() == Some("2\u{a0}ko")));
         assert_eq!(app.text(r#"[data-file="gros.bin"] .file-detail"#).unwrap(), "gros.bin dépasse 25 Mo.");
         assert_eq!(
