@@ -549,6 +549,37 @@ test('a Timu status is set from a preset, shown beside the name, and a colleague
   await timu('hugo', '/me/status', undefined, 'DELETE');
 });
 
+test('a Timu message is formatted from the toolbar and as typed, its link clickable without a preview', async ({
+  mailbox,
+  page,
+}) => {
+  const atelier = unique('Mise-en-forme');
+  const channel = await timu(mailbox.person.username, '/conversations', { kind: 'channel', name: atelier });
+  await page.goto(`/chat/${channel.id}`);
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.fill('important');
+  await input.selectText();
+  await page.getByRole('toolbar', { name: 'Mise en forme' }).getByRole('button', { name: 'Gras' }).click();
+  await expect(input).toHaveValue('**important**');
+  await input.press('End');
+  await input.pressSequentially(' voir `README` sur https://example.org/doc');
+  await input.press('Shift+Enter');
+  await input.pressSequentially('- un');
+  await input.press('Shift+Enter');
+  await input.pressSequentially('- deux');
+  await input.press('Enter');
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  const said = history.getByRole('listitem').filter({ hasText: 'important' });
+  await expect(said.locator('strong', { hasText: 'important' })).toBeVisible();
+  await expect(said.locator('code', { hasText: 'README' })).toBeVisible();
+  await expect(said.getByRole('link', { name: 'https://example.org/doc' })).toHaveAttribute(
+    'href',
+    'https://example.org/doc',
+  );
+  await expect(said.getByRole('listitem')).toHaveText(['un', 'deux']);
+  await expect(said.locator('img')).toHaveCount(0);
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,
