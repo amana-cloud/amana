@@ -50,6 +50,15 @@ the code as they are, including what is not covered yet. To report a vulnerabili
     on this device may sign in to their account: any program of the device can start such a
     sign-in, and the provider may not ask for a password if the person is already signed in
     there. Refused, its tokens are revoked.
+  - The desktop and mobile apps may also sign a person in on their own screen: they send the
+    username and password to the sync service (`POST /api/auth/password`), which asks the
+    provider with the password grant, as its client, and checks the ID token as above (without a
+    nonce, which this grant has none of: the token must carry none). The app gets a session token
+    as above. The password passes through the sync service, which keeps nothing of it; it answers
+    ten attempts a minute from an address at most, and the provider's own lockout applies. An
+    account the provider wants more from (a temporary password to change, a second factor to set
+    up) or a provider that refuses the grant sends the app to the sign-in above. The web app signs
+    in on the provider's page only.
   The provider's tokens are kept sealed (AES-256-GCM, under `SESSION_KEY`, which the database does
   not hold), and sessions, codes and states are looked up by their SHA-256 digest. Each request's
   session token is swapped for the provider's access token before the API and the relay see it:

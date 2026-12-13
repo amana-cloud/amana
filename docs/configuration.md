@@ -178,7 +178,8 @@ Keycloak 24 or later, for its user profile and the subgroup counts the sync read
   versions also ask the admin API's callers for the `kc-admin-api` client scope: where the realm
   has it, make it one of the client's default scopes, or the sync is refused (401).
 - **The sign-in client**, if the sync service signs people in (`OIDC_LOGIN_CLIENT_ID`):
-  confidential, standard flow with PKCE (`S256`), direct access grants off, `PUBLIC_URL` followed
+  confidential, standard flow with PKCE (`S256`), direct access grants on (the desktop and mobile
+  apps sign in with a password through it; off, they sign in on the provider's page), `PUBLIC_URL` followed
   by `/api/auth/callback` as its redirect URI and `PUBLIC_URL/` as its post-logout redirect URI,
   `offline_access` among its optional scopes. A realm imported before has no such client: create it
   in the admin console.
