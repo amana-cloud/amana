@@ -1,7 +1,8 @@
 //! Amana's desktop client.
 //!
 //! `--capture frame.png` saves a picture of the app, drawn without a window,
-//! instead of opening it; `--dark` opens it in the dark theme. `RUST_LOG=info`
+//! instead of opening it; `--dark` opens it in the dark theme; `--lang fr` or
+//! `--lang en` in that language rather than the system's. `RUST_LOG=info`
 //! tells what the app is doing.
 
 mod app;
@@ -16,6 +17,7 @@ use dioxus::prelude::VirtualDom;
 use dioxus_native::{Config, LogicalSize, WindowAttributes};
 
 use app::Start;
+use app::i18n::Lang;
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
@@ -34,12 +36,16 @@ fn main() -> Result<()> {
 
 /// How to open, and where to save a capture instead, from the command line.
 fn arguments(mut args: impl Iterator<Item = String>) -> Result<(Start, Option<PathBuf>)> {
-    let mut start = Start::default();
+    let mut start = Start { lang: Lang::system(), ..Start::default() };
     let mut capture = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--capture" => capture = Some(args.next().context("--capture needs a file")?.into()),
             "--dark" => start.theme = Theme::Dark,
+            "--lang" => {
+                let name = args.next().context("--lang needs a language: en or fr")?;
+                start.lang = Lang::named(&name).with_context(|| format!("no language {name}: en or fr"))?;
+            }
             _ => bail!("unknown argument {arg}"),
         }
     }

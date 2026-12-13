@@ -20,9 +20,13 @@ License 1.1), and draws with the system's fonts what Onest lacks.
 Dioxus Native is built without its network feature: nothing a page points to
 is fetched.
 
+The app speaks English and French, as the web and mobile apps: the system's
+language chooses, English otherwise. Every text it shows is in
+`src/app/i18n.rs`, in both.
+
 ```sh
 cargo run --release
-cargo run --release -- --capture shell.png --dark
+cargo run --release -- --capture shell.png --dark --lang fr
 ```
 
 `--capture` draws the app without a window and saves it as a PNG; the tests
