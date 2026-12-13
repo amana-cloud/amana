@@ -1,0 +1,140 @@
+/*
+ * The desktop app's stylesheet. It uses the web client's tokens only (read
+ * before it, from client/src/styles/): no raw color or size outside them.
+ */
+
+/* The font registered with the app is named Onest; the web's stack names
+   the web font package's "Onest Variable". */
+:root {
+  --fontStack-sansSerif: "Onest", ui-sans-serif, system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#main {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: var(--fontStack-sansSerif);
+  font-size: var(--text-body-size-medium);
+  line-height: var(--text-body-lineHeight-medium);
+}
+
+/* The window. Blitz does not carry a percentage height from <html> down
+   to the app, hence the viewport unit. */
+.app {
+  display: flex;
+  height: 100vh;
+  background: var(--bgColor-inset);
+  color: var(--fgColor-default);
+}
+
+/* The rail: one button per app, then the window's own controls. */
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--base-size-4);
+  width: calc(var(--base-size-48) + var(--base-size-8));
+  padding: var(--base-size-12) 0;
+  background: var(--sidebar-bgColor);
+  border-right: 1px solid var(--sidebar-borderColor);
+}
+
+.rail-spacer {
+  flex: 1;
+}
+
+.rail-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--base-size-36);
+  height: var(--base-size-36);
+  border: 0;
+  border-radius: var(--borderRadius-medium);
+  background: transparent;
+  color: var(--sidebar-fgColor-active);
+}
+
+/* --sidebar-fgColor-rest is the active color mixed with transparency, which
+   Blitz hands to its SVG renderer in a form it cannot read: the icons would
+   lose their strokes. The rest state dims the icon instead. */
+.rail-button .icon {
+  opacity: 0.72;
+}
+
+.rail-button:hover {
+  background: var(--sidebar-bgColor-hover);
+}
+
+.rail-button[aria-current="page"] {
+  background: var(--sidebar-bgColor-active);
+}
+
+.rail-button:hover .icon,
+.rail-button[aria-current="page"] .icon {
+  opacity: 1;
+}
+
+/* Its strokes are attributes of the icon (see icons.rs). */
+.icon {
+  width: 19px;
+  height: 19px;
+}
+
+/* The current app's own menu. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-2);
+  width: var(--sidebar-width);
+  padding: var(--base-size-16) var(--base-size-12);
+  background: var(--sidebar-bgColor);
+  color: var(--sidebar-fgColor-rest);
+}
+
+.sidebar-title {
+  margin: 0 var(--base-size-8) var(--base-size-12);
+  color: var(--sidebar-fgColor-active);
+  font-size: var(--text-body-size-large);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* What the app shows. */
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  margin: var(--base-size-8);
+  overflow: hidden;
+  background: var(--bgColor-default);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+}
+
+.content-header {
+  padding: var(--base-size-16) var(--base-size-20);
+  border-bottom: 1px solid var(--borderColor-default);
+}
+
+.content-title {
+  margin: 0;
+  font-size: var(--text-title-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.content-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--base-size-20);
+  color: var(--fgColor-muted);
+}
