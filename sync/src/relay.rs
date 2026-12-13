@@ -118,6 +118,8 @@ impl Relay {
         strip_hop_by_hop(&mut parts.headers);
         // The client sets it from the URI.
         parts.headers.remove(header::HOST);
+        // The browser's cookies are for the site, not for the mail server behind it.
+        parts.headers.remove(header::COOKIE);
         // The mail server bans and rate-limits by this address (set up to read it): the person's own,
         // so one person's mistakes are not everyone's.
         let client = client_ip(peer.ip(), &parts.headers, &self.trusted_proxies);

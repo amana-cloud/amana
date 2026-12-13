@@ -2387,6 +2387,7 @@ mod tests {
             .header("authorization", "Bearer the-token")
             .header("x-forwarded-for", "203.0.113.9")
             .header("content-type", "application/json")
+            .header("cookie", "proxy-session=s1")
             .send(r#"{"using":[]}"#)
             .unwrap();
         assert_eq!(response.headers()["x-mail-server"], "1");
@@ -2400,6 +2401,7 @@ mod tests {
         assert!(head.contains(&format!("\r\nhost: {}\r\n", mail.address)), "{head}");
         // What the caller wrote is replaced by the address the relay saw.
         assert!(head.contains("\r\nx-forwarded-for: 127.0.0.1\r\n"), "{head}");
+        assert!(!head.contains("cookie"), "{head}");
     }
 
     #[test]
