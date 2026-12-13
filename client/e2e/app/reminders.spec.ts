@@ -11,6 +11,17 @@ const zone = 'Europe/Paris';
 const isoDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(d);
 const time = (d: Date) =>
   new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+/** The Monday of the page's week holding `d`, as a day count. */
+const weekOf = (d: Date) => {
+  const day = new Date(`${isoDay(d)}T00:00:00Z`);
+  return day.getTime() / 86_400_000 - ((day.getUTCDay() + 6) % 7);
+};
+/** Late on a Sunday, an event minutes ahead is in the next week: the week view is moved to it. */
+const showWeekOf = async (page: Page, d: Date) => {
+  for (let i = 0; i < Math.round((weekOf(d) - weekOf(new Date())) / 7); i++) {
+    await page.getByRole('button', { name: 'Semaine suivante' }).click();
+  }
+};
 const newEvent = async (page: Page) => {
   await page.getByRole('button', { name: 'Nouvel événement' }).filter({ visible: true }).click();
   return page.getByRole('dialog', { name: 'Nouvel événement' });
@@ -79,6 +90,7 @@ test('a meeting moved after its reminder showed is reminded again at its new tim
   // Two minutes later: due again, at another time.
   const later = new Date(start.getTime() + 2 * 60_000);
   // Late in the evening it runs past midnight, in two pieces: either opens it.
+  await showWeekOf(page, start);
   await page
     .getByRole('main')
     .getByRole('button', { name: /^Appel décalé/ })
