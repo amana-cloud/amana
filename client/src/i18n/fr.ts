@@ -214,6 +214,8 @@ export const fr = {
   identityResumeLabel: 'Clé de récupération',
   identityOtherKey: 'Ce n’est pas la clé de récupération de votre compte.',
   identityNotAKey: 'Ce n’est pas une clé de récupération : vérifiez la saisie.',
+  identityStorageElsewhere:
+    'Votre compte garde déjà des secrets de chiffrement qui ne correspondent pas à cette identité. Une autre application les a peut-être créés.',
   sectionGeneral: 'Général',
   sectionAppearance: 'Apparence',
   sectionReading: 'Lecture',

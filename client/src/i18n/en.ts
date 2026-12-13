@@ -193,6 +193,8 @@ export const en: Messages = {
   identityResumeLabel: 'Recovery key',
   identityOtherKey: 'This is not the recovery key your account uses.',
   identityNotAKey: 'This is not a recovery key: check what you typed.',
+  identityStorageElsewhere:
+    'Your account already keeps encryption secrets this identity does not match. Another application may have made them.',
   sectionGeneral: 'General',
   sectionAppearance: 'Appearance',
   sectionReading: 'Reading',

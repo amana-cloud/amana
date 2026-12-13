@@ -67,5 +67,18 @@ export function answer(subject: string, handle: (command: Command) => Promise<un
       }
     });
   };
+  // Asked before it listened, a tab heard nothing: it asks again on this.
+  channel.postMessage({ ready: true });
+  return () => channel.close();
+}
+
+/** Calls back each time a tab starts answering: what was asked before went unheard. */
+export function onReady(subject: string, ready: () => void): () => void {
+  const channel = new BroadcastChannel(channelName(subject));
+  channel.onmessage = (event: MessageEvent<{ ready?: boolean }>) => {
+    if (event.data?.ready === true) {
+      ready();
+    }
+  };
   return () => channel.close();
 }

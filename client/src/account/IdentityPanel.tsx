@@ -1,9 +1,9 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { PersonalApi } from '../mail/source';
-import { ask, type IdentityState } from './deviceCommands';
-import { OTHER_RECOVERY_KEY } from './identity';
+import { ask, type IdentityState, onReady } from './deviceCommands';
+import { OTHER_RECOVERY_KEY, STORAGE_ELSEWHERE } from './identity';
 import { decodeRecoveryKey, encodeRecoveryKey, newKey } from './secretStorage';
 
 /**
@@ -23,6 +23,9 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
     retry: 1,
     queryFn: () => ask<IdentityState>(subject.data as string, { kind: 'identity' }, 15_000),
   });
+  const { refetch } = identity;
+  const asked = subject.data;
+  useEffect(() => (asked === undefined ? undefined : onReady(asked, () => void refetch())), [asked, refetch]);
   const create = useMutation({
     mutationFn: (key: Uint8Array<ArrayBuffer>) =>
       ask<IdentityState>(subject.data as string, { kind: 'createIdentity', recoveryKey: [...key] }, 60_000),
@@ -93,7 +96,11 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
           <button className="btn btn-primary self-start" type="submit" disabled={!kept || create.isPending}>
             {create.isPending ? t.identityCreating : t.identityFinish}
           </button>
-          {create.isError && <p role="alert">{t.identityFailed}</p>}
+          {create.isError && (
+            <p role="alert">
+              {create.error.message === STORAGE_ELSEWHERE ? t.identityStorageElsewhere : t.identityFailed}
+            </p>
+          )}
         </form>
       )}
       {resuming && (
@@ -125,7 +132,13 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
           {notAKey && <p role="alert">{t.identityNotAKey}</p>}
           {/* Another key chosen while this tab showed its own: the request above says what to do. */}
           {!notAKey && create.isError && (create.error.message !== OTHER_RECOVERY_KEY || typed) && (
-            <p role="alert">{create.error.message === OTHER_RECOVERY_KEY ? t.identityOtherKey : t.identityFailed}</p>
+            <p role="alert">
+              {create.error.message === OTHER_RECOVERY_KEY
+                ? t.identityOtherKey
+                : create.error.message === STORAGE_ELSEWHERE
+                  ? t.identityStorageElsewhere
+                  : t.identityFailed}
+            </p>
           )}
         </form>
       )}
