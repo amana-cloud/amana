@@ -154,15 +154,20 @@ impl Provider {
         url.into()
     }
 
-    /// Where the browser goes to end its session at the provider, then comes back to Amana. No
-    /// ID token in it: the address may end up in the provider's logs, so the client and its
-    /// registered address say who asks, and the provider may ask the person to confirm.
-    pub fn end_session_url(&self) -> String {
+    /// Where the browser goes to end its session at the provider, then comes back to Amana. The
+    /// session's ID token tells the provider which session to end, so that it does not ask the
+    /// person to confirm (OpenID Connect RP-Initiated Logout); it is the provider's own, and opens
+    /// no API.
+    pub fn end_session_url(&self, id_token: Option<&str>) -> String {
         let mut url = url::Url::parse(&format!("{}/protocol/openid-connect/logout", self.issuer))
             .expect("the issuer is an absolute URL");
-        url.query_pairs_mut()
-            .append_pair("client_id", &self.client_id)
-            .append_pair("post_logout_redirect_uri", &self.signed_out);
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("client_id", &self.client_id).append_pair("post_logout_redirect_uri", &self.signed_out);
+            if let Some(id_token) = id_token {
+                query.append_pair("id_token_hint", id_token);
+            }
+        }
         url.into()
     }
 
@@ -282,10 +287,11 @@ mod tests {
         // The secret never goes through the browser.
         assert!(!url.as_str().contains("s3cret"));
 
-        let logout = provider("x").end_session_url();
+        let logout = provider("x").end_session_url(Some("id.token"));
         assert!(logout.starts_with("http://issuerd.localhost:8592/realms/amana/protocol/openid-connect/logout?"));
         assert!(logout.contains("post_logout_redirect_uri=https%3A%2F%2Famana.example.org%2F"));
-        assert!(logout.contains("client_id=amana") && !logout.contains("id_token_hint"));
+        assert!(logout.contains("client_id=amana") && logout.contains("id_token_hint=id.token"));
+        assert!(!provider("x").end_session_url(None).contains("id_token_hint"));
     }
 
     /// A token endpoint that answers once with `status` and `body`, and gives the form it got.

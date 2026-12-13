@@ -61,7 +61,8 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   may already have spent. A provider that says it is down (503) keeps the sessions, for a later
   request to renew. Signing out ends the session at once and asks the provider to revoke its
   refresh token, in the background and without retrying; the app gets the provider's logout
-  address, without an ID token in it. What expires (a question left unanswered, a code nobody
+  address, with the session's ID token, so that the provider ends its own session without asking
+  the person to confirm. What expires (a question left unanswered, a code nobody
   claimed, a session at the end of its 90 days) has its refresh token revoked the same way.
 - The backend API checks a token's signature, issuer, audience and expiry, and that its holder is
   still in the directory and enabled: a disabled person's token stops working at once, not when it

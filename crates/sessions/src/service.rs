@@ -369,12 +369,16 @@ impl Sessions {
     }
 
     /// Ends the session of this handle here, and asks the provider to revoke its refresh token.
-    /// A renewal under way finds it gone, and revokes what it got.
-    pub async fn sign_out(&self, handle: &str) -> Result<(), Refused> {
-        if let Some(sealed) = store::close_session(&self.db, &digest(handle)).await.map_err(unavailable)? {
-            self.revoke(self.open_tokens(&sealed)?);
-        }
-        Ok(())
+    /// A renewal under way finds it gone, and revokes what it got. Its ID token, to end the
+    /// browser's session at the provider too.
+    pub async fn sign_out(&self, handle: &str) -> Result<Option<String>, Refused> {
+        let Some(sealed) = store::close_session(&self.db, &digest(handle)).await.map_err(unavailable)? else {
+            return Ok(None);
+        };
+        let tokens = self.open_tokens(&sealed)?;
+        let id_token = tokens.id_token.clone();
+        self.revoke(tokens);
+        Ok(id_token)
     }
 
     /// Asks the provider to revoke these tokens' refresh token, in the background: done here
