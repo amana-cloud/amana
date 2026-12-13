@@ -102,7 +102,16 @@ impl DirectoryProvider for Issuerd {
     }
 
     fn ensure_audience(&mut self, client_id: &str, audience: &str) -> Result<Vec<String>> {
-        self.ensure_client_mappers(client_id, &[audience_mapper(audience)])
+        let client = self.client(client_id)?;
+        let path = format!("clients/{client}/protocol-mappers/models");
+        let present: Vec<Value> = self.get(&path)?;
+        // One that adds this audience to access tokens counts, whatever else is there.
+        if present.iter().any(|mapper| adds_audience(mapper, audience)) {
+            return Ok(Vec::new());
+        }
+        let wanted = audience_mapper(audience);
+        self.post(&path, &wanted)?;
+        Ok(vec![wanted["name"].as_str().unwrap_or_default().to_owned()])
     }
 
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
@@ -417,9 +426,22 @@ fn token_claims() -> [Value; 2] {
     ]
 }
 
-/// Names `audience` in the client's tokens.
+/// Names `audience` in the client's access tokens, and only there: an ID token is for the client.
 fn audience_mapper(audience: &str) -> Value {
-    mapper(&format!("{audience} audience"), "oidc-audience-mapper", json!({ "included.client.audience": audience }))
+    let config = json!({
+        "included.client.audience": audience,
+        "access.token.claim": "true",
+        "id.token.claim": "false",
+        "userinfo.token.claim": "false",
+    });
+    json!({ "name": format!("{audience} audience"), "protocol": "openid-connect", "protocol_mapper": "oidc-audience-mapper", "config": config })
+}
+
+/// Whether a mapper adds `audience` to access tokens.
+fn adds_audience(mapper: &Value, audience: &str) -> bool {
+    mapper["protocol_mapper"] == "oidc-audience-mapper"
+        && mapper["config"]["included.client.audience"] == audience
+        && mapper["config"]["access.token.claim"] == "true"
 }
 
 fn mapper(name: &str, kind: &str, mut config: Value) -> Value {
@@ -440,6 +462,19 @@ fn flatten(groups: Vec<RawGroup>, into: &mut Vec<DirectoryGroup>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_audience_counts_only_where_access_tokens_carry_it() {
+        let wanted = audience_mapper("amana-web");
+        assert!(adds_audience(&wanted, "amana-web"));
+        assert_eq!(wanted["config"]["id.token.claim"], "false");
+        assert!(!adds_audience(&wanted, "other"));
+        let mut id_only = wanted.clone();
+        id_only["config"]["access.token.claim"] = json!("false");
+        assert!(!adds_audience(&id_only, "amana-web"));
+        let roles = json!({ "protocol_mapper": "oidc-usermodel-realm-role-mapper", "config": {} });
+        assert!(!adds_audience(&roles, "amana-web"));
+    }
 
     #[test]
     fn the_providers_message_is_kept() {

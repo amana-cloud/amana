@@ -135,6 +135,15 @@ impl Verifier {
         if payload.azp.as_deref().is_some_and(|azp| azp != self.audience) {
             return Err(Rejection::Invalid("issued to another client"));
         }
+        // Issued to this client alone: an audience it does not trust makes it someone else's too.
+        let audiences = match &payload.aud {
+            Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
+            Value::String(one) => vec![one.as_str()],
+            _ => vec![],
+        };
+        if audiences.iter().any(|audience| *audience != self.audience) {
+            return Err(Rejection::Invalid("issued to other audiences too"));
+        }
         Ok(claims(payload))
     }
 
@@ -452,8 +461,7 @@ mod tests {
             token(&pair, header(), payload)
         };
         assert_eq!(verifier.verify_id_token(&id(json!({})), "n1", NOW).unwrap().subject, "u1");
-        let several = id(json!({ "aud": ["amana", "amana-web"], "azp": "amana" }));
-        assert!(verifier.verify_id_token(&several, "n1", NOW).is_ok());
+        assert!(verifier.verify_id_token(&id(json!({ "aud": ["amana"], "azp": "amana" })), "n1", NOW).is_ok());
 
         let refused = |token: String| verifier.verify_id_token(&token, "n1", NOW).unwrap_err();
         assert_eq!(refused(id(json!({ "nonce": "n2" }))), Rejection::Invalid("issued for another sign-in"));
@@ -463,6 +471,10 @@ mod tests {
         assert_eq!(
             refused(id(json!({ "aud": ["amana", "amana-web"], "azp": "amana-web" }))),
             Rejection::Invalid("issued to another client")
+        );
+        assert_eq!(
+            refused(id(json!({ "aud": ["amana", "amana-web"], "azp": "amana" }))),
+            Rejection::Invalid("issued to other audiences too")
         );
         assert_eq!(refused(id(json!({ "exp": NOW - 60 }))), Rejection::Invalid("expired"));
         // And an ID token is no access token.

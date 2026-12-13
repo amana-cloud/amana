@@ -152,14 +152,22 @@ impl DirectoryProvider for Keycloak {
     }
 
     fn ensure_audience(&mut self, client_id: &str, audience: &str) -> Result<Vec<String>> {
-        let wanted = mapper(
-            &format!("{audience} audience"),
-            "oidc-audience-mapper",
-            json!({ "included.client.audience": audience }),
-        );
+        // In access tokens only: an ID token is for the client itself.
+        let config = json!({
+            "included.client.audience": audience,
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true",
+        });
+        let wanted = json!({
+            "name": format!("{audience} audience"),
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "config": config,
+        });
         self.ensure_mappers(client_id, &[wanted])
     }
-
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
         #[derive(Deserialize)]
         struct Scope {
@@ -525,6 +533,9 @@ fn same_mapper(present: &Value, wanted: &Value) -> bool {
         && ["claim.name", "included.client.audience"]
             .iter()
             .all(|key| wanted["config"][key].is_null() || present["config"][key] == wanted["config"][key])
+        // An audience only counts where tokens carry it.
+        && (wanted["protocolMapper"] != "oidc-audience-mapper"
+            || present["config"]["access.token.claim"] == "true")
 }
 
 /// A mapper that fills the `groups` claim with something else than the group names alone, which
@@ -608,14 +619,16 @@ mod tests {
     fn a_mapper_set_up_by_hand_counts_when_it_fills_the_same_claim() {
         let [audience, roles, _] = token_claims("amana-web");
         let by_hand = |kind: &str, config: Value| json!({ "protocolMapper": kind, "config": config });
-        assert!(same_mapper(
-            &by_hand("oidc-audience-mapper", json!({ "included.client.audience": "amana-web" })),
-            &audience
-        ));
-        assert!(!same_mapper(
-            &by_hand("oidc-audience-mapper", json!({ "included.client.audience": "other" })),
-            &audience
-        ));
+        let audience_by_hand = |audience: &str, access: &str| {
+            by_hand(
+                "oidc-audience-mapper",
+                json!({ "included.client.audience": audience, "access.token.claim": access }),
+            )
+        };
+        assert!(same_mapper(&audience_by_hand("amana-web", "true"), &audience));
+        assert!(!same_mapper(&audience_by_hand("other", "true"), &audience));
+        // Left out of access tokens, it adds nothing the mail server and the API would see.
+        assert!(!same_mapper(&audience_by_hand("amana-web", "false"), &audience));
         assert!(same_mapper(
             &by_hand("oidc-usermodel-realm-role-mapper", json!({ "claim.name": "realm_access.roles" })),
             &roles
