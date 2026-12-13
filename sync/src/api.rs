@@ -1111,6 +1111,9 @@ mod tests {
         fn ensure_mail_scopes(&mut self, _: &str) -> Result<Vec<String>> {
             Ok(vec![])
         }
+        fn ensure_audience(&mut self, _: &str, _: &str) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
     }
 
     impl Fake {

@@ -240,6 +240,10 @@ pub trait DirectoryProvider: DirectoryAdmin + Send {
     /// `client_id` by default. Returns those it gave now, nothing when all were there.
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>>;
 
+    /// Makes the access tokens issued to `client_id` name `audience` too, so that what accepts
+    /// tokens issued to `audience` accepts them. Returns what it added, nothing when it was there.
+    fn ensure_audience(&mut self, client_id: &str, audience: &str) -> Result<Vec<String>>;
+
     /// Makes the provider keep Amana's user attributes (delegates, departure), for one that only
     /// keeps those it is told of. Returns those it was told of now.
     fn ensure_user_attributes(&mut self) -> Result<Vec<String>> {

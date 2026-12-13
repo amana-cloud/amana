@@ -64,6 +64,31 @@ pub struct Keycloak {
 }
 
 impl Keycloak {
+    /// Adds the mappers a client's tokens lack: one set up by hand that fills the same claim (or
+    /// adds the same audience) counts. Returns the names of those added.
+    fn ensure_mappers(&mut self, client_id: &str, mappers: &[Value]) -> Result<Vec<String>> {
+        let client = self.client(client_id)?;
+        let path = format!("clients/{client}/protocol-mappers/models");
+        let present: Vec<Value> = self.get(&path)?;
+        let mut added = Vec::new();
+        for wanted in mappers {
+            if present.iter().any(|mapper| same_mapper(mapper, wanted)) {
+                continue;
+            }
+            let name = wanted["name"].as_str().unwrap_or_default().to_owned();
+            match self.change(Verb::Post, &path, Some(wanted)) {
+                Ok(_) => added.push(name),
+                // Changed by hand since the sync added it: kept as it is, and said once per start.
+                Err(Refusal::Conflict) => {
+                    eprintln!(
+                        "! identity provider: mapper \"{name}\" of {client_id} was changed by hand: kept as it is"
+                    );
+                }
+                Err(refusal) => failure::<()>(&path, Err(refusal))?,
+            }
+        }
+        Ok(added)
+    }
     pub fn new(config: ProviderConfig) -> Self {
         Self { config, agent: http::agent(), token: None }
     }
@@ -105,26 +130,8 @@ impl DirectoryProvider for Keycloak {
     }
 
     fn ensure_token_claims(&mut self, client_id: &str) -> Result<Vec<String>> {
+        let added = self.ensure_mappers(client_id, &token_claims(client_id))?;
         let client = self.client(client_id)?;
-        let path = format!("clients/{client}/protocol-mappers/models");
-        let present: Vec<Value> = self.get(&path)?;
-        let mut added = Vec::new();
-        for wanted in token_claims(client_id) {
-            if present.iter().any(|mapper| same_mapper(mapper, &wanted)) {
-                continue;
-            }
-            let name = wanted["name"].as_str().unwrap_or_default().to_owned();
-            match self.change(Verb::Post, &path, Some(&wanted)) {
-                Ok(_) => added.push(name),
-                // Changed by hand since the sync added it: kept as it is, and said once per start.
-                Err(Refusal::Conflict) => {
-                    eprintln!(
-                        "! identity provider: mapper \"{name}\" of {client_id} was changed by hand: kept as it is"
-                    );
-                }
-                Err(refusal) => failure::<()>(&path, Err(refusal))?,
-            }
-        }
         // A client scope of the realm may fill the same claim another way, which this client's
         // mapper would not override: said, for an admin to settle.
         #[derive(Deserialize)]
@@ -142,6 +149,15 @@ impl DirectoryProvider for Keycloak {
             }
         }
         Ok(added)
+    }
+
+    fn ensure_audience(&mut self, client_id: &str, audience: &str) -> Result<Vec<String>> {
+        let wanted = mapper(
+            &format!("{audience} audience"),
+            "oidc-audience-mapper",
+            json!({ "included.client.audience": audience }),
+        );
+        self.ensure_mappers(client_id, &[wanted])
     }
 
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {

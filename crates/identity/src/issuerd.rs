@@ -101,6 +101,10 @@ impl DirectoryProvider for Issuerd {
         self.ensure_client_mappers(client_id, &token_claims())
     }
 
+    fn ensure_audience(&mut self, client_id: &str, audience: &str) -> Result<Vec<String>> {
+        self.ensure_client_mappers(client_id, &[audience_mapper(audience)])
+    }
+
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
         #[derive(Deserialize)]
         struct Scope {
@@ -411,6 +415,11 @@ fn token_claims() -> [Value; 2] {
         // groups: the user's groups by name, which are also their shared mailboxes.
         mapper("groups", "oidc-group-membership-mapper", json!({ "claim.name": "groups", "full.path": "false" })),
     ]
+}
+
+/// Names `audience` in the client's tokens.
+fn audience_mapper(audience: &str) -> Value {
+    mapper(&format!("{audience} audience"), "oidc-audience-mapper", json!({ "included.client.audience": audience }))
 }
 
 fn mapper(name: &str, kind: &str, mut config: Value) -> Value {
