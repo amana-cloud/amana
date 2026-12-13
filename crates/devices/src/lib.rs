@@ -23,6 +23,14 @@ mod to_device;
 #[derive(Clone)]
 pub struct Subject(pub String);
 
+/// How long a request waits for a connection: a database that does not answer fails it soon.
+const ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The connections to the devices' database, made as they are needed.
+pub fn pool(url: &str) -> Result<PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new().acquire_timeout(ACQUIRE_TIMEOUT).connect_lazy(url)
+}
+
 /// Brings the device tables of this database up to date: once each, in order, whatever ran before.
 pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     sqlx::migrate!("./migrations").run(db).await

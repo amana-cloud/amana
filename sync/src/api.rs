@@ -268,16 +268,20 @@ impl Api {
         Ok(())
     }
 
-    /// Serves on a bound listener, in the background.
+    /// Serves on a bound listener, in the background, once ready: a database it cannot bring up to
+    /// date fails the start. Should serving fail later, the service stops, to be started again: the
+    /// rest of it is of no use without its API.
     fn start(self, listener: std::net::TcpListener, relay: Option<Relay>) -> Result<()> {
         listener.set_nonblocking(true)?;
         // The routes run on blocking threads: the workers only move bytes.
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+        let database = std::env::var("AMANA_DATABASE_URL").ok();
+        let (listener, app) = runtime.block_on(ready(listener, self, relay, database))?;
         thread::spawn(move || {
             runtime.block_on(async move {
-                if let Err(error) = serve(listener, self, relay).await {
-                    eprintln!("api: {error}");
-                }
+                let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+                eprintln!("api: stopped serving{}", served.err().map(|e| format!(": {e}")).unwrap_or_default());
+                std::process::exit(1);
             });
         });
         Ok(())
@@ -818,8 +822,14 @@ fn is_domain_name(name: &str) -> bool {
     name.len() <= 253 && name.contains('.') && name.split('.').all(label)
 }
 
-/// Serves the API on a bound listener until it fails.
-async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) -> Result<()> {
+/// The API's routes on a bound listener, Amana's own database, when there is one, brought up to
+/// date first.
+async fn ready(
+    listener: std::net::TcpListener,
+    api: Api,
+    relay: Option<Relay>,
+    database: Option<String>,
+) -> Result<(tokio::net::TcpListener, Router)> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let outbound = api.outbound.clone();
     let server_name = api.domain.clone();
@@ -828,15 +838,14 @@ async fn serve(listener: std::net::TcpListener, api: Api, relay: Option<Relay>) 
     let shared = Shared { api: Arc::new(Mutex::new(api)), gate, relay, outbound, calendar };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
     // Amana's own database: the account devices, its tables brought up to date before serving.
-    if let Ok(url) = std::env::var("AMANA_DATABASE_URL") {
-        let db = amana_devices::PgPool::connect_lazy(&url)?;
+    if let Some(url) = database {
+        let db = amana_devices::pool(&url)?;
         amana_devices::migrate(&db).await?;
         let devices = amana_devices::router(db, Some(server_name))
             .route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
         app = app.nest("/api/me", devices);
     }
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
-    Ok(())
+    Ok((listener, app))
 }
 
 /// What the server answers with: the API's routes, and the mail server's JMAP when relayed.
@@ -1965,6 +1974,18 @@ mod tests {
         assert_eq!(served.agent.delete(&device).header("Authorization", &token).call().unwrap().status(), 204);
         assert_eq!(put(&device, json!({"name":"Laptop"})).0, 410);
         assert_eq!(put_as(&keys, upload(user_id, &id, &ed25519)).0, 410);
+    }
+
+    #[test]
+    fn a_database_it_cannot_bring_up_to_date_fails_the_start() {
+        let Setup { api, .. } = Setup::new(Some(directory()));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // Nothing listens on port 1.
+        let database = Some("postgres://amana:amana@127.0.0.1:1/amana".to_owned());
+        let started = runtime.block_on(ready(listener, api, None, database));
+        assert!(started.is_err());
     }
 
     #[test]
