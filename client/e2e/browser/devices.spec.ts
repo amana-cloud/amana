@@ -338,7 +338,9 @@ test('a browser forgotten while it publishes its keys stays forgotten until sign
   expect(registry.get(renewed)?.ed25519).toMatch(/^.{43}$/);
 });
 
-test('a browser without storage nor locks is still registered, without keys', async ({ page }) => {
+test('a browser without storage nor locks is still registered, without keys, one enrollment at a time', async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'indexedDB', { value: undefined });
     Object.defineProperty(navigator, 'locks', { value: undefined });
@@ -350,4 +352,18 @@ test('a browser without storage nor locks is still registered, without keys', as
   expect(registry.get(id)).toEqual({ id, name: expect.any(String) });
   await page.evaluate((id) => localStorage.setItem(`amana.device.v2.alice.${id}`, 'some-fingerprint'), id);
   expect(await enroll(page)).toBeTruthy();
+  // Within the tab, tasks under one name take turns.
+  const order = await page.evaluate(async () => {
+    const path = '/src/account/browserId.ts';
+    const { alone } = await import(/* @vite-ignore */ path);
+    const seen: string[] = [];
+    const task = (name: string) => async () => {
+      seen.push(`${name} in`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      seen.push(`${name} out`);
+    };
+    await Promise.all([alone('k', task('a')), alone('k', task('b'))]);
+    return seen;
+  });
+  expect(order).toEqual(['a in', 'a out', 'b in', 'b out']);
 });

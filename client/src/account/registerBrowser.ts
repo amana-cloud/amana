@@ -1,5 +1,5 @@
 import { AdminError, type PersonalApi } from '../mail/source';
-import { alone, browserId } from './browserId';
+import { alone, browserId, sharedLocks } from './browserId';
 import { deleteDeviceStore, deleteLegacyDeviceStore, hasDeviceStore } from './deviceStore';
 
 function suggestedName(fallback: string) {
@@ -24,8 +24,14 @@ function suggestedName(fallback: string) {
   return platform ? `${browser} · ${platform}` : browser;
 }
 
-/** Null when the crypto SDK cannot run here: the browser is then registered without keys. */
+/**
+ * Null when the crypto SDK cannot run here: the browser is then registered without keys. So it is
+ * when the tabs cannot take turns: the SDK's store has one writer at a time.
+ */
 async function openKeys(api: PersonalApi, subject: string, id: string) {
+  if (!sharedLocks()) {
+    return null;
+  }
   try {
     const [{ deviceKeys }, { user_id }] = await Promise.all([import('./deviceKeys'), api.cryptoIdentity()]);
     return await deviceKeys(subject, id, user_id);

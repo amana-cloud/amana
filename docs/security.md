@@ -113,8 +113,8 @@ forgotten sends nothing more.
 The SDK's store is not encrypted with a passphrase: a passphrase would have to be kept in the
 same browser profile, where it protects nothing a script running on the origin cannot reach.
 The keys are as safe as the origin, which is what the policy below defends. A browser that cannot
-run the SDK (no IndexedDB, WebAssembly blocked) is still registered, without keys, and publishes
-them once it can.
+run the SDK (no IndexedDB, WebAssembly blocked), or whose tabs cannot take turns writing its
+store (no Web Locks), is still registered, without keys, and publishes them once it can.
 
 ## The web app's own policy
 
