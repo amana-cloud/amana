@@ -1,5 +1,5 @@
 import { AdminError, type PersonalApi } from '../mail/source';
-import { browserId } from './browserId';
+import { alone, browserId } from './browserId';
 import { deleteDeviceStore, deleteLegacyDeviceStore, hasDeviceStore } from './deviceStore';
 
 function suggestedName(fallback: string) {
@@ -44,7 +44,7 @@ const secretKey = (subject: string, id: string) => `amana.device.secret.${subjec
 /** A forgotten browser stays forgotten until the next explicit sign-in, then comes back as a new device. */
 export async function registerBrowser(api: PersonalApi, fallback: string, signedIn = false) {
   const { id: subject } = await api.settings();
-  return navigator.locks.request(`amana.device.keys.${subject}`, async () => {
+  return alone(`amana.device.keys.${subject}`, async () => {
     let id = await browserId(subject);
     // Registered under the former crypto user ID: the registration stays, the keys are made again.
     const legacy = `amana.device.registered.${subject}.${id}`;

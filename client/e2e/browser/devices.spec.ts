@@ -246,3 +246,17 @@ test('a browser that published its keys before devices had a secret starts again
   expect(registry.get(old)).toEqual(original);
   expect(await enroll(page)).toBe(renewed);
 });
+
+test('a browser without storage nor locks is still registered, without keys', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'indexedDB', { value: undefined });
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+  });
+  const registry = new Map<string, Row>();
+  const enroll = enrollment(registry);
+  await page.goto('/');
+  const id = await enroll(page);
+  expect(registry.get(id)).toEqual({ id, name: expect.any(String) });
+  await page.evaluate((id) => localStorage.setItem(`amana.device.v2.alice.${id}`, 'some-fingerprint'), id);
+  expect(await enroll(page)).toBeTruthy();
+});

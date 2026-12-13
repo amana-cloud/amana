@@ -34,7 +34,11 @@ function Devices({ api }: Props) {
   const devices = useQuery({
     queryKey: ['devices'],
     queryFn: async () => {
-      const id = await registerBrowser(api, t.webBrowser);
+      // The others can still be forgotten when this browser cannot register itself.
+      const id = await registerBrowser(api, t.webBrowser).catch((error: unknown) => {
+        console.warn('This browser is not registered', error);
+        return null;
+      });
       return { id, rows: await api.devices() };
     },
   });
