@@ -105,18 +105,27 @@ impl DirectoryProvider for Issuerd {
         let client = self.client(client_id)?;
         let path = format!("clients/{client}/protocol-mappers/models");
         let present: Vec<Value> = self.get(&path)?;
-        // One that adds this audience to access tokens counts, whatever else is there; kept out
-        // of ID tokens if it was not.
-        if let Some(found) = present.iter().find(|mapper| adds_audience(mapper, audience)) {
-            let Some(fixed) = for_access_tokens_only(found) else { return Ok(Vec::new()) };
-            let id = found["id"].as_str().unwrap_or_default();
-            let id = segment(id).map_err(|_| format!("issuerd: an odd mapper id: {id}"))?;
-            self.put(&format!("{path}/{id}"), &fixed)?;
-            return Ok(vec![format!("{audience} audience kept out of ID tokens")]);
+        // Every mapper of this audience is kept out of ID tokens, duplicates included.
+        let mut changed = Vec::new();
+        for mapper in present.iter().filter(|m| m["config"]["included.client.audience"] == audience) {
+            if mapper["protocol_mapper"] != "oidc-audience-mapper" {
+                continue;
+            }
+            if let Some(fixed) = for_access_tokens_only(mapper) {
+                let id = mapper["id"].as_str().unwrap_or_default();
+                let id = segment(id).map_err(|_| format!("issuerd: an odd mapper id: {id}"))?;
+                self.put(&format!("{path}/{id}"), &fixed)?;
+                changed.push(format!("{audience} audience kept out of ID tokens"));
+            }
+        }
+        // One that adds it to access tokens counts, whatever else is there.
+        if present.iter().any(|mapper| adds_audience(mapper, audience)) {
+            return Ok(changed);
         }
         let wanted = audience_mapper(audience);
         self.post(&path, &wanted)?;
-        Ok(vec![wanted["name"].as_str().unwrap_or_default().to_owned()])
+        changed.push(wanted["name"].as_str().unwrap_or_default().to_owned());
+        Ok(changed)
     }
 
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {

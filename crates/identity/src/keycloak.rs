@@ -166,20 +166,24 @@ impl DirectoryProvider for Keycloak {
             "protocolMapper": "oidc-audience-mapper",
             "config": config,
         });
-        // One already there for this audience is kept out of ID tokens if it was not.
+        // Every mapper of this audience is kept out of ID tokens, duplicates included.
         let client = self.client(client_id)?;
         let path = format!("clients/{client}/protocol-mappers/models");
         let present: Vec<Value> = self.get(&path)?;
-        if let Some(found) = present.iter().find(|mapper| same_mapper(mapper, &wanted))
-            && let Some(fixed) = for_access_tokens_only(found)
-        {
-            let id = found["id"].as_str().unwrap_or_default();
-            let id = segment(id).map_err(|_| format!("keycloak: an odd mapper id: {id}"))?;
-            let mapper = format!("{path}/{id}");
-            failure(&mapper, self.change(Verb::Put, &mapper, Some(&fixed)).map(drop))?;
-            return Ok(vec![format!("{audience} audience kept out of ID tokens")]);
+        let mut changed = Vec::new();
+        for mapper in present.iter().filter(|m| {
+            m["protocolMapper"] == "oidc-audience-mapper" && m["config"]["included.client.audience"] == audience
+        }) {
+            if let Some(fixed) = for_access_tokens_only(mapper) {
+                let id = mapper["id"].as_str().unwrap_or_default();
+                let id = segment(id).map_err(|_| format!("keycloak: an odd mapper id: {id}"))?;
+                let mapper = format!("{path}/{id}");
+                failure(&mapper, self.change(Verb::Put, &mapper, Some(&fixed)).map(drop))?;
+                changed.push(format!("{audience} audience kept out of ID tokens"));
+            }
         }
-        self.ensure_mappers(client_id, &[wanted])
+        changed.extend(self.ensure_mappers(client_id, &[wanted])?);
+        Ok(changed)
     }
 
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {

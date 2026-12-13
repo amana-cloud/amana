@@ -77,6 +77,8 @@ struct Payload {
     aud: Value,
     exp: u64,
     nbf: Option<u64>,
+    /// When it was issued: an ID token must say (OpenID Connect Core §2).
+    iat: Option<u64>,
     sub: String,
     preferred_username: Option<String>,
     realm_access: Option<RealmAccess>,
@@ -135,13 +137,17 @@ impl Verifier {
         if payload.azp.as_deref().is_some_and(|azp| azp != self.audience) {
             return Err(Rejection::Invalid("issued to another client"));
         }
-        // Issued to this client alone: an audience it does not trust makes it someone else's too.
-        let audiences = match &payload.aud {
-            Value::Array(many) => many.iter().filter_map(Value::as_str).collect(),
-            Value::String(one) => vec![one.as_str()],
-            _ => vec![],
+        if payload.iat.is_none() {
+            return Err(Rejection::Invalid("no issue time"));
+        }
+        // Issued to this client alone: an audience it does not trust, or one that is not even a
+        // name, makes it someone else's too.
+        let alone = match &payload.aud {
+            Value::Array(many) => many.iter().all(|audience| audience.as_str() == Some(self.audience.as_str())),
+            Value::String(one) => *one == self.audience,
+            _ => false,
         };
-        if audiences.iter().any(|audience| *audience != self.audience) {
+        if !alone {
             return Err(Rejection::Invalid("issued to other audiences too"));
         }
         Ok(claims(payload))
@@ -455,7 +461,7 @@ mod tests {
         );
         let id = |changes: Value| {
             let mut payload = json!({
-                "iss": ISSUER, "aud": "amana", "exp": NOW + 300, "sub": "u1", "typ": "ID", "nonce": "n1"
+                "iss": ISSUER, "aud": "amana", "exp": NOW + 300, "iat": NOW, "sub": "u1", "typ": "ID", "nonce": "n1"
             });
             payload.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
             token(&pair, header(), payload)
@@ -477,6 +483,8 @@ mod tests {
             Rejection::Invalid("issued to other audiences too")
         );
         assert_eq!(refused(id(json!({ "exp": NOW - 60 }))), Rejection::Invalid("expired"));
+        assert_eq!(refused(id(json!({ "iat": null }))), Rejection::Invalid("no issue time"));
+        assert_eq!(refused(id(json!({ "aud": ["amana", 7] }))), Rejection::Invalid("issued to other audiences too"));
         // And an ID token is no access token.
         assert_eq!(verifier.verify(&id(json!({})), NOW), Err(Rejection::Invalid("not an access token")));
     }
