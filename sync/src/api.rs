@@ -841,7 +841,19 @@ async fn ready(
     if let Some(url) = database {
         let db = amana_devices::pool(&url)?;
         amana_devices::migrate(&db).await?;
-        let devices = amana_devices::router(db, Some(server_name))
+        // Who is enabled, from the copy of the directory the sign-in gate keeps.
+        let directory = shared.gate.clone();
+        let enabled: amana_devices::Enabled = Arc::new(move |subjects: Vec<String>| {
+            let directory = directory.clone();
+            Box::pin(async move {
+                let read = tokio::task::spawn_blocking(move || directory.directory()).await;
+                let directory = read.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+                let enabled = |subject: &String| directory.users.iter().any(|u| &u.id == subject && u.enabled);
+                Ok(subjects.into_iter().filter(enabled).collect())
+            })
+        });
+        let crypto = amana_devices::Crypto { server_name, enabled };
+        let devices = amana_devices::router(db, Some(crypto))
             .route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
         app = app.nest("/api/me", devices);
     }

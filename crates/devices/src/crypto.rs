@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{ALGORITHM, Devices, failed, lock};
+use crate::{ALGORITHM, Devices, enabled_among, failed, lock};
 
 /// The most people one request asks about, and the most devices of each.
 const MAX_PEOPLE: usize = 1000;
@@ -35,13 +35,16 @@ pub(crate) async fn query(State(devices): State<Devices>, Json(query): Json<Quer
         return Err(StatusCode::BAD_REQUEST);
     }
     let people: Vec<&str> = query.device_keys.keys().map(String::as_str).collect();
-    let published: Vec<(Uuid, Value)> = sqlx::query_as(
-        "SELECT id, keys FROM device WHERE keys IS NOT NULL AND secret IS NOT NULL AND keys->>'user_id' = ANY($1)",
+    let found: Vec<(String, Uuid, Value)> = sqlx::query_as(
+        "SELECT subject, id, keys FROM device WHERE keys IS NOT NULL AND secret IS NOT NULL AND keys->>'user_id' = ANY($1)",
     )
     .bind(&people)
     .fetch_all(&devices.db)
     .await
     .map_err(failed)?;
+    let enabled = enabled_among(&devices, found.iter().map(|(subject, _, _)| subject.as_str())).await?;
+    let published =
+        found.into_iter().filter(|(subject, _, _)| enabled.contains(subject)).map(|(_, id, keys)| (id, keys)).collect();
     Ok(Json(json!({
         "device_keys": asked_for(&query.device_keys, published),
         "failures": {},
@@ -83,7 +86,8 @@ pub(crate) struct Claim {
 pub(crate) enum Claimed<K> {
     /// One of its one-time keys, never handed out again.
     OneTime(K),
-    /// None left: its fallback key, which stays, marked used so the device makes another.
+    /// None left: its fallback key, which stays, marked used: the device's sync says so, and the SDK
+    /// then makes another.
     Fallback(K),
 }
 
@@ -92,43 +96,50 @@ pub(crate) fn claimed<K>(one_time: Option<K>, fallback: Option<K>) -> Option<Cla
     one_time.map(Claimed::OneTime).or(fallback.map(Claimed::Fallback))
 }
 
-/// For each device asked for, one of its one-time keys, or its fallback key when it has none left.
-/// Two claims at once never get the same one-time key.
-pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Claim>) -> Result<Json<Value>, StatusCode> {
-    let asked: Vec<(&str, &str)> = claim
-        .one_time_keys
+/// The devices a claim asks a key of, each once by its ID, for the algorithm the devices publish;
+/// `None` past `MAX_PEOPLE` people, `MAX_DEVICES` devices of one, or ten thousand devices in all.
+pub(crate) fn asked(claim: &BTreeMap<String, BTreeMap<String, String>>) -> Option<BTreeSet<(&str, Uuid)>> {
+    if claim.len() > MAX_PEOPLE || claim.values().any(|wanted| wanted.len() > MAX_DEVICES) {
+        return None;
+    }
+    let asked: BTreeSet<(&str, Uuid)> = claim
         .iter()
         .flat_map(|(person, wanted)| {
             wanted
                 .iter()
                 .filter(|(_, algorithm)| *algorithm == ALGORITHM)
-                .map(move |(device, _)| (person.as_str(), device.as_str()))
+                .filter_map(move |(device, _)| Some((person.as_str(), Uuid::parse_str(device).ok()?)))
         })
         .collect();
-    if claim.one_time_keys.len() > MAX_PEOPLE || asked.len() > MAX_PEOPLE * MAX_DEVICES / 10 {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    (asked.len() <= MAX_PEOPLE * MAX_DEVICES / 10).then_some(asked)
+}
+
+/// For each device asked for, one of its one-time keys, or its fallback key when it has none left.
+/// Two claims at once never get the same one-time key. A disabled person's devices hand out none.
+pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Claim>) -> Result<Json<Value>, StatusCode> {
+    let asked = asked(&claim.one_time_keys).ok_or(StatusCode::BAD_REQUEST)?;
+    let ids: Vec<Uuid> = asked.iter().map(|(_, id)| *id).collect();
+    // The devices' owners, from the keys they published.
+    let owners: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, keys->>'user_id', subject FROM device WHERE id = ANY($1) AND keys IS NOT NULL AND secret IS NOT NULL",
+    )
+    .bind(&ids)
+    .fetch_all(&devices.db)
+    .await
+    .map_err(failed)?;
+    let enabled = enabled_among(&devices, owners.iter().map(|(_, _, subject)| subject.as_str())).await?;
     let mut handed = Map::new();
     let mut tx = devices.db.begin().await.map_err(failed)?;
-    for (person, device) in asked.iter().copied().collect::<BTreeSet<_>>() {
-        let Ok(id) = Uuid::parse_str(device) else { continue };
-        // The device's owner, from the keys it published.
-        let owner: Option<String> = sqlx::query_scalar(
-            "SELECT subject FROM device WHERE id = $1 AND keys->>'user_id' = $2 AND secret IS NOT NULL",
-        )
-        .bind(id)
-        .bind(person)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(failed)?;
-        let Some(owner) = owner else { continue };
+    for (person, id) in asked {
+        let owner = owners.iter().find(|(device, user_id, _)| *device == id && user_id == person);
+        let Some((_, _, owner)) = owner.filter(|(_, _, subject)| enabled.contains(subject)) else { continue };
         // As a key upload does: one sent again cannot bring back a key handed out meanwhile.
-        lock(&mut tx, &owner, id).await?;
+        lock(&mut tx, owner, id).await?;
         let one_time: Option<(String, Value)> = sqlx::query_as(
             "SELECT key_id, key FROM one_time_key WHERE subject = $1 AND device_id = $2
              ORDER BY key_id LIMIT 1 FOR UPDATE SKIP LOCKED",
         )
-        .bind(&owner)
+        .bind(owner)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await
@@ -136,7 +147,7 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
         let fallback: Option<(String, Value)> = sqlx::query_as(
             "SELECT key_id, key FROM fallback_key WHERE subject = $1 AND device_id = $2 AND algorithm = $3 FOR UPDATE",
         )
-        .bind(&owner)
+        .bind(owner)
         .bind(id)
         .bind(ALGORITHM)
         .fetch_optional(&mut *tx)
@@ -146,14 +157,14 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
             None => continue,
             Some(Claimed::OneTime((key_id, key))) => {
                 sqlx::query("DELETE FROM one_time_key WHERE subject = $1 AND device_id = $2 AND key_id = $3")
-                    .bind(&owner)
+                    .bind(owner)
                     .bind(id)
                     .bind(&key_id)
                     .execute(&mut *tx)
                     .await
                     .map_err(failed)?;
                 sqlx::query("INSERT INTO claimed_one_time_key (subject, device_id, key_id) VALUES ($1, $2, $3)")
-                    .bind(&owner)
+                    .bind(owner)
                     .bind(id)
                     .bind(&key_id)
                     .execute(&mut *tx)
@@ -165,7 +176,7 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
                 sqlx::query(
                     "UPDATE fallback_key SET used = true WHERE subject = $1 AND device_id = $2 AND algorithm = $3",
                 )
-                .bind(&owner)
+                .bind(owner)
                 .bind(id)
                 .bind(ALGORITHM)
                 .execute(&mut *tx)
@@ -175,7 +186,7 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
             }
         };
         let theirs = handed.entry(person.to_owned()).or_insert_with(|| Value::Object(Map::new()));
-        theirs[device] = json!({ key_id: key });
+        theirs[id.to_string()] = json!({ key_id: key });
     }
     tx.commit().await.map_err(failed)?;
     Ok(Json(json!({ "one_time_keys": handed, "failures": {} })))
@@ -184,6 +195,23 @@ pub(crate) async fn claim(State(devices): State<Devices>, Json(claim): Json<Clai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claim_asks_each_device_once_within_its_bounds() {
+        let id = Uuid::from_u128(0xabc);
+        let spellings = BTreeMap::from([
+            (id.to_string(), ALGORITHM.to_owned()),
+            (id.to_string().to_uppercase(), ALGORITHM.to_owned()),
+            (id.simple().to_string(), ALGORITHM.to_owned()),
+            ("not a device".to_owned(), ALGORITHM.to_owned()),
+            (Uuid::from_u128(1).to_string(), "curve25519".to_owned()),
+        ]);
+        let claim = BTreeMap::from([("@alice:x".to_owned(), spellings)]);
+        assert_eq!(asked(&claim), Some(BTreeSet::from([("@alice:x", id)])));
+        let many: BTreeMap<String, String> =
+            (0..=MAX_DEVICES as u128).map(|n| (Uuid::from_u128(n).to_string(), ALGORITHM.to_owned())).collect();
+        assert_eq!(asked(&BTreeMap::from([("@alice:x".to_owned(), many)])), None, "too many devices of one person");
+    }
 
     #[test]
     fn a_one_time_key_goes_first_then_the_fallback() {

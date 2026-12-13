@@ -24,7 +24,7 @@ use sqlx::{PgConnection, PgPool};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::{ALGORITHM, Devices, Subject, crypto_user_id, failed, secret, server_name, user_id};
+use crate::{ALGORITHM, Devices, Subject, crypto_user_id, enabled_among, failed, secret, server_name, user_id};
 
 /// The notifications channel: a message was sent, or a device list changed.
 const CHANNEL: &str = "amana_crypto";
@@ -300,6 +300,9 @@ async fn deliver(
     .fetch_all(&mut *tx)
     .await
     .map_err(failed)?;
+    // A disabled person's devices get nothing.
+    let enabled = enabled_among(&devices, found.iter().map(|r| r.subject.as_str())).await?;
+    found.retain(|recipient| enabled.contains(&recipient.subject));
     // Counted once the devices are locked, in a statement of its own: it sees what the sendings it
     // waited for added.
     let subjects: Vec<&str> = found.iter().map(|r| r.subject.as_str()).collect();

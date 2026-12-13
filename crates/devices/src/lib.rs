@@ -1,4 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
@@ -36,9 +39,22 @@ pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     sqlx::migrate!("./migrations").run(db).await
 }
 
-/// The account's devices. With a server name (the deployment's mail domain, kept from its first
-/// use), also their crypto identity and the publication of their keys.
-pub fn router(db: PgPool, server_name: Option<String>) -> Router {
+/// Of these accounts (their subjects), those enabled, as the host knows them; an error when it
+/// cannot tell.
+pub type Enabled =
+    Arc<dyn Fn(Vec<String>) -> Pin<Box<dyn Future<Output = Result<BTreeSet<String>, String>> + Send>> + Send + Sync>;
+
+/// What the devices need to exchange keys: the deployment's mail domain as the server name (kept
+/// from its first use), and who is enabled, so that a disabled account's devices are not served.
+pub struct Crypto {
+    pub server_name: String,
+    pub enabled: Enabled,
+}
+
+/// The account's devices. With crypto, also their crypto identity, the publication of their keys,
+/// and the messages between them.
+pub fn router(db: PgPool, crypto: Option<Crypto>) -> Router {
+    let (server_name, enabled) = crypto.map(|c| (c.server_name, c.enabled)).unzip();
     let crypto = server_name.is_some();
     let router = Router::new().route("/devices", get(list)).route("/devices/{id}", put(register).delete(forget));
     let router = if crypto {
@@ -56,7 +72,7 @@ pub fn router(db: PgPool, server_name: Option<String>) -> Router {
         to_device::expire(db.clone());
         to_device::Wake::listen(db.clone())
     });
-    router.with_state(Devices { db, server_name: server_name.unwrap_or_default(), wake })
+    router.with_state(Devices { db, server_name: server_name.unwrap_or_default(), wake, enabled })
 }
 
 #[derive(Clone)]
@@ -65,6 +81,21 @@ struct Devices {
     server_name: String,
     /// Wakes the devices waiting for messages; with crypto only.
     wake: Option<to_device::Wake>,
+    /// Who is enabled; with crypto only.
+    enabled: Option<Enabled>,
+}
+
+/// Of these accounts, those enabled: a disabled person's devices are served to no one.
+async fn enabled_among<'a>(
+    devices: &Devices,
+    subjects: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeSet<String>, StatusCode> {
+    let Some(enabled) = &devices.enabled else { return Ok(BTreeSet::new()) };
+    let subjects: BTreeSet<&str> = subjects.into_iter().collect();
+    enabled(subjects.into_iter().map(str::to_owned).collect()).await.map_err(|error| {
+        eprintln!("devices: who is enabled: {error}");
+        StatusCode::SERVICE_UNAVAILABLE
+    })
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -457,9 +488,13 @@ mod tests {
         with_subject(router(db, None))
     }
 
-    /// The same, with crypto under this server name.
+    /// The same, with crypto under this server name, every account enabled but those whose subject
+    /// starts with `off-`.
     fn app_named(db: PgPool, server_name: &str) -> Router {
-        with_subject(router(db, Some(server_name.to_owned())))
+        let enabled: Enabled = Arc::new(|subjects: Vec<String>| {
+            Box::pin(async move { Ok(subjects.into_iter().filter(|s| !s.starts_with("off-")).collect()) })
+        });
+        with_subject(router(db, Some(Crypto { server_name: server_name.to_owned(), enabled })))
     }
 
     fn with_subject(router: Router) -> Router {
@@ -521,8 +556,10 @@ mod tests {
     /// The keys a device publishes, as the crypto SDK uploads them: `n` one-time keys and a fallback.
     fn upload(user: &str, device: &str, n: usize) -> Value {
         let key = |c: char| format!("{}A", c.to_string().repeat(42));
-        let one_time: serde_json::Map<String, Value> =
-            (0..n).map(|i| (format!("signed_curve25519:k{i}"), json!({ "key": key('C'), "signatures": {} }))).collect();
+        // Each one-time key its own.
+        let one_time: serde_json::Map<String, Value> = (0..n)
+            .map(|i| (format!("signed_curve25519:k{i}"), json!({ "key": format!("{i:C>42}A"), "signatures": {} })))
+            .collect();
         json!({
             "device_keys": {
                 "user_id": user,
@@ -744,6 +781,32 @@ mod tests {
         let next = first["next_batch"].as_str().unwrap();
         let (_, got) = request_as(&app, "GET", &format!("{xan_sync}?since={next}"), "xan", xan, Value::Null).await;
         assert!(!got["device_lists"]["changed"].as_array().unwrap().contains(&json!(zed)), "{got}");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_disabled_person_s_devices_are_served_to_no_one() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (dora_device, vic_device) =
+            ("a1b2c3d4-1111-4f4f-8a8a-000000000001", "a1b2c3d4-2222-4f4f-8a8a-000000000002");
+        let (dora, dora_secret) = enroll_with_keys(&app, "off-dora", dora_device, 2).await;
+        let (_, vic_secret) = enroll_with_keys(&app, "vic", vic_device, 1).await;
+        let (_, found) =
+            request(&app, "POST", "/crypto/keys/query", "vic", json!({ "device_keys": { &dora: [] } })).await;
+        assert_eq!(found["device_keys"], json!({ &dora: {} }));
+        let ask = json!({ "one_time_keys": { &dora: { dora_device: "signed_curve25519" } } });
+        let (_, nothing) = request(&app, "POST", "/crypto/keys/claim", "vic", ask).await;
+        assert_eq!(nothing["one_time_keys"], json!({}));
+        let message = json!({ "messages": { &dora: { "*": { "key": 1 } } } });
+        let vic = Some((vic_device, vic_secret.as_str()));
+        let (status, _) = request_as(&app, "PUT", "/crypto/sendToDevice/m.room_key/d1", "vic", vic, message).await;
+        assert_eq!(status, StatusCode::OK);
+        let sync = format!("/devices/{dora_device}/sync");
+        let (_, got) = request_as(&app, "GET", &sync, "off-dora", Some((dora_device, &dora_secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"], json!([]));
+        assert_eq!(got["device_one_time_keys_count"]["signed_curve25519"], json!(2), "no key handed out");
     }
 
     #[tokio::test]
