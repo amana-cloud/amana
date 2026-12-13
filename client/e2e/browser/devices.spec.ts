@@ -42,19 +42,24 @@ const secretOf = (id: string) => `secret-${id}`;
 
 /**
  * Registers the page's browser against a registry kept here, which refuses forgotten IDs. A device
- * in `forgottenAtUpload` is forgotten by another session when it publishes its keys.
+ * in `forgottenAtUpload` is forgotten by another session when it publishes its keys; one in
+ * `unforgettable` cannot be forgotten for now.
  */
 function enrollment(
   registry: Map<string, Row>,
   subject = 'alice',
   forgotten = new Set<string>(),
   forgottenAtUpload = new Set<string>(),
+  unforgettable = new Set<string>(),
 ) {
   return async (tab: Page, signedIn = false) => {
     await tab.route('**/registry', async (route) => {
       const request = route.request();
       if (request.method() === 'DELETE') {
         const { id } = request.postDataJSON();
+        if (unforgettable.has(id)) {
+          return route.fulfill({ status: 503 });
+        }
         if (registry.delete(id)) {
           forgotten.add(id);
         }
@@ -107,7 +112,10 @@ function enrollment(
             registerDevice: async (id: string, name: string) => (await put({ id, name })).secret ?? null,
             publishDeviceKeys: (id: string, secret: string, upload: unknown) => put({ id, secret, upload }),
             forgetDevice: async (id: string) => {
-              await fetch('/registry', { method: 'DELETE', body: JSON.stringify({ id }) });
+              const response = await fetch('/registry', { method: 'DELETE', body: JSON.stringify({ id }) });
+              if (!response.ok) {
+                throw new Error('unavailable');
+              }
             },
           },
           'Browser',
@@ -304,6 +312,24 @@ test('a browser whose keys were lost is replaced at a later load when the regist
   expect(renewed).not.toBe(old);
   expect(registry.has(old)).toBe(false);
   expect(await marker(page, renewed)).toBe(registry.get(renewed)?.ed25519);
+});
+
+test('a device replaced but not forgotten then is forgotten at a later load', async ({ page }) => {
+  const registry = new Map<string, Row>();
+  const unforgettable = new Set<string>();
+  const enroll = enrollment(registry, 'alice', new Set(), new Set(), unforgettable);
+  await page.goto('/');
+  const old = await enroll(page);
+  await dropStores(page);
+  unforgettable.add(old);
+  const renewed = await enroll(page);
+  expect(renewed).not.toBe(old);
+  expect(registry.has(old)).toBe(true);
+  unforgettable.clear();
+  await page.reload();
+  expect(await enroll(page)).toBe(renewed);
+  expect(registry.has(old)).toBe(false);
+  expect(await page.evaluate(() => localStorage.getItem('amana.device.replaced.alice'))).toBeNull();
 });
 
 test('a browser whose row the registry lost, its keys already acknowledged, starts again at sign-in', async ({

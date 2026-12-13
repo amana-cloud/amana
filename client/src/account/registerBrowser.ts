@@ -47,6 +47,41 @@ const marker = (subject: string, id: string) => `amana.device.v2.${subject}.${id
 /** The secret the server gave this browser when it registered it: the device acts as itself with it. */
 const secretKey = (subject: string, id: string) => `amana.device.secret.${subject}.${id}`;
 
+/** The devices this browser replaced, to forget until the registry has: they keep keys no one has. */
+const replacedKey = (subject: string) => `amana.device.replaced.${subject}`;
+
+function replaced(subject: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(replacedKey(subject)) ?? '[]');
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function setReplaced(subject: string, ids: string[]) {
+  if (ids.length) {
+    localStorage.setItem(replacedKey(subject), JSON.stringify(ids));
+  } else {
+    localStorage.removeItem(replacedKey(subject));
+  }
+}
+
+/** Forgets the devices this browser replaced; those it cannot, it tries again at a later load. */
+async function forgetReplaced(api: PersonalApi, subject: string) {
+  for (const id of replaced(subject)) {
+    try {
+      await api.forgetDevice(id);
+      setReplaced(
+        subject,
+        replaced(subject).filter((other) => other !== id),
+      );
+    } catch (error) {
+      console.warn('The replaced device stays listed for now', error);
+    }
+  }
+}
+
 const gone = (error: unknown) => error instanceof AdminError && error.refusal === 'gone';
 
 /** A forgotten browser stays forgotten until the next explicit sign-in, then comes back as a new device. */
@@ -63,6 +98,7 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
         localStorage.setItem(marker(subject, id), '1');
       }
     }
+    await forgetReplaced(api, subject);
     let registered = localStorage.getItem(marker(subject, id));
     const published = registered && registered !== '1';
     // Keys published before devices had a secret: the server no longer serves them, and the device
@@ -94,7 +130,9 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
       // Starts again as a new device, with new keys: the server refuses a forgotten ID. The one it
       // replaces, if registered, is forgotten: no one shares keys with it anymore.
       const renew = async () => {
-        const replaced = known && id;
+        if (known) {
+          setReplaced(subject, [...replaced(subject), id]);
+        }
         keys?.close();
         localStorage.removeItem(marker(subject, id));
         localStorage.removeItem(secretKey(subject, id));
@@ -104,9 +142,7 @@ export async function registerBrowser(api: PersonalApi, fallback: string, signed
         registered = null;
         known = undefined;
         keys = await openKeys(api, subject, id);
-        if (replaced) {
-          await api.forgetDevice(replaced).catch((error) => console.warn('The replaced device stays listed', error));
-        }
+        await forgetReplaced(api, subject);
       };
       // A missing IndexedDB store can leave the old identifier in localStorage. Both the last published
       // fingerprint and the registry bind it to its original keys, which the registry must hold.
