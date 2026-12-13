@@ -199,6 +199,23 @@ impl People {
     }
 }
 
+/// The mention being typed at the end of `text`: where its @ is, and the
+/// letters after it, as the web client finds one before the caret.
+pub fn mention_at_end(text: &str) -> Option<(usize, &str)> {
+    let at = text.rfind('@')?;
+    let query = &text[at + 1..];
+    let opens = text[..at].chars().next_back().is_none_or(|p| p.is_whitespace() || "([{\"'«".contains(p));
+    let name = query.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    (opens && name).then_some((at, query))
+}
+
+/// Text to compare, case and accents ignored: "ines" finds "Inès".
+pub fn fold(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::is_combining_mark;
+    text.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
+}
+
 /// A piece of a message's text: words, or someone mentioned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part<'a> {
@@ -237,11 +254,17 @@ struct Me {
     id: String,
 }
 
-#[derive(Serialize)]
-struct Send<'a> {
-    body: &'a str,
+/// A message to send to a conversation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct NewMessage {
+    pub body: String,
     /// The members the text names, who are notified.
-    mentions: &'a [String],
+    pub mentions: Vec<String>,
+    /// The message it quotes, answering it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to_id: Option<String>,
+    /// The files it carries, sent to the conversation beforehand.
+    pub attachments: Vec<String>,
 }
 
 /// The most bytes a message's text holds, as Timu takes it.
@@ -325,10 +348,10 @@ impl Timu {
         Ok(Page { messages, older })
     }
 
-    /// Sends `body` to the conversation, notifying the members it `mentions`.
-    pub fn send(&self, token: &str, conversation: &str, body: &str, mentions: &[String]) -> Result<Message> {
+    /// Sends a message to the conversation; the message as Timu kept it.
+    pub fn send(&self, token: &str, conversation: &str, message: &NewMessage) -> Result<Message> {
         let path = format!("/timu/conversations/{}/messages", segment(conversation)?);
-        self.server.post(&path, token, &Send { body, mentions })
+        self.server.post(&path, token, message)
     }
 
     /// Everything up to `message` is read.
@@ -442,6 +465,34 @@ mod tests {
         assert_eq!(people.split_mentions("«@moi»"), [text("«"), mention("u3", "@moi"), text("»")]);
         assert_eq!(people.split_mentions("Sans personne."), [text("Sans personne.")]);
         assert_eq!(people.split_mentions(""), []);
+    }
+
+    #[test]
+    fn finds_the_mention_being_typed_at_the_end() {
+        use super::mention_at_end;
+        assert_eq!(mention_at_end("Salut @hu"), Some((6, "hu")));
+        assert_eq!(mention_at_end("@"), Some((0, "")));
+        assert_eq!(mention_at_end("(@in"), Some((1, "in")));
+        assert_eq!(mention_at_end("mail@hugo"), None, "inside a word");
+        assert_eq!(mention_at_end("@hugo tu"), None, "a space ends it");
+        assert_eq!(mention_at_end("Bonjour"), None);
+    }
+
+    #[test]
+    fn compares_without_case_or_accents() {
+        assert_eq!(super::fold("Inès MOREL"), "ines morel");
+        assert!(super::fold("Élodie").contains(&super::fold("elo")));
+    }
+
+    #[test]
+    fn sends_only_what_a_message_has() {
+        let message = super::NewMessage { body: "Oui".into(), ..Default::default() };
+        assert_eq!(
+            serde_json::to_value(&message).unwrap(),
+            serde_json::json!({"body": "Oui", "mentions": [], "attachments": []})
+        );
+        let reply = super::NewMessage { reply_to_id: Some("m1".into()), ..message };
+        assert_eq!(serde_json::to_value(&reply).unwrap()["reply_to_id"], "m1");
     }
 
     #[test]
@@ -607,7 +658,8 @@ mod stack {
         });
         listens.recv_timeout(Duration::from_secs(10)).expect("Hugo's event stream opens");
         let body = format!("Test du client desktop {}", std::process::id());
-        let sent = timu.send(&camille, &shared.id, &body, &[]).unwrap();
+        let sent =
+            timu.send(&camille, &shared.id, &super::NewMessage { body: body.clone(), ..Default::default() }).unwrap();
         assert_eq!(sent.body, body);
 
         let messages = timu.messages(&camille, &shared.id, None).unwrap().messages;

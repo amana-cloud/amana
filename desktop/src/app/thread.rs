@@ -7,6 +7,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use dioxus::prelude::*;
 
 use super::avatar::Avatar;
+use super::composer::Quoted;
 use super::i18n::{Date, Lang, Texts};
 use super::icons::{Icon, Svg};
 
@@ -71,9 +72,24 @@ where
     }
 }
 
-/// The messages of a conversation, oldest first.
+/// How much of a message's text a reply quotes, in characters.
+const EXCERPT: usize = 160;
+
+/// A message as a reply quotes it: the start of its text, or its first
+/// file's name.
+fn quoted(message: &Message, author: &str) -> Quoted {
+    let excerpt: String = message.body.chars().take(EXCERPT).collect();
+    let excerpt = if excerpt.is_empty() {
+        message.attachments.first().map(|file| file.name.clone()).unwrap_or_default()
+    } else {
+        excerpt
+    };
+    Quoted { id: message.id.clone(), author: author.to_owned(), excerpt }
+}
+
+/// The messages of a conversation, oldest first; each can be answered.
 #[component]
-pub fn Messages(messages: Vec<Message>, me: String, people: People) -> Element {
+pub fn Messages(messages: Vec<Message>, me: String, people: People, on_reply: EventHandler<Quoted>) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
     let today = chrono::Utc::now().with_timezone(&zone).date_naive();
@@ -88,6 +104,7 @@ pub fn Messages(messages: Vec<Message>, me: String, people: People) -> Element {
                     today,
                     me: me.clone(),
                     people: people.clone(),
+                    on_reply,
                 }
             }
         }
@@ -95,7 +112,14 @@ pub fn Messages(messages: Vec<Message>, me: String, people: People) -> Element {
 }
 
 #[component]
-fn MessageRow(message: Message, row: Row, today: NaiveDate, me: String, people: People) -> Element {
+fn MessageRow(
+    message: Message,
+    row: Row,
+    today: NaiveDate,
+    me: String,
+    people: People,
+    on_reply: EventHandler<Quoted>,
+) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
     let when = sent(message.created_at_ms, &zone);
@@ -115,6 +139,21 @@ fn MessageRow(message: Message, row: Row, today: NaiveDate, me: String, people: 
                 }
             }
             div { class: if for_me { "message for-me" } else { "message" },
+                // Shown on hover, as on the web.
+                div { class: "message-actions", role: "toolbar", "aria-label": t.message_actions,
+                    button {
+                        class: "labelled-action",
+                        "data-action": "reply",
+                        title: t.reply,
+                        "aria-label": (t.reply_to)(&author),
+                        onclick: {
+                            let quote = quoted(&message, &author);
+                            move |_| on_reply.call(quote.clone())
+                        },
+                        Svg { icon: Icon::Reply }
+                        span { {t.reply} }
+                    }
+                }
                 div { class: "gutter",
                     if row.grouped {
                         span { class: "gutter-time", title: "{full}", {clock.clone()} }

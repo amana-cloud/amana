@@ -157,7 +157,7 @@ mod tests {
     use dioxus::prelude::VirtualDom;
 
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Kind, Message, Page, Person, Quote, Reaction, Visibility,
+        Attachment, Conversation, Kind, Message, NewMessage, Page, Person, Quote, Reaction, Visibility,
     };
 
     use super::account::{Account, Failure, Found, Signed};
@@ -288,9 +288,10 @@ mod tests {
             })
         }
 
-        fn send(&self, conversation: &str, body: &str, mentions: &[String]) -> Result<Message, ChatFailure> {
+        fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, ChatFailure> {
             let mut asked = self.asked.lock().unwrap();
-            asked.push(format!("send {conversation} {body:?} {mentions:?}"));
+            let NewMessage { body, mentions, reply_to_id, .. } = message;
+            asked.push(format!("send {conversation} {body:?} {mentions:?} {reply_to_id:?}"));
             if let Some(failure) = *self.send.lock().unwrap() {
                 return Err(failure);
             }
@@ -664,7 +665,7 @@ mod tests {
         assert!(app.attr(r#"[data-action="send"]"#, "disabled").unwrap().is_none());
         app.press_enter();
         assert!(app.wait_until(|app| app.count(".message") == 51), "the message joins the thread");
-        assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"send a1 "Tu as vu @hugo ?" ["u2"]"#));
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"send a1 "Tu as vu @hugo ?" ["u2"] None"#));
         assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some(""), "the field is emptied");
         assert!(!app.exists(".pending-message"));
         assert_eq!(app.text(".message-row:last-child .message-body").unwrap(), "Tu as vu @hugo ?");
@@ -676,7 +677,7 @@ mod tests {
         let mut app = in_channel(&fake);
         app.type_into(FIELD, "Un").unwrap();
         app.press_shift_enter();
-        app.type_into(FIELD, "deux").unwrap();
+        app.type_text("deux");
         assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Un\ndeux"));
         assert_eq!(app.attr(FIELD, "rows").unwrap().as_deref(), Some("2"));
         assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("send")), "nothing sent");
@@ -707,6 +708,72 @@ mod tests {
         app.click(r#"[data-action="restore-draft"]"#).unwrap();
         assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Bonjour"));
         assert!(!app.exists(".pending-message"));
+    }
+
+    #[test]
+    fn adds_an_emoji_from_the_menu() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "Bien vu").unwrap();
+        assert!(!app.exists(".emoji-menu"));
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        app.click(r#"[data-emoji="🎉"]"#).unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Bien vu🎉"));
+        assert!(!app.exists(".emoji-menu"), "closed once chosen");
+        // The field kept the focus, its caret at the end.
+        app.type_text(" !");
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Bien vu🎉 !"));
+    }
+
+    #[test]
+    fn suggests_the_members_to_mention() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="c3"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 4));
+        app.type_into(FIELD, "Merci @").unwrap();
+        // The others, not the person.
+        assert_eq!(app.count(".mention-option"), 2);
+        assert!(!app.exists(r#"[data-username="camille"]"#));
+        app.type_text("IN");
+        assert_eq!(app.count(".mention-option"), 1);
+        assert_eq!(app.attr(r#"[data-username="ines"]"#, "aria-selected").unwrap().as_deref(), Some("true"));
+        app.press_enter();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Merci @ines "));
+        assert!(!app.exists(".mentions"));
+        assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("send")), "Enter chose, it did not send");
+        app.type_text("@");
+        app.click(r#"[data-username="hugo"]"#).unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("Merci @ines @hugo "));
+        app.press_enter();
+        assert!(app.wait_until(|app| app.count(".message") == 5));
+        assert_eq!(
+            fake.chat.asked().last().map(String::as_str),
+            Some(r#"send c3 "Merci @ines @hugo " ["u3", "u2"] None"#)
+        );
+    }
+
+    #[test]
+    fn answers_a_message_quoting_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="c3"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 4));
+        assert_eq!(
+            app.attr(r#"[data-message="m3"] [data-action="reply"]"#, "aria-label").unwrap().as_deref(),
+            Some("Répondre à Inès Morel")
+        );
+        app.click(r#"[data-message="m3"] [data-action="reply"]"#).unwrap();
+        assert_eq!(app.text(".compose-quote .quote strong").unwrap(), "En réponse à Inès Morel");
+        assert_eq!(app.text(".compose-quote .quote-excerpt").unwrap(), "@camille et le devis ?");
+        app.click(r#"[data-action="cancel-reply"]"#).unwrap();
+        assert!(!app.exists(".compose-quote"));
+        app.click(r#"[data-message="m3"] [data-action="reply"]"#).unwrap();
+        app.type_into(FIELD, "Envoyé hier").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.count(".message") == 5));
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"send c3 "Envoyé hier" [] Some("m3")"#));
+        assert!(!app.exists(".compose-quote"), "the quote went with it");
     }
 
     #[test]

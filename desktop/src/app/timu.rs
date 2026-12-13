@@ -5,13 +5,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use amana_desktop::core::timu::{Conversation, Message, Page, People, Visibility};
+use amana_desktop::core::timu::{Conversation, Message, NewMessage, Page, People, Visibility};
 use dioxus::prelude::*;
 
 use super::account::off_thread;
 use super::avatar::{Avatar, Badge, Group, channel_icon};
 use super::chat::{ChatFailure, Opened, Shared};
-use super::composer::Composer;
+use super::composer::{Composer, Mentionable, Quoted};
 use super::i18n::{Lang, Texts};
 use super::icons::Svg;
 use super::thread::Messages;
@@ -42,7 +42,9 @@ struct Thread {
 struct Outgoing {
     key: u32,
     conversation: String,
-    body: String,
+    message: NewMessage,
+    /// The message it answers, as quoted over the field.
+    quote: Option<Quoted>,
     failed: bool,
 }
 
@@ -57,6 +59,8 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let mut reading = use_signal(|| 0_u32);
     // What is written in each conversation, not sent yet.
     let mut drafts = use_signal(HashMap::<String, String>::new);
+    // The message answered in each conversation, quoted over its field.
+    let mut quotes = use_signal(HashMap::<String, Quoted>::new);
     let mut outgoing = use_signal(Vec::<Outgoing>::new);
     let mut next_key = use_signal(|| 0_u32);
 
@@ -138,20 +142,22 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     // the thread as Timu kept it; one that did not go waits to be taken back.
     let send = use_callback({
         let chat = chat.clone();
-        move |(conversation, body, mentions): (String, String, Vec<String>)| {
+        move |(conversation, message): (String, NewMessage)| {
             let key = next_key();
             next_key.set(key + 1);
+            let quote = quotes.write().remove(&conversation);
             outgoing.write().push(Outgoing {
                 key,
                 conversation: conversation.clone(),
-                body: body.clone(),
+                message: message.clone(),
+                quote,
                 failed: false,
             });
             drafts.write().remove(&conversation);
             let chat = chat.clone();
             spawn(async move {
                 let asked = conversation.clone();
-                match off_thread(move || chat.send(&asked, &body, &mentions)).await {
+                match off_thread(move || chat.send(&asked, &message)).await {
                     Ok(message) => {
                         outgoing.write().retain(|it| it.key != key);
                         if let Load::Ready(shown) = &mut *thread.write()
@@ -176,9 +182,12 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let restore = use_callback(move |key: u32| {
         let Some(failed) = outgoing().into_iter().find(|it| it.key == key) else { return };
         let mut drafts = drafts.write();
-        let draft = drafts.entry(failed.conversation).or_default();
+        let draft = drafts.entry(failed.conversation.clone()).or_default();
         if draft.trim().is_empty() {
-            *draft = failed.body;
+            *draft = failed.message.body;
+            if let Some(quote) = failed.quote {
+                quotes.write().insert(failed.conversation, quote);
+            }
             outgoing.write().retain(|it| it.key != key);
         }
     });
@@ -304,7 +313,17 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                                 p { class: "first-note", {t.first_message} }
                             }
                         }
-                        Messages { messages: shown.messages.clone(), me: it.me.clone(), people: it.people.clone() }
+                        Messages {
+                            messages: shown.messages.clone(),
+                            me: it.me.clone(),
+                            people: it.people.clone(),
+                            on_reply: {
+                                let conversation = shown.conversation.clone();
+                                move |quote| {
+                                    quotes.write().insert(conversation.clone(), quote);
+                                }
+                            },
+                        }
                         Pending {
                             outgoing: outgoing().into_iter().filter(|it| it.conversation == shown.conversation).collect::<Vec<_>>(),
                             author: it.people.name(&it.me).to_owned(),
@@ -326,11 +345,24 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             drafts.write().insert(id.clone(), text);
                         }
                     },
+                    members: mentionable(conversation, &it.me, &it.people),
+                    quote: quotes().get(&conversation.id).cloned(),
                     on_send: {
                         let (id, members, people) = (conversation.id.clone(), conversation.members.clone(), it.people.clone());
                         move |body: String| {
-                            let mentions = people.mentioned(&body, &members);
-                            send.call((id.clone(), body, mentions));
+                            let message = NewMessage {
+                                mentions: people.mentioned(&body, &members),
+                                reply_to_id: quotes().get(&id).map(|quote| quote.id.clone()),
+                                body,
+                                attachments: Vec::new(),
+                            };
+                            send.call((id.clone(), message));
+                        }
+                    },
+                    on_cancel_quote: {
+                        let id = conversation.id.clone();
+                        move |()| {
+                            quotes.write().remove(&id);
                         }
                     },
                 }
@@ -352,7 +384,13 @@ fn Pending(outgoing: Vec<Outgoing>, author: String, draft_empty: bool, on_restor
             for message in outgoing.iter() {
                 li { key: "{message.key}", class: "pending-message", "data-pending": "{message.key}",
                     strong { class: "message-author", {author.clone()} }
-                    p { class: "message-body", {message.body.clone()} }
+                    if let Some(quote) = &message.quote {
+                        blockquote { class: "quote",
+                            strong { {(t.in_reply_to)(&quote.author)} }
+                            span { class: "quote-excerpt", {quote.excerpt.clone()} }
+                        }
+                    }
+                    p { class: "message-body", {message.message.body.clone()} }
                     span { class: "send-status", role: "status",
                         if message.failed { {t.send_failed} } else { {t.sending} }
                     }
@@ -372,6 +410,19 @@ fn Pending(outgoing: Vec<Outgoing>, author: String, draft_empty: bool, on_restor
             }
         }
     }
+}
+
+/// The members the person can mention in the conversation: the others.
+fn mentionable(conversation: &Conversation, me: &str, people: &People) -> Vec<Mentionable> {
+    conversation
+        .members
+        .iter()
+        .filter(|member| *member != me)
+        .map(|member| Mentionable {
+            name: people.name(member).to_owned(),
+            username: people.username(member).to_owned(),
+        })
+        .collect()
 }
 
 /// What the field suggests: to write to the others, or in the channel.

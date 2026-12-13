@@ -57,6 +57,8 @@ png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+# Comparing names with their accents left out, as the web client does.
+unicode-normalization = "0.1"
 # The system's language, which the app speaks if it can.
 sys-locale = "0.3"
 # Blocking HTTP, on threads of its own: the app needs no async runtime.

@@ -115,9 +115,15 @@ impl Headless {
     /// input method would commit it.
     pub fn type_into(&mut self, selector: &str, text: &str) -> Result<()> {
         self.click(selector)?;
+        self.type_text(text);
+        Ok(())
+    }
+
+    /// Types `text` in the focused field, where its caret is: a second click
+    /// soon after the first would select a word.
+    pub fn type_text(&mut self, text: &str) {
         self.doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Commit(text.to_owned())));
         self.settle();
-        Ok(())
     }
 
     /// Presses and releases Enter in the focused element.
