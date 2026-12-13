@@ -1,5 +1,5 @@
 import { BookUser, CalendarDays, type LucideIcon, Mail, MessagesSquare } from 'lucide-react';
-import { useCallback } from 'react';
+import { createContext, useCallback, useContext, useEffect } from 'react';
 import { DEVICES_PATH } from './account/DevicesLink';
 import { navigate, usePathname } from './location';
 
@@ -9,7 +9,9 @@ import { navigate, usePathname } from './location';
  *   /            the mail (the administration, /admin, opens over it)
  *   /calendar    the calendar
  *   /contacts    the address book, and the organization's directory
- *   /chat        Timu, when deployed
+ *   /chat        Timu
+ *
+ * An instance offers some of them only (`modules` in /api/instance): Timu alone, for one.
  */
 export type AppId = 'mail' | 'calendar' | 'contacts' | 'timu';
 
@@ -40,4 +42,29 @@ export function useApp(): [AppPage, (app: AppId) => void] {
     }
   }, []);
   return [app, go];
+}
+
+/** The apps this instance offers, read from the sync service once signed in. */
+export const ModulesContext = createContext<readonly AppId[]>(APPS.map(({ id }) => id));
+
+/** The apps the instance offers, in the menus' order. */
+export function useOfferedApps() {
+  const offered = useContext(ModulesContext);
+  return APPS.filter(({ id }) => offered.includes(id));
+}
+
+/**
+ * Leaves an app the instance does not offer for the first it does, in place of the history entry:
+ * `/` opens Timu on an instance without mail, a link to the chat opens the mail where Timu is not.
+ */
+export function useOfferedOnly(offered: readonly AppId[]) {
+  const path = usePathname();
+  // The administration opens over whichever app is there.
+  const app = path === '/admin' || path.startsWith('/admin/') ? null : appOf(path);
+  useEffect(() => {
+    const first = APPS.find(({ id }) => offered.includes(id));
+    if (app && app !== 'devices' && !offered.includes(app) && first) {
+      navigate(first.path, { replace: true });
+    }
+  }, [app, offered]);
 }

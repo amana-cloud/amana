@@ -113,8 +113,26 @@ export interface PushOptions {
   keepalive?: boolean;
 }
 
-export interface MailSource {
+/**
+ * What a signed-in session offers on every instance, with or without mail: Timu, the person's own
+ * settings and devices, their role, and the organization's administration.
+ */
+export interface AccountSource {
   timu: TimuApi;
+  /** Role, shared mailboxes and storage, read when the account panel opens (always current). */
+  account(): Promise<AccountDetails>;
+  /** The organization's administration, through Amana's backend (admin role required). */
+  admin: AdminApi;
+  /** What the person manages of their own account: profile, devices, who may open their mailbox. */
+  personal: PersonalApi;
+  /**
+   * Ends the session on the server (token revoked). With `endSession`, also at
+   * the identity provider, which may leave the page and come back signed out.
+   */
+  signOut?(options?: { endSession?: boolean }): Promise<void>;
+}
+
+export interface MailSource extends AccountSource {
   /** The mailboxes, and what changed in the messages loaded so far. */
   load(): Promise<Mailbox>;
   /** A page of a list: the first one without `start`. Its messages count as loaded from then on. */
@@ -170,14 +188,8 @@ export interface MailSource {
   upload?(file: File, progress: (done: number) => void, signal: AbortSignal): Promise<Uploaded>;
   /** What the server accepts, in bytes: a file, and all the files of a message. */
   limits: { file: number; message: number };
-  /** Role, shared mailboxes and storage, read when the account panel opens (always current). */
-  account(): Promise<AccountDetails>;
   /** The same session on another of `Mailbox.accounts`. */
   openAccount(id: string): Promise<MailSource>;
-  /** The organization's administration, through Amana's backend (admin role required). */
-  admin: AdminApi;
-  /** What the person manages of their own mailbox: who may open it. */
-  personal: PersonalApi;
   /** Sets the signature added to what is written from one of `Mailbox.identities` (empty for none). */
   setSignature(identity: Contact, signature: string): Promise<void>;
   /** The automatic reply of the person's own mailbox; absent when the server sends none. */
@@ -190,11 +202,6 @@ export interface MailSource {
   calendars?: CalendarApi;
   /** Their address book, and the organization's directory; absent when the server keeps no contacts. */
   contacts?: ContactsApi;
-  /**
-   * Ends the session on the server (token revoked). With `endSession`, also at
-   * the identity provider, which may leave the page and come back signed out.
-   */
-  signOut?(options?: { endSession?: boolean }): Promise<void>;
 }
 
 /**

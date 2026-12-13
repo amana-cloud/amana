@@ -1,3 +1,4 @@
+import { APPS, type AppId } from '../apps';
 import { AuthError } from './source';
 
 /**
@@ -108,6 +109,8 @@ interface Instance {
   clientId: string;
   /** Signing in through the sync service, under this path, when it offers it. */
   signIn?: { version: number; path: string };
+  /** The apps the instance offers; absent from a sync service older than the modules. */
+  modules?: string[];
 }
 
 let instance: Promise<Instance> | null = null;
@@ -126,6 +129,12 @@ function readInstance(): Promise<Instance> {
       throw error;
     });
   return instance;
+}
+
+/** The apps this instance offers, those this app knows, in its own order. */
+export async function readModules(): Promise<AppId[]> {
+  const { modules } = await readInstance();
+  return modules ? APPS.map(({ id }) => id).filter((id) => modules.includes(id)) : APPS.map(({ id }) => id);
 }
 
 /** Where the sync service signs people in, if it does: the version this app speaks. */

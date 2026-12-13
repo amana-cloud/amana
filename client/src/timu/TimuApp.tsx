@@ -29,7 +29,7 @@ import { useOwnProfile } from '../components/Profile';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { navigate, usePathname } from '../location';
-import type { MailSource } from '../mail/source';
+import type { AccountSource } from '../mail/source';
 import type { Colleague, Contact } from '../types';
 import { type Admission, type Conversation, nextPage, type QuotedMessage, type TimuEvent } from './api';
 import { BrowseChannels, ChannelSettings } from './Channels';
@@ -43,7 +43,7 @@ import './timu.css';
 const CallRoom = lazy(() => import('./CallRoom'));
 
 interface Props {
-  source: MailSource;
+  source: AccountSource;
   me: Contact;
   onSwitch: (app: AppId) => void;
   onOpenAdmin: () => void;

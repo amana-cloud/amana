@@ -115,6 +115,12 @@ export interface Colleague {
 /** What the signed-in person manages of their own mailbox, through Amana's backend. */
 export interface PersonalSettings {
   id: string;
+  /** Who is signed in, as the directory has them (absent from an older sync service). */
+  username?: string;
+  /** Their address on the organization's domain, mail or not. */
+  email?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
   colleagues: Colleague[];
   delegates: Delegate[];
 }

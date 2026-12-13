@@ -1,7 +1,7 @@
 import { LayoutGrid, type LucideIcon, Monitor, Settings2 } from 'lucide-react';
 import { type KeyboardEvent, type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { DevicesLink } from '../account/DevicesLink';
-import { APPS, type AppId, type AppPage } from '../apps';
+import { type AppId, type AppPage, useOfferedApps } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { AccountDetails } from '../types';
@@ -25,7 +25,7 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
   const own = useOwnProfile();
   const panelId = useId();
   const [open, setOpen] = useState(false);
-  const [timu, setTimu] = useState(current === 'timu');
+  const apps = useOfferedApps();
   const [admin, setAdmin] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -36,11 +36,6 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
       return;
     }
     let current = true;
-    const controller = new AbortController();
-    fetch('/timu/health', { signal: controller.signal, cache: 'no-store' })
-      .then(async (response) => response.status === 200 && (await response.text()) === '')
-      .then((available) => current && setTimu(available))
-      .catch(() => current && setTimu(false));
     loadAccount()
       .then((details) => current && setAdmin(details.admin))
       .catch((error) => console.warn('Account details unavailable', error));
@@ -55,7 +50,6 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
     document.addEventListener('focusin', onOutside);
     return () => {
       current = false;
-      controller.abort();
       document.removeEventListener('pointerdown', onOutside);
       document.removeEventListener('focusin', onOutside);
     };
@@ -121,7 +115,7 @@ export function AppSwitcher({ current, onSwitch, loadAccount, onOpenAdmin }: Pro
           className="bg-canvas text-fg ring-line motion-safe:animate-dialog-enter absolute top-[calc(100%+6px)] left-0 z-40 w-64 rounded-lg p-2 shadow-lg ring-1"
         >
           <div ref={gridRef} className="grid grid-cols-3 gap-1">
-            {APPS.filter(({ id }) => id !== 'timu' || timu).map(({ id, icon, path }) => (
+            {apps.map(({ id, icon, path }) => (
               <a
                 key={id}
                 href={path}

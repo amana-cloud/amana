@@ -132,6 +132,12 @@ impl Gate {
             200,
             json!({
                 "id": me.id,
+                // Who is signed in, for the apps that read no mailbox (Timu alone): their address
+                // is the one the directory gives them, mail or not.
+                "username": me.username,
+                "email": mailbox_name(&me.username).map(|local| format!("{local}@{}", self.domain)),
+                "firstName": me.first_name,
+                "lastName": me.last_name,
                 "colleagues": colleagues.iter().map(|u| json!({
                     "id": u.id,
                     "username": u.username,
