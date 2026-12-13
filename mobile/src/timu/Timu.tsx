@@ -7,10 +7,12 @@ import { Action, Avatar, errorText, Icon, Loading, useLoad } from '../shared/ui'
 import { ConversationView } from './ConversationView';
 import { CallScreen } from './call/CallScreen';
 import { IncomingCall } from './call/IncomingCall';
+import { StatusScreen } from './StatusScreen';
 import {
   type Admission,
   type Conversation,
   connectTimu,
+  type Presence,
   type IncomingCall as Ringing,
   type TimuEvent,
   type TimuSource,
@@ -40,6 +42,9 @@ export function TimuScreen({ session }: { session: Session }) {
   }
   return <Chat source={source.value} />;
 }
+
+/** How often the app says the person is around, and reads who else is. */
+const PRESENCE_EVERY = 60_000;
 
 /** Who is typing where: by conversation, each typer until when. */
 type Typing = Record<string, Record<string, number>>;
@@ -96,6 +101,32 @@ function Chat({ source }: { source: TimuSource }) {
     }
   }, [source]);
   const readUnread = useCallback(() => source.unread().then(setUnread, () => undefined), [source]);
+  // Who is around, read every minute; and, while the app is in front, saying the person is.
+  const [presence, setPresence] = useState<Map<string, Presence>>(new Map());
+  const [statusOpen, setStatusOpen] = useState(false);
+  const readPresence = useCallback(
+    () =>
+      source.presence().then(
+        (all) => setPresence(new Map(all.map((p) => [p.subject, p]))),
+        () => undefined,
+      ),
+    [source],
+  );
+  useEffect(() => {
+    const tick = () => {
+      if (AppState.currentState === 'active') {
+        source.seen().catch(() => undefined);
+      }
+      void readPresence();
+    };
+    tick();
+    const timer = setInterval(tick, PRESENCE_EVERY);
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && tick());
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [source, readPresence]);
   useEffect(() => {
     void readList();
   }, [readList]);
@@ -224,6 +255,16 @@ function Chat({ source }: { source: TimuSource }) {
     </>
   );
 
+  if (statusOpen) {
+    return (
+      <StatusScreen
+        source={source}
+        current={presence.get(source.me)}
+        back={() => setStatusOpen(false)}
+        changed={() => void readPresence()}
+      />
+    );
+  }
   // The conversation open as the list now has it: renamed, archived, or gone once left or deleted.
   const shown = open && (conversations?.find((c) => c.id === open.id) ?? (conversations ? null : open));
   if (open && !shown) {
@@ -237,6 +278,10 @@ function Chat({ source }: { source: TimuSource }) {
           source={source}
           conversation={shown}
           changedChannel={() => void readList()}
+          peerStatus={(() => {
+            const peer = shown.name ? null : shown.members.find((id) => id !== source.me);
+            return peer ? presence.get(peer) : undefined;
+          })()}
           unreadAtOpen={unreadOf(open.id)?.unread ?? 0}
           changed={(changed[open.id] ?? 0) + (changed['*'] ?? 0)}
           typers={Object.keys(typing[open.id] ?? {})}
@@ -266,6 +311,18 @@ function Chat({ source }: { source: TimuSource }) {
         <Text accessibilityRole="header" style={styles.title}>
           {t.timuTab}
         </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setStatusOpen(true)}
+          style={({ pressed }) => [styles.myStatus, pressed && { opacity: 0.7 }]}
+        >
+          <Text numberOfLines={1} style={{ color: c.soft, fontSize: 14 }}>
+            {(() => {
+              const mine = presence.get(source.me)?.status;
+              return mine ? `${mine.emoji} ${mine.text}`.trim() : t.statusSet;
+            })()}
+          </Text>
+        </Pressable>
       </View>
       {!conversations ? (
         <Loading error={error} retry={() => void readList()} />
@@ -291,6 +348,7 @@ function Chat({ source }: { source: TimuSource }) {
                       conversation={row}
                       title={source.titleOf(row)}
                       peer={row.name ? null : (row.members.find((id) => id !== source.me) ?? source.me)}
+                      presence={presence}
                       email={(id) => source.personOf(id).username}
                       // A muted conversation counts only what names the person.
                       unread={row.muted && !unreadOf(row.id)?.mentions ? undefined : unreadOf(row.id)}
@@ -315,8 +373,11 @@ function Row({
   unread,
   typing,
   onPress,
+  presence,
 }: {
   conversation: Conversation;
+  /** Who is around, and their statuses. */
+  presence: Map<string, Presence>;
   title: string;
   /** Of a direct conversation, the other person. */
   peer: string | null;
@@ -343,6 +404,13 @@ function Row({
       {peer ? (
         <View style={{ transform: [{ scale: 0.8 }], margin: -4 }}>
           <Avatar name={title} address={email(peer)} />
+          {presence.has(peer) && (
+            <View
+              accessible
+              accessibilityLabel={presence.get(peer)?.active ? t.presenceActive : t.presenceAway}
+              style={[styles.dot, presence.get(peer)?.active && styles.dotActive]}
+            />
+          )}
         </View>
       ) : (
         <View style={styles.channelIcon}>
@@ -352,6 +420,7 @@ function Row({
       <View style={{ flex: 1 }}>
         <Text numberOfLines={1} style={[styles.rowTitle, count > 0 && { fontWeight: '700', color: c.ink }]}>
           {title}
+          {peer && presence.get(peer)?.status ? ` ${presence.get(peer)?.status?.emoji}` : ''}
         </Text>
         {typing.length > 0 && (
           <Text numberOfLines={1} style={[styles.muted, { fontSize: 13, color: c.accentText }]}>
@@ -375,6 +444,19 @@ function Row({
 
 const styles = themed(() => ({
   screen: { flex: 1, backgroundColor: c.canvas },
+  dot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: c.canvas,
+    backgroundColor: c.faint,
+  },
+  dotActive: { backgroundColor: '#2f9e62' },
+  myStatus: { position: 'absolute', left: 18, bottom: 10, maxWidth: '70%' },
   cover: {
     height: 112,
     justifyContent: 'flex-end',

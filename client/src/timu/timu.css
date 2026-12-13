@@ -1194,3 +1194,47 @@
   flex: none;
   color: var(--fgColor-muted);
 }
+
+/* Whether someone is around: a dot on their picture, as Slack has it. */
+.timu-presence {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.timu-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--bgColor-default);
+  background: var(--bgColor-default);
+  box-shadow: inset 0 0 0 1.5px var(--fgColor-muted);
+}
+.timu-dot-active {
+  background: #2f9e62;
+  box-shadow: none;
+}
+.timu-status-emoji {
+  flex: none;
+  margin-inline-start: 4px;
+}
+.timu-me {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  text-align: start;
+}
+.timu-me:hover {
+  background: var(--bgColor-muted);
+}
+.timu-me-status {
+  display: block;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+}

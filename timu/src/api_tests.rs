@@ -600,6 +600,32 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(request(&app, "GET", "/timu/do-not-disturb", "lea", Value::Null).await.1, quiet);
     let wrong = json!({"paused_until_ms":null,"schedule":{"from":"8h","to":"08:00","days":[1],"zone":"UTC"}});
     assert_eq!(request(&app, "PUT", "/timu/do-not-disturb", "lea", wrong).await.0, StatusCode::BAD_REQUEST);
+    // Presence: Léa's app says she is around, with a status; Paul sees both, until she appears away.
+    let presence_of = |user: &'static str, of: &'static str| {
+        let app = app.clone();
+        async move {
+            let all = request(&app, "GET", "/timu/presence", user, Value::Null).await.1;
+            all.as_array().unwrap().iter().find(|p| p["subject"] == of).cloned()
+        }
+    };
+    assert_eq!(request(&app, "POST", "/timu/presence", "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
+    let leave_status = json!({"emoji":"🌴","text":"En congé","until_ms":null});
+    assert_eq!(request(&app, "PUT", "/timu/me/status", "lea", leave_status.clone()).await.0, StatusCode::NO_CONTENT);
+    let lea_seen = presence_of("paul", "lea").await.unwrap();
+    assert_eq!((&lea_seen["active"], &lea_seen["status"]), (&json!(true), &leave_status));
+    assert_eq!(request(&app, "PUT", "/timu/me/away", "lea", json!({"away":true})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(presence_of("paul", "lea").await.unwrap()["active"], false);
+    // She alone is told she chose it.
+    assert_eq!(presence_of("lea", "lea").await.unwrap()["away"], true);
+    assert!(presence_of("paul", "lea").await.unwrap().get("away").is_none());
+    // A status past its end is gone, and one cleared too.
+    let ended = json!({"emoji":"🗓️","text":"En réunion","until_ms":1});
+    assert_eq!(request(&app, "PUT", "/timu/me/status", "lea", ended).await.0, StatusCode::NO_CONTENT);
+    assert!(presence_of("paul", "lea").await.unwrap().get("status").is_none());
+    assert_eq!(request(&app, "DELETE", "/timu/me/status", "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert!(presence_of("paul", "lea").await.unwrap().get("status").is_none());
+    let empty = json!({"emoji":"","text":"","until_ms":null});
+    assert_eq!(request(&app, "PUT", "/timu/me/status", "lea", empty).await.0, StatusCode::BAD_REQUEST);
     // Its author changes a message, which shows as edited; nobody else changes it.
     let said_path = format!("{team_messages}/{}", said["id"].as_str().unwrap());
     let (status, fixed) = request(&app, "PATCH", &said_path, "lea", json!({"body":"Bonjour à toute l'équipe"})).await;
