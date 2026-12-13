@@ -10,11 +10,13 @@ pub enum Icon {
     LogOut,
     MessageSquareText,
     MessagesSquare,
+    Mic,
     Moon,
     Paperclip,
     Reply,
     Send,
     Smile,
+    Square,
     Sun,
     X,
 }
@@ -71,6 +73,14 @@ pub fn Svg(icon: Icon) -> Element {
                 },
                 Icon::Moon => rsx! {
                     path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }
+                },
+                Icon::Mic => rsx! {
+                    path { d: "M12 19v3" }
+                    path { d: "M19 10v2a7 7 0 0 1-14 0v-2" }
+                    rect { x: "9", y: "2", width: "6", height: "13", rx: "3" }
+                },
+                Icon::Square => rsx! {
+                    rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
                 },
                 Icon::Paperclip => rsx! {
                     path { d: "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551" }

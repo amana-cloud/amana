@@ -1114,3 +1114,11 @@ body {
   font-size: var(--text-body-size-small);
   font-weight: var(--base-text-weight-semibold);
 }
+
+/* The recorder's state, beside its buttons. */
+.voice-status {
+  align-self: center;
+  margin-left: var(--base-size-4);
+  color: var(--fgColor-muted);
+  font-size: var(--text-caption-size);
+}

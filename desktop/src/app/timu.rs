@@ -2,20 +2,24 @@
 //! direct messages, and the messages of the one they open, oldest first,
 //! older ones on request.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use amana_desktop::core::timu::{Conversation, MAX_FILES, Message, NewMessage, Page, People, Visibility};
+use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
 
 use super::account::off_thread;
 use super::avatar::{Avatar, Badge, Group, channel_icon};
 use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
-use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted};
+use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voice, sendable};
 use super::files::Picker;
 use super::i18n::{Lang, Texts};
 use super::icons::Svg;
+use super::microphone::{Microphone, Recording};
 use super::thread::Messages;
 
 /// Something read from Timu, on its way or there.
@@ -71,6 +75,14 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let mut attached = use_signal(HashMap::<String, Vec<PendingFile>>::new);
     let mut too_many = use_signal(HashSet::<String>::new);
     let picker = use_context::<Arc<dyn Picker>>();
+    // The voice message being recorded, in one conversation at a time, and
+    // the conversations where recording failed.
+    let microphone = use_context::<Arc<dyn Microphone>>();
+    let mut voice = use_signal(|| None::<(String, Voice)>);
+    let mut voice_failed = use_signal(HashSet::<String>::new);
+    let recording = use_hook(|| Rc::new(RefCell::new(None::<Box<dyn Recording>>)));
+    // Conversations whose message goes once their voice message is sent to Timu.
+    let mut send_when_ready = use_signal(HashSet::<String>::new);
 
     let open = use_callback({
         let chat = chat.clone();
@@ -206,10 +218,37 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
-    // Sends each file as soon as it is attached, at most ten per message.
+    // Sends what is written in the conversation, with its quote and the files Timu took.
+    let send_now = use_callback(move |conversation: String| {
+        let Load::Ready(it) = opened() else { return };
+        let Some(members) = it.conversations.iter().find(|c| c.id == conversation).map(|c| c.members.clone()) else {
+            return;
+        };
+        let body = drafts().get(&conversation).cloned().unwrap_or_default();
+        let files = attached().get(&conversation).cloned().unwrap_or_default();
+        if !sendable(&body, &files) {
+            return;
+        }
+        let message = NewMessage {
+            mentions: it.people.mentioned(&body, &members),
+            reply_to_id: quotes().get(&conversation).map(|quote| quote.id.clone()),
+            body,
+            attachments: files
+                .iter()
+                .filter_map(|file| match &file.state {
+                    FileState::Ready(attachment) => Some(attachment.clone()),
+                    _ => None,
+                })
+                .collect(),
+        };
+        send.call((conversation, message));
+    });
+
+    // Sends each file as soon as it is attached, at most ten per message; a
+    // temporary one, a voice message, is deleted once sent.
     let attach = use_callback({
         let chat = chat.clone();
-        move |(conversation, paths): (String, Vec<PathBuf>)| {
+        move |(conversation, paths, temporary): (String, Vec<PathBuf>, bool)| {
             let room = MAX_FILES.saturating_sub(attached().get(&conversation).map_or(0, Vec::len));
             if paths.len() > room {
                 too_many.write().insert(conversation.clone());
@@ -223,7 +262,14 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 let (chat, conversation) = (chat.clone(), conversation.clone());
                 spawn(async move {
                     let asked = conversation.clone();
-                    let result = off_thread(move || chat.upload(&asked, &path)).await;
+                    let result = off_thread(move || {
+                        let result = chat.upload(&asked, &path);
+                        if temporary && let Some(folder) = path.parent() {
+                            let _ = std::fs::remove_dir_all(folder);
+                        }
+                        result
+                    })
+                    .await;
                     if result == Err(UploadFailure::SessionOver) {
                         return on_session_over.call(());
                     }
@@ -238,6 +284,96 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             Err(failure) => FileState::Failed(failure),
                         };
                     }
+                    // A message waiting for its voice message goes once every file is in.
+                    let uploading = attached()
+                        .get(&conversation)
+                        .is_some_and(|files| files.iter().any(|file| file.state == FileState::Uploading));
+                    if !uploading && send_when_ready.write().remove(&conversation) {
+                        send_now.call(conversation);
+                    }
+                });
+            }
+        }
+    });
+
+    // Opens the microphone, off the interface's thread; a recording cancelled
+    // meanwhile is stopped as soon as it starts.
+    let start_voice = use_callback({
+        let recording = recording.clone();
+        move |conversation: String| {
+            voice.set(Some((conversation.clone(), Voice::Waiting)));
+            voice_failed.write().remove(&conversation);
+            let (microphone, recording) = (microphone.clone(), recording.clone());
+            spawn(async move {
+                let started = off_thread(move || microphone.start()).await;
+                let waiting = voice() == Some((conversation.clone(), Voice::Waiting));
+                match started {
+                    Ok(handle) if waiting => {
+                        *recording.borrow_mut() = Some(handle);
+                        voice.set(Some((conversation, Voice::Recording)));
+                    }
+                    Ok(handle) => {
+                        let _ = off_thread(move || handle.stop()).await;
+                    }
+                    Err(()) if waiting => {
+                        voice.set(None);
+                        voice_failed.write().insert(conversation);
+                    }
+                    Err(()) => {}
+                }
+            });
+        }
+    });
+
+    // Ends the recording: encoded, then attached as any file; sent with the
+    // message at once when the person asked to send.
+    let stop_voice = use_callback({
+        let recording = recording.clone();
+        move |(conversation, then_send): (String, bool)| {
+            let Some(handle) = recording.borrow_mut().take() else { return };
+            voice.set(None);
+            if then_send {
+                send_when_ready.write().insert(conversation.clone());
+            }
+            let name = format!("{}.ogg", t.voice_name);
+            spawn(async move {
+                let written = off_thread(move || -> std::io::Result<PathBuf> {
+                    let samples = handle.stop();
+                    let bytes = encode_voice(&samples).map_err(std::io::Error::other)?;
+                    let folder = std::env::temp_dir().join(format!(
+                        "amana-voice-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    ));
+                    std::fs::create_dir_all(&folder)?;
+                    let path = folder.join(name);
+                    std::fs::write(&path, bytes)?;
+                    Ok(path)
+                })
+                .await;
+                match written {
+                    Ok(path) => attach.call((conversation, vec![path], true)),
+                    Err(error) => {
+                        log::warn!("voice message: {error}");
+                        send_when_ready.write().remove(&conversation);
+                        voice_failed.write().insert(conversation);
+                    }
+                }
+            });
+        }
+    });
+
+    // Drops the recording, or the microphone still opening.
+    let cancel_voice = use_callback({
+        let recording = recording.clone();
+        move |()| {
+            voice.set(None);
+            if let Some(handle) = recording.borrow_mut().take() {
+                spawn(async move {
+                    let _ = off_thread(move || handle.stop()).await;
                 });
             }
         }
@@ -250,7 +386,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         spawn(async move {
             let paths = off_thread(move || picker.pick(title)).await;
             if !paths.is_empty() {
-                attach.call((conversation, paths));
+                attach.call((conversation, paths, false));
             }
         });
     });
@@ -411,24 +547,8 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                     members: mentionable(conversation, &it.me, &it.people),
                     quote: quotes().get(&conversation.id).cloned(),
                     on_send: {
-                        let (id, members, people) = (conversation.id.clone(), conversation.members.clone(), it.people.clone());
-                        move |body: String| {
-                            let message = NewMessage {
-                                mentions: people.mentioned(&body, &members),
-                                reply_to_id: quotes().get(&id).map(|quote| quote.id.clone()),
-                                body,
-                                attachments: attached()
-                                    .get(&id)
-                                    .into_iter()
-                                    .flatten()
-                                    .filter_map(|file| match &file.state {
-                                        FileState::Ready(attachment) => Some(attachment.clone()),
-                                        _ => None,
-                                    })
-                                    .collect(),
-                            };
-                            send.call((id.clone(), message));
-                        }
+                        let id = conversation.id.clone();
+                        move |_body: String| send_now.call(id.clone())
                     },
                     on_cancel_quote: {
                         let id = conversation.id.clone();
@@ -444,8 +564,19 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                     },
                     on_drop: {
                         let id = conversation.id.clone();
-                        move |paths| attach.call((id.clone(), paths))
+                        move |paths| attach.call((id.clone(), paths, false))
                     },
+                    voice: voice().filter(|(id, _)| *id == conversation.id).map(|(_, state)| state),
+                    voice_failed: voice_failed().contains(&conversation.id),
+                    on_voice_start: {
+                        let id = conversation.id.clone();
+                        move |()| start_voice.call(id.clone())
+                    },
+                    on_voice_stop: {
+                        let id = conversation.id.clone();
+                        move |then_send| stop_voice.call((id.clone(), then_send))
+                    },
+                    on_voice_cancel: move |()| cancel_voice.call(()),
                     on_remove_file: {
                         let id = conversation.id.clone();
                         move |key| {

@@ -41,6 +41,8 @@ cargo run --release -- --capture shell.png --dark --lang fr
 `--capture` draws the app without a window and saves it as a PNG; the tests
 drive the app the same way, clicking the elements they name.
 
-Building on Linux needs `pkg-config` and fontconfig (`libfontconfig-dev`).
+Building on Linux needs `pkg-config`, fontconfig (`libfontconfig-dev`) and
+ALSA (`libasound2-dev`), for the microphone; and on every system CMake, which
+builds the Opus encoder of voice messages.
 The CI checks the crate with `cargo fmt --check`, `cargo clippy --all-targets
 -- -D warnings` and `cargo test`, run from this folder.
