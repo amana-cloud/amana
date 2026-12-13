@@ -12,7 +12,8 @@ use uuid::Uuid;
 use crate::attachments::Attachment;
 
 /// The columns of `message` a [`Row`] is read from.
-pub(crate) const COLUMNS: &str = "id, conversation_id, author_subject, body, parent_id, reply_to_id, created_at";
+pub(crate) const COLUMNS: &str =
+    "id, conversation_id, author_subject, body, parent_id, reply_to_id, created_at, edited_at, deleted_at";
 
 /// How many characters of the message it quotes a reply shows.
 const EXCERPT: usize = 160;
@@ -32,6 +33,8 @@ pub(crate) struct Row {
     parent_id: Option<Uuid>,
     reply_to_id: Option<Uuid>,
     created_at: OffsetDateTime,
+    edited_at: Option<OffsetDateTime>,
+    deleted_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -44,6 +47,11 @@ pub(crate) struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     quote: Option<Quote>,
     created_at_ms: i64,
+    /// When its author last changed it, if they did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edited_at_ms: Option<i64>,
+    /// Deleted: kept, emptied, while a thread answers it.
+    deleted: bool,
     /// Of a message with a thread: how many replies, and when the last one came.
     reply_count: i64,
     last_reply_at_ms: Option<i64>,
@@ -59,6 +67,8 @@ pub(crate) struct Quote {
     id: Uuid,
     author_subject: String,
     excerpt: String,
+    /// The quoted message was deleted since: nothing of it shows.
+    deleted: bool,
 }
 
 /// An emoji put on a message, and who put it, in the order they did.
@@ -89,7 +99,8 @@ pub(crate) async fn show(db: &mut PgConnection, rows: Vec<Row>) -> Result<Vec<Me
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let quoted_ids: Vec<Uuid> = rows.iter().filter_map(|row| row.reply_to_id).collect();
     let threads = sqlx::query_as(
-        "SELECT parent_id, count(*), max(created_at) FROM message WHERE parent_id = ANY($1) GROUP BY parent_id",
+        "SELECT parent_id, count(*), max(created_at) FROM message
+         WHERE parent_id = ANY($1) AND deleted_at IS NULL GROUP BY parent_id",
     )
     .bind(&ids)
     .fetch_all(&mut *db)
@@ -138,6 +149,7 @@ fn assemble(rows: Vec<Row>, related: Related) -> Vec<Message> {
                 id: q.id,
                 author_subject: q.author_subject.clone(),
                 excerpt: excerpt(&text(&q.body), files.get(&q.id).and_then(|f| f.first()).map(|f| f.name.as_str())),
+                deleted: q.deleted_at.is_some(),
             });
             let thread = threads.get(&row.id);
             Message {
@@ -148,6 +160,8 @@ fn assemble(rows: Vec<Row>, related: Related) -> Vec<Message> {
                 parent_id: row.parent_id,
                 quote,
                 created_at_ms: millis(row.created_at),
+                edited_at_ms: row.edited_at.map(millis),
+                deleted: row.deleted_at.is_some(),
                 reply_count: thread.map_or(0, |(count, _)| *count),
                 last_reply_at_ms: thread.map(|(_, last)| millis(*last)),
                 reactions: group_reactions(reactions.remove(&row.id).unwrap_or_default()),
@@ -226,6 +240,8 @@ mod tests {
             parent_id: None,
             reply_to_id: None,
             created_at: at(1_700_000_000_000 + n as i64),
+            edited_at: None,
+            deleted_at: None,
         }
     }
 
@@ -295,7 +311,7 @@ mod tests {
         let (reply, stray, quoted) = (&shown[0], &shown[1], &shown[2]);
         assert_eq!(
             reply.quote,
-            Some(Quote { id: id(1), author_subject: "author-1".into(), excerpt: "plan.pdf".into() })
+            Some(Quote { id: id(1), author_subject: "author-1".into(), excerpt: "plan.pdf".into(), deleted: false })
         );
         assert_eq!((reply.reply_count, reply.last_reply_at_ms), (2, Some(1_700_000_000_500)));
         assert_eq!(reply.attachments, [file(12, "a.png"), file(13, "b.png")]);
@@ -306,5 +322,20 @@ mod tests {
         assert_eq!((stray.reply_count, stray.last_reply_at_ms), (0, None));
         assert!(stray.reactions.is_empty() && stray.attachments.is_empty());
         assert_eq!(quoted.attachments, [file(11, "plan.pdf")]);
+        assert!(reply.edited_at_ms.is_none() && !reply.deleted);
+    }
+
+    #[test]
+    fn an_edited_message_says_when_and_a_deleted_one_is_quoted_as_such() {
+        let mut gone = row(1, 9, "");
+        gone.deleted_at = Some(at(1_700_000_000_100));
+        let mut changed = row(2, 9, "Corrigé");
+        changed.reply_to_id = Some(gone.id);
+        changed.edited_at = Some(at(1_700_000_000_200));
+        let related = Related { quoted: vec![gone.clone()], ..Related::default() };
+        let shown = assemble(vec![changed, gone], related);
+        assert_eq!(shown[0].edited_at_ms, Some(1_700_000_000_200));
+        assert_eq!(shown[0].quote.as_ref().map(|q| (q.deleted, q.excerpt.as_str())), Some((true, "")));
+        assert!(shown[1].deleted);
     }
 }

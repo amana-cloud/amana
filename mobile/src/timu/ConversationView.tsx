@@ -96,6 +96,10 @@ export function ConversationView({
   const [text, setText] = useState('');
   /** The message being answered: quoted by the one sent next. */
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  /** The message whose actions are shown (a long press), and whether its deletion is being asked. */
+  const [acting, setActing] = useState<{ message: Message; confirming: boolean } | null>(null);
+  /** The message being changed: its text is in the composer. */
+  const [editing, setEditing] = useState<Message | null>(null);
   // A direct conversation's call: whether calls are enabled, and the one on.
   const direct = !conversation.name;
   const [current, setCurrent] = useState<{ enabled: boolean; id: string | null }>({ enabled: false, id: null });
@@ -212,6 +216,35 @@ export function ConversationView({
     }
     clearTimeout(typingEnd.current);
     typingEnd.current = setTimeout(stopTyping, TYPING_EVERY + 1000);
+  }
+
+  /** Saves the message being changed with the composer's text. */
+  async function saveEdit(body: string) {
+    if (!editing) {
+      return;
+    }
+    try {
+      const changed = await source.editMessage(id, editing.id, body);
+      setMessages((shown) => shown?.map((m) => (m.id === changed.id ? { ...m, ...changed } : m)) ?? shown);
+      setEditing(null);
+      setText('');
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  async function deleteMessage(message: Message) {
+    try {
+      await source.deleteMessage(id, message.id);
+      setActing(null);
+      setMessages(
+        (shown) =>
+          shown
+            ?.map((m) => (m.id === message.id ? { ...m, deleted: true, body: '', reactions: [], attachments: [] } : m))
+            .filter((m) => !m.deleted || (m.reply_count ?? 0) > 0) ?? shown,
+      );
+    } catch (e) {
+      setError(errorText(e));
+    }
   }
 
   async function send(body: string, retrying?: Pending) {
@@ -381,6 +414,13 @@ export function ConversationView({
               nameOf={(who) => source.personOf(who).name}
               retry={failed ? () => void send(item.message.body, item.message as Pending) : undefined}
               reply={'pending' in item.message ? undefined : () => setReplyTo(item.message)}
+              act={
+                'pending' in item.message ||
+                item.message.deleted ||
+                !(item.message.author_subject === source.me || (source.admin && channel))
+                  ? undefined
+                  : () => setActing({ message: item.message, confirming: false })
+              }
             />
           );
         }}
@@ -403,6 +443,56 @@ export function ConversationView({
         </View>
       ) : (
         <View style={styles.composer}>
+          {acting && (
+            <View style={styles.replying}>
+              {acting.confirming ? (
+                <>
+                  <Text style={[styles.quoteText, { flex: 1, color: c.ink }]}>{t.messageDeleteConfirm}</Text>
+                  <Action label={t.cancel} onPress={() => setActing(null)} />
+                  <Action label={t.messageDelete} danger onPress={() => void deleteMessage(acting.message)} />
+                </>
+              ) : (
+                <>
+                  <Text numberOfLines={1} style={[styles.quoteText, { flex: 1 }]}>
+                    {acting.message.body}
+                  </Text>
+                  {acting.message.author_subject === source.me && (
+                    <Action
+                      label={t.messageEdit}
+                      icon="edit-2"
+                      onPress={() => {
+                        setEditing(acting.message);
+                        setText(acting.message.body);
+                        setActing(null);
+                      }}
+                    />
+                  )}
+                  <Action
+                    label={t.messageDelete}
+                    icon="trash-2"
+                    danger
+                    onPress={() => setActing({ ...acting, confirming: true })}
+                  />
+                  <IconButton label={t.cancel} icon="x" color={c.muted} onPress={() => setActing(null)} />
+                </>
+              )}
+            </View>
+          )}
+          {editing && (
+            <View style={styles.replying}>
+              <Icon name="edit-2" size={16} color={c.accentText} />
+              <Text style={[styles.time, { flex: 1, color: c.accentText, fontWeight: '700' }]}>{t.messageEditing}</Text>
+              <IconButton
+                label={t.cancel}
+                icon="x"
+                color={c.muted}
+                onPress={() => {
+                  setEditing(null);
+                  setText('');
+                }}
+              />
+            </View>
+          )}
           {replyTo && (
             <View style={styles.replying}>
               <Icon name="corner-up-left" size={16} color={c.accentText} />
@@ -437,7 +527,7 @@ export function ConversationView({
               accessibilityLabel={t.send}
               accessibilityState={{ disabled: !text.trim() }}
               disabled={!text.trim()}
-              onPress={() => void send(text.trim())}
+              onPress={() => void (editing ? saveEdit(text.trim()) : send(text.trim()))}
               style={({ pressed }) => [
                 styles.send,
                 !text.trim() && { backgroundColor: c.edge },
@@ -462,6 +552,7 @@ function MessageRow({
   nameOf,
   retry,
   reply,
+  act,
 }: {
   message: Message | Pending;
   /** The first of its group: it shows who wrote it and when. */
@@ -474,11 +565,22 @@ function MessageRow({
   retry?: () => void;
   /** Answers it: swiped to the right, or asked by a screen reader. */
   reply?: () => void;
+  /** Its actions (edit, delete), on a long press, for its author or a channel's administrator. */
+  act?: () => void;
 }) {
   const pending = 'pending' in m;
+  const deleted = !pending && !!m.deleted;
+  const edited = !pending && !deleted && !!m.edited_at_ms;
   return (
-    <SwipeToReply reply={reply}>
-      <View style={[styles.message, first && { paddingTop: 10 }, pending && !retry && { opacity: 0.55 }]}>
+    <SwipeToReply reply={deleted ? undefined : reply}>
+      <Pressable
+        onLongPress={act}
+        disabled={!act}
+        accessibilityHint={act ? t.messageActionsHint : undefined}
+        accessibilityActions={act ? [{ name: 'longpress', label: t.messageEdit }] : undefined}
+        onAccessibilityAction={act}
+        style={[styles.message, first && { paddingTop: 10 }, pending && !retry && { opacity: 0.55 }]}
+      >
         <View style={{ width: 36 }}>
           {first && (
             <View style={{ transform: [{ scale: 0.88 }], margin: -3 }}>
@@ -491,19 +593,22 @@ function MessageRow({
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
               <Text style={styles.author}>{author}</Text>
               <Text style={styles.time}>{time.format(m.created_at_ms)}</Text>
+              {edited && <Text style={styles.time}>{t.messageEdited}</Text>}
             </View>
           )}
+          {deleted && <Text style={[styles.body, { fontStyle: 'italic', color: c.muted }]}>{t.messageDeleted}</Text>}
           {m.quote && (
             <View style={styles.quote}>
               <Text style={[styles.time, { fontWeight: '700' }]}>{nameOf(m.quote.author_subject)}</Text>
               <Text numberOfLines={2} style={styles.quoteText}>
-                {m.quote.excerpt}
+                {m.quote.deleted ? t.messageDeletedQuote : m.quote.excerpt}
               </Text>
             </View>
           )}
           {!!m.body && (
             <Text selectable style={styles.body}>
               {m.body}
+              {edited && !first && <Text style={styles.time}> {t.messageEdited}</Text>}
             </Text>
           )}
           {(m.attachments ?? []).map((a) => (
@@ -552,7 +657,7 @@ function MessageRow({
             </Pressable>
           )}
         </View>
-      </View>
+      </Pressable>
     </SwipeToReply>
   );
 }

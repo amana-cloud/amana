@@ -563,6 +563,30 @@ async fn conversations_are_private_to_their_members() {
     let reopen = json!({"archived":false,"name":"Produit 2"});
     let (_, reopened) = request(&app, "PATCH", &team_path, "alice", reopen).await;
     assert_eq!((&reopened["archived"], &reopened["name"]), (&json!(false), &json!("Produit 2")));
+    // Its author changes a message, which shows as edited; nobody else changes it.
+    let said_path = format!("{team_messages}/{}", said["id"].as_str().unwrap());
+    let (status, fixed) = request(&app, "PATCH", &said_path, "lea", json!({"body":"Bonjour à toute l'équipe"})).await;
+    assert_eq!((status, &fixed["body"]), (StatusCode::OK, &json!("Bonjour à toute l'équipe")));
+    assert!(fixed["edited_at_ms"].is_i64());
+    assert_eq!(request(&app, "PATCH", &said_path, "alice", json!({"body":"Non"})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "PATCH", &said_path, "lea", json!({"body":" "})).await.0, StatusCode::BAD_REQUEST);
+    // Deleted by its author, a message with a thread stays, emptied; without one, it goes.
+    let (_, lone) = request(&app, "POST", &team_messages, "lea", json!({"body":"Oups"})).await;
+    let lone_path = format!("{team_messages}/{}", lone["id"].as_str().unwrap());
+    assert_eq!(request(&app, "DELETE", &lone_path, "alice", Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "DELETE", &lone_path, "lea", Value::Null).await.0, StatusCode::NO_CONTENT);
+    let shown = request(&app, "GET", &team_messages, "alice", Value::Null).await.1;
+    assert!(shown.as_array().unwrap().iter().all(|m| m["id"] != lone["id"]));
+    // An administrator deletes a channel's message, member or not.
+    assert_eq!(request(&app, "DELETE", &said_path, "root", Value::Null).await.0, StatusCode::NO_CONTENT);
+    let shown = request(&app, "GET", &team_messages, "alice", Value::Null).await.1;
+    let kept = shown.as_array().unwrap().iter().find(|m| m["id"] == said["id"]).unwrap().clone();
+    assert_eq!((&kept["deleted"], &kept["body"], &kept["reactions"]), (&json!(true), &json!(""), &json!([])));
+    assert_eq!(kept["reply_count"], 1);
+    // Not a direct conversation's: the administrator does not even see it.
+    let (_, private) = request(&app, "POST", &messages, "alice", json!({"body":"Entre nous"})).await;
+    let private_path = format!("{messages}/{}", private["id"].as_str().unwrap());
+    assert_eq!(request(&app, "DELETE", &private_path, "root", Value::Null).await.0, StatusCode::NOT_FOUND);
     // An announcement channel: its managers post, the others answer in threads.
     let (_, announced) = request(&app, "PATCH", &team_path, "alice", json!({"posting":"managers"})).await;
     assert_eq!(announced["posting"], "managers");

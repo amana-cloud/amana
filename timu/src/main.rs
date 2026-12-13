@@ -121,6 +121,10 @@ fn router(
         .route("/timu/admin/channels", get(conversations::administered))
         .route("/timu/conversations/{id}/messages", get(messages::history).post(messages::send))
         .route("/timu/conversations/{id}/read", post(messages::read))
+        .route(
+            "/timu/conversations/{id}/messages/{message}",
+            axum::routing::patch(messages::change).delete(messages::delete),
+        )
         .route("/timu/conversations/{id}/messages/{root}/replies", get(messages::replies))
         .route("/timu/conversations/{id}/messages/{root}/read", post(messages::read_thread))
         .route("/timu/conversations/{id}/messages/{root}/reactions", post(messages::react))

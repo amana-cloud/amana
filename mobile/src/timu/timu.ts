@@ -57,7 +57,11 @@ export interface Message {
   last_reply_at_ms?: number | null;
   reactions?: Reaction[];
   attachments?: Attachment[];
-  quote?: { id: string; author_subject: string; excerpt: string };
+  quote?: { id: string; author_subject: string; excerpt: string; deleted?: boolean };
+  /** When its author last changed it, if they did. */
+  edited_at_ms?: number;
+  /** Deleted: shown as such while its thread has replies. */
+  deleted?: boolean;
 }
 
 export interface Unread {
@@ -211,6 +215,15 @@ export async function connectTimu(session: Session) {
         attachments: [],
         ...(replyTo && { reply_to_id: replyTo }),
       }),
+    /** Its author changes a message's text. */
+    editMessage: (id: string, messageId: string, body: string) =>
+      call<Message>(`${room(id)}/messages/${encodeURIComponent(messageId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ body }),
+      }),
+    /** Its author deletes a message, or an administrator in a channel. */
+    deleteMessage: (id: string, messageId: string) =>
+      call<void>(`${room(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' }),
     markRead: (id: string, messageId: string) => post<void>(`${room(id)}/read`, { message_id: messageId }),
     typing: (id: string, active: boolean) => post<void>(`${room(id)}/typing`, { active }),
     unread: () => call<Unread[]>('/unread'),

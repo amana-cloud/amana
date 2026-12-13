@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { Archive, MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus, X } from 'lucide-react';
+import { Archive, MessageSquareText, Paperclip, Pencil, Reply, Send, Smile, SmilePlus, Trash2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -57,6 +57,8 @@ interface Props {
    * here by those who manage it), or an announcement channel where they answer in threads.
    */
   closed?: { text: string; action?: { label: string; run: () => void } };
+  /** The person administers the organization and this is a channel: they delete anyone's message. */
+  moderate?: boolean;
 }
 
 export function ChatHistory({
@@ -76,6 +78,7 @@ export function ChatHistory({
   target,
   onOpenThread,
   closed,
+  moderate = false,
 }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
@@ -178,6 +181,24 @@ export function ChatHistory({
       void client.invalidateQueries({ queryKey: ['messages', id] });
       void client.invalidateQueries({ queryKey: ['replies', id] });
     },
+  });
+  /** The message being changed in place, and its text as it is being written. */
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  /** The message whose deletion is being asked. */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ['messages', id] });
+    void client.invalidateQueries({ queryKey: ['replies', id] });
+  };
+  const change = useMutation({
+    mutationFn: ({ message, body }: { message: string; body: string }) => api.editMessage(id, message, body),
+    onSuccess: () => setEditing(null),
+    onSettled: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (message: string) => api.deleteMessage(id, message),
+    onSuccess: () => setConfirming(null),
+    onSettled: refresh,
   });
   const toggle = (message: string, emoji: string, mine: boolean) => {
     setPicking(null);
@@ -289,7 +310,9 @@ export function ChatHistory({
   const citation = (source: QuotedMessage) => (
     <blockquote className="timu-quote">
       <strong>{t.timuInReplyTo(person(source.author_subject).name)}</strong>
-      <span className="timu-quote-excerpt">{source.excerpt || t.timuAttachments}</span>
+      <span className="timu-quote-excerpt">
+        {source.deleted ? <em>{t.timuDeletedQuote}</em> : source.excerpt || t.timuAttachments}
+      </span>
     </blockquote>
   );
   const today = new Date().toDateString();
@@ -368,6 +391,7 @@ export function ChatHistory({
                   <div className={cx('timu-message', forMe && 'timu-for-me')}>
                     <div
                       role="toolbar"
+                      hidden={m.deleted && !onOpenThread}
                       aria-label={t.timuMessageActions}
                       className={cx('timu-message-actions', picking === m.id && 'timu-picking')}
                       onKeyDown={(e) => {
@@ -377,7 +401,8 @@ export function ChatHistory({
                         }
                       }}
                     >
-                      {picking === m.id &&
+                      {!m.deleted &&
+                        picking === m.id &&
                         REACTIONS.map((emoji) => {
                           const mine = !!m.reactions?.some(
                             (r) => r.emoji === emoji && r.subjects.includes(me?.id ?? ''),
@@ -395,32 +420,56 @@ export function ChatHistory({
                             </button>
                           );
                         })}
-                      <button
-                        type="button"
-                        aria-label={t.timuReact}
-                        title={t.timuReact}
-                        aria-expanded={picking === m.id}
-                        onClick={() => setPicking(picking === m.id ? null : m.id)}
-                      >
-                        <SmilePlus size={15} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="timu-labelled-action"
-                        aria-label={t.timuReplyTo(author.name)}
-                        title={t.timuReply}
-                        onClick={() => {
-                          setQuote({
-                            id: m.id,
-                            author_subject: m.author_subject,
-                            excerpt: m.body.slice(0, 160) || m.attachments?.[0]?.name || '',
-                          });
-                          input.current?.focus();
-                        }}
-                      >
-                        <Reply size={15} aria-hidden="true" />
-                        <span>{t.timuReply}</span>
-                      </button>
+                      {!m.deleted && (
+                        <button
+                          type="button"
+                          aria-label={t.timuReact}
+                          title={t.timuReact}
+                          aria-expanded={picking === m.id}
+                          onClick={() => setPicking(picking === m.id ? null : m.id)}
+                        >
+                          <SmilePlus size={15} aria-hidden="true" />
+                        </button>
+                      )}
+                      {!m.deleted && m.author_subject === me?.id && (
+                        <button
+                          type="button"
+                          aria-label={t.timuEdit}
+                          title={t.timuEdit}
+                          onClick={() => setEditing({ id: m.id, text: m.body })}
+                        >
+                          <Pencil size={15} aria-hidden="true" />
+                        </button>
+                      )}
+                      {!m.deleted && (m.author_subject === me?.id || moderate) && (
+                        <button
+                          type="button"
+                          aria-label={t.timuDelete}
+                          title={t.timuDelete}
+                          onClick={() => setConfirming(m.id)}
+                        >
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      )}
+                      {!m.deleted && (
+                        <button
+                          type="button"
+                          className="timu-labelled-action"
+                          aria-label={t.timuReplyTo(author.name)}
+                          title={t.timuReply}
+                          onClick={() => {
+                            setQuote({
+                              id: m.id,
+                              author_subject: m.author_subject,
+                              excerpt: m.body.slice(0, 160) || m.attachments?.[0]?.name || '',
+                            });
+                            input.current?.focus();
+                          }}
+                        >
+                          <Reply size={15} aria-hidden="true" />
+                          <span>{t.timuReply}</span>
+                        </button>
+                      )}
                       {onOpenThread && (
                         <button
                           type="button"
@@ -450,26 +499,104 @@ export function ChatHistory({
                           <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
                             {clock}
                           </time>
+                          {m.edited_at_ms && !m.deleted && (
+                            <span
+                              className="timu-edited"
+                              title={t.timuEditedAt(new Date(m.edited_at_ms).toLocaleString(lang))}
+                            >
+                              {t.timuEdited}
+                            </span>
+                          )}
                         </div>
                       )}
-                      {m.quote && citation(m.quote)}
-                      {!!m.body && (
-                        <p className="timu-body wrap-anywhere whitespace-pre-wrap">
-                          {parts.map((part, i) =>
-                            typeof part === 'string' ? (
-                              part
-                            ) : (
+                      {m.quote && !m.deleted && citation(m.quote)}
+                      {m.deleted && <p className="timu-body timu-deleted">{t.timuDeleted}</p>}
+                      {editing?.id === m.id ? (
+                        <form
+                          className="timu-editing"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            change.mutate({ message: m.id, body: editing.text });
+                          }}
+                        >
+                          <textarea
+                            aria-label={t.timuEdit}
+                            aria-describedby={`timu-edit-hint-${m.id}`}
+                            // biome-ignore lint/a11y/noAutofocus: editing starts where the person asked.
+                            autoFocus
+                            value={editing.text}
+                            onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditing(null);
+                              } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                e.preventDefault();
+                                change.mutate({ message: m.id, body: editing.text });
+                              }
+                            }}
+                          />
+                          <div className="timu-editing-actions">
+                            <span id={`timu-edit-hint-${m.id}`} className="timu-grow">
+                              {t.timuEditHint}
+                            </span>
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(null)}>
+                              {t.cancel}
+                            </button>
+                            <button type="submit" className="btn btn-primary btn-sm" disabled={change.isPending}>
+                              {t.saveChanges}
+                            </button>
+                          </div>
+                          {change.isError && <p role="alert">{t.timuEditFailed}</p>}
+                        </form>
+                      ) : (
+                        !!m.body && (
+                          <p className="timu-body wrap-anywhere whitespace-pre-wrap">
+                            {parts.map((part, i) =>
+                              typeof part === 'string' ? (
+                                part
+                              ) : (
+                                <span
+                                  // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text.
+                                  key={i}
+                                  className={cx('timu-mention', part.person.id === me?.id && 'timu-mention-me')}
+                                  title={part.person.name}
+                                >
+                                  {part.text}
+                                </span>
+                              ),
+                            )}
+                            {grouped && m.edited_at_ms && (
                               <span
-                                // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text.
-                                key={i}
-                                className={cx('timu-mention', part.person.id === me?.id && 'timu-mention-me')}
-                                title={part.person.name}
+                                className="timu-edited"
+                                title={t.timuEditedAt(new Date(m.edited_at_ms).toLocaleString(lang))}
                               >
-                                {part.text}
+                                {' '}
+                                {t.timuEdited}
                               </span>
-                            ),
-                          )}
-                        </p>
+                            )}
+                          </p>
+                        )
+                      )}
+                      {confirming === m.id && (
+                        <div className="timu-confirm" role="alert">
+                          <span className="timu-grow">{t.timuDeleteMessage}</span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setConfirming(null)}
+                          >
+                            {t.cancel}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm bg-danger-emphasis text-canvas hover:opacity-90"
+                            disabled={remove.isPending}
+                            onClick={() => remove.mutate(m.id)}
+                          >
+                            {t.timuDelete}
+                          </button>
+                        </div>
                       )}
                       {!!m.attachments?.length && <MessageFiles api={api} id={id} files={m.attachments} />}
                       {!!m.reactions?.length && (

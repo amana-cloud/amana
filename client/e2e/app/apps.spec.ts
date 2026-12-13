@@ -473,6 +473,28 @@ test('in an announcement channel, its manager posts and the others answer in thr
   await expect(thread.getByText('À quelle heure ?')).toBeVisible();
 });
 
+test('a Timu message is changed by its author, shown as edited, then deleted', async ({ mailbox, page }) => {
+  const notes = unique('Notes');
+  const channel = await timu(mailbox.person.username, '/conversations', { kind: 'channel', name: notes });
+  await page.goto(`/chat/${channel.id}`);
+  const input = page.getByRole('textbox', { name: 'Écrire un message…' });
+  await input.fill('Rendez-vous à 10h');
+  await input.press('Enter');
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  const said = history.getByRole('listitem').filter({ hasText: 'Rendez-vous à 10h' });
+  await said.hover();
+  await said.getByRole('button', { name: 'Modifier' }).click();
+  const editing = history.getByRole('textbox', { name: 'Modifier' });
+  await editing.fill('Rendez-vous à 11h');
+  await editing.press('Enter');
+  const changed = history.getByRole('listitem').filter({ hasText: 'Rendez-vous à 11h' });
+  await expect(changed.getByText('(modifié)')).toBeVisible();
+  await changed.hover();
+  await changed.getByRole('button', { name: 'Supprimer' }).click();
+  await changed.getByRole('alert').getByRole('button', { name: 'Supprimer' }).click();
+  await expect(history.getByText('Rendez-vous à 11h')).toHaveCount(0);
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,
