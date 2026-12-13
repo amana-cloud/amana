@@ -145,7 +145,8 @@ async fn the_web_app_signs_in_and_the_routes_behind_get_the_provider_s_token() {
     let out: serde_json::Value = serde_json::from_str(&text(out).await).unwrap();
     let end_session = out["endSession"].as_str().unwrap();
     assert!(end_session.starts_with(&format!("{ISSUER}/protocol/openid-connect/logout?")));
-    assert!(!end_session.contains("id_token_hint"));
+    // With the session's ID token: the provider ends its session without asking.
+    assert!(end_session.contains("id_token_hint="));
     assert_eq!(get_(&app, "/api/echo", &[("authorization", &bearer)]).await.status(), StatusCode::UNAUTHORIZED);
 }
 

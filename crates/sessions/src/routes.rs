@@ -254,11 +254,12 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
         Ok(None) => return no_store(StatusCode::OK, json!({ "endSession": null })),
         Err(doubled) => return doubled.refused(),
     };
-    if auth.sessions.sign_out(&handle).await.is_err() {
+    let Ok(id_token) = auth.sessions.sign_out(&handle).await else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "signing out is unavailable for now");
-    }
+    };
     // Where to end the browser's session at the provider too, for the app that wants it.
-    no_store(StatusCode::OK, json!({ "endSession": auth.sessions.provider().end_session_url() }))
+    let end_session = auth.sessions.provider().end_session_url(id_token.as_deref());
+    no_store(StatusCode::OK, json!({ "endSession": end_session }))
 }
 
 /// Amana's address from `PUBLIC_URL`, ending with `/`. It must be HTTPS, but for an address of
