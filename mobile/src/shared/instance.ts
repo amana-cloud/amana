@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { t } from '../i18n';
 import { inExpoGo } from './expoGo';
+import { follow, originOf } from './instanceAddress';
 import { throughRelay } from './relay';
 import { store } from './store';
 
@@ -46,27 +47,45 @@ export async function loadInstance() {
  * Throws when it can't be one.
  */
 export function instanceOrigin(address: string) {
-  const typed = address.trim();
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`;
-  const parts = /^(https?):\/\/([^/?#\s@]+)(\/[^?#\s]*)?$/i.exec(withScheme);
-  if (!parts) {
+  const origin = originOf(address);
+  if (!origin) {
     throw new Error(t.instanceInvalid);
   }
-  const [, scheme, host, path = ''] = parts;
-  return `${scheme.toLowerCase()}://${host.toLowerCase()}${path.replace(/\/+$/, '')}`;
+  return origin;
 }
 
-/** Asks the server at this address how to sign in to it, and keeps it as the app's server. */
+/** How long the public address a server gives is tried: the address typed works meanwhile. */
+const PUBLIC_WAIT_MS = 3000;
+
+type Described = { issuer?: unknown; clientId?: unknown; publicUrl?: unknown };
+
+/** What the server at `origin` says of itself; null when it does not answer as Amana. */
+async function describe(origin: string, waitMs?: number): Promise<Described | null> {
+  const res = await fetch(throughRelay(`${origin}/api/instance`), {
+    headers: { accept: 'application/json' },
+    ...(waitMs && { signal: AbortSignal.timeout(waitMs) }),
+  });
+  return res.ok ? await res.json().catch(() => null) : null;
+}
+
+/**
+ * Asks the server at this address how to sign in to it, and keeps it as the app's server. A server
+ * that says Amana is opened at another address, such as the sync service on its own port behind
+ * the proxy, is left for that one, where every route and TLS are, when the same Amana answers there.
+ */
 export async function connectInstance(address: string): Promise<Instance> {
-  const origin = instanceOrigin(address);
-  let res: Response;
+  const typed = instanceOrigin(address);
+  let described: Described | null;
   try {
-    res = await fetch(throughRelay(`${origin}/api/instance`), { headers: { accept: 'application/json' } });
+    described = await describe(typed);
   } catch {
     throw new Error(t.instanceUnreachable);
   }
-  const described = res.ok ? await res.json().catch(() => null) : null;
-  const chosen = { origin, issuer: described?.issuer, clientId: described?.clientId };
+  if (!described || !isInstance({ origin: typed, issuer: described.issuer, clientId: described.clientId })) {
+    throw new Error(t.instanceNotAmana);
+  }
+  const { origin, described: there } = await follow(typed, described, (at) => describe(at, PUBLIC_WAIT_MS));
+  const chosen = { origin, issuer: there.issuer, clientId: there.clientId };
   if (!isInstance(chosen)) {
     throw new Error(t.instanceNotAmana);
   }
