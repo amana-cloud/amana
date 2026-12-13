@@ -188,6 +188,12 @@ async fn forget(
     Extension(Subject(subject)): Extension<Subject>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, StatusCode> {
+    // Read before the transaction: within it, it would wait for a second connection while holding
+    // one, and forgets at once could take them all.
+    let user = match devices.wake {
+        Some(_) => Some(user_id(&devices, &subject).await?),
+        None => None,
+    };
     let mut tx = devices.db.begin().await.map_err(failed)?;
     lock(&mut tx, &subject, id).await?;
     let deleted = sqlx::query("DELETE FROM device WHERE subject = $1 AND id = $2")
@@ -205,9 +211,8 @@ async fn forget(
             .await
             .map_err(failed)?;
         // The others stop sharing keys with it.
-        if devices.wake.is_some() {
-            let user = user_id(&devices, &subject).await?;
-            to_device::changed(&mut tx, &user).await.map_err(failed)?;
+        if let Some(user) = &user {
+            to_device::changed(&mut tx, user).await.map_err(failed)?;
         }
     }
     tx.commit().await.map_err(failed)?;
@@ -897,6 +902,82 @@ mod tests {
         assert_eq!(got["to_device"]["events"][0]["content"], json!({ "key": 1 }));
         let (_, got) = request_as(&app, "GET", &other_sync, "tess", Some((other, &other_secret)), Value::Null).await;
         assert_eq!(got["to_device"]["events"][0]["content"], json!({ "key": 1 }));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_device_forgotten_while_it_sends_sends_nothing() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (sender, reader) = ("c3d4e5f6-1111-4f4f-8a8a-000000000001", "c3d4e5f6-2222-4f4f-8a8a-000000000002");
+        let (_, sender_secret) = enroll_with_keys(&app, "rex", sender, 1).await;
+        let (ida, _) = enroll_with_keys(&app, "ida", reader, 1).await;
+        // The sender is being forgotten, not yet committed.
+        let mut forgetting = db.begin().await.unwrap();
+        sqlx::query("DELETE FROM device WHERE id = $1::uuid").bind(sender).execute(&mut *forgetting).await.unwrap();
+        let sending = tokio::spawn({
+            let app = app.clone();
+            let message = json!({ "messages": { &ida: { "*": { "key": 1 } } } });
+            async move {
+                let as_sender = Some((sender, sender_secret.as_str()));
+                request_as(&app, "PUT", "/crypto/sendToDevice/m.room_key/f1", "rex", as_sender, message).await.0
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!sending.is_finished(), "the sending waits for the forgetting");
+        forgetting.commit().await.unwrap();
+        assert_eq!(sending.await.unwrap(), StatusCode::GONE);
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM to_device WHERE device_id = $1::uuid")
+            .bind(reader)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(waiting, 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_person_disabled_while_their_device_waits_gets_nothing_more() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        amana_database::migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let waiter = "d4e5f6a7-1111-4f4f-8a8a-000000000001";
+        let (_, yan_secret) = enroll_with_keys(&app, "yan", waiter, 1).await;
+        let sync = format!("/devices/{waiter}/sync");
+        let as_waiter = Some((waiter, yan_secret.as_str()));
+        let mut since = request_as(&app, "GET", &sync, "yan", as_waiter, Value::Null).await.1["next_batch"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // Waiting, as the other tests' changes may wake it first: then it waits again.
+        let waiting = loop {
+            let waiting = tokio::spawn({
+                let (app, path, secret) =
+                    (app.clone(), format!("{sync}?since={since}&timeout=20000"), yan_secret.clone());
+                async move { request_as(&app, "GET", &path, "yan", Some((waiter, secret.as_str())), Value::Null).await }
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            if !waiting.is_finished() {
+                break waiting;
+            }
+            since = waiting.await.unwrap().1["next_batch"].as_str().unwrap().to_owned();
+        };
+        DISABLED.lock().unwrap().insert("yan".to_owned());
+        // Woken again and again, with nothing for it: once it waits, a wake ends its wait. Waking it
+        // with a message instead could hand the message over before it waited.
+        let waking = tokio::spawn({
+            let db = db.clone();
+            async move {
+                loop {
+                    sqlx::query("SELECT pg_notify($1, '')").bind(to_device::CHANNEL).execute(&db).await.unwrap();
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
+        });
+        let (status, got) = tokio::time::timeout(std::time::Duration::from_secs(10), waiting).await.unwrap().unwrap();
+        waking.abort();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
     }
 
     #[tokio::test]

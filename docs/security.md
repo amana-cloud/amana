@@ -88,7 +88,9 @@ key, which the SDK makes once it reads the device's sync; the web app does not s
 it neither publishes one nor publishes more one-time keys once the first ones are claimed. The server checks only
 that they belong to the account and to the device: their signatures are for the other devices to
 check. Once attached, the device keys stay bound to the registration. Losing the local keys creates
-a new device on enrollment. Forgetting a device keeps a record of it: its ID is refused from then
+a new device on enrollment, which keeps the name the person gave the browser; the device it
+replaces is forgotten, so that no one keeps sharing keys with it. A device forgotten by another
+session stays forgotten until the person signs in again in that browser. Forgetting a device keeps a record of it: its ID is refused from then
 on, so a stolen session cannot bring back a device others trusted, only enroll a new, unverified
 one. A registration identifies a browser profile. Verification by another device is a separate step.
 
@@ -105,13 +107,15 @@ a stolen token among them, can list, rename and forget devices, but cannot read 
 device's messages, send as it or publish keys in its name. Forgetting a device deletes the messages
 still waiting for it. A device without a secret, registered
 before secrets existed or whose registration answer was lost, could read no message: its keys are
-no longer served to the other devices, and it starts again as a new device.
+no longer served to the other devices, and it starts again as a new device. A device waiting for
+messages stops waiting, with nothing, once it is forgotten or its person disabled; a device being
+forgotten sends nothing more.
 
 The SDK's store is not encrypted with a passphrase: a passphrase would have to be kept in the
 same browser profile, where it protects nothing a script running on the origin cannot reach.
 The keys are as safe as the origin, which is what the policy below defends. A browser that cannot
-run the SDK (no IndexedDB, WebAssembly blocked) is still registered, without keys, and publishes
-them once it can.
+run the SDK (no IndexedDB, WebAssembly blocked), or whose tabs cannot take turns writing its
+store (no Web Locks), is still registered, without keys, and publishes them once it can.
 
 ## The web app's own policy
 

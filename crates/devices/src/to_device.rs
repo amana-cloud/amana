@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::{ALGORITHM, Devices, Subject, crypto_user_id, enabled_among, failed, secret, server_name, user_id};
 
 /// The notifications channel: a message was sent, or a device list changed.
-const CHANNEL: &str = "amana_crypto";
+pub(crate) const CHANNEL: &str = "amana_crypto";
 /// The longest a device waits for something new.
 const MAX_WAIT: Duration = Duration::from_secs(30);
 /// How long a message waits for its device, and a transaction or a device list change is kept.
@@ -288,23 +288,10 @@ async fn deliver(
         return Err(StatusCode::BAD_REQUEST);
     }
     let sender = user_id(&devices, &subject).await?;
-    let mut tx = devices.db.begin().await.map_err(failed)?;
-    let sender_device = secret::acting(&mut tx, &subject, &headers).await?;
-    let first =
-        sqlx::query("INSERT INTO to_device_txn (subject, device_id, txn) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
-            .bind(&subject)
-            .bind(sender_device)
-            .bind(&txn)
-            .execute(&mut *tx)
-            .await
-            .map_err(failed)?;
-    if first.rows_affected() == 0 {
-        // Sent before: its answer was lost.
-        return Ok(Json(json!({})));
-    }
-    // The devices the sending goes to, those of enabled people only, found before any is locked:
-    // asking who is enabled may wait on the identity provider. A device without a secret can read
-    // nothing: it gets nothing.
+    // The devices the sending goes to, those of enabled people only, found before the transaction
+    // and its locks: asking who is enabled may wait on the identity provider, and nothing else waits
+    // for a connection while one is held. A device without a secret can read nothing: it gets
+    // nothing.
     let people: Vec<&str> = sending.messages.keys().map(String::as_str).collect();
     let candidates: Vec<Recipient> = sqlx::query_as(
         "SELECT keys->>'user_id' AS user_id, subject, id AS device, last_position, 0::bigint AS waiting
@@ -320,6 +307,21 @@ async fn deliver(
     }
     let enabled = enabled_among(&devices, named.iter().map(|r| r.subject.as_str())).await?;
     let named: Vec<&Recipient> = named.into_iter().filter(|r| enabled.contains(&r.subject)).collect();
+    let mut tx = devices.db.begin().await.map_err(failed)?;
+    // Held until the sending commits: a sender forgotten meanwhile sends nothing.
+    let sender_device = secret::acting_held(&mut tx, &subject, &headers).await?;
+    let first =
+        sqlx::query("INSERT INTO to_device_txn (subject, device_id, txn) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+            .bind(&subject)
+            .bind(sender_device)
+            .bind(&txn)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+    if first.rows_affected() == 0 {
+        // Sent before: its answer was lost.
+        return Ok(Json(json!({})));
+    }
     // Locked in one order by every sending and claim: a device being forgotten waits, or is gone
     // already, and its position is read once locked.
     let subjects: Vec<&str> = named.iter().map(|r| r.subject.as_str()).collect();
@@ -327,7 +329,7 @@ async fn deliver(
     let mut found: Vec<Recipient> = sqlx::query_as(
         "SELECT keys->>'user_id' AS user_id, subject, id AS device, last_position, 0::bigint AS waiting
          FROM device JOIN unnest($1::text[], $2::uuid[]) AS m(s, d) ON device.subject = m.s AND device.id = m.d
-         WHERE keys IS NOT NULL AND secret IS NOT NULL ORDER BY subject, id FOR UPDATE OF device",
+         WHERE keys IS NOT NULL AND secret IS NOT NULL ORDER BY subject, id FOR NO KEY UPDATE OF device",
     )
     .bind(&subjects)
     .bind(&ids)
@@ -475,8 +477,12 @@ pub(crate) async fn sync(
         if nothing && !waited && !pause.is_zero() {
             waited = true;
             let _ = tokio::time::timeout(pause, woken.recv()).await;
-            // Forgotten while it waited, or its secret no longer the one: nothing more for it.
+            // Forgotten while it waited, or its secret no longer the one: nothing more for it. Nor
+            // for a person disabled meanwhile.
             device_acting(devices.db.clone(), subject.clone(), headers.clone()).await?;
+            if devices.enabled.is_some() && enabled_among(&devices, [subject.as_str()]).await?.is_empty() {
+                return Err(StatusCode::FORBIDDEN);
+            }
             continue;
         }
         let next = Cursor {

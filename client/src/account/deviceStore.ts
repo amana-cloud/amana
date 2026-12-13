@@ -8,24 +8,35 @@ export function deviceStoreName(subject: string, id: string) {
 const databases = (store: string) =>
   ['::matrix-sdk-crypto', '::matrix-sdk-crypto-meta'].map((suffix) => store + suffix);
 
-/** Undefined when the browser cannot list its databases. */
+/** Undefined when the browser cannot list its databases, or has no storage for them. */
 export async function hasDeviceStore(subject: string, id: string) {
-  if (!indexedDB.databases) {
+  try {
+    if (!indexedDB.databases) {
+      return undefined;
+    }
+    const [store] = databases(deviceStoreName(subject, id));
+    return (await indexedDB.databases()).some(({ name }) => name === store);
+  } catch {
     return undefined;
   }
-  const [store] = databases(deviceStoreName(subject, id));
-  return (await indexedDB.databases()).some(({ name }) => name === store);
+}
+
+/** Without storage, there is nothing to delete. */
+function deleteAll(names: string[]) {
+  try {
+    for (const name of names) {
+      indexedDB.deleteDatabase(name);
+    }
+  } catch (error) {
+    console.warn('Device store left in place', error);
+  }
 }
 
 export function deleteDeviceStore(subject: string, id: string) {
-  for (const name of databases(deviceStoreName(subject, id))) {
-    indexedDB.deleteDatabase(name);
-  }
+  deleteAll(databases(deviceStoreName(subject, id)));
 }
 
 /** The store of the former crypto user ID, whose keys served no exchange. */
 export function deleteLegacyDeviceStore(subject: string, id: string) {
-  for (const name of databases(`amana.crypto.${subject}.${id}`)) {
-    indexedDB.deleteDatabase(name);
-  }
+  deleteAll(databases(`amana.crypto.${subject}.${id}`));
 }
