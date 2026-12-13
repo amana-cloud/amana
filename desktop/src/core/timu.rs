@@ -292,20 +292,25 @@ mod stack {
         let me = timu.me(&camille).unwrap();
         let people = timu.people(&camille).unwrap();
         assert_eq!(people.name(&me), "Camille Laurent");
+        // One Hugo is in: Timu tells its members alone.
+        let him = timu.me(&hugo).unwrap();
         let conversations = timu.conversations(&camille).unwrap();
         let shared = conversations
             .iter()
-            .find(|conversation| conversation.members.len() > 1)
-            .expect("a conversation with someone else (script/seed-timu.py)");
+            .find(|conversation| conversation.members.contains(&him))
+            .expect("a conversation with Hugo (script/seed-timu.py)");
 
         // Hugo listens, Camille writes.
         let (heard, hear) = mpsc::channel();
+        let (listening, listens) = mpsc::channel();
         let listener = timu.clone();
         std::thread::spawn(move || {
             let stream = listener.events(&hugo).unwrap();
+            // Subscribed once the stream is open: the message is sent after that.
+            listening.send(()).unwrap();
             events::read(stream, |event| heard.send(event).is_ok()).unwrap();
         });
-        std::thread::sleep(Duration::from_millis(500));
+        listens.recv_timeout(Duration::from_secs(10)).expect("Hugo's event stream opens");
         let body = format!("Test du client desktop {}", std::process::id());
         let sent = timu.send(&camille, &shared.id, &body).unwrap();
         assert_eq!(sent.body, body);
