@@ -8,6 +8,7 @@ mod files;
 pub mod i18n;
 mod icons;
 mod live;
+mod markup;
 mod microphone;
 mod sign_in;
 mod thread;
@@ -1228,5 +1229,25 @@ mod tests {
         fake.chat.tell(Event::Conversation { conversation: "d4".into() });
         assert!(app.wait_until(|app| app.exists(r#"[data-conversation="d4"]"#)), "listed as it comes");
         assert_eq!(app.text(r#"[data-conversation="d4"] .conversation-name"#).unwrap(), "design");
+    }
+
+    #[test]
+    fn draws_a_message_s_formatting_and_the_people_it_names() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let body = "**Relis _vite_** le `devis`, @camille :\n- https://amana.cloud/devis.\n- ~~vendredi~~\n> cité";
+        fake.chat.hugo_writes("a1", "m61", body);
+        let last = r#"[data-message="m61"] .message-body"#;
+        assert!(app.wait_until(|app| app.exists(last)), "the message comes");
+        assert_eq!(app.text(&format!("{last} strong")).unwrap(), "Relis vite");
+        assert_eq!(app.text(&format!("{last} strong em")).unwrap(), "vite");
+        assert_eq!(app.text(&format!("{last} .code")).unwrap(), "devis");
+        assert_eq!(app.text(&format!("{last} .mention-me")).unwrap(), "@camille");
+        assert_eq!(app.count(&format!("{last} ul li")), 2);
+        assert_eq!(app.text(&format!("{last} .link")).unwrap(), "https://amana.cloud/devis");
+        assert_eq!(app.attr(&format!("{last} .link"), "href").unwrap().as_deref(), Some("https://amana.cloud/devis"));
+        assert_eq!(app.text(&format!("{last} s")).unwrap(), "vendredi");
+        assert_eq!(app.text(&format!("{last} .blockquote")).unwrap(), "cité");
+        assert!(!app.text(last).unwrap().contains("**"), "no mark is shown");
     }
 }

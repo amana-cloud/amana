@@ -2,6 +2,7 @@
 //! line for each new day, and the messages one person sends within five
 //! minutes of each other grouped under their name and avatar.
 
+use amana_desktop::core::markup::plain;
 use amana_desktop::core::timu::{Message, Part, People};
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use dioxus::prelude::*;
@@ -10,6 +11,7 @@ use super::avatar::Avatar;
 use super::composer::Quoted;
 use super::i18n::{Date, Lang, Texts};
 use super::icons::{Icon, Svg};
+use super::markup::Body;
 
 /// How long after a person's message the next one they send stays in its group.
 const GROUP_MS: i64 = 5 * 60_000;
@@ -172,25 +174,12 @@ fn MessageRow(
                         blockquote { class: "quote",
                             strong { {(t.in_reply_to)(people.name(&quote.author_subject))} }
                             span { class: "quote-excerpt",
-                                if quote.excerpt.is_empty() { {t.attachments} } else { {quote.excerpt.clone()} }
+                                if quote.excerpt.is_empty() { {t.attachments} } else { {plain(&quote.excerpt)} }
                             }
                         }
                     }
                     if !message.body.is_empty() {
-                        p { class: "message-body",
-                            for part in parts.iter() {
-                                match part {
-                                    Part::Text(text) => rsx! { "{text}" },
-                                    Part::Mention { subject, text } => rsx! {
-                                        span {
-                                            class: if *subject == me { "mention mention-me" } else { "mention" },
-                                            title: people.name(subject).to_owned(),
-                                            "{text}"
-                                        }
-                                    },
-                                }
-                            }
-                        }
+                        Body { body: message.body.clone(), me: me.clone(), people: people.clone() }
                     }
                     // Named only for now: opening them comes later.
                     if !message.attachments.is_empty() {

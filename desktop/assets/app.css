@@ -577,6 +577,56 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Its formatting, as the web client draws it. */
+.message-body > p {
+  margin: 0;
+}
+
+.message-body > * + * {
+  margin-top: 4px;
+}
+
+.list {
+  margin: 0;
+  padding-inline-start: 22px;
+  list-style: disc;
+}
+
+.list-ordered {
+  list-style: decimal;
+}
+
+.blockquote {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--borderColor-emphasis);
+  color: var(--fgColor-muted);
+}
+
+.code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bgColor-muted);
+  font-family: ui-monospace, "DejaVu Sans Mono", Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.code-block {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bgColor-muted);
+  overflow-x: auto;
+  font-family: ui-monospace, "DejaVu Sans Mono", Menlo, monospace;
+  font-size: 13px;
+  white-space: pre;
+}
+
+.link {
+  color: var(--fgColor-accent);
+  text-decoration: underline;
+}
+
 .mention {
   padding: 0 var(--base-size-2);
   border-radius: 4px;
