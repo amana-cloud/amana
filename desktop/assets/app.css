@@ -1120,6 +1120,57 @@ body {
   box-shadow: var(--shadow-floating-large);
 }
 
+/* Every emoji, searched, by group, as on the web. */
+.emoji-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 352px;
+}
+
+.emoji-search {
+  padding: var(--base-size-6) var(--base-size-12);
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 14px;
+}
+
+.emoji-scroll {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.emoji-scroll h4 {
+  margin: 6px 2px 2px;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+  font-weight: var(--base-text-weight-semibold);
+  text-transform: capitalize;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+}
+
+.emoji-grid .emoji-choice {
+  height: 36px;
+  border-radius: 6px;
+  /* The system's colour emojis, not a text font's black and white ones. */
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  font-size: 22px;
+}
+
+.emoji-none {
+  margin: 0;
+  padding: var(--base-size-8);
+  color: var(--fgColor-muted);
+  font-size: 14px;
+}
+
 .emoji-choice {
   padding: 5px;
   border: none;

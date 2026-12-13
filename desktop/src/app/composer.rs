@@ -11,6 +11,7 @@ use dioxus::prelude::*;
 
 use super::avatar::Avatar;
 use super::chat::UploadFailure;
+use super::emoji_picker::EmojiPicker;
 use super::i18n::{Lang, Texts};
 use super::icons::{Icon, Svg};
 
@@ -18,9 +19,6 @@ use super::icons::{Icon, Svg};
 const MAX_ROWS: usize = 8;
 /// The most members suggested at once.
 const MAX_SUGGESTIONS: usize = 6;
-/// The emojis the menu offers, as the web client's.
-const EMOJIS: [&str; 8] = ["🙂", "👍", "❤️", "🎉", "👋", "🙌", "💡", "✅"];
-
 /// Someone the text can name after an @.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mentionable {
@@ -356,21 +354,14 @@ pub fn Composer(
                         }
                         if emojis_open() {
                             div { class: "emoji-menu", role: "group", "aria-label": t.emoji,
-                                for emoji in EMOJIS {
-                                    button {
-                                        key: "{emoji}",
-                                        class: "emoji-choice",
-                                        "data-emoji": emoji,
-                                        onclick: {
-                                            let draft = draft.clone();
-                                            move |event: MouseEvent| {
-                                                event.prevent_default();
-                                                on_input.call(format!("{draft}{emoji}"));
-                                                emojis_open.set(false);
-                                            }
-                                        },
-                                        {emoji}
-                                    }
+                                EmojiPicker {
+                                    on_pick: {
+                                        let draft = draft.clone();
+                                        move |emoji: String| {
+                                            on_input.call(format!("{draft}{emoji}"));
+                                            emojis_open.set(false);
+                                        }
+                                    },
                                 }
                             }
                         }

@@ -4,6 +4,7 @@ mod account;
 mod avatar;
 mod chat;
 mod composer;
+mod emoji_picker;
 mod files;
 pub mod i18n;
 mod icons;
@@ -1439,5 +1440,30 @@ mod tests {
         assert!(app.wait_until(|app| app.exists(message)));
         assert_eq!(app.text(&format!("{message} .message-body")).unwrap(), "Ce message a été supprimé.");
         assert!(!app.exists(&format!("{message} [data-action=\"reply\"]")), "nothing to do with it");
+    }
+
+    #[test]
+    fn finds_any_emoji_by_its_name_in_the_app_s_language() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        // Every group, the organization's own first.
+        assert!(app.count(".emoji-picker section") >= 10);
+        assert_eq!(app.text(".emoji-picker section h4").unwrap(), "Emojis de l’organisation");
+        assert!(app.exists(r#".emoji-picker [data-emoji=":shipit:"] .custom-emoji"#));
+        app.type_into(r#"[data-field="emoji-search"]"#, "fusée").unwrap();
+        assert!(app.exists(r#"[data-emoji="🚀"]"#));
+        assert_eq!(app.attr(r#"[data-emoji="🚀"]"#, "aria-label").unwrap().as_deref(), Some("fusée"));
+        assert!(!app.exists(r#"[data-emoji="😀"]"#), "only what it finds");
+        app.click(r#"[data-emoji="🚀"]"#).unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("🚀"));
+
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        app.type_into(r#"[data-field="emoji-search"]"#, "zzzz").unwrap();
+        assert_eq!(app.text(".emoji-none").unwrap(), "Aucun résultat pour « zzzz »");
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        app.click(r#"[data-emoji=":shipit:"]"#).unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("🚀:shipit:"));
     }
 }

@@ -3,6 +3,7 @@
 //! shown; calls block, and the app makes them off its interface's thread.
 
 pub mod auth;
+pub mod emoji;
 pub mod events;
 pub mod http;
 pub mod instance;
