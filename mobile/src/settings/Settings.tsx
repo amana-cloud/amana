@@ -16,6 +16,7 @@ import { deviceZone } from '../calendar/zone';
 import { lang, t } from '../i18n';
 import { serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { Session } from '../shared/auth';
+import type { Module } from '../shared/modules';
 import { servingHost } from '../shared/relay';
 import { c, currentScheme, schemeOf, themed } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
@@ -27,8 +28,18 @@ const LANGUAGES = { fr: 'Français', en: 'English' };
 
 type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone' | 'theme';
 
-export function SettingsScreen({ session, signOut }: { session: Session; signOut: () => void }) {
-  const load = useCallback(() => connectAccount(session), [session]);
+export function SettingsScreen({
+  session,
+  signOut,
+  modules,
+}: {
+  session: Session;
+  signOut: () => void;
+  /** The apps the instance offers: the settings of the others are left out. */
+  modules: Module[];
+}) {
+  const mail = modules.includes('mail');
+  const load = useCallback(() => connectAccount(session, mail), [session, mail]);
   const account = useLoad(load);
   if (!account.value) {
     return (
@@ -37,13 +48,13 @@ export function SettingsScreen({ session, signOut }: { session: Session; signOut
       </View>
     );
   }
-  return <Settings account={account.value} signOut={signOut} />;
+  return <Settings account={account.value} signOut={signOut} calendar={modules.includes('calendar')} />;
 }
 
 /** The screen to open again once the app is drawn anew in the theme just chosen. */
 let reopen: Screen = 'home';
 
-function Settings({ account, signOut }: { account: Account; signOut: () => void }) {
+function Settings({ account, signOut, calendar }: { account: Account; signOut: () => void; calendar: boolean }) {
   const [screen, setScreen] = useState<Screen>(() => {
     const first = reopen;
     reopen = 'home';
@@ -56,7 +67,7 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
   const dismiss = useCallback(() => setNotice(null), []);
   useEffect(() => {
     account.profile().then(setProfile, () => setProfile({ firstName: '', lastName: '', photo: null }));
-    account.signature().then(setSignature, () => setSignature(''));
+    account.signature?.().then(setSignature, () => setSignature(''));
     void loadPreferences().then(setPrefs);
   }, [account]);
   useEffect(() => {
@@ -100,13 +111,14 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
       />
     );
   }
-  if (screen === 'signature' && signature !== null) {
+  if (screen === 'signature' && signature !== null && account.saveSignature) {
+    const saveSignature = account.saveSignature;
     return (
       <SignatureForm
         initial={signature}
         back={() => setScreen('home')}
         save={async (next) => {
-          await account.saveSignature(next);
+          await saveSignature(next);
           setSignature(next);
           saved();
         }}
@@ -223,31 +235,35 @@ function Settings({ account, signOut }: { account: Account; signOut: () => void 
           <Icon name="chevron-right" size={18} color={c.faint} />
         </Pressable>
 
-        <Section title={t.mailTab}>
-          <Row
-            icon="edit-3"
-            label={t.signatureLabel}
-            value={signature === null ? '' : signature.trim().split('\n')[0] || t.signatureEmpty}
-            onPress={signature === null ? undefined : () => setScreen('signature')}
-          />
-        </Section>
+        {account.signature && (
+          <Section title={t.mailTab}>
+            <Row
+              icon="edit-3"
+              label={t.signatureLabel}
+              value={signature === null ? '' : signature.trim().split('\n')[0] || t.signatureEmpty}
+              onPress={signature === null ? undefined : () => setScreen('signature')}
+            />
+          </Section>
+        )}
 
-        <Section title={t.agenda}>
-          <Row
-            icon="calendar"
-            label={t.calendarStartView}
-            value={views.find((v) => v.value === prefs?.calendarView)?.label ?? ''}
-            onPress={prefs ? () => setScreen('calendarView') : undefined}
-          />
-          <Row
-            icon="globe"
-            label={t.timeZone}
-            value={prefs ? zoneLabel(prefs.timeZone ?? deviceZone()) : ''}
-            hint={prefs && !prefs.timeZone ? t.useDeviceZone : undefined}
-            onPress={prefs ? () => setScreen('timeZone') : undefined}
-            divided
-          />
-        </Section>
+        {calendar && (
+          <Section title={t.agenda}>
+            <Row
+              icon="calendar"
+              label={t.calendarStartView}
+              value={views.find((v) => v.value === prefs?.calendarView)?.label ?? ''}
+              onPress={prefs ? () => setScreen('calendarView') : undefined}
+            />
+            <Row
+              icon="globe"
+              label={t.timeZone}
+              value={prefs ? zoneLabel(prefs.timeZone ?? deviceZone()) : ''}
+              hint={prefs && !prefs.timeZone ? t.useDeviceZone : undefined}
+              onPress={prefs ? () => setScreen('timeZone') : undefined}
+              divided
+            />
+          </Section>
+        )}
 
         <AccountsSection />
 
