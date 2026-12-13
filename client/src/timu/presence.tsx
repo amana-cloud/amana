@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { createContext, useContext, useEffect } from 'react';
+import { createContext, type ReactNode, useContext, useEffect } from 'react';
 import type { Presence, TimuApi } from './api';
 
 /** How often the app says the person is using it, and reads who else is around. */
@@ -44,4 +44,10 @@ export function usePresenceFeed(api: TimuApi) {
     };
   }, [api]);
   return new Map((read.data ?? []).map((p) => [p.subject, p]));
+}
+
+/** Reads who is around for the Timu below it, and says the person is while they use it. */
+export function PresenceFeed({ api, children }: { api: TimuApi; children: ReactNode }) {
+  const presence = usePresenceFeed(api);
+  return <PresenceContext.Provider value={presence}>{children}</PresenceContext.Provider>;
 }
