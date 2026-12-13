@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { PersonalApi } from '../mail/source';
 import { browserId } from './browserId';
+import { IdentityPanel } from './IdentityPanel';
 import { ENROLLED } from './registerBrowser';
 
 interface Props {
@@ -158,6 +159,9 @@ function Devices({ api }: Props) {
               </button>
             </form>
           )}
+        </div>
+        <div className="mt-6">
+          <IdentityPanel api={api} />
         </div>
       </div>
     </main>

@@ -194,6 +194,28 @@ export const fr = {
   webBrowser: 'Navigateur web',
   renameDevice: 'Renommer',
   deviceName: 'Nom de cet appareil',
+  identityHeading: 'Chiffrement de bout en bout',
+  identityLoading: 'Lecture de l’identité de chiffrement…',
+  identityUnavailable: 'Le chiffrement n’est pas disponible dans ce navigateur pour le moment.',
+  identityNone:
+    'Votre compte n’a pas encore d’identité de chiffrement. Elle sert à reconnaître vos appareils et à protéger vos conversations chiffrées.',
+  identityCreate: 'Créer l’identité de chiffrement',
+  identityRecoveryKey:
+    'Voici votre clé de récupération. Elle seule permet à un nouvel appareil de reprendre l’identité de chiffrement de votre compte si vous n’en avez plus d’autre. Amana ne la conserve pas : gardez-la en lieu sûr, par exemple dans un gestionnaire de mots de passe.',
+  identityKept: 'J’ai conservé ma clé de récupération en lieu sûr',
+  identityFinish: 'Terminer',
+  identityCreating: 'Création de l’identité…',
+  identityFailed: 'L’identité n’a pas pu être créée.',
+  identityReady: 'L’identité de chiffrement de votre compte est en place.',
+  identityNotThisBrowser: 'Ce navigateur n’est pas encore vérifié.',
+  identityIncomplete:
+    'L’identité de chiffrement de votre compte n’est pas terminée. Terminez-la sur le navigateur qui l’a créée.',
+  identityResume: 'L’identité a été commencée avec une clé de récupération : saisissez-la pour terminer.',
+  identityResumeLabel: 'Clé de récupération',
+  identityOtherKey: 'Ce n’est pas la clé de récupération de votre compte.',
+  identityNotAKey: 'Ce n’est pas une clé de récupération : vérifiez la saisie.',
+  identityStorageElsewhere:
+    'Votre compte garde déjà des secrets de chiffrement qui ne correspondent pas à cette identité. Une autre application les a peut-être créés.',
   sectionGeneral: 'Général',
   sectionAppearance: 'Apparence',
   sectionReading: 'Lecture',

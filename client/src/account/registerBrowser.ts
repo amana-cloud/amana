@@ -1,7 +1,9 @@
 import { AdminError, AuthError, ForbiddenError, type PersonalApi } from '../mail/source';
 import { alone, browserId, sharedLocks } from './browserId';
+import { answer } from './deviceCommands';
 import type { DeviceCalls, DeviceKeys, DeviceSync } from './deviceKeys';
 import { deleteDeviceStore, deleteLegacyDeviceStore, hasDeviceStore } from './deviceStore';
+import { createIdentity, identityState } from './identity';
 
 function suggestedName(fallback: string) {
   const agent = navigator.userAgent;
@@ -262,6 +264,7 @@ async function syncDevice(api: PersonalApi, subject: string, id: string, secret:
     query: (body) => api.queryDeviceKeys(body),
     claim: (body) => api.claimDeviceKeys(body),
     send: (type, txn, body) => api.sendToDevices(id, secret, type, txn, body),
+    signatures: (body) => api.uploadSignatures(body),
   };
   for (let failures = 0; ; ) {
     try {
@@ -366,9 +369,18 @@ export async function runDevice(api: PersonalApi, fallback: string, signedIn = f
         window.dispatchEvent(new Event(ENROLLED));
         const secret = localStorage.getItem(secretKey(subject, id));
         if (keys && secret) {
+          // What the other tabs ask of the device, answered while this one keeps it.
+          const { user_id: userId } = await persist('Account unavailable', () => api.cryptoIdentity());
+          const device = { api, id, secret, keys, userId };
+          const stop = answer(subject, (command) =>
+            command.kind === 'identity'
+              ? identityState(device)
+              : createIdentity(device, Uint8Array.from(command.recoveryKey)),
+          );
           try {
             await syncDevice(api, subject, id, secret, keys);
           } finally {
+            stop();
             keys.close();
           }
         } else {

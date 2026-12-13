@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { api } from '../stack/stack';
+import { api, token } from '../stack/stack';
 import { expect, test } from './test';
 
 test('mail and calendar manage the same account devices when Timu is offline', async ({ mailbox, page }) => {
@@ -62,7 +62,10 @@ test('mail and calendar manage the same account devices when Timu is offline', a
 /** This browser's device ID once registered with its keys, and its account's crypto user ID. */
 async function thisDevice(page: Page, username: string) {
   await expect
-    .poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.v2.'))))
+    // Registered once the crypto SDK has loaded and the keys are published: a while, on a busy stack.
+    .poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.v2.'))), {
+      timeout: 30_000,
+    })
     .toBe(true);
   const marker = await page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith('amana.device.v2.')));
   const id = (marker as string).split('.').at(-1) as string;
@@ -142,4 +145,128 @@ test('the devices page shows this browser once it is registered, opened before i
   await page.goto('/account/devices');
   const devicesPage = page.getByRole('main', { name: 'Mes appareils' });
   await expect(devicesPage.getByText(/\(ce navigateur\)$/)).toBeVisible({ timeout: 30_000 });
+});
+
+/** Reads the account's data as this browser's device. */
+async function accountData(page: Page, username: string, id: string) {
+  const secret = await page.evaluate(
+    (id) =>
+      localStorage.getItem(
+        Object.keys(localStorage).find((key) => key.endsWith(`.${id}`) && key.startsWith('amana.device.secret.')) ?? '',
+      ) as string,
+    id,
+  );
+  const headers = async () => ({
+    authorization: `Bearer ${await token(username)}`,
+    'x-amana-device': `${id} ${secret}`,
+    'content-type': 'application/json',
+  });
+  const read = async (type: string) => {
+    const response = await fetch(`http://127.0.0.1:5317/api/me/crypto/account_data/${type}`, {
+      headers: await headers(),
+    });
+    return ((await response.json()) as { content: Record<string, unknown> }).content;
+  };
+  read.keep = async (type: string, content: unknown) => {
+    const response = await fetch(`http://127.0.0.1:5317/api/me/crypto/account_data/${type}`, {
+      method: 'PUT',
+      headers: await headers(),
+      body: JSON.stringify({ content }),
+    });
+    expect(response.ok).toBe(true);
+  };
+  return read;
+}
+
+test('the account gets its encryption identity from the devices page, its private keys kept under the recovery key', async ({
+  mailbox,
+  page,
+}) => {
+  // Signed in, the device registered, then the identity: more than the default on a busy stack.
+  test.setTimeout(60_000);
+  const { username } = mailbox.person;
+  const { id, user } = await thisDevice(page, username);
+  await page.goto('/account/devices');
+  const panel = page.getByRole('region', { name: 'Chiffrement de bout en bout' });
+  await panel.getByRole('button', { name: 'Créer l’identité de chiffrement' }).click();
+  const recoveryKey = (await panel.getByTestId('recovery-key').textContent()) as string;
+  expect(recoveryKey).toMatch(/^E[1-9A-HJ-NP-Za-km-z]{3}( [1-9A-HJ-NP-Za-km-z]{4}){11}$/);
+  // Nothing made before the key is said kept.
+  const finish = panel.getByRole('button', { name: 'Terminer' });
+  await expect(finish).toBeDisabled();
+  await panel.getByLabel('J’ai conservé ma clé de récupération en lieu sûr').check();
+  await finish.click();
+  await expect(panel.getByText('L’identité de chiffrement de votre compte est en place.')).toBeVisible({
+    timeout: 30_000,
+  });
+  // Published, and this browser signed by its self-signing key.
+  const { body } = await api(username, '/api/me/crypto/keys/query', {
+    method: 'POST',
+    body: { device_keys: { [user]: [id] } },
+  });
+  const found = body as {
+    master_keys: Record<string, unknown>;
+    self_signing_keys: Record<string, { keys: Record<string, string> }>;
+    device_keys: Record<string, Record<string, { signatures: Record<string, Record<string, string>> }>>;
+  };
+  expect(found.master_keys[user]).toBeTruthy();
+  const [selfSigning] = Object.keys(found.self_signing_keys[user].keys);
+  expect(found.device_keys[user][id].signatures[user][selfSigning]).toBeTruthy();
+  // The master key's private seed comes back from the server with the recovery key alone.
+  const read = await accountData(page, username, id);
+  const { key: keyId } = (await read('m.secret_storage.default_key')) as { key: string };
+  const description = await read(`m.secret_storage.key.${keyId}`);
+  const master = (await read('m.cross_signing.master')) as { encrypted: Record<string, unknown> };
+  const opened = await page.evaluate(
+    async ({ recoveryKey, description, encrypted }) => {
+      const path = '/src/account/secretStorage.ts';
+      const storage = await import(/* @vite-ignore */ path);
+      const key = storage.decodeRecoveryKey(recoveryKey);
+      return {
+        isKey: await storage.isKey(key, description),
+        seed: await storage.decrypt(key, 'm.cross_signing.master', encrypted),
+      };
+    },
+    { recoveryKey, description, encrypted: master.encrypted[keyId] },
+  );
+  expect(opened.isKey).toBe(true);
+  expect(opened.seed).toMatch(/^[A-Za-z0-9+/]{43}$/);
+});
+
+test('a recovery key chosen already is the only one that finishes the identity, and nothing is made before it is given', async ({
+  mailbox,
+  page,
+}) => {
+  // Signed in, the device registered, then the identity: more than the default on a busy stack.
+  test.setTimeout(60_000);
+  const { username } = mailbox.person;
+  const { id, user } = await thisDevice(page, username);
+  // As an attempt that stopped leaves it: the key chosen, the identity not made.
+  const keep = (await accountData(page, username, id)).keep;
+  await keep('m.secret_storage.default_key', { key: 'chosen-elsewhere' });
+  await page.goto('/account/devices');
+  const panel = page.getByRole('region', { name: 'Chiffrement de bout en bout' });
+  await expect(panel.getByText('L’identité a été commencée avec une clé de récupération')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(panel.getByRole('button', { name: 'Créer l’identité de chiffrement' })).toHaveCount(0);
+  const typed = panel.getByLabel('Clé de récupération');
+  await typed.fill('not a key');
+  await panel.getByRole('button', { name: 'Terminer' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Ce n’est pas une clé de récupération : vérifiez la saisie.');
+  const another = await page.evaluate(async () => {
+    const path = '/src/account/secretStorage.ts';
+    const storage = await import(/* @vite-ignore */ path);
+    return storage.encodeRecoveryKey(storage.newKey()) as string;
+  });
+  await typed.fill(another);
+  await panel.getByRole('button', { name: 'Terminer' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Ce n’est pas la clé de récupération de votre compte.', {
+    timeout: 30_000,
+  });
+  const { body } = await api(username, '/api/me/crypto/keys/query', {
+    method: 'POST',
+    body: { device_keys: { [user]: [] } },
+  });
+  expect((body as { master_keys?: Record<string, unknown> }).master_keys?.[user]).toBeUndefined();
 });
