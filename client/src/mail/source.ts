@@ -347,8 +347,8 @@ export interface PersonalApi {
   uploadSignatures(body: unknown): Promise<unknown>;
   /** Data the account keeps for its devices, of a type, as the device itself; null when there is none. */
   accountData(id: string, secret: string, type: string): Promise<unknown | null>;
-  /** Keeps data for the account, as the device itself. */
-  keepAccountData(id: string, secret: string, type: string, content: unknown): Promise<void>;
+  /** Keeps data for the account, as the device itself; replacing a secret asks for `auth`, the password. */
+  keepAccountData(id: string, secret: string, type: string, content: unknown, auth?: unknown): Promise<void>;
   /** Registers a device, or renames one: a new device's secret, given this once; null for a rename. */
   registerDevice(id: string, name: string): Promise<string | null>;
   forgetDevice(id: string): Promise<void>;
@@ -361,7 +361,22 @@ export interface PersonalApi {
 /** Why the directory turned a change down, as Amana's backend tells it. */
 /** `kept`: the mail server still holds a mailbox at that address, from a deleted group. */
 /** `gone`: a forgotten device, whose ID the server refuses from then on. */
-export type AdminRefusal = 'taken' | 'kept' | 'self' | 'invalid' | 'missing' | 'primary' | 'in-use' | 'gone' | 'failed';
+export type AdminRefusal =
+  | 'taken'
+  | 'kept'
+  | 'self'
+  | 'invalid'
+  | 'missing'
+  | 'primary'
+  | 'in-use'
+  | 'gone'
+  | 'failed'
+  /** The account's secrets ask for its password: none given, a wrong one, or none it can check. */
+  | 'password-needed'
+  | 'password-wrong'
+  | 'password-unavailable'
+  /** Too many passwords given lately: passes with time. */
+  | 'too-many';
 
 export class AdminError extends Error {
   constructor(

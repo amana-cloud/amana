@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { api, token } from '../stack/stack';
+import { api, signedIn, token } from '../stack/stack';
 import { expect, test } from './test';
 
 test('mail and calendar manage the same account devices when Timu is offline', async ({ mailbox, page }) => {
@@ -269,4 +269,120 @@ test('a recovery key chosen already is the only one that finishes the identity, 
     body: { device_keys: { [user]: [] } },
   });
   expect((body as { master_keys?: Record<string, unknown> }).master_keys?.[user]).toBeUndefined();
+});
+
+/** Makes the account's identity from this browser's devices page: its recovery key. */
+async function makeIdentity(page: Page): Promise<string> {
+  await page.goto('/account/devices');
+  const panel = page.getByRole('region', { name: 'Chiffrement de bout en bout' });
+  await panel.getByRole('button', { name: 'Créer l’identité de chiffrement' }).click();
+  const recoveryKey = (await panel.getByTestId('recovery-key').textContent()) as string;
+  await panel.getByLabel('J’ai conservé ma clé de récupération en lieu sûr').check();
+  await panel.getByRole('button', { name: 'Terminer' }).click();
+  await expect(panel.getByText('L’identité de chiffrement de votre compte est en place.')).toBeVisible({
+    timeout: 30_000,
+  });
+  return recoveryKey;
+}
+
+/** The account's master key and the devices its self-signing key signed, as the server has them. */
+async function published(username: string, user: string) {
+  const { body } = await api(username, '/api/me/crypto/keys/query', {
+    method: 'POST',
+    body: { device_keys: { [user]: [] } },
+  });
+  const found = body as {
+    master_keys: Record<string, { keys: Record<string, string> }>;
+    self_signing_keys: Record<string, { keys: Record<string, string> }>;
+    device_keys: Record<string, Record<string, { signatures?: Record<string, Record<string, string>> }>>;
+  };
+  const [selfSigning] = Object.keys(found.self_signing_keys[user].keys);
+  return {
+    master: Object.values(found.master_keys[user].keys)[0],
+    signed: Object.entries(found.device_keys[user])
+      .filter(([, device]) => device.signatures?.[user]?.[selfSigning])
+      .map(([id]) => id),
+  };
+}
+
+test('another browser is verified with the recovery key, and the devices page says which are', async ({
+  browser,
+  mailbox,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { username } = mailbox.person;
+  const first = await thisDevice(page, username);
+  const recoveryKey = await makeIdentity(page);
+  const other = await signedIn(browser, username);
+  const second = await thisDevice(other, username);
+  await other.goto('/account/devices');
+  const verify = other.getByRole('region', { name: 'Vérifier ce navigateur' });
+  await expect(verify).toBeVisible({ timeout: 30_000 });
+  const typed = verify.getByLabel('Clé de récupération');
+  // Another key opens nothing.
+  const another = await other.evaluate(async () => {
+    const path = '/src/account/secretStorage.ts';
+    const storage = await import(/* @vite-ignore */ path);
+    return storage.encodeRecoveryKey(storage.newKey()) as string;
+  });
+  await typed.fill(another);
+  await verify.getByRole('button', { name: 'Vérifier' }).click();
+  await expect(verify.getByRole('alert')).toHaveText('Ce n’est pas la clé de récupération de votre compte.', {
+    timeout: 30_000,
+  });
+  await typed.fill(recoveryKey);
+  await verify.getByRole('button', { name: 'Vérifier' }).click();
+  const panel = other.getByRole('region', { name: 'Chiffrement de bout en bout' });
+  await expect(panel.getByText('L’identité de chiffrement de votre compte est en place.')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(verify).toHaveCount(0);
+  expect((await published(username, first.user)).signed.sort()).toEqual([first.id, second.id].sort());
+  // Both said verified, once the page reads the identity again.
+  await other.reload();
+  await expect(other.getByRole('main', { name: 'Mes appareils' }).getByText('vérifié', { exact: true })).toHaveCount(
+    2,
+    { timeout: 30_000 },
+  );
+});
+
+test('a browser without the recovery key makes the account a new identity with its password', async ({
+  browser,
+  mailbox,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { username } = mailbox.person;
+  const first = await thisDevice(page, username);
+  await makeIdentity(page);
+  const before = await published(username, first.user);
+  const other = await signedIn(browser, username);
+  const second = await thisDevice(other, username);
+  await other.goto('/account/devices');
+  const verify = other.getByRole('region', { name: 'Vérifier ce navigateur' });
+  await verify.getByRole('button', { name: 'Je n’ai plus ma clé de récupération' }).click({ timeout: 30_000 });
+  await verify.getByRole('button', { name: 'Afficher la nouvelle clé de récupération' }).click();
+  await verify.getByLabel('J’ai conservé ma clé de récupération en lieu sûr').check();
+  const password = verify.getByLabel('Mot de passe de votre compte');
+  await password.fill('not-the-password');
+  await verify.getByRole('button', { name: 'Réinitialiser l’identité' }).click();
+  await expect(verify.getByRole('alert')).toHaveText('Ce n’est pas le mot de passe de votre compte.', {
+    timeout: 30_000,
+  });
+  // Nothing replaced by a wrong password.
+  expect((await published(username, first.user)).master).toBe(before.master);
+  await password.fill('amana-dev');
+  await verify.getByRole('button', { name: 'Réinitialiser l’identité' }).click();
+  const panel = other.getByRole('region', { name: 'Chiffrement de bout en bout' });
+  await expect(panel.getByText('L’identité de chiffrement de votre compte est en place.')).toBeVisible({
+    timeout: 30_000,
+  });
+  // A new identity, which signs this browser alone: the first one has to be verified again.
+  const after = await published(username, first.user);
+  expect(after.master).not.toBe(before.master);
+  expect(after.signed).toEqual([second.id]);
+  // The first browser, whose keys are no longer the account's, is asked to verify itself.
+  await page.goto('/account/devices');
+  await expect(page.getByRole('region', { name: 'Vérifier ce navigateur' })).toBeVisible({ timeout: 30_000 });
 });

@@ -23,6 +23,7 @@ const SECRETS: [keyof PrivateKeys, string][] = [
 export const IDENTITY_ELSEWHERE = 'identity-elsewhere';
 export const OTHER_RECOVERY_KEY = 'other-recovery-key';
 export const STORAGE_ELSEWHERE = 'storage-elsewhere';
+export const NOT_STORED = 'not-stored';
 
 /** The device the leading tab keeps: its ID, its secret, its keys, and the account's crypto user ID. */
 export interface KeptDevice {
@@ -31,13 +32,6 @@ export interface KeptDevice {
   secret: string;
   keys: DeviceKeys;
   userId: string;
-}
-
-/** What the server answers about the account's keys, as far as the identity goes. */
-interface Published {
-  master_keys?: Record<string, { keys?: Record<string, string> }>;
-  self_signing_keys?: Record<string, { keys?: Record<string, string> }>;
-  device_keys?: Record<string, Record<string, { signatures?: Record<string, Record<string, string>> }>>;
 }
 
 /** What the account keeps of its secret storage: the key it uses, and each secret, by key ID. */
@@ -59,19 +53,18 @@ async function kept({ api, id, secret }: KeptDevice): Promise<Kept> {
 
 /** The account's identity as the server and this browser have it. */
 export async function identityState(device: KeptDevice): Promise<IdentityState> {
-  const { api, id, keys, userId } = device;
-  const found = (await api.queryDeviceKeys({ device_keys: { [userId]: [] } })) as Published;
-  const [published] = Object.values(found.master_keys?.[userId]?.keys ?? {});
-  const selfSigning = Object.keys(found.self_signing_keys?.[userId]?.keys ?? {});
-  const signatures = found.device_keys?.[userId]?.[id]?.signatures?.[userId] ?? {};
+  const { api, id, keys } = device;
+  // Through the SDK, which checks what the server publishes: a signature it cannot verify is none.
+  const { master: published, signed } = await keys.published((body) => api.queryDeviceKeys(body));
   const own = await keys.ownMaster();
   const { defaultKey, secrets } = await kept(device);
   // Kept: every secret under the key the account uses. Begun: the key chosen, or some of it kept.
   const stored = defaultKey !== null && secrets.every((secret) => secret?.[defaultKey] !== undefined);
   return {
-    published: published !== undefined,
+    published: published !== null,
     ours: own !== null && own === published,
-    signed: selfSigning.some((key) => key in signatures),
+    signed: signed.includes(id),
+    verified: signed,
     stored,
     started: !stored && (defaultKey !== null || secrets.some((secret) => secret !== null)),
   };
@@ -137,4 +130,97 @@ export async function createIdentity(device: KeptDevice, recoveryKey: Bytes): Pr
     }
   }
   return identityState(device);
+}
+
+/** The identity's private keys, as kept under the recovery key, which must be the one they are kept under. */
+async function opened(device: KeptDevice, recoveryKey: Bytes): Promise<PrivateKeys> {
+  const { api, id, secret } = device;
+  const { defaultKey, secrets } = await kept(device);
+  if (defaultKey === null || secrets.some((secret) => secret?.[defaultKey] === undefined)) {
+    throw new Error(NOT_STORED);
+  }
+  const description = (await api.accountData(
+    id,
+    secret,
+    `m.secret_storage.key.${defaultKey}`,
+  )) as KeyDescription | null;
+  if (!description || !(await isKey(recoveryKey, description))) {
+    throw new Error(OTHER_RECOVERY_KEY);
+  }
+  const [master, self_signing, user_signing] = await Promise.all(
+    SECRETS.map(([, name], index) => decrypt(recoveryKey, name, secrets[index]?.[defaultKey] as Encrypted)),
+  );
+  if (!master || !self_signing || !user_signing) {
+    throw new Error(STORAGE_ELSEWHERE);
+  }
+  return { master, self_signing, user_signing };
+}
+
+/**
+ * Verifies this browser with the recovery key: takes up the account's identity from its private
+ * keys, kept under that key, and signs this browser with it.
+ */
+export async function recoverIdentity(device: KeptDevice, recoveryKey: Bytes): Promise<IdentityState> {
+  const { api, keys } = device;
+  const state = await identityState(device);
+  if (!state.published) {
+    throw new Error(NOT_STORED);
+  }
+  if (!state.ours) {
+    const privateKeys = await opened(device, recoveryKey);
+    // The SDK takes them only if they are those of the identity the server publishes.
+    const taken = await keys.importIdentity(privateKeys, (body) => api.queryDeviceKeys(body)).catch(() => false);
+    if (!taken || !(await identityState(device)).ours) {
+      throw new Error(STORAGE_ELSEWHERE);
+    }
+  }
+  await keys.signDevice((body) => api.uploadSignatures(body));
+  return identityState(device);
+}
+
+/**
+ * Makes the account a new identity in place of the one it had, with the person's password: this
+ * browser signed by it, its private keys kept under a new recovery key. The other devices, and the
+ * people who verified the account, have to verify it again. Interrupted, it is done again whole.
+ */
+export async function resetIdentity(device: KeptDevice, recoveryKey: Bytes, password: string): Promise<IdentityState> {
+  const { api, id, secret, keys } = device;
+  const auth = { type: 'm.login.password', password };
+  const keyId = await keyIdOf(recoveryKey);
+  const describedAs = `m.secret_storage.key.${keyId}`;
+  const description = (await api.accountData(id, secret, describedAs)) as KeyDescription | null;
+  if (description && !(await isKey(recoveryKey, description))) {
+    throw new Error(OTHER_RECOVERY_KEY);
+  }
+  // The new keys first: the password is checked there, before anything is kept for them.
+  await keys.createIdentity({
+    upload: (body) => api.publishDeviceKeys(id, secret, body),
+    signingKeys: (body) => api.uploadSigningKeys({ ...(body as object), auth }),
+    signatures: (body) => api.uploadSignatures(body),
+  });
+  const privateKeys = await keys.privateKeys();
+  if (!privateKeys) {
+    throw new Error('This browser holds no private key of the identity');
+  }
+  if (!description) {
+    await api.keepAccountData(id, secret, describedAs, await describeKey(recoveryKey));
+  }
+  await api.keepAccountData(id, secret, 'm.secret_storage.default_key', { key: keyId }, auth);
+  for (const [key, name] of SECRETS) {
+    const encrypted = await encrypt(recoveryKey, name, privateKeys[key]);
+    await api.keepAccountData(id, secret, name, { encrypted: { [keyId]: encrypted } }, auth);
+  }
+  // Another reset at once, from another browser, may have replaced some of it: said, not hidden.
+  const state = await identityState(device);
+  const now = await kept(device);
+  const ownKept = await Promise.all(
+    SECRETS.map(async ([key, name], index) => {
+      const encrypted = now.secrets[index]?.[keyId];
+      return encrypted !== undefined && (await decrypt(recoveryKey, name, encrypted)) === privateKeys[key];
+    }),
+  );
+  if (!state.ours || now.defaultKey !== keyId || ownKept.includes(false)) {
+    throw new Error(STORAGE_ELSEWHERE);
+  }
+  return state;
 }

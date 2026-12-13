@@ -61,6 +61,11 @@ export async function deviceKeys(subject: string, id: string, userId: string) {
       await machine.markRequestAsSent(request.id, request.type, JSON.stringify(reply));
     }
   };
+  /** Asks the server for the account's keys now: what the SDK knows of its own identity and devices. */
+  const refresh = async (query: DeviceCalls['query']) => {
+    const request = machine.queryKeysForUsers([new UserId(userId)]);
+    await machine.markRequestAsSent(request.id, request.type, JSON.stringify(await query(JSON.parse(request.body))));
+  };
   return {
     ed25519: keys.ed25519.toBase64(),
     curve25519: keys.curve25519.toBase64(),
@@ -126,6 +131,34 @@ export async function deviceKeys(subject: string, id: string, userId: string) {
       if (request.id) {
         await machine.markRequestAsSent(request.id, request.type, JSON.stringify(reply));
       }
+    },
+    /**
+     * Takes up the account's identity from its private keys, as kept under the recovery key: once
+     * the identity the server publishes is known, which they must match.
+     */
+    async importIdentity(privateKeys: PrivateKeys, query: DeviceCalls['query']) {
+      await refresh(query);
+      const status = await machine.importCrossSigningKeys(
+        privateKeys.master,
+        privateKeys.self_signing,
+        privateKeys.user_signing,
+      );
+      return status.hasMaster && status.hasSelfSigning && status.hasUserSigning;
+    },
+    /**
+     * The account's identity as the server publishes it now: its master key, and the devices it
+     * signed, their signatures checked by the SDK.
+     */
+    async published(query: DeviceCalls['query']): Promise<{ master: string | null; signed: string[] }> {
+      await refresh(query);
+      const identity = await machine.getIdentity(new UserId(userId));
+      const master = identity && 'masterKey' in identity ? JSON.parse(identity.masterKey) : null;
+      const [key] = Object.values((master?.keys ?? {}) as Record<string, string>);
+      const devices = (await machine.getUserDevices(new UserId(userId))).devices();
+      const signed = devices
+        .filter((device) => device.isCrossSignedByOwner())
+        .map((device) => device.deviceId.toString());
+      return { master: key ?? null, signed };
     },
     /** The private keys of the account's identity this browser holds, to keep under the recovery key. */
     async privateKeys(): Promise<PrivateKeys | null> {

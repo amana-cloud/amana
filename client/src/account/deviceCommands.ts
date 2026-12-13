@@ -1,6 +1,8 @@
 // What a tab asks of the device, which only the tab that leads (runDevice) has open: the account's
 // identity, made there. Across the browser profile's tabs, the leading one's included.
 
+import { AdminError } from '../mail/source';
+
 /** The account's identity, as the device sees it. */
 export interface IdentityState {
   /** The account has an identity: its keys are published. */
@@ -13,9 +15,15 @@ export interface IdentityState {
   stored: boolean;
   /** Some of them are, or the recovery key is chosen: only that key finishes. */
   started: boolean;
+  /** The account's devices its identity signed, this browser's included when it is. */
+  verified: string[];
 }
 
-export type Command = { kind: 'identity' } | { kind: 'createIdentity'; recoveryKey: number[] };
+export type Command =
+  | { kind: 'identity' }
+  | { kind: 'createIdentity'; recoveryKey: number[] }
+  | { kind: 'recoverIdentity'; recoveryKey: number[] }
+  | { kind: 'resetIdentity'; recoveryKey: number[]; password: string };
 
 type Answer = { id: string; result?: unknown; error?: string };
 
@@ -70,7 +78,10 @@ export function answer(subject: string, handle: (command: Command) => Promise<un
       try {
         channel.postMessage({ id, result: (await handle(command)) ?? null });
       } catch (error) {
-        channel.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
+        // A refusal of the server by its reason, which the asking tab tells the person.
+        const message =
+          error instanceof AdminError ? error.refusal : error instanceof Error ? error.message : String(error);
+        channel.postMessage({ id, error: message });
       }
     });
   };

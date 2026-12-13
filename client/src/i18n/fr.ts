@@ -207,13 +207,31 @@ export const fr = {
   identityCreating: 'Création de l’identité…',
   identityFailed: 'L’identité n’a pas pu être créée.',
   identityReady: 'L’identité de chiffrement de votre compte est en place.',
-  identityNotThisBrowser: 'Ce navigateur n’est pas encore vérifié.',
   identityIncomplete:
     'L’identité de chiffrement de votre compte n’est pas terminée. Terminez-la sur le navigateur qui l’a créée.',
   identityResume: 'L’identité a été commencée avec une clé de récupération : saisissez-la pour terminer.',
   identityResumeLabel: 'Clé de récupération',
   identityOtherKey: 'Ce n’est pas la clé de récupération de votre compte.',
   identityNotAKey: 'Ce n’est pas une clé de récupération : vérifiez la saisie.',
+  identityPasswordWrong: 'Ce n’est pas le mot de passe de votre compte.',
+  identityPasswordUnavailable:
+    'Votre compte ne se connecte pas par mot de passe ici : son identité ne peut pas être réinitialisée depuis Amana.',
+  identityTooMany: 'Trop d’essais de mot de passe : réessayez dans un quart d’heure.',
+  verifyHeading: 'Vérifier ce navigateur',
+  verifyExplained:
+    'Ce navigateur ne fait pas encore partie de l’identité de chiffrement de votre compte. Vérifiez-le pour que vos autres appareils et vos contacts lui fassent confiance.',
+  verifyWithKey: 'Saisissez la clé de récupération de votre compte.',
+  verifySubmit: 'Vérifier',
+  verifying: 'Vérification…',
+  resetStart: 'Je n’ai plus ma clé de récupération',
+  resetWarning:
+    'Vous pouvez remplacer l’identité de chiffrement de votre compte par une nouvelle, avec votre mot de passe. Vos autres appareils devront alors être vérifiés de nouveau, et vos contacts verront que votre identité a changé.',
+  resetNewKey: 'La nouvelle identité aura une nouvelle clé de récupération.',
+  resetShowKey: 'Afficher la nouvelle clé de récupération',
+  resetPassword: 'Mot de passe de votre compte',
+  resetSubmit: 'Réinitialiser l’identité',
+  resetting: 'Réinitialisation…',
+  deviceVerified: 'vérifié',
   identityStorageElsewhere:
     'Votre compte garde déjà des secrets de chiffrement qui ne correspondent pas à cette identité. Une autre application les a peut-être créés.',
   sectionGeneral: 'Général',

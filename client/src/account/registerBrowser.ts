@@ -3,7 +3,7 @@ import { alone, browserId, sharedLocks } from './browserId';
 import { answer } from './deviceCommands';
 import type { DeviceCalls, DeviceKeys, DeviceSync } from './deviceKeys';
 import { deleteDeviceStore, deleteLegacyDeviceStore, hasDeviceStore } from './deviceStore';
-import { createIdentity, identityState } from './identity';
+import { createIdentity, identityState, recoverIdentity, resetIdentity } from './identity';
 
 function suggestedName(fallback: string) {
   const agent = navigator.userAgent;
@@ -372,11 +372,18 @@ export async function runDevice(api: PersonalApi, fallback: string, signedIn = f
           // What the other tabs ask of the device, answered while this one keeps it.
           const { user_id: userId } = await persist('Account unavailable', () => api.cryptoIdentity());
           const device = { api, id, secret, keys, userId };
-          const stop = answer(subject, (command) =>
-            command.kind === 'identity'
-              ? identityState(device)
-              : createIdentity(device, Uint8Array.from(command.recoveryKey)),
-          );
+          const stop = answer(subject, (command) => {
+            switch (command.kind) {
+              case 'identity':
+                return identityState(device);
+              case 'createIdentity':
+                return createIdentity(device, Uint8Array.from(command.recoveryKey));
+              case 'recoverIdentity':
+                return recoverIdentity(device, Uint8Array.from(command.recoveryKey));
+              case 'resetIdentity':
+                return resetIdentity(device, Uint8Array.from(command.recoveryKey), command.password);
+            }
+          });
           try {
             await syncDevice(api, subject, id, secret, keys);
           } finally {
