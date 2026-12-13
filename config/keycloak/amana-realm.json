@@ -78,7 +78,7 @@
       "publicClient": false,
       "secret": "amana-dev-sessions-secret",
       "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": false,
+      "directAccessGrantsEnabled": true,
       "redirectUris": [
         "http://127.0.0.1:5317/api/auth/callback"
       ],

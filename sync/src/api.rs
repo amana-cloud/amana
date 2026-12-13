@@ -334,7 +334,8 @@ impl Api {
                 let mut instance =
                     json!({ "issuer": self.gate.verifier().issuer(), "clientId": self.gate.verifier().audience() });
                 if self.sessions.is_some() {
-                    instance["signIn"] = json!({ "version": 1, "path": "/api/auth" });
+                    // `password`: the installed apps may sign in on their own screen, at `{path}/password`.
+                    instance["signIn"] = json!({ "version": 1, "path": "/api/auth", "password": true });
                 }
                 (200, instance)
             } else {
@@ -1930,7 +1931,7 @@ mod tests {
                 200,
                 json!({
                     "issuer": ISSUER, "clientId": "amana-web",
-                    "signIn": { "version": 1, "path": "/api/auth" },
+                    "signIn": { "version": 1, "path": "/api/auth", "password": true },
                 })
             )
         );
