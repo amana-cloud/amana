@@ -7,8 +7,12 @@ export interface IdentityState {
   published: boolean;
   /** This browser holds its private keys. */
   ours: boolean;
-  /** Its private keys are kept under a recovery key. */
+  /** This browser is signed by it, as the server has it. */
+  signed: boolean;
+  /** Its private keys are all kept under the recovery key the account uses. */
   stored: boolean;
+  /** Some of them are, or the recovery key is chosen: only that key finishes. */
+  started: boolean;
 }
 
 export type Command = { kind: 'identity' } | { kind: 'createIdentity'; recoveryKey: number[] };

@@ -115,6 +115,18 @@ export async function deviceKeys(subject: string, id: string, userId: string) {
       await calls.signingKeys(JSON.parse(requests.uploadSigningKeysRequest.body));
       await calls.signatures(JSON.parse(requests.uploadSignaturesRequest.body));
     },
+    /** Signs this browser with the identity this browser holds the keys of, and publishes the signature. */
+    async signDevice(signatures: DeviceCalls['signatures']) {
+      const device = await machine.getDevice(new UserId(userId), new DeviceId(id));
+      if (!device) {
+        throw new Error('This browser is not known to its own keys');
+      }
+      const request = await device.verify();
+      const reply = await signatures(JSON.parse(request.body));
+      if (request.id) {
+        await machine.markRequestAsSent(request.id, request.type, JSON.stringify(reply));
+      }
+    },
     /** The private keys of the account's identity this browser holds, to keep under the recovery key. */
     async privateKeys(): Promise<PrivateKeys | null> {
       const exported = await machine.exportCrossSigningKeys();

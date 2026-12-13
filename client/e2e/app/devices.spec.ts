@@ -144,6 +144,37 @@ test('the devices page shows this browser once it is registered, opened before i
   await expect(devicesPage.getByText(/\(ce navigateur\)$/)).toBeVisible({ timeout: 30_000 });
 });
 
+/** Reads the account's data as this browser's device. */
+async function accountData(page: Page, username: string, id: string) {
+  const secret = await page.evaluate(
+    (id) =>
+      localStorage.getItem(
+        Object.keys(localStorage).find((key) => key.endsWith(`.${id}`) && key.startsWith('amana.device.secret.')) ?? '',
+      ) as string,
+    id,
+  );
+  const headers = async () => ({
+    authorization: `Bearer ${await token(username)}`,
+    'x-amana-device': `${id} ${secret}`,
+    'content-type': 'application/json',
+  });
+  const read = async (type: string) => {
+    const response = await fetch(`http://127.0.0.1:5317/api/me/crypto/account_data/${type}`, {
+      headers: await headers(),
+    });
+    return ((await response.json()) as { content: Record<string, unknown> }).content;
+  };
+  read.keep = async (type: string, content: unknown) => {
+    const response = await fetch(`http://127.0.0.1:5317/api/me/crypto/account_data/${type}`, {
+      method: 'PUT',
+      headers: await headers(),
+      body: JSON.stringify({ content }),
+    });
+    expect(response.ok).toBe(true);
+  };
+  return read;
+}
+
 test('the account gets its encryption identity from the devices page, its private keys kept under the recovery key', async ({
   mailbox,
   page,
@@ -177,19 +208,7 @@ test('the account gets its encryption identity from the devices page, its privat
   const [selfSigning] = Object.keys(found.self_signing_keys[user].keys);
   expect(found.device_keys[user][id].signatures[user][selfSigning]).toBeTruthy();
   // The master key's private seed comes back from the server with the recovery key alone.
-  const secret = await page.evaluate(
-    (id) =>
-      localStorage.getItem(
-        Object.keys(localStorage).find((key) => key.endsWith(`.${id}`) && key.startsWith('amana.device.secret.')) ?? '',
-      ) as string,
-    id,
-  );
-  const read = async (type: string) => {
-    const response = await fetch(`http://127.0.0.1:5317/api/me/crypto/account_data/${type}`, {
-      headers: { authorization: `Bearer ${await token(username)}`, 'x-amana-device': `${id} ${secret}` },
-    });
-    return ((await response.json()) as { content: Record<string, unknown> }).content;
-  };
+  const read = await accountData(page, username, id);
   const { key: keyId } = (await read('m.secret_storage.default_key')) as { key: string };
   const description = await read(`m.secret_storage.key.${keyId}`);
   const master = (await read('m.cross_signing.master')) as { encrypted: Record<string, unknown> };
@@ -207,4 +226,40 @@ test('the account gets its encryption identity from the devices page, its privat
   );
   expect(opened.isKey).toBe(true);
   expect(opened.seed).toMatch(/^[A-Za-z0-9+/]{43}$/);
+});
+
+test('a recovery key chosen already is the only one that finishes the identity, and nothing is made before it is given', async ({
+  mailbox,
+  page,
+}) => {
+  const { username } = mailbox.person;
+  const { id, user } = await thisDevice(page, username);
+  // As an attempt that stopped leaves it: the key chosen, the identity not made.
+  const keep = (await accountData(page, username, id)).keep;
+  await keep('m.secret_storage.default_key', { key: 'chosen-elsewhere' });
+  await page.goto('/account/devices');
+  const panel = page.getByRole('region', { name: 'Chiffrement de bout en bout' });
+  await expect(panel.getByText('L’identité a été commencée avec une clé de récupération')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(panel.getByRole('button', { name: 'Créer l’identité de chiffrement' })).toHaveCount(0);
+  const typed = panel.getByLabel('Clé de récupération');
+  await typed.fill('not a key');
+  await panel.getByRole('button', { name: 'Terminer' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Ce n’est pas une clé de récupération : vérifiez la saisie.');
+  const another = await page.evaluate(async () => {
+    const path = '/src/account/secretStorage.ts';
+    const storage = await import(/* @vite-ignore */ path);
+    return storage.encodeRecoveryKey(storage.newKey()) as string;
+  });
+  await typed.fill(another);
+  await panel.getByRole('button', { name: 'Terminer' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Ce n’est pas la clé de récupération de votre compte.', {
+    timeout: 30_000,
+  });
+  const { body } = await api(username, '/api/me/crypto/keys/query', {
+    method: 'POST',
+    body: { device_keys: { [user]: [] } },
+  });
+  expect((body as { master_keys?: Record<string, unknown> }).master_keys?.[user]).toBeUndefined();
 });

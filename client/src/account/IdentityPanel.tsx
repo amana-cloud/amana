@@ -3,16 +3,19 @@ import { useState } from 'react';
 import { useI18n } from '../i18n';
 import type { PersonalApi } from '../mail/source';
 import { ask, type IdentityState } from './deviceCommands';
-import { encodeRecoveryKey, newKey } from './secretStorage';
+import { OTHER_RECOVERY_KEY } from './identity';
+import { decodeRecoveryKey, encodeRecoveryKey, newKey } from './secretStorage';
 
 /**
  * The account's encryption identity: made here the first time, its recovery key shown once and
- * confirmed kept before anything is made.
+ * confirmed kept before anything is made. Begun with a key already, only that key finishes it.
  */
 export function IdentityPanel({ api }: { api: PersonalApi }) {
   const { t } = useI18n();
   const [recoveryKey, setRecoveryKey] = useState<Uint8Array<ArrayBuffer> | null>(null);
   const [kept, setKept] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [notAKey, setNotAKey] = useState(false);
   const subject = useQuery({ queryKey: ['subject'], queryFn: async () => (await api.settings()).id });
   const identity = useQuery({
     queryKey: ['identity', subject.data],
@@ -26,10 +29,22 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
     onSuccess: async () => {
       setRecoveryKey(null);
       setKept(false);
+      setTyped('');
+      await identity.refetch();
+    },
+    onError: async (error) => {
+      // Another key chosen meanwhile: the one shown here opens nothing, the form asks for that one.
+      if (error.message === OTHER_RECOVERY_KEY) {
+        setRecoveryKey(null);
+        setKept(false);
+      }
       await identity.refetch();
     },
   });
   const state = identity.data;
+  const unavailable = subject.isError || identity.isError;
+  const toFinish = state !== undefined && (!state.published || (state.ours && (!state.stored || !state.signed)));
+  const resuming = toFinish && (state.started || state.stored || create.error?.message === OTHER_RECOVERY_KEY);
   return (
     <section
       aria-labelledby="identity-heading"
@@ -38,14 +53,15 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
       <h2 id="identity-heading" className="text-lg font-semibold">
         {t.identityHeading}
       </h2>
-      {identity.isPending && <p role="status">{t.identityLoading}</p>}
-      {identity.isError && <p>{t.identityUnavailable}</p>}
-      {state?.published && state.stored && (
+      {!unavailable && (subject.isPending || identity.isPending) && <p role="status">{t.identityLoading}</p>}
+      {unavailable && <p>{t.identityUnavailable}</p>}
+      {state?.published && !state.ours && !state.stored && <p>{t.identityIncomplete}</p>}
+      {state?.published && state.stored && !toFinish && (
         <p>
-          {t.identityReady} {!state.ours && t.identityNotThisBrowser}
+          {t.identityReady} {!state.signed && t.identityNotThisBrowser}
         </p>
       )}
-      {state && (!state.published || (state.ours && !state.stored)) && !recoveryKey && (
+      {toFinish && !resuming && !recoveryKey && (
         <>
           <p>{t.identityNone}</p>
           <button type="button" className="btn btn-primary self-start" onClick={() => setRecoveryKey(newKey())}>
@@ -53,7 +69,7 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
           </button>
         </>
       )}
-      {recoveryKey && (
+      {toFinish && !resuming && recoveryKey && (
         <form
           className="flex flex-col gap-3"
           onSubmit={(event) => {
@@ -78,6 +94,39 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
             {create.isPending ? t.identityCreating : t.identityFinish}
           </button>
           {create.isError && <p role="alert">{t.identityFailed}</p>}
+        </form>
+      )}
+      {resuming && (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const key = decodeRecoveryKey(typed);
+            setNotAKey(key === null);
+            if (key) {
+              create.mutate(key);
+            }
+          }}
+        >
+          <p>{t.identityResume}</p>
+          <label className="flex flex-col gap-1">
+            {t.identityResumeLabel}
+            <input
+              className="border-line-emphasis bg-canvas text-fg block h-10 w-full max-w-md rounded-md border px-3 font-mono"
+              autoComplete="off"
+              spellCheck={false}
+              value={typed}
+              onChange={(event) => setTyped(event.target.value)}
+            />
+          </label>
+          <button className="btn btn-primary self-start" type="submit" disabled={!typed.trim() || create.isPending}>
+            {create.isPending ? t.identityCreating : t.identityFinish}
+          </button>
+          {notAKey && <p role="alert">{t.identityNotAKey}</p>}
+          {/* Another key chosen while this tab showed its own: the request above says what to do. */}
+          {!notAKey && create.isError && (create.error.message !== OTHER_RECOVERY_KEY || typed) && (
+            <p role="alert">{create.error.message === OTHER_RECOVERY_KEY ? t.identityOtherKey : t.identityFailed}</p>
+          )}
         </form>
       )}
     </section>
