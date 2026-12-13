@@ -151,7 +151,9 @@ self-signing key, publishes both, and keeps the private keys as the account's se
 encrypted by the recovery key (AES-CTR and HMAC-SHA-256 keys drawn from it by HKDF, as Matrix's
 secret storage does). Their IV comes from the secret itself, as in SIV, so that the same secret kept
 again under the same key changes nothing, and two secrets never share one. The recovery key is
-shown once and kept nowhere.
+shown once and kept nowhere. Interrupted, the setup goes on only with the recovery key it began
+with: any other is refused before anything is made. The recovery key brings back the account's
+identity, not its messages: their keys are not kept with it.
 
 A new device gets a secret when it is registered, the only time the server gives it; the server
 keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
