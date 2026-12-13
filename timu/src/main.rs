@@ -6,6 +6,7 @@ mod error;
 mod events;
 mod messages;
 mod migrations;
+mod quiet;
 mod view;
 
 use std::{env, sync::Arc, time::Duration};
@@ -118,6 +119,8 @@ fn router(
             get(conversations::show).patch(conversations::manage).delete(conversations::delete),
         )
         .route("/timu/conversations/{id}/leave", post(conversations::leave))
+        .route("/timu/conversations/{id}/preferences", axum::routing::patch(conversations::preferences))
+        .route("/timu/do-not-disturb", get(quiet::read).put(quiet::write))
         .route("/timu/admin/channels", get(conversations::administered))
         .route("/timu/conversations/{id}/messages", get(messages::history).post(messages::send))
         .route("/timu/conversations/{id}/read", post(messages::read))

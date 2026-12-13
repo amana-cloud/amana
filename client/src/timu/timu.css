@@ -1185,3 +1185,12 @@
   background: var(--bgColor-muted);
   color: var(--fgColor-default);
 }
+
+/* A muted conversation steps back in the list. */
+.timu-muted {
+  opacity: 0.6;
+}
+.timu-muted-mark {
+  flex: none;
+  color: var(--fgColor-muted);
+}

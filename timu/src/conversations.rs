@@ -72,6 +72,14 @@ pub(crate) struct Conversation {
     members: Vec<String>,
     /// Those of the members who manage it.
     managers: Vec<String>,
+    /// How the person hears it, when they chose; listed among their conversations only.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notify: Option<domain::Notify>,
+    /// Whether the person muted it; listed among their conversations only.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    muted: Option<bool>,
 }
 
 /// A conversation's columns, its members and managers each sorted by subject.
@@ -145,7 +153,7 @@ pub(crate) async fn list(
     Query(page): Query<Page>,
 ) -> Result<Json<Vec<Conversation>>, Error> {
     let rows = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM conversation c JOIN conversation_member m ON m.conversation_id=c.id
+        "SELECT {COLUMNS}, m.notify, m.muted FROM conversation c JOIN conversation_member m ON m.conversation_id=c.id
          WHERE m.subject=$1 AND ($2::uuid IS NULL OR c.id < $2) ORDER BY c.id DESC LIMIT 50"
     ))
     .bind(person.id)
@@ -214,7 +222,7 @@ pub(crate) async fn open(
         .await?;
         candidates.iter_mut().for_each(|(_, members)| members.sort());
         if let Some(id) = domain::already_open(&candidates, &members) {
-            let row = conversation(&mut tx, id).await?;
+            let row = conversation(&mut tx, id, &person.id).await?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(row)));
         }
@@ -236,7 +244,7 @@ pub(crate) async fn open(
         // Its creator manages it.
         set_managers(&mut tx, id, std::slice::from_ref(&person.id), true).await?;
     }
-    let row = conversation(&mut tx, id).await?;
+    let row = conversation(&mut tx, id, &person.id).await?;
     events::publish(&mut *tx, Event::conversation(id)).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
@@ -359,8 +367,16 @@ async fn remove_members(tx: &mut PgConnection, id: Uuid, subjects: &[String]) ->
     Ok(removed)
 }
 
-async fn conversation(db: &mut PgConnection, id: Uuid) -> Result<Conversation, Error> {
-    Ok(sqlx::query_as(&format!("SELECT {COLUMNS} FROM conversation c WHERE id=$1")).bind(id).fetch_one(db).await?)
+/// A conversation as this person sees it: with how they hear it when they are in it.
+async fn conversation(db: &mut PgConnection, id: Uuid, subject: &str) -> Result<Conversation, Error> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT {COLUMNS}, m.notify, m.muted FROM conversation c
+         LEFT JOIN conversation_member m ON m.conversation_id=c.id AND m.subject=$2 WHERE c.id=$1"
+    ))
+    .bind(id)
+    .bind(subject)
+    .fetch_one(db)
+    .await?)
 }
 
 /// Tells people taken out of a conversation, who no longer hear of it as members: their apps read
@@ -386,10 +402,10 @@ pub(crate) async fn join(
     if !found.is_some_and(|(visibility, archived)| domain::may_join(visibility, archived)) {
         return Err(StatusCode::NOT_FOUND.into());
     }
-    if add_members(&mut tx, id, &[person.id]).await? > 0 {
+    if add_members(&mut tx, id, std::slice::from_ref(&person.id)).await? > 0 {
         events::publish(&mut *tx, Event::conversation(id)).await?;
     }
-    let row = conversation(&mut tx, id).await?;
+    let row = conversation(&mut tx, id, &person.id).await?;
     tx.commit().await?;
     Ok(Json(row))
 }
@@ -463,7 +479,7 @@ pub(crate) async fn show(
     if !member && kind != Kind::Channel {
         return Err(StatusCode::NOT_FOUND.into());
     }
-    let row = conversation(&mut tx, id).await?;
+    let row = conversation(&mut tx, id, &person.id).await?;
     tx.commit().await?;
     Ok(Json(row))
 }
@@ -532,7 +548,7 @@ pub(crate) async fn manage(
     set_managers(&mut tx, id, &input.remove_managers, false).await?;
     events::publish(&mut *tx, Event::conversation(id)).await?;
     tell_removed(&mut tx, id, &removed).await?;
-    let row = conversation(&mut tx, id).await?;
+    let row = conversation(&mut tx, id, &person.id).await?;
     tx.commit().await?;
     Ok(Json(row))
 }
@@ -591,5 +607,64 @@ pub(crate) async fn delete(
     if let Some(store) = &state.files {
         crate::attachments::forget(store, &files).await;
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// How a member chooses to hear a conversation: at its own default, or at a level.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Choice {
+    Default,
+    All,
+    Mentions,
+    None,
+}
+
+impl Choice {
+    fn level(self) -> Option<domain::Notify> {
+        match self {
+            Choice::Default => None,
+            Choice::All => Some(domain::Notify::All),
+            Choice::Mentions => Some(domain::Notify::Mentions),
+            Choice::None => Some(domain::Notify::None),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Preferences {
+    notify: Option<Choice>,
+    muted: Option<bool>,
+}
+
+/// A member chooses how they hear a conversation, and mutes it or not.
+pub(crate) async fn preferences(
+    person: Person,
+    State(state): State<App>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<Preferences>,
+) -> Result<StatusCode, Error> {
+    let mut tx = state.db.begin().await?;
+    member_of(&mut *tx, id, &person.id).await?;
+    if let Some(notify) = input.notify {
+        sqlx::query("UPDATE conversation_member SET notify=$3 WHERE conversation_id=$1 AND subject=$2")
+            .bind(id)
+            .bind(&person.id)
+            .bind(notify.level())
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(muted) = input.muted {
+        sqlx::query("UPDATE conversation_member SET muted=$3 WHERE conversation_id=$1 AND subject=$2")
+            .bind(id)
+            .bind(&person.id)
+            .bind(muted)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // Their other devices hear of it; nobody else does.
+    events::publish(&mut *tx, Event::conversation_for(id, &person.id)).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

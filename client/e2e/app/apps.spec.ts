@@ -495,6 +495,35 @@ test('a Timu message is changed by its author, shown as edited, then deleted', a
   await expect(history.getByText('Rendez-vous à 11h')).toHaveCount(0);
 });
 
+test('a Timu channel is muted, and notifications are paused for a while', async ({ mailbox, page, isMobile }) => {
+  test.skip(isMobile, 'the bell sits in the menu, a drawer on small screens');
+  const calme = unique('Calme');
+  const channel = await timu(mailbox.person.username, '/conversations', { kind: 'channel', name: calme });
+  await page.goto(`/chat/${channel.id}`);
+  await page.getByRole('button', { name: `Notifications de ${calme}` }).click();
+  const dialog = page.getByRole('dialog', { name: `Notifications de ${calme}` });
+  await expect(dialog.getByRole('radio', { name: /Mentions et réponses/ })).toBeChecked();
+  await dialog.getByRole('checkbox', { name: /Mettre en sourdine/ }).check();
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('button', { name: new RegExp(calme) }).getByLabel('En sourdine')).toBeVisible();
+  // Paused for half an hour, on every device of the person's.
+  await page
+    .getByRole('button', { name: /^Notifications/ })
+    .first()
+    .click();
+  const center = page.getByRole('dialog', { name: 'Notifications' });
+  await center.getByRole('combobox', { name: 'Suspendre les notifications' }).selectOption('30');
+  await expect(center.getByText(/Notifications suspendues jusqu’à/)).toBeVisible();
+  await page.reload();
+  await page
+    .getByRole('button', { name: /^Notifications/ })
+    .first()
+    .click();
+  await expect(center.getByText(/Notifications suspendues jusqu’à/)).toBeVisible();
+  await center.getByRole('button', { name: 'Reprendre' }).click();
+  await expect(center.getByRole('combobox', { name: 'Suspendre les notifications' })).toBeVisible();
+});
+
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
   mailbox,
   page,

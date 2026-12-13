@@ -92,10 +92,13 @@ pub(crate) async fn send(
         }
     };
     involved.extend(quoted);
-    let members: Vec<String> = sqlx::query_scalar("SELECT subject FROM conversation_member WHERE conversation_id = $1")
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
+    let members: Vec<(String, Option<domain::Notify>, bool)> =
+        sqlx::query_as("SELECT subject, notify, muted FROM conversation_member WHERE conversation_id = $1")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let members: Vec<(String, domain::Notify)> =
+        members.into_iter().map(|(subject, chosen, muted)| (subject, domain::level(kind, chosen, muted))).collect();
     let heard = domain::who_hears(&person.id, kind, &members, &input.mentions, &involved);
 
     let sent: Uuid = sqlx::query_scalar(

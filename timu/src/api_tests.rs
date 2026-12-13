@@ -563,6 +563,43 @@ async fn conversations_are_private_to_their_members() {
     let reopen = json!({"archived":false,"name":"Produit 2"});
     let (_, reopened) = request(&app, "PATCH", &team_path, "alice", reopen).await;
     assert_eq!((&reopened["archived"], &reopened["name"]), (&json!(false), &json!("Produit 2")));
+    // Each member hears it at their level: Léa every message, Paul nothing once he muted it.
+    let preferences = format!("{team_path}/preferences");
+    let all = json!({"notify":"all"});
+    assert_eq!(request(&app, "PATCH", &preferences, "lea", all).await.0, StatusCode::NO_CONTENT);
+    let muted = json!({"muted":true});
+    assert_eq!(request(&app, "PATCH", &preferences, "paul", muted).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(request(&app, "PATCH", &preferences, "root", json!({"muted":true})).await.0, StatusCode::NOT_FOUND);
+    let lea_rooms = request(&app, "GET", path, "lea", Value::Null).await.1;
+    let mine = lea_rooms.as_array().unwrap().iter().find(|c| c["id"] == team["id"]).unwrap().clone();
+    assert_eq!((&mine["notify"], &mine["muted"]), (&json!("all"), &json!(false)));
+    let (_, plain) =
+        request(&app, "POST", &team_messages, "alice", json!({"body":"Point d'étape","mentions":["paul"]})).await;
+    let heard = |user: &'static str| {
+        let app = app.clone();
+        let plain = plain["id"].clone();
+        async move {
+            let all = request(&app, "GET", "/timu/notifications", user, Value::Null).await.1;
+            all.as_array().unwrap().iter().find(|n| n["message_id"] == plain).map(|n| n["kind"].clone())
+        }
+    };
+    assert_eq!(heard("lea").await, Some(json!("message")));
+    assert_eq!(heard("paul").await, None);
+    // Back to the channel's own level.
+    let back = json!({"notify":"default","muted":false});
+    assert_eq!(request(&app, "PATCH", &preferences, "lea", back).await.0, StatusCode::NO_CONTENT);
+    // Not to be disturbed: kept for each of the person's devices.
+    assert_eq!(
+        request(&app, "GET", "/timu/do-not-disturb", "lea", Value::Null).await.1,
+        json!({"paused_until_ms":null,"schedule":null})
+    );
+    let later =
+        (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 3_600_000) as i64;
+    let quiet = json!({"paused_until_ms":later,"schedule":{"from":"22:00","to":"08:00","days":[1,2,3,4,5],"zone":"Europe/Paris"}});
+    assert_eq!(request(&app, "PUT", "/timu/do-not-disturb", "lea", quiet.clone()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(request(&app, "GET", "/timu/do-not-disturb", "lea", Value::Null).await.1, quiet);
+    let wrong = json!({"paused_until_ms":null,"schedule":{"from":"8h","to":"08:00","days":[1],"zone":"UTC"}});
+    assert_eq!(request(&app, "PUT", "/timu/do-not-disturb", "lea", wrong).await.0, StatusCode::BAD_REQUEST);
     // Its author changes a message, which shows as edited; nobody else changes it.
     let said_path = format!("{team_messages}/{}", said["id"].as_str().unwrap());
     let (status, fixed) = request(&app, "PATCH", &said_path, "lea", json!({"body":"Bonjour à toute l'équipe"})).await;

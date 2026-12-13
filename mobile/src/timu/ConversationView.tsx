@@ -18,6 +18,7 @@ import { c, themed } from '../shared/theme';
 import { Action, Avatar, errorText, Icon, IconButton } from '../shared/ui';
 import { ChannelDetails } from './ChannelDetails';
 import { callsSupported } from './call/platform';
+import { Hearing } from './Hearing';
 import { type Conversation, type Message, PAGE_SIZE, type TimuSource } from './timu';
 
 /** Messages of one author this close together show as one group, under one name. */
@@ -300,6 +301,18 @@ export function ConversationView({
   const title = source.titleOf(conversation);
   const channel = !!conversation.name;
   const [details, setDetails] = useState(false);
+  const [hearing, setHearing] = useState(false);
+  if (hearing) {
+    return (
+      <Hearing
+        source={source}
+        conversation={conversation}
+        title={title}
+        back={() => setHearing(false)}
+        changed={changedChannel}
+      />
+    );
+  }
   if (details) {
     return (
       <ChannelDetails
@@ -334,6 +347,12 @@ export function ConversationView({
             </Text>
           )}
         </View>
+        <IconButton
+          label={t.notifyFor(title)}
+          icon={conversation.muted || conversation.notify === 'none' ? 'bell-off' : 'bell'}
+          color={c.ink}
+          onPress={() => setHearing(true)}
+        />
         {channel && <IconButton label={t.channelDetails} icon="info" color={c.ink} onPress={() => setDetails(true)} />}
         {direct && current.enabled && (
           <>

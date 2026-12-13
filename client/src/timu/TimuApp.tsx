@@ -9,6 +9,8 @@ import {
 } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Check,
   ChevronDown,
   Compass,
@@ -25,13 +27,22 @@ import { lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState } fr
 import type { AppId } from '../apps';
 import { AppMenu, AppRail, type MenuMode } from '../components/AppRail';
 import { IconButton } from '../components/IconButton';
+import { Modal, ModalHeader } from '../components/Modal';
 import { useOwnProfile } from '../components/Profile';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { navigate, usePathname } from '../location';
 import type { AccountSource } from '../mail/source';
 import type { Colleague, Contact } from '../types';
-import { type Admission, type Conversation, nextPage, type QuotedMessage, type TimuEvent } from './api';
+import {
+  type Admission,
+  type Conversation,
+  type Notify,
+  nextPage,
+  type QuotedMessage,
+  type TimuApi,
+  type TimuEvent,
+} from './api';
 import { BrowseChannels, ChannelSettings } from './Channels';
 import { ChatHistory } from './ChatHistory';
 import type { Mentionable } from './mentions';
@@ -107,6 +118,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   const { t } = useI18n();
   const client = useQueryClient();
   const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
+  /** The dialog of how the person hears the conversation open. */
+  const [hearing, setHearing] = useState(false);
   /** A channel an administrator manages from the list of them all, not the one open. */
   const [managed, setManaged] = useState<Conversation | null>(null);
   const path = usePathname();
@@ -276,7 +289,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     <button
       key={row.id}
       type="button"
-      className="timu-room"
+      className={cx('timu-room', row.muted && 'timu-muted')}
       aria-current={row.id === active?.id ? 'true' : undefined}
       onClick={() => select(row)}
     >
@@ -292,9 +305,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
         <Avatar contact={person(peerId(row))} size={22} />
       )}
       <span>{title(row)}</span>
+      {row.muted && <BellOff size={13} className="timu-muted-mark" aria-label={t.timuMuted} />}
       {(() => {
         const counts = row.id === active?.id ? undefined : unreadOf(row);
-        if (!counts) {
+        // A muted conversation counts only what names the person.
+        if (!counts || (row.muted && !counts.mentions)) {
           return null;
         }
         return (
@@ -525,6 +540,13 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
               {active.members.length}
             </button>
           )}
+          {active && (
+            <IconButton
+              icon={active.muted || active.notify === 'none' ? BellOff : Bell}
+              label={t.timuNotifyFor(title(active))}
+              onClick={() => setHearing(true)}
+            />
+          )}
           {active?.name && (
             <IconButton
               icon={Settings2}
@@ -747,6 +769,17 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           onClose={() => setChannelDialog(null)}
         />
       )}
+      {hearing && active && (
+        <HearingDialog
+          api={source.timu}
+          conversation={active}
+          title={title(active)}
+          onDone={() => {
+            setHearing(false);
+            void client.invalidateQueries({ queryKey: ['conversations'] });
+          }}
+        />
+      )}
       {(channelDialog === 'create' || (channelDialog === 'edit' && (managed ?? active))) && (
         <ChannelSettings
           api={source.timu}
@@ -788,5 +821,100 @@ function Section({ label, action, children }: { label: string; action?: ReactNod
         {children}
       </div>
     </section>
+  );
+}
+
+/**
+ * How the person hears a conversation: every message, mentions and replies, or nothing; and muted,
+ * kept out of the way. As Slack offers them from a conversation's header.
+ */
+function HearingDialog({
+  api,
+  conversation,
+  title,
+  onDone,
+}: {
+  api: TimuApi;
+  conversation: Conversation;
+  title: string;
+  onDone: () => void;
+}) {
+  const { t } = useI18n();
+  const ownLevel: Notify = conversation.name ? 'mentions' : 'all';
+  const [notify, setNotify] = useState<Notify>(conversation.notify ?? ownLevel);
+  const [muted, setMuted] = useState(!!conversation.muted);
+  const save = useMutation({
+    mutationFn: () => api.setPreferences(conversation.id, { notify: notify === ownLevel ? 'default' : notify, muted }),
+    onSuccess: onDone,
+  });
+  const levels: { value: Notify; label: string; hint: string }[] = [
+    { value: 'all', label: t.timuNotifyAll, hint: t.timuNotifyAllHint },
+    { value: 'mentions', label: t.timuNotifyMentions, hint: t.timuNotifyMentionsHint },
+    { value: 'none', label: t.timuNotifyNone, hint: t.timuNotifyNoneHint },
+  ];
+  const heading = t.timuNotifyFor(title);
+  return (
+    <Modal label={heading} onClose={onDone}>
+      <ModalHeader title={heading} onClose={onDone} />
+      <form
+        className="flex flex-col gap-4 px-6 pt-2 pb-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <fieldset className="flex flex-col gap-2">
+          <legend className="sr-only">{heading}</legend>
+          {levels.map((level) => (
+            <label
+              key={level.value}
+              className="border-line has-checked:border-focus has-checked:bg-accent-muted flex cursor-pointer items-start gap-3 rounded-lg border p-3"
+            >
+              <input
+                type="radio"
+                name="notify"
+                className="accent-primary mt-1"
+                checked={notify === level.value}
+                onChange={() => setNotify(level.value)}
+              />
+              <span>
+                <strong className="block font-semibold">
+                  {level.label}
+                  {level.value === ownLevel && (
+                    <span className="text-fg-muted font-normal"> · {t.timuNotifyDefault}</span>
+                  )}
+                </strong>
+                <span className="text-fg-muted text-sm">{level.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <label className="flex items-center gap-3">
+          <input
+            type="checkbox"
+            className="accent-primary size-4"
+            checked={muted}
+            onChange={(e) => setMuted(e.target.checked)}
+          />
+          <span>
+            <strong className="block font-semibold">{t.timuMute}</strong>
+            <span className="text-fg-muted text-sm">{t.timuMuteHint}</span>
+          </span>
+        </label>
+        {save.isError && (
+          <p role="alert" className="text-fg-danger text-sm">
+            {t.timuChannelFailed}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn btn-secondary" onClick={onDone}>
+            {t.cancel}
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={save.isPending}>
+            {t.saveChanges}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

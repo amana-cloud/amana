@@ -22,6 +22,40 @@ export interface Conversation {
   members: string[];
   /** Those of the members who manage the channel. */
   managers: string[];
+  /** How the person hears it, when they chose. */
+  notify?: Notify | null;
+  /** Whether the person muted it. */
+  muted?: boolean;
+}
+
+/** How the person hears a conversation: every message, mentions and replies, or nothing. */
+export type Notify = 'all' | 'mentions' | 'none';
+
+/** When the person is not to be disturbed, on each of their devices. */
+export interface DoNotDisturb {
+  paused_until_ms: number | null;
+  schedule: { from: string; to: string; days: number[]; zone: string } | null;
+}
+
+/** Not to be disturbed, read and changed on Timu for the person of this session. */
+export function connectQuiet(session: Session) {
+  const url = `${timuOrigin()}/timu/do-not-disturb`;
+  const headers = async () => ({ authorization: await session.authorization(), 'content-type': 'application/json' });
+  return {
+    read: async (): Promise<DoNotDisturb> => {
+      const res = await fetch(url, { headers: await headers() });
+      if (!res.ok) {
+        throw new Error(t.unavailable(t.timuServer, res.status));
+      }
+      return res.json();
+    },
+    write: async (quiet: DoNotDisturb) => {
+      const res = await fetch(url, { method: 'PUT', headers: await headers(), body: JSON.stringify(quiet) });
+      if (!res.ok) {
+        throw new Error(t.unavailable(t.timuServer, res.status));
+      }
+    },
+  };
 }
 
 /** What a channel's managers change of it; anything left out stays as it is. */
@@ -183,6 +217,9 @@ export async function connectTimu(session: Session) {
     manageChannel: (id: string, changes: ChannelChanges) =>
       call<Conversation>(room(id), { method: 'PATCH', body: JSON.stringify(changes) }),
     leaveChannel: (id: string) => post<void>(`${room(id)}/leave`, {}),
+    /** How the person hears a conversation: a level, `default` for its own, and muting it. */
+    setPreferences: (id: string, preferences: { notify?: Notify | 'default'; muted?: boolean }) =>
+      call<void>(`${room(id)}/preferences`, { method: 'PATCH', body: JSON.stringify(preferences) }),
     deleteChannel: (id: string) => call<void>(room(id), { method: 'DELETE' }),
     colleagues: () => [...people.values()],
     /** A conversation's name: the channel's, or the people in it but the person. */
