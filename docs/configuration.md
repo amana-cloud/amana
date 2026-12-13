@@ -71,8 +71,9 @@ service on port 8590; in production, the TLS proxy does.
 ## Database
 
 Amana needs a PostgreSQL server (tested with PostgreSQL 18). Each service that stores data has a
-database and a role of its own on it, and reaches no other: issuerd, [Timu](../timu/README.md) and
-the mail server.
+database and a role of its own on it, and reaches no other: issuerd, the sync service (`amana`,
+for the account devices, through `AMANA_DATABASE_URL`), [Timu](../timu/README.md) and the mail
+server.
 
 In the development stack (`compose.yaml`), `postgres-setup` makes them at every start, from
 `DATABASES`: `name:password`
