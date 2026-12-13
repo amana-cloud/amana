@@ -57,6 +57,8 @@ png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+# Comparing names with their accents left out, as the web client does.
+unicode-normalization = "0.1"
 # The system's language, which the app speaks if it can.
 sys-locale = "0.3"
 # Blocking HTTP, on threads of its own: the app needs no async runtime.
@@ -64,21 +66,22 @@ ureq = { version = "3", features = ["json"] }
 url = "2"
 webbrowser = "1"
 
-# Blitz 0.3.0-beta.6 with two fixes not yet released, every crate of its
+# Blitz 0.3.0-beta.6 with three fixes not yet released, every crate of its
 # repository taken from the same commit so that their types stay one:
 # - password inputs mask their value (DioxusLabs/blitz#1943);
 # - a form control dropped in the batch of mutations that made it no longer
-#   panics when the batch is flushed (DioxusLabs/blitz#1944).
+#   panics when the batch is flushed (DioxusLabs/blitz#1944);
+# - a value set by the app moves the caret to its end (DioxusLabs/blitz#1946).
 # Back to crates.io once a release has both.
 [patch.crates-io]
-accesskit_xplat = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
-blitz-dom = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
-blitz-html = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
-blitz-paint = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
-blitz-shell = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
-blitz-traits = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
-debug_timer = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
-stylo_taffy = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+accesskit_xplat = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
+blitz-dom = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
+blitz-html = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
+blitz-paint = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
+blitz-shell = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
+blitz-traits = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
+debug_timer = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
+stylo_taffy = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
 # AnyRender 0.15.1 with the fix of DioxusLabs/anyrender#261, not yet
 # released: the window's GPU renderer drew a colour emoji (a bitmap glyph,
 # as Noto Color Emoji's) as an image it cannot take, and panicked. Every

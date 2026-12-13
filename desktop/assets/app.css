@@ -478,6 +478,7 @@ body {
 }
 
 .message {
+  position: relative;
   display: flex;
   gap: var(--base-size-12);
   padding: 1px 10px;
@@ -780,4 +781,276 @@ body {
 }
 .sign-in-link:hover {
   text-decoration: underline;
+}
+
+/* Messages on their way to Timu, or that did not go. */
+.pending-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 10px;
+  padding: var(--base-size-4) 10px var(--base-size-4) calc(10px + var(--base-size-36) + var(--base-size-12));
+  opacity: 0.7;
+}
+
+.send-status {
+  color: var(--fgColor-muted);
+  font-size: var(--text-caption-size);
+}
+
+.restore-draft {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fgColor-accent);
+  font: inherit;
+  font-size: var(--text-caption-size);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.restore-draft:disabled {
+  color: var(--fgColor-disabled);
+  cursor: default;
+}
+
+/* Writing to the conversation, under its thread. */
+.compose {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 0 calc(var(--base-size-20) + 10px) var(--base-size-12);
+}
+
+.compose-error {
+  margin: 0 0 var(--base-size-8);
+  color: var(--fgColor-danger);
+  font-size: var(--text-body-size-small);
+}
+
+.compose-box {
+  position: relative;
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-resting-small);
+}
+
+.compose-box:focus-within {
+  border-color: var(--fgColor-accent);
+  box-shadow: 0 0 0 3px var(--bgColor-accent-muted);
+}
+
+.compose-input {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  padding: 11px 14px 2px;
+  border: none;
+  background: transparent;
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+}
+
+.compose-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--base-size-4) var(--base-size-6) var(--base-size-6);
+}
+
+.compose-send {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-6);
+  height: 30px;
+  padding: 0 var(--base-size-12);
+  border: none;
+  border-radius: var(--borderRadius-medium);
+  background: var(--button-primary-bgColor-rest);
+  color: var(--button-primary-fgColor-rest);
+  font: inherit;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  cursor: pointer;
+}
+
+.compose-send .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.compose-send:hover {
+  background: var(--button-primary-bgColor-hover);
+}
+
+.compose-send:disabled {
+  background: var(--bgColor-muted);
+  color: var(--fgColor-disabled);
+  cursor: default;
+}
+
+.compose-keyboard {
+  margin: var(--base-size-6) 0 0;
+  color: var(--fgColor-muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+.compose-tools-start {
+  position: relative;
+  display: flex;
+}
+
+/* A tool under the field, or beside the quote. */
+.tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: var(--borderRadius-medium);
+  background: transparent;
+  color: var(--fgColor-muted);
+  cursor: pointer;
+}
+
+.tool .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.tool:hover,
+.tool[aria-expanded="true"] {
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+}
+
+/* The emojis to add, over the tools. */
+.emoji-menu {
+  position: absolute;
+  bottom: calc(100% + var(--base-size-6));
+  left: 0;
+  z-index: 5;
+  display: flex;
+  width: max-content;
+  padding: var(--base-size-6);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-floating-large);
+}
+
+.emoji-choice {
+  padding: 5px;
+  border: none;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emoji-choice:hover {
+  background: var(--bgColor-muted);
+}
+
+/* The members to mention, over the field. */
+.mentions {
+  position: absolute;
+  bottom: calc(100% + var(--base-size-6));
+  left: var(--base-size-8);
+  z-index: 5;
+  width: 300px;
+  padding: var(--base-size-4);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-floating-large);
+}
+
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  padding: var(--base-size-6) var(--base-size-8);
+  border-radius: var(--borderRadius-medium);
+  color: var(--fgColor-default);
+  font-size: var(--text-body-size-medium);
+  cursor: pointer;
+}
+
+.mention-option strong {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.mention-option small {
+  color: var(--fgColor-muted);
+  font-size: var(--text-caption-size);
+}
+
+.mention-option[aria-selected="true"] {
+  background: var(--bgColor-accent-muted);
+}
+
+/* The message answered, over the field. */
+.compose-quote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--base-size-4) 10px 0;
+}
+
+.compose-quote .quote {
+  min-width: 0;
+}
+
+/* A message's actions, over its top right corner on hover. */
+.message-actions {
+  position: absolute;
+  top: -12px;
+  right: 10px;
+  display: flex;
+  padding: var(--base-size-2);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-resting-small);
+  opacity: 0;
+}
+
+.message:hover .message-actions,
+.message-actions:focus-within {
+  opacity: 1;
+}
+
+.labelled-action {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  height: 26px;
+  padding: 0 var(--base-size-6);
+  border: none;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
+  color: var(--fgColor-muted);
+  font: inherit;
+  font-size: var(--text-caption-size);
+  cursor: pointer;
+}
+
+.labelled-action .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.labelled-action:hover {
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
 }
