@@ -1,17 +1,19 @@
 import { AuthError } from './source';
 
 /**
- * OpenID Connect sign-in with the identity provider (issuerd): authorization
- * code + PKCE (RFC 7636) for a public client declared in the realm. The
- * password only ever goes to the provider's sign-in page; the app keeps a
- * refresh token and holds the access token in memory. Signing out revokes the
- * refresh token and ends the provider's session too (RP-initiated logout), so
- * the next sign-in asks for the password again.
- * The mail server accepts the provider's access tokens as bearer tokens.
+ * Signing in, through the sync service when it offers it (`signIn` in /api/instance), else at the
+ * identity provider directly. Either way the password only ever goes to the provider's sign-in
+ * page, with an authorization code and PKCE (RFC 7636).
  *
- * Configuration comes from the sync service's /api/instance endpoint. Optionally,
- * VITE_OIDC_ACCOUNT_URL links to the provider's
- * account page). The provider must allow this app's origin (CORS).
+ * Through the sync service, the app gets a session token, which it sends as a bearer token to
+ * /api, /jmap and /timu: the sync service keeps the provider's tokens and renews them, and the
+ * provider needs neither this app's address nor CORS.
+ *
+ * Directly, the app is a public client declared in the realm: it keeps a refresh token and holds
+ * the access token in memory, and the provider must allow this app's origin (CORS).
+ *
+ * Signing out ends the provider's session too (RP-initiated logout), so the next sign-in asks for
+ * the password again. Optionally, VITE_OIDC_ACCOUNT_URL links to the provider's account page.
  */
 
 let clientId: string | null = null;
@@ -31,6 +33,8 @@ export const ACCOUNT_URL = import.meta.env.VITE_OIDC_ACCOUNT_URL || null;
 const ADMIN_ROLE = 'amana-admin';
 const STORAGE_KEY = 'amana-oidc';
 const PENDING_KEY = 'amana-oidc-pending';
+/** The session token the sync service gave, kept between visits. */
+const SESSION_KEY = 'amana-session';
 /** Held by the tab using the refresh token (Web Locks): one tab at a time, among the app's. */
 const TOKEN_LOCK = 'amana-oidc-refresh';
 
@@ -98,17 +102,43 @@ async function challengeOf(verifier: string) {
   return base64url(new Uint8Array(digest));
 }
 
-let metadata: Promise<Metadata> | null = null;
+/** What the sync service says of this instance: where to sign in. */
+interface Instance {
+  issuer: string;
+  clientId: string;
+  /** Signing in through the sync service, under this path, when it offers it. */
+  signIn?: { version: number; path: string };
+}
 
-function discover(): Promise<Metadata> {
-  metadata ??= fetch('/api/instance')
+let instance: Promise<Instance> | null = null;
+
+function readInstance(): Promise<Instance> {
+  instance ??= fetch('/api/instance')
     .then((res) => {
       if (!res.ok) {
         throw new Error(`Sign-in configuration: ${res.status}`);
       }
-      return res.json();
+      return res.json() as Promise<Instance>;
     })
-    .then(async ({ issuer, clientId: configuredClientId }: { issuer: string; clientId: string }) => {
+    .catch((error) => {
+      // Not kept: the service may just be starting, the next call tries again.
+      instance = null;
+      throw error;
+    });
+  return instance;
+}
+
+/** Where the sync service signs people in, if it does: the version this app speaks. */
+async function signInPath(): Promise<string | null> {
+  const { signIn } = await readInstance();
+  return signIn?.version === 1 ? signIn.path : null;
+}
+
+let metadata: Promise<Metadata> | null = null;
+
+function discover(): Promise<Metadata> {
+  metadata ??= readInstance()
+    .then(async ({ issuer, clientId: configuredClientId }) => {
       if (!issuer || !configuredClientId) {
         throw new Error('Sync returned incomplete sign-in configuration');
       }
@@ -145,15 +175,29 @@ async function token(params: Record<string, string>): Promise<TokenResponse> {
 
 /** Leaves the app for the provider's sign-in page, shown in the app's language. */
 export async function startSignIn(lang: string): Promise<void> {
-  const { authorization_endpoint } = await discover();
+  const through = await signInPath();
   const verifier = randomString();
   const state = randomString();
   // Back where the person was, such as the administration, once signed in.
   write(sessionStorage, PENDING_KEY, {
     verifier,
     state,
+    through,
     returnTo: location.pathname + location.search + location.hash,
   });
+  if (through) {
+    // The sync service sends the browser on to the provider, and back to this app's address.
+    const url = new URL(`${through}/authorize`, location.origin);
+    url.search = new URLSearchParams({
+      redirect_uri: redirectUri(),
+      state,
+      code_challenge: await challengeOf(verifier),
+      code_challenge_method: 'S256',
+    }).toString();
+    location.assign(url);
+    return;
+  }
+  const { authorization_endpoint } = await discover();
 
   const url = new URL(authorization_endpoint);
   url.search = new URLSearchParams({
@@ -284,6 +328,75 @@ function createSession(issuer: string, initial: TokenResponse): Session {
   };
 }
 
+/**
+ * A session the sync service keeps: the app holds its token alone. The sync service renews the
+ * provider's tokens; when the session is over, the person signs in again.
+ */
+function createSyncSession(through: string, sessionToken: string): Session {
+  write(localStorage, SESSION_KEY, { through, token: sessionToken });
+  const authorization = async () => `Bearer ${sessionToken}`;
+  const over = () => {
+    if (read<{ token: string }>(localStorage, SESSION_KEY)?.token === sessionToken) {
+      write(localStorage, SESSION_KEY, null);
+    }
+    throw new AuthError();
+  };
+  return {
+    authorization,
+    // Nothing to renew here: refused, the session is over.
+    renew: async () => over(),
+    async userInfo() {
+      const res = await fetch(`${through}/session`, { headers: { authorization: await authorization() } });
+      if (res.status === 401) {
+        over();
+      }
+      if (!res.ok) {
+        throw new Error(`Session: ${res.status}`);
+      }
+      const { roles } = (await res.json()) as { roles?: string[] };
+      return { admin: roles?.includes(ADMIN_ROLE) ?? false };
+    },
+    async signOut({ endSession = false } = {}) {
+      write(localStorage, SESSION_KEY, null);
+      let endSessionUrl: string | null = null;
+      try {
+        const res = await fetch(`${through}/logout`, {
+          method: 'POST',
+          headers: { authorization: await authorization() },
+        });
+        endSessionUrl = ((await res.json()) as { endSession?: string | null }).endSession ?? null;
+      } catch {
+        // Signed out here anyway; the sync service forgets the session when it expires.
+      }
+      if (endSession && endSessionUrl) {
+        location.assign(endSessionUrl);
+      }
+    },
+  };
+}
+
+/** Claims the sync service's code for a session token, with the verifier of the sign-in. */
+async function claim(through: string, code: string, verifier: string): Promise<Session> {
+  const res = await fetch(`${through}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri(),
+    }),
+  });
+  if (res.status === 400) {
+    throw new AuthError();
+  }
+  if (!res.ok) {
+    throw new Error(`Session token: ${res.status}`);
+  }
+  const { access_token } = (await res.json()) as { access_token: string };
+  return createSyncSession(through, access_token);
+}
+
 /** Back from the sign-in page (`?code=…&state=…`): exchanges the code. Null when not a callback. */
 export async function completeSignIn(): Promise<Session | null> {
   const params = new URLSearchParams(location.search);
@@ -291,7 +404,10 @@ export async function completeSignIn(): Promise<Session | null> {
     return null;
   }
 
-  const pending = read<{ verifier: string; state: string; returnTo?: string }>(sessionStorage, PENDING_KEY);
+  const pending = read<{ verifier: string; state: string; through?: string | null; returnTo?: string }>(
+    sessionStorage,
+    PENDING_KEY,
+  );
   write(sessionStorage, PENDING_KEY, null);
   // Only a path of this app: never another origin.
   const returnTo = pending?.returnTo?.startsWith('/') && !pending.returnTo.startsWith('//') ? pending.returnTo : '/';
@@ -305,6 +421,9 @@ export async function completeSignIn(): Promise<Session | null> {
     throw new AuthError();
   }
 
+  if (pending.through) {
+    return claim(pending.through, code, pending.verifier);
+  }
   const { issuer } = await discover();
   const tokens = await token({
     grant_type: 'authorization_code',
@@ -315,8 +434,14 @@ export async function completeSignIn(): Promise<Session | null> {
   return createSession(issuer, tokens);
 }
 
-/** Session from a refresh token kept by a previous sign-in, if still valid. */
+/** Session kept by a previous sign-in, if still valid. */
 export async function resumeSession(): Promise<Session | null> {
+  // Through the sync service: its token holds until a request says it no longer does.
+  const kept = read<{ through: string; token: string }>(localStorage, SESSION_KEY);
+  if (kept?.through && kept.token) {
+    return createSyncSession(kept.through, kept.token);
+  }
+  // Directly: a refresh token kept by a sign-in before the sync service offered it, still used.
   const stored = read<Stored>(localStorage, STORAGE_KEY);
   if (!stored) {
     return null;
