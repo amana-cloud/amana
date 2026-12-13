@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use glyphon::{FontSystem, SwashCache};
+
+use super::text;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
@@ -35,7 +37,7 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .context("opening the GPU device")?;
         let gpu =
-            Self { instance, adapter, device, queue, font_system: FontSystem::new(), swash_cache: SwashCache::new() };
+            Self { instance, adapter, device, queue, font_system: text::font_system(), swash_cache: SwashCache::new() };
         Ok((gpu, surface))
     }
 

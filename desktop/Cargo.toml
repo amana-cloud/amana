@@ -17,6 +17,7 @@ glyphon = "0.12"
 log = "0.4"
 png = "0.18"
 pollster = "0.4"
+taffy = "0.16"
 # glyphon 0.12 draws with wgpu 30.
 wgpu = "30"
 winit = "0.30"

@@ -4,4 +4,6 @@
 pub mod capture;
 pub mod color;
 pub mod gpu;
+pub mod layout;
 pub mod renderer;
+pub mod text;
