@@ -42,19 +42,26 @@ export function ask<T>(subject: string, command: Command, timeout = 30_000): Pro
   });
 }
 
-/** Answers what the tabs ask, for as long as the leading tab keeps the device: stop with the result. */
+/**
+ * Answers what the tabs ask, for as long as the leading tab keeps the device: stop with the result.
+ * One command at a time, in the order they came: two tabs making the identity at once would each
+ * make its own keys.
+ */
 export function answer(subject: string, handle: (command: Command) => Promise<unknown>): () => void {
   const channel = new BroadcastChannel(channelName(subject));
-  channel.onmessage = async (event: MessageEvent<{ id?: string; command?: Command }>) => {
+  let last: Promise<void> = Promise.resolve();
+  channel.onmessage = (event: MessageEvent<{ id?: string; command?: Command }>) => {
     const { id, command } = event.data ?? {};
     if (!id || !command) {
       return;
     }
-    try {
-      channel.postMessage({ id, result: (await handle(command)) ?? null });
-    } catch (error) {
-      channel.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
-    }
+    last = last.then(async () => {
+      try {
+        channel.postMessage({ id, result: (await handle(command)) ?? null });
+      } catch (error) {
+        channel.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
+      }
+    });
   };
   return () => channel.close();
 }
