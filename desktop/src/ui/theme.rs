@@ -44,7 +44,7 @@ pub fn stylesheet() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{APP_DARK, COMPONENTS, FUNCTIONAL, WEB_DARK, stylesheet};
+    use super::{APP, APP_DARK, COMPONENTS, FUNCTIONAL, WEB_DARK, stylesheet};
 
     #[test]
     fn moves_every_dark_rule_to_the_app_s_root() {
@@ -65,5 +65,15 @@ mod tests {
         }
         assert!(css.contains("--bgColor-default"));
         assert!(css.contains("--sidebar-bgColor"));
+    }
+
+    #[test]
+    fn uses_only_tokens_that_exist() {
+        // CSS drops a declaration whose variable is not defined, silently.
+        let css = stylesheet();
+        let used = APP.split("var(--").skip(1).map(|rest| rest.split([')', ',', ' ']).next().unwrap_or_default());
+        for token in used {
+            assert!(css.contains(&format!("--{token}:")), "--{token} is not defined");
+        }
     }
 }
