@@ -903,10 +903,10 @@ mod tests {
         let mut app = in_channel(&fake);
         let dropped = files("drop", &[("photo.png", 10), ("notes.txt", 10)]);
         app.drop_files(".compose-box", &dropped).unwrap();
-        // Each file is sent as it is attached, once it shows.
-        assert!(app.wait_until(
-            |app| app.count(".pending-file") == 2 && fake.chat.asked().contains(&"upload a1 notes.txt".to_owned())
-        ));
+        // Each file is sent on a thread of its own: waited for until none is being sent.
+        assert!(app.wait_until(|app| app.count(".pending-file") == 2
+            && !app.text(".pending-files").unwrap_or_default().contains("Envoi de")));
+        assert!(fake.chat.asked().contains(&"upload a1 notes.txt".to_owned()));
     }
 
     #[test]
