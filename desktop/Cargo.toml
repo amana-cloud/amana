@@ -79,6 +79,16 @@ blitz-shell = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea847
 blitz-traits = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
 debug_timer = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
 stylo_taffy = { git = "https://github.com/Shine-neko/blitz", rev = "3d3784dea84706a2f31953a2dafe966bacecced4" }
+# AnyRender 0.15.1 with the fix of DioxusLabs/anyrender#261, not yet
+# released: the window's GPU renderer drew a colour emoji (a bitmap glyph,
+# as Noto Color Emoji's) as an image it cannot take, and panicked. Every
+# crate of AnyRender the app uses comes from the same commit, so that their
+# types stay one. Back to crates.io once a release has it.
+anyrender = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
+anyrender_svg = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
+anyrender_vello_cpu = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
+anyrender_vello_gpu = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
+wgpu_context = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
 
 # Style, layout and painting are far too slow unoptimized, even while
 # developing: optimize dependencies in debug builds too.
