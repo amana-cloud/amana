@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { PersonalApi } from '../mail/source';
 import { browserId } from './browserId';
+import { ENROLLED } from './registerBrowser';
 
 interface Props {
   api: PersonalApi;
@@ -34,11 +35,30 @@ function Devices({ api }: Props) {
   const devices = useQuery({
     queryKey: ['devices'],
     queryFn: async () => {
-      // Registered by the tab that keeps the device in step (runDevice): this one only reads.
-      const { id: subject } = await api.settings();
-      return { id: await browserId(subject), rows: await api.devices() };
+      // Registered by the tab that keeps the device in step (runDevice): this one only reads. The
+      // others can still be forgotten when this browser is not known here.
+      const id = await api
+        .settings()
+        .then(({ id: subject }) => browserId(subject))
+        .catch((error: unknown) => {
+          console.warn('This browser is not identified', error);
+          return null;
+        });
+      return { id, rows: await api.devices() };
     },
   });
+  // Read again once the browser is registered, by this tab or another.
+  const { refetch } = devices;
+  useEffect(() => {
+    const again = () => void refetch();
+    const changed = (event: StorageEvent) => event.key?.startsWith('amana.device.') && again();
+    window.addEventListener(ENROLLED, again);
+    window.addEventListener('storage', changed);
+    return () => {
+      window.removeEventListener(ENROLLED, again);
+      window.removeEventListener('storage', changed);
+    };
+  }, [refetch]);
   const change = useMutation({
     mutationFn: async (action: { forget: string } | { rename: string }) => {
       if ('forget' in action) {

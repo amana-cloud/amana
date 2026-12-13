@@ -125,3 +125,21 @@ test('one tab syncs the device at a time, and another takes over when it closes'
   await page.close();
   await expect.poll(() => syncs.get(other) ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
 });
+
+test('the devices page shows this browser once it is registered, opened before it was', async ({ mailbox, page }) => {
+  await thisDevice(page, mailbox.person.username);
+  // A browser seen for the first time: nothing of the device kept, the devices page opened first.
+  await page.evaluate(async () => {
+    for (const key of Object.keys(localStorage).filter((key) => key.startsWith('amana.device.'))) {
+      localStorage.removeItem(key);
+    }
+    for (const { name } of await indexedDB.databases()) {
+      if (name?.includes('amana.crypto.')) {
+        indexedDB.deleteDatabase(name);
+      }
+    }
+  });
+  await page.goto('/account/devices');
+  const devicesPage = page.getByRole('main', { name: 'Mes appareils' });
+  await expect(devicesPage.getByText(/\(ce navigateur\)$/)).toBeVisible({ timeout: 30_000 });
+});
