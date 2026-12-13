@@ -13,8 +13,8 @@ use ureq::http::Response;
 use crate::config::ProviderConfig;
 use crate::directory::{
     Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
-    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes, mail_scope,
-    segment,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes,
+    for_access_tokens_only, mail_scope, segment,
 };
 use crate::http::{self, Result};
 
@@ -105,9 +105,14 @@ impl DirectoryProvider for Issuerd {
         let client = self.client(client_id)?;
         let path = format!("clients/{client}/protocol-mappers/models");
         let present: Vec<Value> = self.get(&path)?;
-        // One that adds this audience to access tokens counts, whatever else is there.
-        if present.iter().any(|mapper| adds_audience(mapper, audience)) {
-            return Ok(Vec::new());
+        // One that adds this audience to access tokens counts, whatever else is there; kept out
+        // of ID tokens if it was not.
+        if let Some(found) = present.iter().find(|mapper| adds_audience(mapper, audience)) {
+            let Some(fixed) = for_access_tokens_only(found) else { return Ok(Vec::new()) };
+            let id = found["id"].as_str().unwrap_or_default();
+            let id = segment(id).map_err(|_| format!("issuerd: an odd mapper id: {id}"))?;
+            self.put(&format!("{path}/{id}"), &fixed)?;
+            return Ok(vec![format!("{audience} audience kept out of ID tokens")]);
         }
         let wanted = audience_mapper(audience);
         self.post(&path, &wanted)?;
@@ -337,6 +342,13 @@ impl Issuerd {
     fn get<T: DeserializeOwned>(&mut self, path: &str) -> Result<T> {
         let response = self.send(Verb::Get, path, None)?;
         http::json(&format!("issuerd {path}"), response)
+    }
+
+    fn put(&mut self, path: &str, body: &Value) -> Result<()> {
+        self.change(Verb::Put, path, Some(body)).map(drop).map_err(|refusal| match refusal {
+            Refusal::Failed(error) => error,
+            other => format!("issuerd {path}: {other:?}").into(),
+        })
     }
 
     fn post(&mut self, path: &str, body: &Value) -> Result<()> {

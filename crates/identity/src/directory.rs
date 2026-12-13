@@ -85,6 +85,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_audience_mapper_in_id_tokens_is_corrected_to_access_tokens_only() {
+        let mapper = |id: &str| {
+            serde_json::json!({ "id": "m1", "config": {
+                "included.client.audience": "amana-web", "access.token.claim": "true", "id.token.claim": id,
+            } })
+        };
+        let fixed = for_access_tokens_only(&mapper("true")).unwrap();
+        assert_eq!(fixed["config"]["id.token.claim"], "false");
+        assert_eq!(fixed["config"]["access.token.claim"], "true");
+        assert_eq!(fixed["id"], "m1");
+        assert_eq!(for_access_tokens_only(&mapper("false")), None);
+    }
+
+    #[test]
     fn a_date_is_a_real_day_of_the_calendar() {
         for valid in ["2026-01-31", "2026-04-30", "2028-02-29", "2000-02-29", "2026-12-31"] {
             assert!(is_date(valid), "{valid}");
@@ -209,6 +223,21 @@ pub const MAIL_SCOPES: [&str; 3] = [
 
 /// One of `MAIL_SCOPES` as a client scope of the realm: named in the token's `scope` claim, where
 /// the mail server reads it.
+/// An audience mapper that also puts its audience in ID tokens, corrected to access tokens only:
+/// an ID token naming another audience is refused by the client it is issued to. None when it
+/// needs no correction.
+pub fn for_access_tokens_only(mapper: &Value) -> Option<Value> {
+    let config = &mapper["config"];
+    let wrong = |key: &str| config[key] == "true";
+    if !wrong("id.token.claim") && !wrong("userinfo.token.claim") {
+        return None;
+    }
+    let mut fixed = mapper.clone();
+    fixed["config"]["id.token.claim"] = json!("false");
+    fixed["config"]["userinfo.token.claim"] = json!("false");
+    Some(fixed)
+}
+
 pub fn mail_scope(name: &str) -> Value {
     json!({
         "name": name,

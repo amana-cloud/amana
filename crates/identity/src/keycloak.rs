@@ -17,8 +17,8 @@ use ureq::http::Response;
 use crate::config::ProviderConfig;
 use crate::directory::{
     Attributes, Change, DELEGATES_ATTRIBUTE, DEPARTURE_ATTRIBUTE, Delegation, Departure, Directory, DirectoryAdmin,
-    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes, mail_scope,
-    segment,
+    DirectoryGroup, DirectoryProvider, DirectoryUser, MAIL_SCOPES, NewUser, Refusal, decode_attributes,
+    for_access_tokens_only, mail_scope, segment,
 };
 use crate::http::{self, Result};
 
@@ -166,8 +166,22 @@ impl DirectoryProvider for Keycloak {
             "protocolMapper": "oidc-audience-mapper",
             "config": config,
         });
+        // One already there for this audience is kept out of ID tokens if it was not.
+        let client = self.client(client_id)?;
+        let path = format!("clients/{client}/protocol-mappers/models");
+        let present: Vec<Value> = self.get(&path)?;
+        if let Some(found) = present.iter().find(|mapper| same_mapper(mapper, &wanted))
+            && let Some(fixed) = for_access_tokens_only(found)
+        {
+            let id = found["id"].as_str().unwrap_or_default();
+            let id = segment(id).map_err(|_| format!("keycloak: an odd mapper id: {id}"))?;
+            let mapper = format!("{path}/{id}");
+            failure(&mapper, self.change(Verb::Put, &mapper, Some(&fixed)).map(drop))?;
+            return Ok(vec![format!("{audience} audience kept out of ID tokens")]);
+        }
         self.ensure_mappers(client_id, &[wanted])
     }
+
     fn ensure_mail_scopes(&mut self, client_id: &str) -> Result<Vec<String>> {
         #[derive(Deserialize)]
         struct Scope {
