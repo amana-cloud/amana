@@ -155,8 +155,17 @@ impl Account for Live {
     fn resume(&self) -> Result<Option<Signed>, Failure> {
         let Some(origin) = self.last_server() else { return Ok(None) };
         let instance = Instance::discover(&origin).map_err(discovery_failed)?;
-        match Session::resume(instance, Box::new(Keyring)) {
-            Ok(session) => Ok(session.map(|session| self.signed(session))),
+        match Session::resume(instance, Box::new(Keyring), &origin) {
+            Ok(session) => Ok(session.map(|session| {
+                // Opened at its public address since: the app opens there next time.
+                let opened = &session.instance().origin;
+                if *opened != origin
+                    && let Some(last) = &self.last
+                {
+                    last.set(opened);
+                }
+                self.signed(session)
+            })),
             Err(Error::Network(_)) => Err(Failure::Unreachable),
             // Anything else the person settles by signing in again.
             Err(_) => Ok(None),

@@ -28,6 +28,8 @@ pub struct SignIn {
 #[serde(rename_all = "camelCase")]
 struct Described {
     sign_in: Option<DescribedSignIn>,
+    /// Where Amana is opened, which may not be the address asked.
+    public_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -39,16 +41,38 @@ struct DescribedSignIn {
 }
 
 impl Instance {
-    /// Asks the server at `origin` how to sign in to it.
+    /// Asks the server at `origin` how to sign in to it. A server that says
+    /// Amana is opened at another address, such as the sync service on its
+    /// own port behind the proxy, is left for that address, where every route
+    /// and TLS are; if that one cannot be reached, this one stays.
     pub fn discover(origin: &str) -> Result<Self> {
-        let server = Server::new(origin);
+        let (instance, public) = Self::ask(Server::new(origin))?;
+        let Some(public) = public.filter(|public| *public != instance.origin) else { return Ok(instance) };
+        match Self::ask(Server::tried(&public)) {
+            // The same Amana says so there too: another one would sign the person in elsewhere.
+            Ok((there, said)) if said.as_deref() == Some(public.as_str()) => Ok(there),
+            Ok(_) => {
+                log::warn!("Amana says it is opened at {public}, which says otherwise: staying at {origin}");
+                Ok(instance)
+            }
+            Err(error) => {
+                log::warn!("Amana says it is opened at {public}, which does not answer ({error}): staying at {origin}");
+                Ok(instance)
+            }
+        }
+    }
+
+    /// The server, and the public address it gives, if it can be one.
+    fn ask(server: Server) -> Result<(Self, Option<String>)> {
         let described: Described = server.get("/api/instance", None)?;
         let sign_in = described.sign_in.and_then(|it| {
             // Another version, or a path that is not the server's own: not one this app speaks.
             (it.version == 1 && it.path.starts_with('/') && !it.path.starts_with("//"))
                 .then(|| SignIn { path: it.path.trim_end_matches('/').to_owned(), password: it.password })
         });
-        Ok(Self { origin: server.origin().to_owned(), sign_in })
+        // Held to the same rules as a typed address: never plain HTTP elsewhere than here.
+        let public = described.public_url.as_deref().and_then(origin_of);
+        Ok((Self { origin: server.origin().to_owned(), sign_in }, public))
     }
 
     /// The server's routes for signing in, under its address.
@@ -92,6 +116,76 @@ mod tests {
         assert_eq!(origin_of(" HTTPS://Amana.Example.org/ ").as_deref(), Some("https://amana.example.org"));
         assert_eq!(origin_of("http://127.0.0.1:5317").as_deref(), Some("http://127.0.0.1:5317"));
         assert_eq!(origin_of("https://example.org/amana/").as_deref(), Some("https://example.org/amana"));
+    }
+
+    /// A server answering `/api/instance` with `body`, for every request it gets.
+    fn serving(body: &'static str) -> String {
+        serving_with(|_| body)
+    }
+
+    /// The same, the body made once the server's own address is known.
+    fn serving_with(body: impl FnOnce(&str) -> &'static str) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let body = body(&origin);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                    line.clear();
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        origin
+    }
+
+    /// The body of `/api/instance`, giving `public` as Amana's public address; leaked, as the
+    /// fake server answers with it for ever.
+    fn describing(public: &str, password: bool) -> &'static str {
+        Box::leak(
+            format!(r#"{{"signIn":{{"version":1,"path":"/api/auth","password":{password}}},"publicUrl":"{public}"}}"#)
+                .into_boxed_str(),
+        )
+    }
+
+    /// A server that gives its own address as Amana's public address.
+    fn public_server(password: bool) -> String {
+        serving_with(|origin| describing(origin, password))
+    }
+
+    #[test]
+    fn goes_to_the_public_address_the_server_gives() {
+        let public = public_server(true);
+        let service = serving(describing(&format!("{public}/"), false));
+        let found = super::Instance::discover(&service).unwrap();
+        assert_eq!(found.origin, public);
+        assert!(found.sign_in.unwrap().password, "as the public address describes itself");
+    }
+
+    #[test]
+    fn stays_where_it_was_asked_when_the_public_address_is_another_amana() {
+        // It gives no public address, or another one: not the Amana that sent the app there.
+        for other in [r#"{"signIn":{"version":1,"path":"/api/auth"}}"#, describing("https://other.example.org", true)] {
+            let public = serving(other);
+            let service = serving(describing(&public, false));
+            assert_eq!(super::Instance::discover(&service).unwrap().origin, service, "{other}");
+        }
+    }
+
+    #[test]
+    fn stays_where_it_was_asked_when_the_public_address_does_not_answer_or_cannot_be_one() {
+        for public in ["http://127.0.0.1:9", "http://amana.example.org", "not an address"] {
+            let service = serving(describing(public, false));
+            assert_eq!(super::Instance::discover(&service).unwrap().origin, service, "{public}");
+        }
     }
 
     #[test]

@@ -44,8 +44,18 @@ pub struct Server {
 
 impl Server {
     pub fn new(origin: &str) -> Self {
+        Self::connecting_within(origin, Duration::from_secs(10))
+    }
+
+    /// A server tried in passing, which the app does without if it does not
+    /// connect quickly.
+    pub fn tried(origin: &str) -> Self {
+        Self::connecting_within(origin, Duration::from_secs(3))
+    }
+
+    fn connecting_within(origin: &str, connect: Duration) -> Self {
         let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_connect(Some(connect))
             // An answer that never comes must not hold the app: the event stream lifts it.
             .timeout_global(Some(Duration::from_secs(30)))
             // Not followed: a redirect could take the token elsewhere, or to plain HTTP.
