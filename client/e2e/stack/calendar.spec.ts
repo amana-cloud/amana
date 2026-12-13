@@ -18,6 +18,15 @@ test.afterAll(() => cleanUpEvents(['moi', 'camille']));
 const pad = (n: number) => String(n).padStart(2, '0');
 const escapeRegex = (text: string) => text.replace(/[[\]]/g, '\\$&');
 const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const monday = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+
+/** Late on a Sunday, an event a few hours ahead is in the next week: the week view is moved to it. */
+const showWeekOf = async (page: Page, day: Date) => {
+  const weeks = Math.round((monday(day).getTime() - monday(new Date()).getTime()) / (7 * 86_400_000));
+  for (let i = 0; i < weeks; i++) {
+    await page.getByRole('button', { name: 'Semaine suivante' }).click();
+  }
+};
 
 test('an event’s reminders are kept by the mail server, and the one due shows once', async ({ page }) => {
   await signIn(page, 'moi');
@@ -42,6 +51,7 @@ test('an event’s reminders are kept by the mail server, and the one due shows 
 
   // Read back from the server: both reminders; the one shown is not shown again.
   await page.reload();
+  await showWeekOf(page, start);
   // Late in the evening it runs past midnight: shown on both days, either opens it.
   await page
     .getByRole('main')
@@ -86,6 +96,7 @@ test('an invitation reaches who is invited, their answer the organizer; cancelle
     page.getByRole('main').getByRole('button', { name: new RegExp(`^${escapeRegex(title)}`) });
   await expect(async () => {
     await camille.reload();
+    await showWeekOf(camille, start);
     await expect(event(camille)).toBeVisible({ timeout: 2000 });
   }).toPass();
   await event(camille).click();
@@ -97,6 +108,7 @@ test('an invitation reaches who is invited, their answer the organizer; cancelle
   // The organizer's copy carries the answer.
   await expect(async () => {
     await moi.reload();
+    await showWeekOf(moi, start);
     await event(moi).click();
     await expect(
       moi
@@ -113,6 +125,7 @@ test('an invitation reaches who is invited, their answer the organizer; cancelle
   await expect(details).toBeHidden();
   await expect(async () => {
     await camille.reload();
+    await showWeekOf(camille, start);
     await event(camille).click();
     await expect(camille.getByRole('dialog', { name: title }).getByText('Annulé par l’organisateur')).toBeVisible({
       timeout: 2000,
@@ -176,6 +189,7 @@ test('an invitation is answered from its message, and the organizer gets the ans
   const event = moi.getByRole('main').getByRole('button', { name: new RegExp(`^${escapeRegex(title)}`) });
   await expect(async () => {
     await moi.reload();
+    await showWeekOf(moi, start);
     await event.click();
     await expect(
       moi
