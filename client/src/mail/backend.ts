@@ -113,6 +113,30 @@ export function personalApi(backend: Backend): PersonalApi {
         })
       ).json();
     },
+    uploadSigningKeys: async (body) => (await backend('POST', '/me/crypto/keys/device_signing/upload', body)).json(),
+    uploadSignatures: async (body) => (await backend('POST', '/me/crypto/keys/signatures/upload', body)).json(),
+    accountData: async (id, secret, type) => {
+      try {
+        const res = await backend('GET', `/me/crypto/account_data/${encodeURIComponent(type)}`, undefined, {
+          'x-amana-device': `${id} ${secret}`,
+        });
+        return ((await res.json()) as { content: unknown }).content;
+      } catch (error) {
+        if (error instanceof AdminError && error.refusal === 'missing') {
+          return null;
+        }
+        throw error;
+      }
+    },
+    keepAccountData: async (id, secret, type, content) =>
+      void (await backend(
+        'PUT',
+        `/me/crypto/account_data/${encodeURIComponent(type)}`,
+        { content },
+        {
+          'x-amana-device': `${id} ${secret}`,
+        },
+      )),
     forgetDevice: async (id) => void (await backend('DELETE', `/me/devices/${encodeURIComponent(id)}`)),
     profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
     saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),

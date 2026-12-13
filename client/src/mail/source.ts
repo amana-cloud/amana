@@ -341,6 +341,14 @@ export interface PersonalApi {
    * something to come.
    */
   syncDevice(id: string, secret: string, since: string | null, timeout: number): Promise<unknown>;
+  /** The account's cross-signing keys, as the crypto SDK makes them (Matrix's device_signing/upload). */
+  uploadSigningKeys(body: unknown): Promise<unknown>;
+  /** Signatures the account's keys made (Matrix's signatures/upload). */
+  uploadSignatures(body: unknown): Promise<unknown>;
+  /** Data the account keeps for its devices, of a type, as the device itself; null when there is none. */
+  accountData(id: string, secret: string, type: string): Promise<unknown | null>;
+  /** Keeps data for the account, as the device itself. */
+  keepAccountData(id: string, secret: string, type: string, content: unknown): Promise<void>;
   /** Registers a device, or renames one: a new device's secret, given this once; null for a rename. */
   registerDevice(id: string, name: string): Promise<string | null>;
   forgetDevice(id: string): Promise<void>;
