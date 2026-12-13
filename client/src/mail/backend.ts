@@ -114,7 +114,17 @@ export function personalApi(backend: Backend): PersonalApi {
       ).json();
     },
     uploadSigningKeys: async (body) => (await backend('POST', '/me/crypto/keys/device_signing/upload', body)).json(),
-    uploadSignatures: async (body) => (await backend('POST', '/me/crypto/keys/signatures/upload', body)).json(),
+    uploadSignatures: async (body) => {
+      const reply = (await (await backend('POST', '/me/crypto/keys/signatures/upload', body)).json()) as {
+        failures?: Record<string, Record<string, unknown>>;
+      };
+      // A signature refused comes back in an answer that succeeds: it is a failure all the same.
+      const refused = Object.values(reply.failures ?? {}).flatMap((keys) => Object.keys(keys));
+      if (refused.length > 0) {
+        throw new AdminError('invalid', `Signatures refused: ${refused.join(', ')}`);
+      }
+      return reply;
+    },
     accountData: async (id, secret, type) => {
       try {
         const res = await backend('GET', `/me/crypto/account_data/${encodeURIComponent(type)}`, undefined, {
