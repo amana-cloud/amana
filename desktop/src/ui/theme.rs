@@ -71,7 +71,8 @@ mod tests {
         assert!(!css.contains(WEB_DARK));
         let web_rules = FUNCTIONAL.matches(WEB_DARK).count() + COMPONENTS.matches(WEB_DARK).count();
         assert!(web_rules > 0, "the web's token files have dark rules");
-        assert_eq!(css.matches(APP_DARK).count(), web_rules);
+        // Besides the app's own dark rules.
+        assert_eq!(css.matches(APP_DARK).count(), web_rules + APP.matches(APP_DARK).count());
     }
 
     #[test]

@@ -1,10 +1,12 @@
 //! The app: signing in, then Timu, the chat, for now the only one.
 
 mod account;
+mod avatar;
 mod chat;
 pub mod i18n;
 mod icons;
 mod sign_in;
+mod thread;
 mod timu;
 
 use std::sync::Arc;
@@ -153,14 +155,36 @@ mod tests {
     use amana_desktop::ui::headless::Headless;
     use dioxus::prelude::VirtualDom;
 
-    use amana_desktop::core::timu::{Attachment, Conversation, Kind, Message, Page};
+    use amana_desktop::core::timu::{
+        Attachment, Conversation, Kind, Message, Page, Person, Quote, Reaction, Visibility,
+    };
 
     use super::account::{Account, Failure, Found, Signed};
     use super::chat::{Chat, ChatFailure, Opened};
     use super::i18n::Lang;
 
-    /// A Timu without a server: Camille, a channel with Hugo of 60 messages, and a direct
-    /// conversation with him, empty.
+    /// 2026-12-01 12:00 UTC: the same day in every time zone of Europe.
+    const NOON: i64 = 1_796_126_400_000;
+    const MINUTE: i64 = 60_000;
+    const DAY: i64 = 24 * 60 * MINUTE;
+
+    /// A message of `author` at `at`, saying `body`, as Timu sends it.
+    fn said(id: &str, author: &str, at: i64, body: &str) -> Message {
+        Message {
+            id: id.into(),
+            author_subject: author.into(),
+            body: body.into(),
+            created_at_ms: at,
+            reply_count: 0,
+            last_reply_at_ms: None,
+            quote: None,
+            reactions: vec![],
+            attachments: vec![],
+        }
+    }
+
+    /// A Timu without a server: Camille, a public channel with Hugo of 60 messages, a direct
+    /// conversation with him, empty, and a group with Hugo and Inès.
     #[derive(Default)]
     struct FakeChat {
         open: Mutex<Option<ChatFailure>>,
@@ -181,27 +205,53 @@ mod tests {
             if let Some(failure) = *self.open.lock().unwrap() {
                 return Err(failure);
             }
-            let conversation = |id: &str, kind, name: Option<&str>| Conversation {
+            let conversation = |id: &str, kind, name: Option<&str>, members: &[&str]| Conversation {
                 id: id.into(),
                 kind,
                 name: name.map(Into::into),
-                members: vec!["u1".into(), "u2".into()],
+                visibility: if name.is_some() { Visibility::Public } else { Visibility::Private },
+                members: members.iter().map(|&member| member.into()).collect(),
             };
             Ok(Opened {
                 me: "u1".into(),
-                people: [("u1", "Camille Laurent"), ("u2", "Hugo Bernard")]
-                    .map(|(id, name)| (id.to_owned(), name.to_owned()))
-                    .into_iter()
-                    .collect(),
+                people: [
+                    ("u1", "Camille Laurent", "camille"),
+                    ("u2", "Hugo Bernard", "hugo"),
+                    ("u3", "Inès Morel", "ines"),
+                ]
+                .map(|(id, name, username)| {
+                    (id.to_owned(), Person { name: name.into(), email: format!("{username}@amana.test") })
+                })
+                .into_iter()
+                .collect(),
                 conversations: vec![
-                    conversation("a1", Kind::Channel, Some("produit")),
-                    conversation("b2", Kind::Direct, None),
+                    conversation("a1", Kind::Channel, Some("produit"), &["u1", "u2"]),
+                    conversation("b2", Kind::Direct, None, &["u1", "u2"]),
+                    conversation("c3", Kind::Direct, None, &["u1", "u2", "u3"]),
                 ],
             })
         }
 
         fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {
             self.asked.lock().unwrap().push(format!("messages {conversation} {}", before.unwrap_or("-")));
+            if conversation == "c3" {
+                // Hugo twice in a row, Inès naming Camille, then the next day a reply with its
+                // reactions and its thread.
+                let mut next_day = said("m4", "u2", NOON + DAY, "Je l’ai relancé ce matin.");
+                next_day.quote =
+                    Some(Quote { id: "m3".into(), author_subject: "u3".into(), excerpt: "Et le devis ?".into() });
+                next_day.reactions = vec![Reaction { emoji: "👀".into(), subjects: vec!["u1".into(), "u3".into()] }];
+                next_day.reply_count = 2;
+                return Ok(Page {
+                    messages: vec![
+                        said("m1", "u2", NOON, "On fait le point ?"),
+                        said("m2", "u2", NOON + 2 * MINUTE, "Avant midi si possible."),
+                        said("m3", "u3", NOON + 3 * MINUTE, "@camille et le devis ?"),
+                        next_day,
+                    ],
+                    older: false,
+                });
+            }
             if conversation != "a1" {
                 return Ok(Page::default());
             }
@@ -212,12 +262,6 @@ mod tests {
             }
             // The newest is a file sent without a word.
             let message = |n: i64| Message {
-                id: format!("m{n}"),
-                author_subject: if n % 2 == 0 { "u1" } else { "u2" }.into(),
-                body: if n == 60 { String::new() } else { format!("Message {n}") },
-                created_at_ms: n,
-                reply_count: 0,
-                reactions: vec![],
                 attachments: if n == 60 {
                     vec![Attachment {
                         id: "f1".into(),
@@ -228,6 +272,12 @@ mod tests {
                 } else {
                     vec![]
                 },
+                ..said(
+                    &format!("m{n}"),
+                    if n % 2 == 0 { "u1" } else { "u2" },
+                    NOON + n * MINUTE,
+                    &if n == 60 { String::new() } else { format!("Message {n}") },
+                )
             };
             Ok(match before {
                 None => Page { messages: (11..=60).map(message).collect(), older: true },
@@ -506,7 +556,7 @@ mod tests {
     /// Signed in, Timu's conversations listed.
     fn on_timu(fake: &Arc<Fake>) -> Headless {
         let mut app = open_with(fake);
-        assert!(app.wait_until(|app| app.count(".conversation") == 2), "the conversations are listed");
+        assert!(app.wait_until(|app| app.count(".conversation") == 3), "the conversations are listed");
         app
     }
 
@@ -514,13 +564,14 @@ mod tests {
     fn lists_the_conversations_and_opens_one() {
         let fake = Arc::new(Fake { kept: true, ..Fake::default() });
         let mut app = on_timu(&fake);
-        assert_eq!(app.text(r#"[data-conversation="a1"]"#).unwrap(), "# produit");
-        assert_eq!(app.text(r#"[data-conversation="b2"]"#).unwrap(), "Hugo Bernard");
+        assert_eq!(app.text(r#"[data-conversation="a1"] .conversation-name"#).unwrap(), "produit");
+        assert_eq!(app.text(r#"[data-conversation="b2"] .conversation-name"#).unwrap(), "Hugo Bernard");
         assert_eq!(app.text(".content-note").unwrap(), "Choisissez une conversation.");
 
         app.click(r#"[data-conversation="a1"]"#).unwrap();
         assert!(app.wait_until(|app| app.count(".message") == 50), "the newest page");
-        assert_eq!(app.text(".content-title").unwrap(), "# produit");
+        assert_eq!(app.text(".content-title").unwrap(), "produit");
+        assert_eq!(app.text(".content-subtitle").unwrap(), "Canal public");
         assert_eq!(app.attr(r#"[data-conversation="a1"]"#, "aria-current").unwrap().as_deref(), Some("page"));
         // Oldest first, each by its author's name.
         assert_eq!(app.text(r#"[data-message="m11"] .message-body"#).unwrap(), "Message 11");
@@ -565,18 +616,67 @@ mod tests {
         app.click(r#"[data-conversation="a1"]"#).unwrap();
         assert!(app.wait_until(|app| app.count(".message") == 50));
         assert!(!app.exists(r#"[data-message="m60"] .message-body"#));
-        assert_eq!(app.text(r#"[data-message="m60"] .message-attachment"#).unwrap(), "devis.pdf");
+        assert_eq!(app.text(r#"[data-message="m60"] .file-name"#).unwrap(), "devis.pdf");
+        assert_eq!(app.text(r#"[data-message="m60"] .file-detail"#).unwrap(), "2\u{a0}ko");
     }
 
     #[test]
-    fn says_when_a_conversation_has_no_message() {
+    fn invites_to_write_the_first_message() {
         let fake = Arc::new(Fake { kept: true, ..Fake::default() });
         let mut app = on_timu(&fake);
         app.click(r#"[data-conversation="b2"]"#).unwrap();
-        assert!(
-            app.wait_until(|app| app.text(".content-note").ok().as_deref() == Some("Aucun message pour l’instant."))
-        );
+        assert!(app.wait_until(|app| app.exists(".first")));
+        assert_eq!(app.text(".first-title").unwrap(), "Hugo Bernard");
+        assert_eq!(app.text(".first-note").unwrap(), "Écrivez le premier message.");
         assert_eq!(app.text(".content-title").unwrap(), "Hugo Bernard");
+        assert_eq!(app.text(".content-subtitle").unwrap(), "@hugo");
+    }
+
+    #[test]
+    fn lists_channels_then_direct_messages() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let app = on_timu(&fake);
+        assert_eq!(app.count(".section"), 2);
+        assert_eq!(app.text(".section:first-child .section-heading").unwrap(), "Canaux");
+        assert_eq!(app.text(".section:last-child .section-heading").unwrap(), "Messages directs");
+        assert!(app.exists(r#".section:first-child [data-conversation="a1"] .conversation-mark"#));
+        // Hugo by his initials, the group by the number of the others.
+        assert_eq!(app.text(r#"[data-conversation="b2"] .avatar"#).unwrap(), "HB");
+        assert_eq!(app.text(r#"[data-conversation="c3"] .group-badge"#).unwrap(), "2");
+        assert_eq!(app.text(r#"[data-conversation="c3"] .conversation-name"#).unwrap(), "Hugo Bernard, Inès Morel");
+    }
+
+    #[test]
+    fn lays_out_a_conversation_as_the_web_client() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="c3"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 4));
+        assert_eq!(app.text(".content-subtitle").unwrap(), "3 membres");
+        // A line for each day.
+        assert_eq!(app.count(".day"), 2);
+        assert_eq!(app.text(r#"[data-message="m1"] .day"#).unwrap(), "1 décembre 2026");
+        assert_eq!(app.text(r#"[data-message="m4"] .day"#).unwrap(), "2 décembre 2026");
+        // Hugo's second message goes under his first, without his name.
+        assert_eq!(app.text(r#"[data-message="m1"] .message-author"#).unwrap(), "Hugo Bernard");
+        assert_eq!(app.text(r#"[data-message="m1"] .avatar"#).unwrap(), "HB");
+        assert!(!app.exists(r#"[data-message="m2"] .message-author"#));
+        assert!(app.exists(r#"[data-message="m2"] .gutter-time"#));
+        assert!(app.exists(r#"[data-message="m3"] .message-author"#));
+        // Inès names Camille, who reads it.
+        assert_eq!(app.text(r#"[data-message="m3"] .mention"#).unwrap(), "@camille");
+        assert!(app.exists(r#"[data-message="m3"] .message.for-me .mention-me"#));
+        assert!(!app.exists(r#"[data-message="m1"] .for-me"#));
+        // The next day: the message quoted, the reactions and the thread.
+        assert_eq!(app.text(r#"[data-message="m4"] .quote strong"#).unwrap(), "En réponse à Inès Morel");
+        assert_eq!(app.text(r#"[data-message="m4"] .quote-excerpt"#).unwrap(), "Et le devis ?");
+        assert_eq!(app.text(r#"[data-message="m4"] .reaction"#).unwrap(), "👀2");
+        assert_eq!(app.attr(r#"[data-message="m4"] .reaction"#, "data-mine").unwrap().as_deref(), Some("true"));
+        assert_eq!(
+            app.attr(r#"[data-message="m4"] .reaction"#, "aria-label").unwrap().as_deref(),
+            Some("vous et Inès Morel\u{a0}: 👀")
+        );
+        assert_eq!(app.text(r#"[data-message="m4"] .thread-summary strong"#).unwrap(), "2 réponses");
     }
 
     #[test]
@@ -597,7 +697,7 @@ mod tests {
         assert_eq!(app.text(".sidebar-note").unwrap(), "Timu ne répond pas. Réessayez.");
         *fake.chat.open.lock().unwrap() = None;
         app.click(r#"[data-action="retry"]"#).unwrap();
-        assert!(app.wait_until(|app| app.count(".conversation") == 2));
+        assert!(app.wait_until(|app| app.count(".conversation") == 3));
     }
 
     #[test]
@@ -635,8 +735,8 @@ mod tests {
         let (content_x, content_y, content_width, content_height) = app.rect(".content").unwrap();
         assert_eq!((rail_x, rail_width, rail_height), (0.0, 56.0, 800.0));
         assert_eq!((sidebar_x, sidebar_width), (56.0, 248.0));
-        // The content fills the rest, inside its 8 px margin.
-        assert_eq!((content_x, content_y), (56.0 + 248.0 + 8.0, 8.0));
-        assert_eq!((content_width, content_height), (1200.0 - content_x - 8.0, 800.0 - 16.0));
+        // The content fills the rest, as in the web client.
+        assert_eq!((content_x, content_y), (56.0 + 248.0, 0.0));
+        assert_eq!((content_width, content_height), (1200.0 - content_x, 800.0));
     }
 }
