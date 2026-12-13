@@ -4,8 +4,9 @@
  */
 
 /* The font registered with the app is named Onest; the web's stack names
-   the web font package's "Onest Variable". */
-:root {
+   the web font package's "Onest Variable". Wherever the tokens are, after
+   them. */
+:root, [data-theme] {
   --fontStack-sansSerif: "Onest", ui-sans-serif, system-ui, sans-serif;
 }
 

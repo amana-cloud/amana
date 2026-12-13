@@ -12,6 +12,13 @@ const APP: &str = include_str!("../../assets/app.css");
 /// app does not own: its root element carries the attribute instead.
 const WEB_DARK: &str = r#":root[data-theme="dark"]"#;
 const APP_DARK: &str = r#"[data-theme="dark"]"#;
+/// And the web declares its tokens on `<html>`. They are declared on the
+/// app's root element again, where the dark rules are: a token built on
+/// others (a button's colour on the accent) is computed where it is declared,
+/// with the values there, then inherited as it is. `<html>` keeps them, for
+/// the rules on the document itself.
+const WEB_ROOT: &str = ":root {";
+const APP_ROOT: &str = ":root, [data-theme] {";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
@@ -39,12 +46,24 @@ impl Theme {
 
 /// Every rule the app needs, tokens first.
 pub fn stylesheet() -> String {
-    [BASE, FUNCTIONAL, COMPONENTS].map(|tokens| tokens.replace(WEB_DARK, APP_DARK)).join("\n") + "\n" + APP
+    [BASE, FUNCTIONAL, COMPONENTS]
+        .map(|tokens| tokens.replace(WEB_DARK, APP_DARK).replace(WEB_ROOT, APP_ROOT))
+        .join("\n")
+        + "\n"
+        + APP
 }
 
 #[cfg(test)]
 mod tests {
     use super::{APP, APP_DARK, COMPONENTS, FUNCTIONAL, WEB_DARK, stylesheet};
+
+    #[test]
+    fn declares_every_token_where_the_theme_is() {
+        // Declared on :root alone, a token built on others keeps the light values.
+        let css = stylesheet();
+        assert_eq!(css.matches(":root {").count(), 0, "a rule on :root alone");
+        assert!(css.matches(":root, [data-theme] {").count() >= 4);
+    }
 
     #[test]
     fn moves_every_dark_rule_to_the_app_s_root() {
