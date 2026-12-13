@@ -155,6 +155,15 @@ shown once and kept nowhere. Interrupted, the setup goes on only with the recove
 with: any other is refused before anything is made. The recovery key brings back the account's
 identity, not its messages: their keys are not kept with it.
 
+A browser the identity does not sign yet is verified from the devices page, with the recovery key:
+the tab that keeps the device reads the three private keys back, opens them with the key, takes
+them up only if they are those of the identity the server publishes, and signs the browser with
+them. The devices page says which devices the identity signed. A person without their recovery key
+makes the account a new identity in place of the one it had, under a new recovery key, with their
+password: the server checks it for every key and secret replaced. Their other devices then have to
+be verified again. Only wrong passwords count toward the few the account may give in a quarter of
+an hour: a right one is given back.
+
 A new device gets a secret when it is registered, the only time the server gives it; the server
 keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
 acknowledging what other devices sent it all ask for that secret. Another session of the account,
