@@ -184,11 +184,8 @@ test('device keys survive a reload, upgrade a legacy device and replace it after
     curve25519: expect.stringMatching(/^.{43}$/),
   });
   await page.reload();
-  const wasm: string[] = [];
-  page.on('request', (request) => request.url().includes('.wasm') && wasm.push(request.url()));
   expect(await enroll(page)).toBe(legacy);
-  // Published keys whose store is still here do not load the crypto SDK.
-  expect(wasm).toEqual([]);
+  expect(registry.get(legacy)).toEqual(original);
   const other = await browser.newContext({ baseURL: page.url() });
   const second = await other.newPage();
   await second.goto('/');

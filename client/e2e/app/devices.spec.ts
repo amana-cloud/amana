@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+import { api } from '../stack/stack';
 import { expect, test } from './test';
 
 test('mail and calendar manage the same account devices when Timu is offline', async ({ mailbox, page }) => {
@@ -55,4 +57,71 @@ test('mail and calendar manage the same account devices when Timu is offline', a
   await expect(navigation.getByRole('link', { name: 'Agenda' })).toBeVisible();
   await navigation.getByRole('link', { name: 'Mail', exact: true }).click();
   await expect(mailbox.list).toBeVisible();
+});
+
+/** This browser's device ID once registered with its keys, and its account's crypto user ID. */
+async function thisDevice(page: Page, username: string) {
+  await expect
+    .poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.v2.'))))
+    .toBe(true);
+  const marker = await page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith('amana.device.v2.')));
+  const id = (marker as string).split('.').at(-1) as string;
+  const { body } = await api(username, '/api/me/crypto');
+  return { id, user: (body as { user_id: string }).user_id };
+}
+
+/** A one-time key of the device, claimed as any colleague would: whether it was its fallback key. */
+async function claim(username: string, user: string, id: string): Promise<'one-time' | 'fallback' | null> {
+  const { body } = await api(username, '/api/me/crypto/keys/claim', {
+    method: 'POST',
+    body: { one_time_keys: { [user]: { [id]: 'signed_curve25519' } } },
+  });
+  const keys = (body as { one_time_keys: Record<string, Record<string, Record<string, { fallback?: boolean }>>> })
+    .one_time_keys[user]?.[id];
+  const [key] = Object.values(keys ?? {});
+  return key ? (key.fallback ? 'fallback' : 'one-time') : null;
+}
+
+test('the browser publishes a fallback key and new one-time keys once its own are claimed', async ({
+  mailbox,
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { username } = mailbox.person;
+  const { id, user } = await thisDevice(page, username);
+  // New one-time keys held back for now: the browser would publish them as soon as some are claimed.
+  const uploads = `**/api/me/devices/${id}/keys`;
+  await page.route(uploads, (route) => {
+    const upload = route.request().postDataJSON() as { one_time_keys?: Record<string, unknown> };
+    return Object.keys(upload.one_time_keys ?? {}).length ? route.fulfill({ status: 503 }) : route.fallback();
+  });
+  // Its one-time keys all claimed, the fallback key it published when it synced is handed out.
+  await expect
+    .poll(async () => await claim(username, user, id), { timeout: 60_000, intervals: [100] })
+    .toBe('fallback');
+  await page.unroute(uploads);
+  await expect
+    .poll(async () => await claim(username, user, id), { timeout: 75_000, intervals: [1_000] })
+    .toBe('one-time');
+});
+
+test('one tab syncs the device at a time, and another takes over when it closes', async ({ mailbox, page }) => {
+  const { id } = await thisDevice(page, mailbox.person.username);
+  const syncs = new Map<Page, number>();
+  const count = (tab: Page) =>
+    tab.on('request', (request) => {
+      if (new URL(request.url()).pathname === `/api/me/devices/${id}/sync`) {
+        syncs.set(tab, (syncs.get(tab) ?? 0) + 1);
+      }
+    });
+  count(page);
+  const other = await page.context().newPage();
+  count(other);
+  await other.goto('/');
+  await expect(other.getByRole('heading', { name: 'Boîte de réception' })).toBeVisible();
+  // Each long wait of the first tab ends with a sync of its own; the other tab waits its turn.
+  await page.waitForTimeout(3_000);
+  expect(syncs.get(other) ?? 0).toBe(0);
+  await page.close();
+  await expect.poll(() => syncs.get(other) ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
 });

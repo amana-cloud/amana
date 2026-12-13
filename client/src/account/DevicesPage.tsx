@@ -3,7 +3,7 @@ import { Monitor } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { PersonalApi } from '../mail/source';
-import { registerBrowser } from './registerBrowser';
+import { browserId } from './browserId';
 
 interface Props {
   api: PersonalApi;
@@ -34,12 +34,9 @@ function Devices({ api }: Props) {
   const devices = useQuery({
     queryKey: ['devices'],
     queryFn: async () => {
-      // The others can still be forgotten when this browser cannot register itself.
-      const id = await registerBrowser(api, t.webBrowser).catch((error: unknown) => {
-        console.warn('This browser is not registered', error);
-        return null;
-      });
-      return { id, rows: await api.devices() };
+      // Registered by the tab that keeps the device in step (runDevice): this one only reads.
+      const { id: subject } = await api.settings();
+      return { id: await browserId(subject), rows: await api.devices() };
     },
   });
   const change = useMutation({
