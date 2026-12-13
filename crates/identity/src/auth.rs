@@ -127,11 +127,17 @@ impl Verifier {
     }
 
     /// The claims of a valid ID token, issued to this verifier's audience for the sign-in that
-    /// sent `nonce` (OpenID Connect Core §3.1.3.7).
-    pub fn verify_id_token(&self, token: &str, nonce: &str, now: u64) -> std::result::Result<Claims, Rejection> {
+    /// sent `nonce` (OpenID Connect Core §3.1.3.7). Without a nonce, for a grant that sends none
+    /// (the password grant, straight from the token endpoint), the token must carry none either.
+    pub fn verify_id_token(
+        &self,
+        token: &str,
+        nonce: Option<&str>,
+        now: u64,
+    ) -> std::result::Result<Claims, Rejection> {
         let payload = self.signed(token)?;
         self.check(&payload, now, Kind::Id)?;
-        if payload.nonce.as_deref() != Some(nonce) {
+        if payload.nonce.as_deref() != nonce {
             return Err(Rejection::Invalid("issued for another sign-in"));
         }
         if payload.azp.as_deref().is_some_and(|azp| azp != self.audience) {
@@ -466,10 +472,16 @@ mod tests {
             payload.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
             token(&pair, header(), payload)
         };
-        assert_eq!(verifier.verify_id_token(&id(json!({})), "n1", NOW).unwrap().subject, "u1");
-        assert!(verifier.verify_id_token(&id(json!({ "aud": ["amana"], "azp": "amana" })), "n1", NOW).is_ok());
+        assert_eq!(verifier.verify_id_token(&id(json!({})), Some("n1"), NOW).unwrap().subject, "u1");
+        assert!(verifier.verify_id_token(&id(json!({ "aud": ["amana"], "azp": "amana" })), Some("n1"), NOW).is_ok());
+        // A grant without a nonce takes a token without one, and no other.
+        assert!(verifier.verify_id_token(&id(json!({ "nonce": null })), None, NOW).is_ok());
+        assert_eq!(
+            verifier.verify_id_token(&id(json!({})), None, NOW).unwrap_err(),
+            Rejection::Invalid("issued for another sign-in")
+        );
 
-        let refused = |token: String| verifier.verify_id_token(&token, "n1", NOW).unwrap_err();
+        let refused = |token: String| verifier.verify_id_token(&token, Some("n1"), NOW).unwrap_err();
         assert_eq!(refused(id(json!({ "nonce": "n2" }))), Rejection::Invalid("issued for another sign-in"));
         assert_eq!(refused(id(json!({ "nonce": null }))), Rejection::Invalid("issued for another sign-in"));
         assert_eq!(refused(id(json!({ "typ": "Bearer" }))), Rejection::Invalid("not an ID token"));

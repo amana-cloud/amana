@@ -276,7 +276,7 @@ impl Sessions {
         blocking(move || {
             let tokens = provider.redeem(&code, &verifier, now).map_err(refused)?;
             let id_token = tokens.id_token.as_deref().ok_or(Refused::Invalid)?;
-            let claims = id_tokens.verify_id_token(id_token, &nonce, now.max(0) as u64).map_err(rejected)?;
+            let claims = id_tokens.verify_id_token(id_token, Some(&nonce), now.max(0) as u64).map_err(rejected)?;
             Ok((claims, tokens))
         })
         .await?
