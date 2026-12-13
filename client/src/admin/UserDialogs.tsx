@@ -1,6 +1,7 @@
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { USERNAME } from '../addresses';
+import { useMailOffered } from '../apps';
 import { Avatar } from '../components/Avatar';
 import { DelegationEditor } from '../components/DelegationEditor';
 import { Modal, ModalHeader } from '../components/Modal';
@@ -293,6 +294,8 @@ export function UserDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  /** Without mail, no mailbox: no addresses, delegates, storage or departure to manage. */
+  const mail = useMailOffered();
   const access = useChange();
   const groups = useChange();
   const reset = useChange();
@@ -340,29 +343,37 @@ export function UserDialog({
           </div>
         </div>
 
-        <section className={SECTION} aria-labelledby={`${groupsId}-addresses`}>
-          <h3 id={`${groupsId}-addresses`} className={SECTION_TITLE}>
-            {t.adminAddresses}
-          </h3>
-          <p className="text-fg-muted m-0 text-sm">{user.storage ? t.adminAddressesHint : t.adminNoMailboxHint}</p>
-          {user.storage && (
-            <AliasEditor
-              admin={admin}
-              id={user.id}
-              address={`${user.username}@${directory.domain}`}
-              aliases={user.aliases}
-              domains={directory.domains}
-              others={takenElsewhere(directory, user.id)}
-            />
-          )}
-        </section>
+        {mail && (
+          <section className={SECTION} aria-labelledby={`${groupsId}-addresses`}>
+            <h3 id={`${groupsId}-addresses`} className={SECTION_TITLE}>
+              {t.adminAddresses}
+            </h3>
+            <p className="text-fg-muted m-0 text-sm">{user.storage ? t.adminAddressesHint : t.adminNoMailboxHint}</p>
+            {user.storage && (
+              <AliasEditor
+                admin={admin}
+                id={user.id}
+                address={`${user.username}@${directory.domain}`}
+                aliases={user.aliases}
+                domains={directory.domains}
+                others={takenElsewhere(directory, user.id)}
+              />
+            )}
+          </section>
+        )}
 
         <section className={SECTION} aria-labelledby={`${groupsId}-access`}>
           <h3 id={`${groupsId}-access`} className={SECTION_TITLE}>
             {t.adminAccess}
           </h3>
           <p className="text-fg-muted m-0 text-sm">
-            {self ? t.adminSelfHint : user.enabled ? t.adminDisableHint : t.adminEnableHint}
+            {self
+              ? t.adminSelfHint
+              : !user.enabled
+                ? t.adminEnableHint
+                : mail
+                  ? t.adminDisableHint
+                  : t.adminDisableHintWithoutMail}
           </p>
           {/* Someone who left comes back by cancelling the departure, below. */}
           <div hidden={Boolean(user.departure)}>
@@ -382,7 +393,7 @@ export function UserDialog({
           <h3 id={`${groupsId}-groups`} className={SECTION_TITLE}>
             {t.adminGroups}
           </h3>
-          <p className="text-fg-muted m-0 text-sm">{t.adminGroupsHint}</p>
+          <p className="text-fg-muted m-0 text-sm">{mail ? t.adminGroupsHint : t.adminGroupsHintWithoutMail}</p>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {directory.groups.map((group) => {
               const member = user.groups.includes(group.id);
@@ -398,7 +409,7 @@ export function UserDialog({
                     />
                     <span className="flex min-w-0 flex-col">
                       <span>{group.name}</span>
-                      {group.address && <span className="text-fg-muted truncate text-xs">{group.address}</span>}
+                      {mail && group.address && <span className="text-fg-muted truncate text-xs">{group.address}</span>}
                     </span>
                   </label>
                 </li>
@@ -408,35 +419,39 @@ export function UserDialog({
           {groups.error && <Alert>{groups.error}</Alert>}
         </section>
 
-        <section className={SECTION} aria-labelledby={`${groupsId}-delegation`}>
-          <h3 id={`${groupsId}-delegation`} className={SECTION_TITLE}>
-            {t.delegation}
-          </h3>
-          <p className="text-fg-muted m-0 text-sm">{t.delegationHint(name)}</p>
-          <DelegationEditor
-            colleagues={directory.users
-              .filter((u) => u.id !== user.id && u.enabled)
-              .map(({ id, username, firstName, lastName }) => ({ id, username, firstName, lastName }))}
-            delegates={user.delegates}
-            busy={delegation.busy}
-            error={delegation.error}
-            onChange={(next) => delegation.run(() => admin.setDelegates(user.id, next))}
-          />
-        </section>
+        {mail && (
+          <section className={SECTION} aria-labelledby={`${groupsId}-delegation`}>
+            <h3 id={`${groupsId}-delegation`} className={SECTION_TITLE}>
+              {t.delegation}
+            </h3>
+            <p className="text-fg-muted m-0 text-sm">{t.delegationHint(name)}</p>
+            <DelegationEditor
+              colleagues={directory.users
+                .filter((u) => u.id !== user.id && u.enabled)
+                .map(({ id, username, firstName, lastName }) => ({ id, username, firstName, lastName }))}
+              delegates={user.delegates}
+              busy={delegation.busy}
+              error={delegation.error}
+              onChange={(next) => delegation.run(() => admin.setDelegates(user.id, next))}
+            />
+          </section>
+        )}
 
-        <section className={SECTION} aria-labelledby={`${groupsId}-storage`}>
-          <h3 id={`${groupsId}-storage`} className={SECTION_TITLE}>
-            {t.adminStorage}
-          </h3>
-          <StorageUsage storage={user.storage} />
-          <p className="text-fg-muted m-0 text-sm">{user.storage ? t.adminStorageHint : t.adminNoMailboxHint}</p>
-          {user.storage && (
-            <div className="flex items-center gap-3">
-              <span className="text-sm font-medium">{t.adminStorageLimit}</span>
-              <LimitSelect admin={admin} id={user.id} name={name} storage={user.storage} />
-            </div>
-          )}
-        </section>
+        {mail && (
+          <section className={SECTION} aria-labelledby={`${groupsId}-storage`}>
+            <h3 id={`${groupsId}-storage`} className={SECTION_TITLE}>
+              {t.adminStorage}
+            </h3>
+            <StorageUsage storage={user.storage} />
+            <p className="text-fg-muted m-0 text-sm">{user.storage ? t.adminStorageHint : t.adminNoMailboxHint}</p>
+            {user.storage && (
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-medium">{t.adminStorageLimit}</span>
+                <LimitSelect admin={admin} id={user.id} name={name} storage={user.storage} />
+              </div>
+            )}
+          </section>
+        )}
 
         <section className={SECTION} aria-labelledby={`${groupsId}-password`}>
           <h3 id={`${groupsId}-password`} className={SECTION_TITLE}>
@@ -468,7 +483,7 @@ export function UserDialog({
             {reset.error && <Alert>{reset.error}</Alert>}
           </form>
         </section>
-        {!self && (
+        {mail && !self && (
           <DepartureSection admin={admin} directory={directory} user={user} onPrepare={() => setPreparing(true)} />
         )}
       </div>

@@ -767,9 +767,11 @@ export const fr = {
   adminDisable: 'Désactiver le compte',
   adminEnable: 'Réactiver le compte',
   adminDisableHint: 'La personne ne pourra plus se connecter. Ses messages sont conservés.',
+  adminDisableHintWithoutMail: 'La personne ne pourra plus se connecter.',
   adminEnableHint: 'La connexion est refusée tant que le compte est désactivé.',
   adminSelfHint: 'Vous ne pouvez pas désactiver votre propre compte.',
   adminGroupsHint: 'Chaque groupe est une boîte partagée que ses membres peuvent ouvrir.',
+  adminGroupsHintWithoutMail: 'Les groupes réunissent des personnes de l’organisation.',
   adminPassword: 'Mot de passe',
   adminSetPassword: 'Définir',
   adminPasswordSet: 'Mot de passe temporaire défini : un nouveau sera demandé à la prochaine connexion.',
@@ -805,6 +807,7 @@ export const fr = {
   adminGroupAddressWillBe: (address: string) => `Sa boîte partagée sera ${address}`,
   adminGroupHint:
     'Ses membres pourront ouvrir la boîte partagée et écrire en son nom. Ajoutez-les depuis la fiche de chaque personne.',
+  adminGroupHintWithoutMail: 'Ajoutez ses membres depuis la fiche de chaque personne.',
   adminGroupTaken: 'Ce nom est déjà pris par un groupe ou une personne.',
   adminGroupKept:
     'Le serveur de mail garde encore une boîte à cette adresse, celle d’un groupe supprimé. Choisissez un autre nom.',

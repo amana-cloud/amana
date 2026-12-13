@@ -1,6 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Plus, Search, Trash2, UserPlus } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { useMailOffered } from '../apps';
 import { Avatar } from '../components/Avatar';
 import { IconButton } from '../components/IconButton';
 import { cx } from '../cx';
@@ -46,9 +47,17 @@ export default function AdminConsole(props: Props) {
 
 function Console({ admin, me, route, onNavigate, onClose }: Props) {
   const { t, plural } = useI18n();
-  const { section, dialog } = route;
+  /** Without mail, no domains: their address shows the people instead. */
+  const mail = useMailOffered();
+  const section = mail || route.section !== 'domains' ? route.section : 'users';
+  const dialog = section === route.section ? route.dialog : null;
+  useEffect(() => {
+    if (section !== route.section) {
+      onNavigate({ section, dialog: null }, true);
+    }
+  }, [section, route.section, onNavigate]);
   const listing = useDirectory(admin);
-  const domainList = useDomains(admin);
+  const domainList = useDomains(admin, mail);
   const domains = domainList.data ?? null;
   /** The domain about to be deleted, asked for here only. */
   const [deletingDomain, setDeletingDomain] = useState<string | null>(null);
@@ -106,6 +115,7 @@ function Console({ admin, me, route, onNavigate, onClose }: Props) {
         counts={{ users: directory?.users.length, groups: directory?.groups.length, domains: domains?.length }}
         onNavigate={setSection}
         onClose={onClose}
+        mail={mail}
       />
 
       <main className="flex min-h-0 flex-col">
@@ -195,11 +205,12 @@ function Console({ admin, me, route, onNavigate, onClose }: Props) {
             </div>
           )}
           {directory && section === 'users' && (
-            <UserTable directory={directory} query={query} onOpen={(id) => open({ kind: 'user', id })} />
+            <UserTable directory={directory} query={query} mail={mail} onOpen={(id) => open({ kind: 'user', id })} />
           )}
           {directory && section === 'groups' && (
             <GroupTable
               directory={directory}
+              mail={mail}
               onOpen={(id) => open({ kind: 'group', id })}
               onDelete={(id) => setDeleting(id)}
             />
@@ -315,10 +326,13 @@ const CELL = 'border-b border-line px-6 py-3 align-middle max-lg:px-4';
 function UserTable({
   directory,
   query,
+  mail,
   onOpen,
 }: {
   directory: AdminDirectory;
   query: string;
+  /** Whether the instance has mail: each person's storage shows then only. */
+  mail: boolean;
   onOpen: (id: string) => void;
 }) {
   const { t } = useI18n();
@@ -346,9 +360,11 @@ function UserTable({
           <th scope="col" className={HEAD}>
             {t.adminGroups}
           </th>
-          <th scope="col" className={cx(HEAD, 'max-lg:hidden')}>
-            {t.adminStorage}
-          </th>
+          {mail && (
+            <th scope="col" className={cx(HEAD, 'max-lg:hidden')}>
+              {t.adminStorage}
+            </th>
+          )}
           <th scope="col" className={HEAD}>
             {t.adminStatus}
           </th>
@@ -387,9 +403,11 @@ function UserTable({
                 <span className="text-fg-muted">{t.adminNoGroup}</span>
               )}
             </td>
-            <td className={cx(CELL, 'max-lg:hidden')}>
-              <StorageUsage storage={user.storage} />
-            </td>
+            {mail && (
+              <td className={cx(CELL, 'max-lg:hidden')}>
+                <StorageUsage storage={user.storage} />
+              </td>
+            )}
             <td className={CELL}>
               <span
                 className={cx(
@@ -409,10 +427,13 @@ function UserTable({
 
 function GroupTable({
   directory,
+  mail,
   onOpen,
   onDelete,
 }: {
   directory: AdminDirectory;
+  /** Whether the instance has mail: a group's shared mailbox, its address and storage, show then only. */
+  mail: boolean;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
@@ -424,15 +445,19 @@ function GroupTable({
           <th scope="col" className={HEAD}>
             {t.adminName}
           </th>
-          <th scope="col" className={cx(HEAD, 'max-md:hidden')}>
-            {t.adminAddress}
-          </th>
+          {mail && (
+            <th scope="col" className={cx(HEAD, 'max-md:hidden')}>
+              {t.adminAddress}
+            </th>
+          )}
           <th scope="col" className={cx(HEAD, 'text-right')}>
             {t.adminMembers}
           </th>
-          <th scope="col" className={cx(HEAD, 'max-sm:hidden')}>
-            {t.adminStorage}
-          </th>
+          {mail && (
+            <th scope="col" className={cx(HEAD, 'max-sm:hidden')}>
+              {t.adminStorage}
+            </th>
+          )}
           <th scope="col" className={cx(HEAD, 'w-px')}>
             <span className="sr-only">{t.adminActions}</span>
           </th>
@@ -451,21 +476,29 @@ function GroupTable({
                 >
                   {group.name}
                 </button>
-                <span className="text-fg-muted truncate text-xs font-normal md:hidden">
-                  {group.address ?? t.adminNoAddress}
-                </span>
+                {mail && (
+                  <span className="text-fg-muted truncate text-xs font-normal md:hidden">
+                    {group.address ?? t.adminNoAddress}
+                  </span>
+                )}
               </span>
             </th>
-            <td className={cx(CELL, 'text-fg-muted max-md:hidden')}>
-              <span className="flex flex-col">
-                <span>{group.address ?? <em>{t.adminNoAddress}</em>}</span>
-                {group.aliases.length > 0 && <span className="text-xs">{t.adminAlsoAt(group.aliases.join(', '))}</span>}
-              </span>
-            </td>
+            {mail && (
+              <td className={cx(CELL, 'text-fg-muted max-md:hidden')}>
+                <span className="flex flex-col">
+                  <span>{group.address ?? <em>{t.adminNoAddress}</em>}</span>
+                  {group.aliases.length > 0 && (
+                    <span className="text-xs">{t.adminAlsoAt(group.aliases.join(', '))}</span>
+                  )}
+                </span>
+              </td>
+            )}
             <td className={cx(CELL, 'text-right tabular-nums')}>{group.members}</td>
-            <td className={cx(CELL, 'max-sm:hidden')}>
-              <StorageUsage storage={group.storage} />
-            </td>
+            {mail && (
+              <td className={cx(CELL, 'max-sm:hidden')}>
+                <StorageUsage storage={group.storage} />
+              </td>
+            )}
             <td className={cx(CELL, 'py-1.5 text-right')}>
               <IconButton icon={Trash2} label={t.adminDeleteGroup(group.name)} onClick={() => onDelete(group.id)} />
             </td>

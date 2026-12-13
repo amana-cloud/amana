@@ -1,4 +1,13 @@
-import { ArrowLeft, Globe, PanelLeftClose, PanelLeftOpen, Search, UserRound, UsersRound } from 'lucide-react';
+import {
+  ArrowLeft,
+  Globe,
+  type LucideIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  UserRound,
+  UsersRound,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { CommandPalette } from '../components/CommandPalette';
@@ -14,12 +23,14 @@ interface Props {
   counts: Record<AdminSection, number | undefined>;
   onNavigate: (section: AdminSection) => void;
   onClose: () => void;
+  /** Whether the instance has mail: its domains are listed then only. */
+  mail: boolean;
 }
 
 const ROW =
   'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-active rounded-md focus-visible:outline-sidebar-fg-active';
 
-export function AdminNavigation({ me, section, counts, onNavigate, onClose }: Props) {
+export function AdminNavigation({ me, section, counts, onNavigate, onClose, mail }: Props) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -27,7 +38,7 @@ export function AdminNavigation({ me, section, counts, onNavigate, onClose }: Pr
   const toggleLabel = collapsed ? t.expandMenu : t.collapseMenu;
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   const shortcut = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
-  const groups = [
+  const groups: { label: string; entries: { id: AdminSection; label: string; icon: LucideIcon }[] }[] = [
     {
       label: t.adminDirectory,
       entries: [
@@ -35,8 +46,10 @@ export function AdminNavigation({ me, section, counts, onNavigate, onClose }: Pr
         { id: 'groups', label: t.adminGroups, icon: UsersRound },
       ],
     },
-    { label: t.adminMail, entries: [{ id: 'domains', label: t.adminDomains, icon: Globe }] },
-  ] as const;
+    ...(mail
+      ? [{ label: t.adminMail, entries: [{ id: 'domains' as const, label: t.adminDomains, icon: Globe }] }]
+      : []),
+  ];
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false);

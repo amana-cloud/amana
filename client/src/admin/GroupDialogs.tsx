@@ -1,6 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
 import { USERNAME } from '../addresses';
+import { useMailOffered } from '../apps';
 import { Modal, ModalHeader } from '../components/Modal';
 import { useI18n } from '../i18n';
 import type { Messages } from '../i18n/fr';
@@ -26,6 +27,7 @@ export function CreateGroupDialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const mail = useMailOffered();
   const { busy, error, run } = useChange(groupFailure);
   const [typed, setTyped] = useState('');
   const [tried, setTried] = useState(false);
@@ -60,7 +62,7 @@ export function CreateGroupDialog({
       <form className="flex flex-col gap-4 p-6 pt-3" noValidate onSubmit={submit}>
         <Field
           label={t.adminGroupName}
-          hint={t.adminGroupAddressWillBe(`${name || '…'}@${directory.domain}`)}
+          hint={mail ? t.adminGroupAddressWillBe(`${name || '…'}@${directory.domain}`) : undefined}
           error={nameError}
         >
           {(aria) => (
@@ -77,7 +79,7 @@ export function CreateGroupDialog({
             />
           )}
         </Field>
-        <p className="text-fg-muted m-0 text-sm">{t.adminGroupHint}</p>
+        <p className="text-fg-muted m-0 text-sm">{mail ? t.adminGroupHint : t.adminGroupHintWithoutMail}</p>
         {error && <Alert>{error}</Alert>}
         <footer className="flex justify-end gap-2">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
@@ -104,6 +106,7 @@ export function DeleteGroupDialog({
 }) {
   const { t } = useI18n();
   const { busy, error, run } = useChange();
+  const mail = useMailOffered();
   const title = t.adminDeleteGroup(group.name);
 
   const confirm = async () => {
@@ -116,8 +119,8 @@ export function DeleteGroupDialog({
     <Modal label={title} onClose={onClose} className="w-[min(440px,calc(100vw-32px))]">
       <ModalHeader title={title} onClose={onClose} />
       <div className="flex flex-col gap-3 p-6 pt-3">
-        {group.address && <p className="m-0">{t.adminDeleteGroupMembers(group.address)}</p>}
-        <p className="text-fg-muted m-0 text-sm">{t.adminDeleteGroupKept}</p>
+        {mail && group.address && <p className="m-0">{t.adminDeleteGroupMembers(group.address)}</p>}
+        {mail && <p className="text-fg-muted m-0 text-sm">{t.adminDeleteGroupKept}</p>}
         {error && <Alert>{error}</Alert>}
         <footer className="flex justify-end gap-2">
           <button type="button" className="btn btn-secondary" data-autofocus onClick={onClose}>
@@ -153,46 +156,52 @@ export function GroupDialog({
 }) {
   const { t, plural } = useI18n();
   const id = useId();
+  /** Without mail, a group has no mailbox: no addresses or storage. */
+  const mail = useMailOffered();
   return (
     <Modal label={t.adminManage(group.name)} onClose={onClose}>
       <ModalHeader title={group.name} onClose={onClose} />
       <div className="min-h-0 overflow-y-auto">
         <p className="text-fg-muted m-0 px-6 pt-1 pb-4 text-sm">{plural(group.members, t.adminMemberCount)}</p>
-        <section className={SECTION} aria-labelledby={`${id}-addresses`}>
-          <h3 id={`${id}-addresses`} className={SECTION_TITLE}>
-            {t.adminAddresses}
-          </h3>
-          {group.address && group.storage ? (
-            <>
-              <p className="text-fg-muted m-0 text-sm">{t.adminAddressesHint}</p>
-              <AliasEditor
-                admin={admin}
-                id={group.id}
-                address={group.address}
-                aliases={group.aliases}
-                domains={directory.domains}
-                others={takenElsewhere(directory, group.id)}
-              />
-            </>
-          ) : (
-            <p className="text-fg-muted m-0 text-sm">{group.address ? t.adminNoMailboxHint : t.adminNoAddress}</p>
-          )}
-        </section>
-        <section className={SECTION} aria-labelledby={`${id}-storage`}>
-          <h3 id={`${id}-storage`} className={SECTION_TITLE}>
-            {t.adminStorage}
-          </h3>
-          <StorageUsage storage={group.storage} />
-          {group.storage && (
-            <>
-              <p className="text-fg-muted m-0 text-sm">{t.adminStorageHint}</p>
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-medium">{t.adminStorageLimit}</span>
-                <LimitSelect admin={admin} id={group.id} name={group.name} storage={group.storage} />
-              </div>
-            </>
-          )}
-        </section>
+        {mail && (
+          <section className={SECTION} aria-labelledby={`${id}-addresses`}>
+            <h3 id={`${id}-addresses`} className={SECTION_TITLE}>
+              {t.adminAddresses}
+            </h3>
+            {group.address && group.storage ? (
+              <>
+                <p className="text-fg-muted m-0 text-sm">{t.adminAddressesHint}</p>
+                <AliasEditor
+                  admin={admin}
+                  id={group.id}
+                  address={group.address}
+                  aliases={group.aliases}
+                  domains={directory.domains}
+                  others={takenElsewhere(directory, group.id)}
+                />
+              </>
+            ) : (
+              <p className="text-fg-muted m-0 text-sm">{group.address ? t.adminNoMailboxHint : t.adminNoAddress}</p>
+            )}
+          </section>
+        )}
+        {mail && (
+          <section className={SECTION} aria-labelledby={`${id}-storage`}>
+            <h3 id={`${id}-storage`} className={SECTION_TITLE}>
+              {t.adminStorage}
+            </h3>
+            <StorageUsage storage={group.storage} />
+            {group.storage && (
+              <>
+                <p className="text-fg-muted m-0 text-sm">{t.adminStorageHint}</p>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-medium">{t.adminStorageLimit}</span>
+                  <LimitSelect admin={admin} id={group.id} name={group.name} storage={group.storage} />
+                </div>
+              </>
+            )}
+          </section>
+        )}
       </div>
       <footer className="border-line flex items-center justify-between gap-2 border-t px-6 py-3">
         <button type="button" className="btn btn-secondary text-fg-danger" onClick={onDelete}>
