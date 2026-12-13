@@ -12,8 +12,9 @@ rust_workspace = ("Cargo.toml", "Cargo.lock", "rustfmt.toml", ".cargo/*", "rust-
 paths = {
     "client": ("client/*",),
     "mobile": ("mobile/*",),
-    # The desktop client is a crate of its own, outside the services' workspace.
-    "desktop": ("desktop/*", "rustfmt.toml"),
+    # The desktop client is a crate of its own, outside the services' workspace,
+    # styled with the web client's token files.
+    "desktop": ("desktop/*", "client/src/styles/*", "rustfmt.toml"),
     "stack": (
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
         "config/issuerd/*", "config/postgres/*", "config/stalwart/*", "config/livekit/*",
