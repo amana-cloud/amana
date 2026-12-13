@@ -144,6 +144,15 @@ meanwhile does none of it. The first write is free; replacing or removing a secr
 for the person's password, as replacing the account's keys does, so that a stolen token cannot take
 away the account's way back.
 
+The web app makes the account's identity from the devices page, the first time: it shows a new
+recovery key, 32 random bytes in Matrix's base58 form, and makes nothing before the person says
+they kept it. The tab that keeps the device then makes the three keys, signs this browser with the
+self-signing key, publishes both, and keeps the private keys as the account's secrets, each
+encrypted by the recovery key (AES-CTR and HMAC-SHA-256 keys drawn from it by HKDF, as Matrix's
+secret storage does). Their IV comes from the secret itself, as in SIV, so that the same secret kept
+again under the same key changes nothing, and two secrets never share one. The recovery key is
+shown once and kept nowhere.
+
 A new device gets a secret when it is registered, the only time the server gives it; the server
 keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
 acknowledging what other devices sent it all ask for that secret. Another session of the account,
