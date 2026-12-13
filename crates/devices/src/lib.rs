@@ -188,6 +188,12 @@ async fn forget(
     Extension(Subject(subject)): Extension<Subject>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, StatusCode> {
+    // Read before the transaction: within it, it would wait for a second connection while holding
+    // one, and forgets at once could take them all.
+    let user = match devices.wake {
+        Some(_) => Some(user_id(&devices, &subject).await?),
+        None => None,
+    };
     let mut tx = devices.db.begin().await.map_err(failed)?;
     lock(&mut tx, &subject, id).await?;
     let deleted = sqlx::query("DELETE FROM device WHERE subject = $1 AND id = $2")
@@ -205,9 +211,8 @@ async fn forget(
             .await
             .map_err(failed)?;
         // The others stop sharing keys with it.
-        if devices.wake.is_some() {
-            let user = user_id(&devices, &subject).await?;
-            to_device::changed(&mut tx, &user).await.map_err(failed)?;
+        if let Some(user) = &user {
+            to_device::changed(&mut tx, user).await.map_err(failed)?;
         }
     }
     tx.commit().await.map_err(failed)?;
