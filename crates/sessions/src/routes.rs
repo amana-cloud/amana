@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -47,6 +48,9 @@ pub struct Auth {
     limits: Arc<Limits>,
     /// Proxies whose X-Forwarded-For is believed, as for the rest of the API.
     trusted_proxies: Arc<Vec<IpAddr>>,
+    /// Whether the provider takes passwords from this service's client: no password is asked for
+    /// otherwise.
+    passwords: Arc<AtomicBool>,
 }
 
 impl Auth {
@@ -58,7 +62,21 @@ impl Auth {
         trusted_proxies: Vec<IpAddr>,
     ) -> Result<Self, String> {
         let root = public_root(public_url)?;
-        Ok(Self { sessions, who, root, limits: Arc::default(), trusted_proxies: Arc::new(trusted_proxies) })
+        Ok(Self {
+            sessions,
+            who,
+            root,
+            limits: Arc::default(),
+            trusted_proxies: Arc::new(trusted_proxies),
+            passwords: Arc::default(),
+        })
+    }
+
+    /// Takes passwords from the installed apps while `passwords` holds, as the provider says it
+    /// takes them from this service's client.
+    pub fn taking_passwords(mut self, passwords: Arc<AtomicBool>) -> Self {
+        self.passwords = passwords;
+        self
     }
 
     /// The routes under `/api/auth`.
@@ -241,7 +259,8 @@ struct Credentials {
 
 /// An installed app signs a person in on its own screen: their username and password, for a
 /// session token, answered as the token endpoint answers (RFC 6749 §5). `interaction_required`
-/// and `unsupported_grant_type` send the person to the provider's page, through `/authorize`.
+/// and `unsupported_grant_type` send the person to the provider's page: the desktop app through
+/// `/authorize`, the mobile app as it did before signing in here.
 async fn password(
     State(auth): State<Auth>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -251,21 +270,35 @@ async fn password(
     if !auth.limits.password.allow(auth.client_ip(&headers, peer)) {
         return oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down");
     }
+    // The provider would refuse it: not even asked, so that no password travels for nothing.
+    if !auth.passwords.load(Ordering::Relaxed) {
+        return oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type");
+    }
     let Ok(Form(credentials)) = credentials else { return oauth_error(StatusCode::BAD_REQUEST, "invalid_request") };
     let kind = match credentials.app.as_str() {
         "desktop" => Kind::Desktop,
         "mobile" => Kind::Mobile,
         _ => return oauth_error(StatusCode::BAD_REQUEST, "invalid_request"),
     };
-    let signed = auth.sessions.sign_in_with_password(&credentials.username, &credentials.password, kind, now()).await;
+    // In a task of its own, carried through if the app goes away meanwhile: the provider's tokens
+    // then belong to a session nobody holds, revoked when it expires, never to nobody.
+    let sessions = auth.sessions.clone();
+    let signing = tokio::spawn(async move {
+        sessions.sign_in_with_password(&credentials.username, &credentials.password, kind, now()).await
+    });
+    let signed = signing.await.unwrap_or(Err(PasswordRefused::Unavailable));
     match signed {
         Ok((handle, expires_at)) => no_store(
             StatusCode::OK,
             json!({ "access_token": handle, "token_type": "Bearer", "expires_in": expires_at - now() }),
         ),
-        Err(PasswordRefused::Person(PasswordRefusal::Wrong)) => oauth_error(StatusCode::BAD_REQUEST, "invalid_grant"),
-        Err(PasswordRefused::Person(PasswordRefusal::Disabled)) => {
-            oauth_error(StatusCode::BAD_REQUEST, "account_disabled")
+        // A disabled account is told apart from a wrong password only in the logs: the provider
+        // may refuse it before checking the password, which would tell anyone it exists.
+        Err(PasswordRefused::Person(refusal @ (PasswordRefusal::Wrong | PasswordRefusal::Disabled))) => {
+            if refusal == PasswordRefusal::Disabled {
+                eprintln!("sessions: a password was refused: the account is disabled");
+            }
+            oauth_error(StatusCode::BAD_REQUEST, "invalid_grant")
         }
         Err(PasswordRefused::Person(PasswordRefusal::NotReady)) => {
             oauth_error(StatusCode::BAD_REQUEST, "interaction_required")

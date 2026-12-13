@@ -7,6 +7,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use amana_sessions::routes::{Auth, Who, authenticate};
 use axum::Router;
@@ -36,7 +37,7 @@ async fn app() -> Router {
             .map(|claims| json!({ "subject": claims.subject, "username": claims.username, "roles": claims.roles }))
             .map_err(|_| (401, json!({ "error": "invalid token" })))
     });
-    let auth = Auth::new(bench.sessions, who, AMANA, vec![]).unwrap();
+    let auth = Auth::new(bench.sessions, who, AMANA, vec![]).unwrap().taking_passwords(Arc::new(AtomicBool::new(true)));
     let echo = |headers: HeaderMap| async move {
         headers.get(header::AUTHORIZATION).map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default()
     };
@@ -232,10 +233,31 @@ async fn an_installed_app_signs_in_with_a_password_as_oauth_answers() {
     let bad = |code: &str| (StatusCode::BAD_REQUEST, code.to_owned());
     assert_eq!(error(password("username=camille&password=wrong&app=mobile").await).await, bad("invalid_grant"));
     assert_eq!(error(password("username=temporary&password=x&app=mobile").await).await, bad("interaction_required"));
-    assert_eq!(error(password("username=disabled&password=x&app=mobile").await).await, bad("account_disabled"));
+    // Disabled or unknown, the answer is the same: nobody learns which accounts exist.
+    assert_eq!(error(password("username=disabled&password=x&app=mobile").await).await, bad("invalid_grant"));
     // The web app signs in on the provider's page; an app must say which it is.
     assert_eq!(error(password("username=camille&password=right&app=web").await).await, bad("invalid_request"));
     assert_eq!(error(password("username=camille&password=right").await).await, bad("invalid_request"));
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn no_password_is_taken_while_the_provider_takes_none_from_this_service() {
+    let bench = bench(300).await;
+    let provided = bench.provided.clone();
+    let who: Who = Arc::new(|_| Ok(json!({})));
+    let passwords = Arc::new(AtomicBool::new(false));
+    let auth = Auth::new(bench.sessions, who, AMANA, vec![]).unwrap().taking_passwords(passwords.clone());
+    let app = Router::new().nest("/api/auth", auth.router());
+    let password = || send(&app, "POST", "/api/auth/password", &[], "username=camille&password=right&app=mobile");
+
+    let refused = password().await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert!(text(refused).await.contains("unsupported_grant_type"));
+    assert_eq!(provided.lock().unwrap().passwords, 0);
+    // Once the provider takes them, as the setup reads it.
+    passwords.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(password().await.status(), StatusCode::OK);
 }
 
 #[tokio::test]
