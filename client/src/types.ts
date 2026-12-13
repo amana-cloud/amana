@@ -123,6 +123,8 @@ export interface PersonalSettings {
   lastName?: string | null;
   /** Administers the organization (absent from an older sync service). */
   admin?: boolean;
+  /** The organization's groups, each with its enabled members (absent from an older sync service). */
+  groups?: { id: string; name: string; members: string[] }[];
   colleagues: Colleague[];
   delegates: Delegate[];
 }

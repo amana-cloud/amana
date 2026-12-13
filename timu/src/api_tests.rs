@@ -88,7 +88,8 @@ async fn conversations_are_private_to_their_members() {
             }
             let colleagues: Vec<_> = users.iter().filter(|user| **user != id).map(|id| json!({"id":id})).collect();
             // Root administers the organization.
-            Ok(Json(json!({"id": id, "colleagues":colleagues, "admin": id == "root"})))
+            let groups = json!([{"id":"g-equipe","name":"equipe","members":["lea","paul"]}]);
+            Ok(Json(json!({"id": id, "colleagues":colleagues, "admin": id == "root", "groups": groups})))
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -643,6 +644,29 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(request(&app, "DELETE", "/timu/emoji/shipit", "paul", Value::Null).await.0, StatusCode::FORBIDDEN);
     assert_eq!(request(&app, "DELETE", "/timu/emoji/shipit", "root", Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(download(&app, "/timu/emoji/shipit", "paul").await.0, StatusCode::NOT_FOUND);
+    // A group, everyone in the channel or those around are named with @, as a mention each.
+    let (_, room_for_all) =
+        request(&app, "POST", path, "alice", json!({"kind":"channel","name":"Groupes","members":["lea","paul"]})).await;
+    let room_messages = format!("{path}/{}/messages", room_for_all["id"].as_str().unwrap());
+    let mentioned = |user: &'static str, message: Value| {
+        let app = app.clone();
+        async move {
+            let all = request(&app, "GET", "/timu/notifications", user, Value::Null).await.1;
+            all.as_array().unwrap().iter().any(|n| n["message_id"] == message["id"] && n["kind"] == "mention")
+        }
+    };
+    let (_, to_group) =
+        request(&app, "POST", &room_messages, "alice", json!({"body":"@equipe","groups":["g-equipe"]})).await;
+    assert!(mentioned("lea", to_group.clone()).await && mentioned("paul", to_group).await);
+    let (_, to_all) =
+        request(&app, "POST", &room_messages, "alice", json!({"body":"@channel","broadcast":"channel"})).await;
+    assert!(mentioned("lea", to_all.clone()).await && mentioned("paul", to_all).await);
+    // Léa appears away: @here names Paul only, whose app says he is around.
+    request(&app, "POST", "/timu/presence", "paul", Value::Null).await;
+    let (_, to_here) = request(&app, "POST", &room_messages, "alice", json!({"body":"@here","broadcast":"here"})).await;
+    assert!(!mentioned("lea", to_here.clone()).await && mentioned("paul", to_here).await);
+    let unknown = json!({"body":"@inconnu","groups":["g-inconnu"]});
+    assert_eq!(request(&app, "POST", &room_messages, "alice", unknown).await.0, StatusCode::BAD_REQUEST);
     // Its author changes a message, which shows as edited; nobody else changes it.
     let said_path = format!("{team_messages}/{}", said["id"].as_str().unwrap());
     let (status, fixed) = request(&app, "PATCH", &said_path, "lea", json!({"body":"Bonjour à toute l'équipe"})).await;

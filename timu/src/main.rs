@@ -43,6 +43,15 @@ struct Person {
     /// Administers the organization (sync's /api/me): manages every channel.
     #[serde(default)]
     admin: bool,
+    /// The organization's groups, each with its members: a message names them with @.
+    #[serde(default, skip_serializing)]
+    groups: Vec<Group>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    id: String,
+    members: Vec<String>,
 }
 
 #[derive(Deserialize)]

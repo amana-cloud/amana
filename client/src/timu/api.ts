@@ -237,6 +237,8 @@ export interface TimuApi {
     parentId?: string,
     attachments?: string[],
     replyToId?: string,
+    /** Names everyone in the channel, or those around; and the directory's groups it names, by id. */
+    named?: { broadcast?: 'channel' | 'here'; groups?: string[] },
   ): Promise<ChatMessage>;
   /** Sends a file to the conversation, for a message to carry; an `UploadError` when it is not taken. */
   upload(id: string, file: File): Promise<Attachment>;
@@ -471,13 +473,15 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     deleteChannel: (id) => request(`/${encodeURIComponent(id)}`, {}, 'DELETE'),
     openDirect: (members) => request('', { kind: 'direct', members }),
     history: (id, before) => request(messages(id) + cursor(before)),
-    send: (id, body, mentions = [], parentId, attachments = [], replyToId) =>
+    send: (id, body, mentions = [], parentId, attachments = [], replyToId, named = {}) =>
       request(messages(id), {
         body,
         mentions,
         attachments,
         reply_to_id: replyToId,
         ...(parentId ? { parent_id: parentId } : {}),
+        ...(named.broadcast && { broadcast: named.broadcast }),
+        ...(named.groups?.length && { groups: named.groups }),
       }),
     upload: async (id, file) => {
       if (file.size > MAX_ATTACHMENT_SIZE) {

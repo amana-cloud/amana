@@ -27,6 +27,18 @@ pub(crate) struct NewMessage {
     /// Files the author sent to the conversation and no message carries yet.
     #[serde(default)]
     attachments: Vec<Uuid>,
+    /// Names everyone in the channel (@channel), or those of them around (@here).
+    broadcast: Option<Broadcast>,
+    /// The directory's groups the message names with @: those of their members in the conversation.
+    #[serde(default)]
+    groups: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Broadcast {
+    Channel,
+    Here,
 }
 
 pub(crate) async fn send(
@@ -99,7 +111,29 @@ pub(crate) async fn send(
             .await?;
     let members: Vec<(String, domain::Notify)> =
         members.into_iter().map(|(subject, chosen, muted)| (subject, domain::level(kind, chosen, muted))).collect();
-    let heard = domain::who_hears(&person.id, kind, &members, &input.mentions, &involved);
+    // Those a group mention or a broadcast names, told of a mention like those named one by one.
+    let mut named = input.mentions.clone();
+    for group in &input.groups {
+        let group = person.groups.iter().find(|g| &g.id == group).ok_or(StatusCode::BAD_REQUEST)?;
+        named.extend(group.members.iter().cloned());
+    }
+    match input.broadcast {
+        Some(Broadcast::Channel) => named.extend(members.iter().map(|(subject, _)| subject.clone())),
+        Some(Broadcast::Here) => {
+            let subjects: Vec<&str> = members.iter().map(|(subject, _)| subject.as_str()).collect();
+            let around: Vec<String> = sqlx::query_scalar(
+                "SELECT subject FROM presence WHERE subject = ANY($1) AND NOT away
+                 AND seen_at > now() - make_interval(secs => $2)",
+            )
+            .bind(&subjects)
+            .bind(crate::presence::ACTIVE_FOR.as_secs_f64())
+            .fetch_all(&mut *tx)
+            .await?;
+            named.extend(around);
+        }
+        None => {}
+    }
+    let heard = domain::who_hears(&person.id, kind, &members, &named, &involved);
 
     let sent: Uuid = sqlx::query_scalar(
         "INSERT INTO message (conversation_id, author_subject, body, parent_id, reply_to_id)

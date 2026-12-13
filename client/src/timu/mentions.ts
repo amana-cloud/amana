@@ -1,9 +1,21 @@
-/** Someone a message can name with @: by their username, unique in the directory. */
+/**
+ * Someone a message can name with @: by their username, unique in the directory. A group of the
+ * directory is one too, its id `group:` and its own; so are @channel and @here, `broadcast:`.
+ */
 export interface Mentionable {
   id: string;
   name: string;
   username: string;
 }
+
+/** What a message names beyond people: everyone or those around, and groups by id. */
+export function namedBeyondPeople(ids: string[]): { broadcast?: 'channel' | 'here'; groups: string[] } {
+  const broadcast = ids.includes('broadcast:channel') ? 'channel' : ids.includes('broadcast:here') ? 'here' : undefined;
+  return { broadcast, groups: ids.filter((id) => id.startsWith('group:')).map((id) => id.slice('group:'.length)) };
+}
+
+/** The people a message names, without groups and broadcasts. */
+export const peopleOnly = (ids: string[]) => ids.filter((id) => !id.includes(':'));
 
 /** An @ and a username, at the start of the text or after a space or an opening bracket. */
 const MENTION = /(^|[\s([{"'«])@([\p{L}\p{N}._-]+)/gu;

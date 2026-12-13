@@ -47,7 +47,15 @@ import { EmojiPicker } from './EmojiPicker';
 import { type Edit, fence, prefix, wrap } from './format';
 import { Markup } from './Markup';
 import { plain } from './markup';
-import { fold, type Mentionable, mentionAt, mentionsIn, splitMentions } from './mentions';
+import {
+  fold,
+  type Mentionable,
+  mentionAt,
+  mentionsIn,
+  namedBeyondPeople,
+  peopleOnly,
+  splitMentions,
+} from './mentions';
 import { PersonAvatar as Avatar } from './PersonAvatar';
 import { useTyping } from './useTyping';
 import { VoiceRecorder } from './VoiceRecorder';
@@ -279,7 +287,8 @@ export function ChatHistory({
       if (voice) {
         ids.push((await api.upload(id, voice)).id);
       }
-      return api.send(id, text, mentionsIn(text, members), thread, ids, quote?.id);
+      const named = mentionsIn(text, members);
+      return api.send(id, text, peopleOnly(named), thread, ids, quote?.id, namedBeyondPeople(named));
     },
     onSuccess: async (message) => {
       const key = thread ? repliesKey : ['messages', id];
@@ -451,7 +460,10 @@ export function ChatHistory({
                 prev.author_subject === m.author_subject &&
                 m.created_at_ms - prev.created_at_ms < 5 * 60_000;
               const author = person(m.author_subject);
-              const forMe = !!me && m.author_subject !== me.id && mentionsIn(m.body, [me]).length > 0;
+              const forMe =
+                !!me &&
+                m.author_subject !== me.id &&
+                mentionsIn(m.body, people).some((named) => named === me.id || named.startsWith('broadcast:'));
               const clock = time.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
               return (
                 <li
