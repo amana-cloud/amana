@@ -103,6 +103,11 @@ impl Event {
         }
     }
 
+    /// A conversation changed for this person alone: they were taken out of it.
+    pub(crate) fn conversation_for(conversation_id: Uuid, subject: &str) -> Self {
+        Self { only: Some(subject.to_owned()), ..Self::conversation(conversation_id) }
+    }
+
     pub(crate) fn call(id: Uuid) -> Self {
         Self { kind: Kind::Call, ..Self::conversation(id) }
     }
@@ -134,7 +139,7 @@ pub(crate) async fn typing(
     axum::Json(input): axum::Json<Typing>,
 ) -> Result<axum::http::StatusCode, crate::error::Error> {
     use axum::http::StatusCode;
-    crate::conversations::member_of(&state.db, id, &person.id).await?;
+    crate::conversations::writable_by(&state.db, id, &person.id).await?;
     publish(
         &state.db,
         Event {

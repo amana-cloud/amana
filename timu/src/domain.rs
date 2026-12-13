@@ -12,14 +12,42 @@ pub(crate) fn already_open(candidates: &[(Uuid, Vec<String>)], people: &[String]
     candidates.iter().filter(|(_, members)| members == people).map(|(id, _)| *id).min()
 }
 
-/// Anyone joins a public channel; a private conversation is joined only by being added.
-pub(crate) fn may_join(visibility: Visibility) -> bool {
-    visibility == Visibility::Public
+/// Anyone joins a public channel that is not archived; a private conversation is joined only by
+/// being added.
+pub(crate) fn may_join(visibility: Visibility, archived: bool) -> bool {
+    visibility == Visibility::Public && !archived
 }
 
-/// A channel is managed by its owner; a direct conversation by nobody.
-pub(crate) fn may_manage(person: &str, kind: Kind, owner: Option<&str>) -> bool {
-    kind == Kind::Channel && owner == Some(person)
+/// Who someone is to a conversation, as far as managing it goes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Standing {
+    /// One of its managers: its creator, or someone a manager named.
+    pub(crate) manager: bool,
+    /// An administrator of the organization, member or not.
+    pub(crate) admin: bool,
+}
+
+/// A channel is managed by its managers and by the organization's administrators; a direct
+/// conversation by nobody. (An end-to-end encrypted channel, once there are any, will be its
+/// managers' alone.)
+pub(crate) fn may_manage(kind: Kind, standing: Standing) -> bool {
+    kind == Kind::Channel && (standing.manager || standing.admin)
+}
+
+/// Only the organization's administrators delete a channel, and what was said in it with it.
+pub(crate) fn may_delete(kind: Kind, standing: Standing) -> bool {
+    kind == Kind::Channel && standing.admin
+}
+
+/// A member leaves a channel; a direct conversation is left only by everyone in it, never.
+pub(crate) fn may_leave(kind: Kind) -> bool {
+    kind == Kind::Channel
+}
+
+/// An archived channel is read, not written to: no message, reaction or file, until it is brought
+/// back. Its settings change only by bringing it back.
+pub(crate) fn may_write(archived: bool) -> bool {
+    !archived
 }
 
 /// Why a member hears of a new message.
@@ -131,11 +159,27 @@ mod tests {
     }
 
     #[test]
-    fn only_a_public_channel_is_joined_and_only_its_owner_manages_a_channel() {
-        assert!(may_join(Visibility::Public) && !may_join(Visibility::Private));
-        assert!(may_manage("alice", Kind::Channel, Some("alice")));
-        assert!(!may_manage("lea", Kind::Channel, Some("alice")));
-        assert!(!may_manage("alice", Kind::Direct, None));
+    fn only_a_public_channel_still_open_is_joined() {
+        assert!(may_join(Visibility::Public, false));
+        assert!(!may_join(Visibility::Private, false) && !may_join(Visibility::Public, true));
+    }
+
+    #[test]
+    fn a_channel_is_managed_by_its_managers_and_the_administrators_a_direct_conversation_by_nobody() {
+        let (member, manager) = (Standing::default(), Standing { manager: true, admin: false });
+        let admin = Standing { manager: false, admin: true };
+        assert!(may_manage(Kind::Channel, manager) && may_manage(Kind::Channel, admin));
+        assert!(!may_manage(Kind::Channel, member));
+        assert!(!may_manage(Kind::Direct, admin) && !may_manage(Kind::Direct, manager));
+        // Deleting is the administrators' alone.
+        assert!(may_delete(Kind::Channel, admin) && !may_delete(Kind::Channel, manager));
+        assert!(!may_delete(Kind::Direct, admin));
+    }
+
+    #[test]
+    fn a_channel_is_left_and_an_archived_one_is_read_only() {
+        assert!(may_leave(Kind::Channel) && !may_leave(Kind::Direct));
+        assert!(may_write(false) && !may_write(true));
     }
 
     #[test]

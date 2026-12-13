@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
-use crate::conversations::{Page, Visibility, member_of};
+use crate::conversations::{Page, Visibility, member_of, writable_by};
 use crate::domain::{self, File, Waiting};
 use crate::error::Error;
 use crate::events::{self, Event};
@@ -46,7 +46,7 @@ pub(crate) async fn send(
         return Err(StatusCode::BAD_REQUEST.into());
     }
     let mut tx = state.db.begin().await?;
-    let kind = member_of(&mut *tx, id, &person.id).await?;
+    let kind = writable_by(&mut *tx, id, &person.id).await?;
     // The files it carries: in this conversation, and the author's own, not sent yet.
     let files: Vec<(String, bool)> = sqlx::query_as(
         "SELECT uploader_subject, message_id IS NOT NULL FROM attachment
@@ -485,7 +485,7 @@ pub(crate) async fn react(
     if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(char::is_whitespace) {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    member_of(&state.db, id, &person.id).await?;
+    writable_by(&state.db, id, &person.id).await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM message WHERE id = $1 AND conversation_id = $2)")
         .bind(message)
         .bind(id)

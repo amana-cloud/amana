@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus, X } from 'lucide-react';
+import { Archive, MessageSquareText, Paperclip, Reply, Send, Smile, SmilePlus, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -52,6 +52,8 @@ interface Props {
   target?: { id: string } | null;
   /** Opens a message's thread (the conversation only). */
   onOpenThread?: (message: ChatMessage) => void;
+  /** An archived channel: read, not written to; restored from here by those who manage it. */
+  archived?: { onRestore?: () => void };
 }
 
 export function ChatHistory({
@@ -70,6 +72,7 @@ export function ChatHistory({
   thread,
   target,
   onOpenThread,
+  archived,
 }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
@@ -567,226 +570,240 @@ export function ChatHistory({
         {typing.typing.length > 0 &&
           `${typing.typing.map((subject) => person(subject).name).join(', ')} ${typing.typing.length === 1 ? t.typingOne : t.typingMany}`}
       </p>
-      <form
-        className={cx('timu-compose', dropping && 'timu-dropping')}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!sendable) {
-            return;
-          }
-          if (voiceActive) {
-            sendRecording.current?.();
-          } else {
-            submitDraft();
-          }
-        }}
-        onDragOver={(e) => {
-          if (!e.dataTransfer.types.includes('Files')) {
-            return;
-          }
-          e.preventDefault();
-          setDropping(true);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            setDropping(false);
-          }
-        }}
-        onDrop={(e) => {
-          if (!e.dataTransfer.files.length) {
-            return;
-          }
-          e.preventDefault();
-          setDropping(false);
-          attach(e.dataTransfer.files);
-        }}
-      >
-        {dropping && <p className="timu-drop-hint">{t.timuDropFiles}</p>}
-        {tooLong && (
-          <p role="alert" className="text-fg-danger mb-2 text-sm">
-            {t.timuTooLong}
-          </p>
-        )}
-        {tooMany && (
-          <p role="alert" className="text-fg-danger mb-2 text-sm">
-            {t.timuTooManyFiles}
-          </p>
-        )}
-        <div className="timu-compose-box">
-          {!!candidates.length && (
-            <div id={suggestId} role="listbox" aria-label={t.timuMentionSomeone} className="timu-mentions">
-              {candidates.map((p, i) => (
-                <div
-                  key={p.id}
-                  id={`${suggestId}-${i}`}
-                  role="option"
-                  tabIndex={-1}
-                  aria-selected={i === picked}
-                  // Keeps the focus in the text: the click lands, and the typing goes on.
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => choose(p)}
-                  onKeyDown={() => {}}
-                >
-                  <Avatar contact={person(p.id)} size={24} />
-                  <strong>{p.name}</strong>
-                  <small>@{p.username}</small>
-                </div>
-              ))}
-            </div>
-          )}
-          {quote && (
-            <div className="timu-compose-quote">
-              {citation(quote)}
-              <button
-                type="button"
-                className="timu-emoji-trigger"
-                title={t.timuCancelReply}
-                aria-label={t.timuCancelReply}
-                onClick={() => {
-                  setQuote(undefined);
-                  input.current?.focus();
-                }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          )}
-          <PendingFiles
-            files={files}
-            onRemove={(key) => {
-              setFiles((current) => current.filter((f) => f.key !== key));
-              setTooMany(false);
-            }}
-          />
-          <textarea
-            ref={input}
-            rows={1}
-            aria-label={t.timuWrite}
-            placeholder={placeholder}
-            value={body}
-            aria-autocomplete="list"
-            aria-controls={candidates.length ? suggestId : undefined}
-            aria-activedescendant={candidates.length ? `${suggestId}-${picked}` : undefined}
-            onChange={(e) => {
-              typing.change(e.target.value);
-              setBody(e.target.value);
-              follow(e.target);
-            }}
-            onSelect={(e) => follow(e.currentTarget)}
-            onBlur={() => {
-              setSuggest(null);
-              typing.stop();
-            }}
-            onPaste={(e) => {
-              if (!e.clipboardData.files.length) {
-                return;
-              }
-              e.preventDefault();
-              attach(e.clipboardData.files);
-            }}
-            className="timu-input"
-            onKeyDown={(e) => {
-              if (candidates.length) {
-                const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-                if (step) {
-                  e.preventDefault();
-                  setPicked((picked + step + candidates.length) % candidates.length);
-                  return;
-                }
-                if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  choose(candidates[Math.min(picked, candidates.length - 1)]);
-                  return;
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setSuggest(null);
-                  return;
-                }
-              }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          <div className="timu-compose-tools">
-            <div className="flex">
-              <input
-                ref={picker}
-                type="file"
-                multiple
-                hidden
-                onChange={(e) => {
-                  attach(e.currentTarget.files ?? []);
-                  e.currentTarget.value = '';
-                }}
-              />
-              <button
-                type="button"
-                className="timu-emoji-trigger"
-                disabled={files.length >= MAX_ATTACHMENTS}
-                aria-label={t.timuAttach}
-                title={t.timuAttach}
-                onClick={() => picker.current?.click()}
-              >
-                <Paperclip size={18} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="timu-emoji-trigger"
-                aria-label={t.timuEmoji}
-                title={t.timuEmoji}
-                popoverTarget={emojiId}
-              >
-                <Smile size={18} aria-hidden="true" />
-              </button>
-              <VoiceRecorder
-                active={voiceActive}
-                setActive={setVoiceActive}
-                disabled={files.length >= MAX_ATTACHMENTS}
-                attach={attach}
-                sendRef={sendRecording}
-                send={submitDraft}
-                onRecording={setRecording}
-              />
-              <fieldset
-                ref={emojiMenu}
-                id={emojiId}
-                popover="auto"
-                className="timu-emoji-menu"
-                aria-label={t.timuEmoji}
-              >
-                {['🙂', '👍', '❤️', '🎉', '👋', '🙌', '💡', '✅'].map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => {
-                      const field = input.current;
-                      if (!field) {
-                        return;
-                      }
-                      const start = field.selectionStart;
-                      setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
-                      emojiMenu.current?.hidePopover();
-                      field.focus();
-                      requestAnimationFrame(() => field.setSelectionRange(start + emoji.length, start + emoji.length));
-                    }}
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </fieldset>
-            </div>
-            <button type="submit" className="timu-send" aria-label={t.send} disabled={!sendable}>
-              <Send size={14} aria-hidden="true" />
-              <span>{t.send}</span>
+      {archived ? (
+        <div className="timu-archived" role="status">
+          <Archive size={16} aria-hidden="true" />
+          <span>{t.timuArchived}</span>
+          {archived.onRestore && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={archived.onRestore}>
+              {t.timuRestore}
             </button>
-          </div>
+          )}
         </div>
-        <p className="timu-shortcuts">{t.timuKeyboard}</p>
-      </form>
+      ) : (
+        <form
+          className={cx('timu-compose', dropping && 'timu-dropping')}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!sendable) {
+              return;
+            }
+            if (voiceActive) {
+              sendRecording.current?.();
+            } else {
+              submitDraft();
+            }
+          }}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) {
+              return;
+            }
+            e.preventDefault();
+            setDropping(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDropping(false);
+            }
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files.length) {
+              return;
+            }
+            e.preventDefault();
+            setDropping(false);
+            attach(e.dataTransfer.files);
+          }}
+        >
+          {dropping && <p className="timu-drop-hint">{t.timuDropFiles}</p>}
+          {tooLong && (
+            <p role="alert" className="text-fg-danger mb-2 text-sm">
+              {t.timuTooLong}
+            </p>
+          )}
+          {tooMany && (
+            <p role="alert" className="text-fg-danger mb-2 text-sm">
+              {t.timuTooManyFiles}
+            </p>
+          )}
+          <div className="timu-compose-box">
+            {!!candidates.length && (
+              <div id={suggestId} role="listbox" aria-label={t.timuMentionSomeone} className="timu-mentions">
+                {candidates.map((p, i) => (
+                  <div
+                    key={p.id}
+                    id={`${suggestId}-${i}`}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={i === picked}
+                    // Keeps the focus in the text: the click lands, and the typing goes on.
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => choose(p)}
+                    onKeyDown={() => {}}
+                  >
+                    <Avatar contact={person(p.id)} size={24} />
+                    <strong>{p.name}</strong>
+                    <small>@{p.username}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+            {quote && (
+              <div className="timu-compose-quote">
+                {citation(quote)}
+                <button
+                  type="button"
+                  className="timu-emoji-trigger"
+                  title={t.timuCancelReply}
+                  aria-label={t.timuCancelReply}
+                  onClick={() => {
+                    setQuote(undefined);
+                    input.current?.focus();
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            )}
+            <PendingFiles
+              files={files}
+              onRemove={(key) => {
+                setFiles((current) => current.filter((f) => f.key !== key));
+                setTooMany(false);
+              }}
+            />
+            <textarea
+              ref={input}
+              rows={1}
+              aria-label={t.timuWrite}
+              placeholder={placeholder}
+              value={body}
+              aria-autocomplete="list"
+              aria-controls={candidates.length ? suggestId : undefined}
+              aria-activedescendant={candidates.length ? `${suggestId}-${picked}` : undefined}
+              onChange={(e) => {
+                typing.change(e.target.value);
+                setBody(e.target.value);
+                follow(e.target);
+              }}
+              onSelect={(e) => follow(e.currentTarget)}
+              onBlur={() => {
+                setSuggest(null);
+                typing.stop();
+              }}
+              onPaste={(e) => {
+                if (!e.clipboardData.files.length) {
+                  return;
+                }
+                e.preventDefault();
+                attach(e.clipboardData.files);
+              }}
+              className="timu-input"
+              onKeyDown={(e) => {
+                if (candidates.length) {
+                  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+                  if (step) {
+                    e.preventDefault();
+                    setPicked((picked + step + candidates.length) % candidates.length);
+                    return;
+                  }
+                  if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    choose(candidates[Math.min(picked, candidates.length - 1)]);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSuggest(null);
+                    return;
+                  }
+                }
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+            <div className="timu-compose-tools">
+              <div className="flex">
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    attach(e.currentTarget.files ?? []);
+                    e.currentTarget.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  className="timu-emoji-trigger"
+                  disabled={files.length >= MAX_ATTACHMENTS}
+                  aria-label={t.timuAttach}
+                  title={t.timuAttach}
+                  onClick={() => picker.current?.click()}
+                >
+                  <Paperclip size={18} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="timu-emoji-trigger"
+                  aria-label={t.timuEmoji}
+                  title={t.timuEmoji}
+                  popoverTarget={emojiId}
+                >
+                  <Smile size={18} aria-hidden="true" />
+                </button>
+                <VoiceRecorder
+                  active={voiceActive}
+                  setActive={setVoiceActive}
+                  disabled={files.length >= MAX_ATTACHMENTS}
+                  attach={attach}
+                  sendRef={sendRecording}
+                  send={submitDraft}
+                  onRecording={setRecording}
+                />
+                <fieldset
+                  ref={emojiMenu}
+                  id={emojiId}
+                  popover="auto"
+                  className="timu-emoji-menu"
+                  aria-label={t.timuEmoji}
+                >
+                  {['🙂', '👍', '❤️', '🎉', '👋', '🙌', '💡', '✅'].map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => {
+                        const field = input.current;
+                        if (!field) {
+                          return;
+                        }
+                        const start = field.selectionStart;
+                        setBody(body.slice(0, start) + emoji + body.slice(field.selectionEnd));
+                        emojiMenu.current?.hidePopover();
+                        field.focus();
+                        requestAnimationFrame(() =>
+                          field.setSelectionRange(start + emoji.length, start + emoji.length),
+                        );
+                      }}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </fieldset>
+              </div>
+              <button type="submit" className="timu-send" aria-label={t.send} disabled={!sendable}>
+                <Send size={14} aria-hidden="true" />
+                <span>{t.send}</span>
+              </button>
+            </div>
+          </div>
+          <p className="timu-shortcuts">{t.timuKeyboard}</p>
+        </form>
+      )}
     </>
   );
 }

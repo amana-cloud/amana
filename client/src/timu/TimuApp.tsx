@@ -107,6 +107,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   const { t } = useI18n();
   const client = useQueryClient();
   const [channelDialog, setChannelDialog] = useState<'browse' | 'create' | 'edit' | null>(null);
+  /** A channel an administrator manages from the list of them all, not the one open. */
+  const [managed, setManaged] = useState<Conversation | null>(null);
   const path = usePathname();
   const [, , routeId, , threadId] = path.split('/');
   const composing = path === '/chat/new';
@@ -318,10 +320,35 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   }
   function channelChanged(row: Conversation) {
     setChannelDialog(null);
-    select(row);
+    setManaged(null);
+    // An administrator managing a channel they are not in stays where they were.
+    if (row.members.includes(people.data?.id ?? '')) {
+      select(row);
+    }
     void client.invalidateQueries({ queryKey: ['conversations'] });
     void client.invalidateQueries({ queryKey: ['publicChannels'] });
+    void client.invalidateQueries({ queryKey: ['administered'] });
   }
+  /** The person left the channel, or it was deleted: back to the list. */
+  function channelGone() {
+    setChannelDialog(null);
+    setManaged(null);
+    void client.invalidateQueries({ queryKey: ['publicChannels'] });
+    void client.invalidateQueries({ queryKey: ['administered'] });
+    // The list read again first: /chat opens the latest conversation, which must not be this one.
+    void client.invalidateQueries({ queryKey: ['conversations'] }).then(() => navigate('/chat'));
+  }
+  const admin = people.data?.admin ?? false;
+  const manages = (row: Conversation) => admin || row.managers.includes(people.data?.id ?? '');
+  /** What the composer gives way to in an archived channel: restoring it, for those who manage it. */
+  const archivedNotice = (row: Conversation) => ({
+    onRestore: manages(row)
+      ? () =>
+          void source.timu
+            .manageChannel(row.id, { archived: false })
+            .then(() => client.invalidateQueries({ queryKey: ['conversations'] }))
+      : undefined,
+  });
   const channels = rows.filter((row) => row.name);
   const directs = rows.filter((row) => !row.name);
   return (
@@ -458,9 +485,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
             {active && (
               <p>
                 {active.name
-                  ? active.visibility === 'public'
-                    ? t.timuPublic
-                    : t.timuPrivate
+                  ? active.archived
+                    ? t.timuArchivedBadge
+                    : active.description || (active.visibility === 'public' ? t.timuPublic : t.timuPrivate)
                   : isGroup(active)
                     ? t.timuMemberCount(active.members.length)
                     : `@${person(peerId(active)).email}`}
@@ -493,8 +520,12 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
               {active.members.length}
             </button>
           )}
-          {active?.owner_subject && active.owner_subject === people.data?.id && (
-            <IconButton icon={Settings2} label={t.timuSettings} onClick={() => setChannelDialog('edit')} />
+          {active?.name && (
+            <IconButton
+              icon={Settings2}
+              label={manages(active) ? t.timuSettings : t.timuDetails}
+              onClick={() => setChannelDialog('edit')}
+            />
           )}
         </header>
         {connect.isError && connect.variables.id === directId && <p role="alert">{t.timuCallFailed}</p>}
@@ -517,6 +548,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 {...composer(active.id)}
                 members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                 me={self}
+                archived={active.archived ? archivedNotice(active) : undefined}
                 onOpenThread={(message) => {
                   setThread(message.id);
                   setMembersOpen(false);
@@ -544,6 +576,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                   {...composer(`${active.id}:${thread}`)}
                   members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                   me={self}
+                  archived={active.archived ? archivedNotice(active) : undefined}
                 />
               </aside>
             )}
@@ -697,19 +730,34 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
       {channelDialog === 'browse' && (
         <BrowseChannels
           api={source.timu}
+          admin={admin}
+          onManage={(row) => {
+            setManaged(row);
+            setChannelDialog('edit');
+          }}
           onOpen={channelChanged}
           onCreate={() => setChannelDialog('create')}
           onClose={() => setChannelDialog(null)}
         />
       )}
-      {(channelDialog === 'create' || (channelDialog === 'edit' && active)) && (
+      {(channelDialog === 'create' || (channelDialog === 'edit' && (managed ?? active))) && (
         <ChannelSettings
           api={source.timu}
-          channel={channelDialog === 'edit' ? (active ?? undefined) : undefined}
+          channel={channelDialog === 'edit' ? (managed ?? active ?? undefined) : undefined}
           colleagues={people.data?.colleagues ?? []}
           person={person}
+          me={people.data?.id}
+          admin={admin}
           onOpen={channelChanged}
-          onClose={() => setChannelDialog(null)}
+          onChanged={(row) => {
+            setManaged((was) => was && row);
+            void client.invalidateQueries({ queryKey: ['conversations'] });
+          }}
+          onGone={channelGone}
+          onClose={() => {
+            setChannelDialog(null);
+            setManaged(null);
+          }}
         />
       )}
     </main>

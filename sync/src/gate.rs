@@ -138,6 +138,8 @@ impl Gate {
                 "email": mailbox_name(&me.username).map(|local| format!("{local}@{}", self.domain)),
                 "firstName": me.first_name,
                 "lastName": me.last_name,
+                // Administers the organization: Timu lets them manage every channel.
+                "admin": claims.roles.iter().any(|role| role == crate::api::ADMIN_ROLE),
                 "colleagues": colleagues.iter().map(|u| json!({
                     "id": u.id,
                     "username": u.username,

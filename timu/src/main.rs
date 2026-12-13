@@ -14,7 +14,7 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts};
 use axum::http::{StatusCode, header, request::Parts};
 use axum::{
     Json, Router,
-    routing::{get, patch, post},
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -37,6 +37,9 @@ struct Person {
     id: String,
     #[serde(default, skip_serializing)]
     colleagues: Vec<Colleague>,
+    /// Administers the organization (sync's /api/me): manages every channel.
+    #[serde(default)]
+    admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -110,7 +113,12 @@ fn router(
         .route("/timu/conversations", get(conversations::list).post(conversations::open))
         .route("/timu/conversations/public", get(conversations::discover))
         .route("/timu/conversations/{id}/join", post(conversations::join))
-        .route("/timu/conversations/{id}", patch(conversations::manage))
+        .route(
+            "/timu/conversations/{id}",
+            get(conversations::show).patch(conversations::manage).delete(conversations::delete),
+        )
+        .route("/timu/conversations/{id}/leave", post(conversations::leave))
+        .route("/timu/admin/channels", get(conversations::administered))
         .route("/timu/conversations/{id}/messages", get(messages::history).post(messages::send))
         .route("/timu/conversations/{id}/read", post(messages::read))
         .route("/timu/conversations/{id}/messages/{root}/replies", get(messages::replies))
@@ -204,7 +212,7 @@ mod tests {
         assert_eq!(call("/timu/health", None).await.unwrap().status(), StatusCode::OK);
         let response = call("/timu/me", Some("Bearer active")).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(&to_bytes(response.into_body(), 100).await.unwrap()[..], br#"{"id":"u1"}"#);
+        assert_eq!(&to_bytes(response.into_body(), 100).await.unwrap()[..], br#"{"id":"u1","admin":false}"#);
         for (token, status) in [
             (None, StatusCode::UNAUTHORIZED),
             (Some("Bearer invalid"), StatusCode::UNAUTHORIZED),

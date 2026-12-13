@@ -1,17 +1,21 @@
 # Timu HTTP API
 
 The client routes use the Amana bearer token. Health is public and the LiveKit webhook authenticates with its own signature.
-`GET /timu/me` returns the signed-in user's ID.
+`GET /timu/me` returns the signed-in user's ID, and `admin` when they administer the organization.
 
 | Method and path | Request or result |
 | --- | --- |
 | POST /timu/conversations | `{"kind":"direct","members":["user-id"]}` opens a private conversation. Returns 201 on creation or 200 when the same people already share one. |
-| POST /timu/conversations | `{"kind":"channel","name":"Support","visibility":"private","members":["user-id"]}` creates a named channel and returns 201. |
+| POST /timu/conversations | `{"kind":"channel","name":"Support","description":"…","visibility":"private","members":["user-id"]}` creates a named channel, its creator its manager, and returns 201. |
 | GET /timu/search?q=texte | Searches the text of messages and replies in conversations the caller belongs to. Matches a literal substring regardless of case. Each result includes the conversation, message and parent IDs, author, timestamp and an excerpt. Returns up to 25 matches newest first. Pass the last message ID as `before` for the next page. |
-| GET /timu/conversations | Lists the caller's conversations with their IDs, names and members. |
-| GET /timu/conversations/public | Lists public channels the caller can join, with ID and name. |
+| GET /timu/conversations | Lists the caller's conversations with their IDs, names, `description`, `archived`, members and `managers`. |
+| GET /timu/conversations/public | Lists public channels the caller can join, not archived, with ID, name and description. |
+| GET /timu/admin/channels | Every channel, private ones included, for the organization's administrators (403 to others): ID, name, description, visibility, `archived`, `member_count`, and whether the caller is a `member`. |
+| GET /timu/conversations/{id} | One conversation, as listed above, to its members; a channel to the organization's administrators too. |
 | POST /timu/conversations/{id}/join | Join a public channel. Repeated joins return the same membership. |
-| PATCH /timu/conversations/{id} | The creator can change `visibility` and add colleagues with `add_members`. Both fields are optional. |
+| PATCH /timu/conversations/{id} | A channel's managers, and the organization's administrators (members or not), change `name`, `description` and `visibility`, add colleagues with `add_members`, take people out with `remove_members`, name managers among the members with `add_managers` and `remove_managers`, and archive it or bring it back with `archived`. Every field is optional. An archived channel answers 409 to any other change until `"archived":false` brings it back. A direct conversation is managed by nobody. |
+| POST /timu/conversations/{id}/leave | A member leaves a channel: 204. A direct conversation is not left: 400. |
+| DELETE /timu/conversations/{id} | An administrator of the organization deletes a channel, with its messages, reactions, notifications and files: 204. 403 to anyone else. |
 | POST /timu/conversations/{id}/messages | Send UTF-8 text with `{"body":"Salut Léa"}`. Add `"parent_id":"019ac8cc-7467-7de1-87e3-f137ebdf0c64"` to post in that message’s thread. Use `reply_to_id` to quote a message in the current conversation or thread. The response includes the original author and excerpt in `quote`. Add `"attachments":["…"]` to carry files sent with the route below; the text may then be empty. Returns the stored message with status 201. |
 | POST /timu/conversations/{id}/attachments?name=devis.pdf | Sends a file to the conversation: the request's body, of its `Content-Type`. Returns `{"id","name","content_type","size"}` with status 201, 413 over 25 MB, 422 when the antivirus finds a threat. |
 | GET /timu/conversations/{id}/attachments/{attachment} | A file of the conversation, to its members. PNG, JPEG, GIF and WebP images are served to be shown, other files to be downloaded, none of them run on the page's origin. |
@@ -53,6 +57,8 @@ alone until a message carries it, and is removed after a day if none does. Messa
 `attachments`.
 
 Messages are limited to 16 KiB of UTF-8 text. Only members can read or post in a conversation.
+An archived channel is read only: sending a message, a reaction, a file or typing answers 409.
+Someone taken out of a conversation, or who leaves it, hears a `conversation` event of it once.
 Channels default to `private`. A `public` channel is discoverable by anyone signed in to the organization.
 Joining grants access to the full history. Making a channel private keeps its current members.
 Channels created before visibility settings stay private and have no recorded creator.

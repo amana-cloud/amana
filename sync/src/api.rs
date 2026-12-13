@@ -72,7 +72,7 @@ use crate::relay::{Relay, relayed};
 
 /// Realm role that administers the organization. Fixed: the web app checks the same name to show
 /// the administration, so the two cannot be configured apart.
-const ADMIN_ROLE: &str = "amana-admin";
+pub(crate) const ADMIN_ROLE: &str = "amana-admin";
 
 /// Request bodies are small JSON objects.
 const MAX_BODY: usize = 64 * 1024;
@@ -1771,6 +1771,7 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(me["id"], "u2");
         assert_eq!((&me["username"], &me["email"]), (&json!("moi"), &json!("moi@amana.test")));
+        assert_eq!(me["admin"], false);
         assert_eq!(
             me["colleagues"],
             json!([{ "id": "u1", "username": "camille", "firstName": null, "lastName": null, "hasPhoto": false }])
@@ -1778,6 +1779,8 @@ mod tests {
         assert_eq!(call(Method::PUT, "/api/me/delegates", json!({ "delegates": [{ "id": "u1" }] })).0, 204);
         assert_eq!(call(Method::POST, "/api/me", Value::Null).0, 405);
         assert_eq!(setup.api.respond(&Method::GET, "/api/me", None, b"", NOW).0, 401);
+        let admin = bearer(&setup.signer, &["amana-admin"]);
+        assert_eq!(setup.api.respond(&Method::GET, "/api/me", Some(&admin), b"", NOW).1["admin"], true);
         assert_eq!(setup.changes(), ["delegates u2 =u1"]);
     }
 
