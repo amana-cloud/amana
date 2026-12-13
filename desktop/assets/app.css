@@ -627,6 +627,15 @@ body {
   text-decoration: underline;
 }
 
+/* One of the organization's own emojis, as large as the text around it. */
+.custom-emoji {
+  display: inline-block;
+  width: 1.3em;
+  height: 1.3em;
+  vertical-align: -0.3em;
+  object-fit: contain;
+}
+
 .mention {
   padding: 0 var(--base-size-2);
   border-radius: 4px;

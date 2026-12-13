@@ -110,6 +110,27 @@ impl Server {
         read(response)
     }
 
+    /// A file the server keeps, an image for instance: its type, as the
+    /// server says it, and its bytes, at most `limit` of them.
+    pub fn get_bytes(&self, path: &str, token: &str, limit: u64) -> Result<(String, Vec<u8>)> {
+        let mut response = self
+            .agent
+            .get(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16())?;
+        let content_type =
+            response.headers().get("content-type").and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(limit)
+            .read_to_vec()
+            .map_err(|error| Error::Network(error.to_string()))?;
+        Ok((content_type, bytes))
+    }
+
     /// A call whose answer has no body to read.
     pub fn post_empty<B: Serialize>(&self, path: &str, token: &str, body: &B) -> Result<()> {
         let response = self

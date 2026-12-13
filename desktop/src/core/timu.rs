@@ -118,6 +118,20 @@ pub struct Unread {
     pub mentions: u32,
 }
 
+/// One of the organization's own emojis, written `:name:`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CustomEmoji {
+    pub name: String,
+    /// Who added it.
+    pub uploader_subject: String,
+}
+
+/// The largest image Timu takes for an emoji, in bytes.
+pub const MAX_EMOJI_SIZE: u64 = 128 * 1024;
+
+/// The image types Timu takes for an emoji.
+pub const EMOJI_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
 /// Someone of the organization, as the directory lists them.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Person {
@@ -386,6 +400,24 @@ impl Timu {
     /// The conversations with unread messages.
     pub fn unread(&self, token: &str) -> Result<Vec<Unread>> {
         self.server.get("/timu/unread", Some(token))
+    }
+
+    /// The organization's own emojis, by name.
+    pub fn custom_emoji(&self, token: &str) -> Result<Vec<CustomEmoji>> {
+        self.server.get("/timu/emoji", Some(token))
+    }
+
+    /// An emoji's image: its type and its bytes, one of the types Timu takes.
+    pub fn emoji_image(&self, token: &str, name: &str) -> Result<(String, Vec<u8>)> {
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_+-".contains(c)) {
+            return Err(Error::Decode(format!("not an emoji's name: {name:?}")));
+        }
+        let (content_type, bytes) = self.server.get_bytes(&format!("/timu/emoji/{name}"), token, MAX_EMOJI_SIZE)?;
+        let content_type = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        if !EMOJI_TYPES.contains(&content_type.as_str()) {
+            return Err(Error::Decode(format!("not an emoji's image: {content_type}")));
+        }
+        Ok((content_type, bytes))
     }
 
     /// The person's changes as they happen; see [`super::events::read`].

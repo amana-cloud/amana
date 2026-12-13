@@ -11,7 +11,7 @@ use super::avatar::Avatar;
 use super::composer::Quoted;
 use super::i18n::{Date, Lang, Texts};
 use super::icons::{Icon, Svg};
-use super::markup::Body;
+use super::markup::{Body, EmojiText};
 
 /// How long after a person's message the next one they send stays in its group.
 const GROUP_MS: i64 = 5 * 60_000;
@@ -212,7 +212,7 @@ fn MessageRow(
                                             "data-mine": reaction.subjects.contains(&me),
                                             title: "{said}",
                                             "aria-label": "{said}",
-                                            span { "aria-hidden": "true", {reaction.emoji.clone()} }
+                                            span { "aria-hidden": "true", EmojiText { emoji: reaction.emoji.clone() } }
                                             span { "aria-hidden": "true", {reaction.subjects.len().to_string()} }
                                         }
                                     }

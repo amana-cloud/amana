@@ -209,6 +209,9 @@ mod tests {
         }
     }
 
+    /// A red square of 4 by 4, in PNG.
+    const SHIPIT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg==";
+
     /// A Timu without a server: Camille, a public channel with Hugo of 60 messages, a direct
     /// conversation with him, empty, and a group with Hugo and Inès.
     #[derive(Default)]
@@ -322,6 +325,16 @@ mod tests {
                 });
             }
             Ok(())
+        }
+
+        /// One: :shipit:, a red square.
+        fn custom_emoji(&self) -> Result<Vec<String>, ChatFailure> {
+            Ok(vec!["shipit".into()])
+        }
+
+        fn emoji_image(&self, name: &str) -> Result<String, ChatFailure> {
+            assert_eq!(name, "shipit");
+            Ok(SHIPIT.into())
         }
 
         fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {
@@ -1249,5 +1262,23 @@ mod tests {
         assert_eq!(app.text(&format!("{last} s")).unwrap(), "vendredi");
         assert_eq!(app.text(&format!("{last} .blockquote")).unwrap(), "cité");
         assert!(!app.text(last).unwrap().contains("**"), "no mark is shown");
+    }
+
+    #[test]
+    fn shows_the_organization_s_emojis_in_messages_and_reactions() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut reacted = said("m61", "u2", NOON + 3 * DAY, "On livre :shipit: ou :inconnu: ?");
+        reacted.reactions = vec![Reaction { emoji: ":shipit:".into(), subjects: vec!["u1".into()] }];
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), reacted));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let message = r#"[data-message="m61"]"#;
+        assert!(app.wait_until(|app| app.exists(&format!("{message} .message-body .custom-emoji"))), "drawn");
+        let image = format!("{message} .message-body .custom-emoji");
+        assert_eq!(app.attr(&image, "alt").unwrap().as_deref(), Some(":shipit:"));
+        assert_eq!(app.attr(&image, "src").unwrap().as_deref(), Some(SHIPIT));
+        assert_eq!(app.count(&format!("{message} .message-body .custom-emoji")), 1, "an unknown name stays text");
+        assert!(app.text(&format!("{message} .message-body")).unwrap().contains(":inconnu:"));
+        assert!(app.exists(&format!("{message} .reaction .custom-emoji")), "as a reaction too");
     }
 }

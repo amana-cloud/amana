@@ -1,10 +1,34 @@
 //! A message's text with its formatting (`core::markup`), drawn as elements,
-//! never as HTML: the people it names stand out in its plain pieces, and its
-//! links open in the system's browser.
+//! never as HTML: the people it names stand out in its plain pieces, its
+//! links open in the system's browser, and the organization's own emojis
+//! show as their images.
+
+use std::collections::HashMap;
 
 use amana_desktop::core::markup::{Block, Inline, parse};
 use amana_desktop::core::timu::{Part, People};
 use dioxus::prelude::*;
+
+/// The organization's own emojis: each name with its image, once read, as a
+/// `data:` address. Given by the Timu screen to what it shows.
+#[derive(Clone, Copy, PartialEq)]
+pub struct CustomEmojis(pub Signal<HashMap<String, String>>);
+
+/// An emoji as text shows it: Unicode's as it is, the organization's
+/// `:name:` as its image, or as its name while there is none.
+#[component]
+pub fn EmojiText(emoji: String) -> Element {
+    let image = try_use_context::<CustomEmojis>().and_then(|CustomEmojis(images)| {
+        let name = emoji.strip_prefix(':')?.strip_suffix(':')?;
+        images.read().get(name).cloned()
+    });
+    match image {
+        Some(src) => rsx! {
+            img { class: "custom-emoji", src, alt: "{emoji}", title: "{emoji}" }
+        },
+        None => rsx! { "{emoji}" },
+    }
+}
 
 /// Who reads the text: the person, and the people it may name.
 #[derive(Clone, PartialEq)]
@@ -91,8 +115,7 @@ fn Inlines(items: Vec<Inline>, readers: Readers) -> Element {
                         {text}
                     }
                 },
-                // The organization's emojis, as their names until the app reads them.
-                Inline::Custom(name) => rsx! { ":{name}:" },
+                Inline::Custom(name) => rsx! { EmojiText { emoji: format!(":{name}:") } },
             }
         }
     }

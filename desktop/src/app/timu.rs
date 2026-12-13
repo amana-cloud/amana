@@ -21,6 +21,7 @@ use super::files::Picker;
 use super::i18n::{Lang, Texts};
 use super::icons::Svg;
 use super::live::{self, Change};
+use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
 use super::thread::Messages;
 
@@ -115,6 +116,40 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // The organization's own emojis, each with its image once read, for
+    // everything shown below.
+    let mut emoji_images = use_signal(HashMap::<String, String>::new);
+    use_context_provider(|| CustomEmojis(emoji_images));
+    let refresh_emoji = use_callback({
+        let chat = chat.clone();
+        move |()| {
+            let chat = chat.clone();
+            spawn(async move {
+                let listing = chat.clone();
+                let names = match off_thread(move || listing.custom_emoji()).await {
+                    Ok(names) => names,
+                    Err(ChatFailure::SessionOver) => return on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => return,
+                };
+                emoji_images.write().retain(|name, _| names.contains(name));
+                // Only the images not read yet: an emoji keeps its image.
+                let new: Vec<String> =
+                    names.into_iter().filter(|name| !emoji_images.peek().contains_key(name)).collect();
+                for name in new {
+                    let (chat, asked) = (chat.clone(), name.clone());
+                    match off_thread(move || chat.emoji_image(&asked)).await {
+                        Ok(image) => {
+                            emoji_images.write().insert(name, image);
+                        }
+                        Err(ChatFailure::SessionOver) => return on_session_over.call(()),
+                        // Shown by its name meanwhile; read again with the list.
+                        Err(ChatFailure::Unavailable) => {}
+                    }
+                }
+            });
+        }
+    });
+
     let open = use_callback({
         let chat = chat.clone();
         move |()| {
@@ -125,6 +160,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                     Ok(it) => {
                         opened.set(Load::Ready(it));
                         refresh_unread.call(());
+                        refresh_emoji.call(());
                     }
                     Err(ChatFailure::SessionOver) => on_session_over.call(()),
                     Err(ChatFailure::Unavailable) => opened.set(Load::Failed),
@@ -246,6 +282,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         Change::Event(Event::Resync) => {
             refresh_list.call(());
             refresh_unread.call(());
+            refresh_emoji.call(());
             if let Some(conversation) = selected() {
                 refresh_thread.call(conversation);
             }
@@ -254,6 +291,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         Change::Fallback => {
             refresh_list.call(());
             refresh_unread.call(());
+            refresh_emoji.call(());
         }
         Change::SessionOver => on_session_over.call(()),
     });

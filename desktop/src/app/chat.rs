@@ -11,6 +11,8 @@ use amana_desktop::core::session::Session;
 use amana_desktop::core::timu::{
     Attachment, Conversation, MAX_FILE_SIZE, Message, NewMessage, Page, People, Timu, Unread,
 };
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 
 /// Why Timu could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,11 @@ pub trait Chat: Send + Sync + 'static {
     /// Returns when the stream ends, as the server ends it every few minutes,
     /// or when `on_event` returns false.
     fn listen(&self, on_event: &mut dyn FnMut(Event) -> bool) -> Result<(), ChatFailure>;
+    /// The names of the organization's own emojis.
+    fn custom_emoji(&self) -> Result<Vec<String>, ChatFailure>;
+    /// An emoji's image, as an address the screen shows without fetching
+    /// anything: a `data:` one.
+    fn emoji_image(&self, name: &str) -> Result<String, ChatFailure>;
     /// The newest messages of a conversation, or those before `before`.
     fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure>;
     /// Sends a message to the conversation; the message as Timu kept it.
@@ -117,6 +124,16 @@ impl Chat for Live {
             log::info!("Timu: the event stream broke: {error}");
             ChatFailure::Unavailable
         })
+    }
+
+    fn custom_emoji(&self) -> Result<Vec<String>, ChatFailure> {
+        let emojis = self.session.call(|token| self.timu.custom_emoji(token)).map_err(failed)?;
+        Ok(emojis.into_iter().map(|emoji| emoji.name).collect())
+    }
+
+    fn emoji_image(&self, name: &str) -> Result<String, ChatFailure> {
+        let (content_type, bytes) = self.session.call(|token| self.timu.emoji_image(token, name)).map_err(failed)?;
+        Ok(format!("data:{content_type};base64,{}", STANDARD.encode(bytes)))
     }
 
     fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {

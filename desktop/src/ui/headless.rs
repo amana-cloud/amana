@@ -16,10 +16,30 @@ use blitz_traits::events::{
     BlitzDataTransfer, BlitzDragEvent, BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState,
     MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
 };
+use blitz_traits::net::{NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use dioxus::prelude::VirtualDom;
 use dioxus_native_dom::DioxusDocument;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
+
+/// Images given as `data:` addresses, read as the window reads them with
+/// Dioxus Native's `data-uri`; nothing else is fetched.
+struct DataUris;
+
+impl NetProvider for DataUris {
+    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+        use base64::Engine;
+        let url = request.url.as_str().to_owned();
+        let decoded = url
+            .strip_prefix("data:")
+            .and_then(|rest| rest.split_once(";base64,"))
+            .and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok());
+        match decoded {
+            Some(bytes) => handler.bytes(url, bytes.into()),
+            None => handler.error(url, "not a data: address in base64".into()),
+        }
+    }
+}
 
 pub struct Headless {
     doc: DioxusDocument,
@@ -38,6 +58,7 @@ impl Headless {
             DocumentConfig {
                 viewport: Some(Viewport::new(width, height, scale, ColorScheme::Light)),
                 font_ctx: Some(fonts),
+                net_provider: Some(Arc::new(DataUris)),
                 ..Default::default()
             },
         );
