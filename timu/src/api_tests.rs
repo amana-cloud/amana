@@ -563,6 +563,14 @@ async fn conversations_are_private_to_their_members() {
     let reopen = json!({"archived":false,"name":"Produit 2"});
     let (_, reopened) = request(&app, "PATCH", &team_path, "alice", reopen).await;
     assert_eq!((&reopened["archived"], &reopened["name"]), (&json!(false), &json!("Produit 2")));
+    // An announcement channel: its managers post, the others answer in threads.
+    let (_, announced) = request(&app, "PATCH", &team_path, "alice", json!({"posting":"managers"})).await;
+    assert_eq!(announced["posting"], "managers");
+    let hello = json!({"body":"Bonjour"});
+    assert_eq!(request(&app, "POST", &team_messages, "paul", hello.clone()).await.0, StatusCode::FORBIDDEN);
+    let question = json!({"body":"Une question","parent_id":said["id"]});
+    assert_eq!(request(&app, "POST", &team_messages, "paul", question).await.0, StatusCode::CREATED);
+    assert_eq!(request(&app, "POST", &team_messages, "lea", hello).await.0, StatusCode::CREATED);
     // Paul leaves it; nobody leaves a direct conversation.
     assert_eq!(
         request(&app, "POST", &format!("{team_path}/leave"), "paul", Value::Null).await.0,

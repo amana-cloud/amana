@@ -136,6 +136,14 @@ export function ChannelDetails({
             );
           })}
         </View>
+        {editable && (
+          <Action
+            label={channel.posting === 'managers' ? t.channelPostingEveryone : t.channelPostingManagers}
+            icon="volume-2"
+            disabled={busy}
+            onPress={() => void apply({ posting: channel.posting === 'managers' ? 'everyone' : 'managers' })}
+          />
+        )}
         {manages && (
           <Action
             label={channel.archived ? t.channelRestore : t.channelArchive}

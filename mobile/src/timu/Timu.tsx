@@ -195,6 +195,7 @@ function Chat({ source }: { source: TimuSource }) {
               owner_subject: null,
               description: '',
               archived: false,
+              posting: 'everyone' as const,
               members: [source.me, ring.caller],
               managers: [],
             };

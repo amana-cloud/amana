@@ -4,7 +4,7 @@
 
 use uuid::Uuid;
 
-use crate::conversations::{Kind, Visibility};
+use crate::conversations::{Kind, Posting, Visibility};
 
 /// The direct conversation already open between exactly these people, if any: the first of
 /// them, should there be more. `people` is sorted; so is each candidate's members.
@@ -42,6 +42,12 @@ pub(crate) fn may_delete(kind: Kind, standing: Standing) -> bool {
 /// A member leaves a channel; a direct conversation is left only by everyone in it, never.
 pub(crate) fn may_leave(kind: Kind) -> bool {
     kind == Kind::Channel
+}
+
+/// Who posts in a channel: anyone where everyone may, its managers and the organization's
+/// administrators where only managers may; any member answers in a thread.
+pub(crate) fn may_post(posting: Posting, in_thread: bool, standing: Standing) -> bool {
+    posting == Posting::Everyone || in_thread || standing.manager || standing.admin
 }
 
 /// An archived channel is read, not written to: no message, reaction or file, until it is brought
@@ -174,6 +180,16 @@ mod tests {
         // Deleting is the administrators' alone.
         assert!(may_delete(Kind::Channel, admin) && !may_delete(Kind::Channel, manager));
         assert!(!may_delete(Kind::Direct, admin));
+    }
+
+    #[test]
+    fn in_an_announcement_channel_managers_post_and_members_answer_in_threads() {
+        let (member, manager) = (Standing::default(), Standing { manager: true, admin: false });
+        let admin = Standing { manager: false, admin: true };
+        assert!(may_post(Posting::Everyone, false, member));
+        assert!(!may_post(Posting::Managers, false, member));
+        assert!(may_post(Posting::Managers, true, member));
+        assert!(may_post(Posting::Managers, false, manager) && may_post(Posting::Managers, false, admin));
     }
 
     #[test]

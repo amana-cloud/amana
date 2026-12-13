@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
-use crate::conversations::{Page, Visibility, member_of, writable_by};
+use crate::conversations::{Page, Visibility, may_post_in, member_of, writable_by};
 use crate::domain::{self, File, Waiting};
 use crate::error::Error;
 use crate::events::{self, Event};
@@ -46,7 +46,7 @@ pub(crate) async fn send(
         return Err(StatusCode::BAD_REQUEST.into());
     }
     let mut tx = state.db.begin().await?;
-    let kind = writable_by(&mut *tx, id, &person.id).await?;
+    let kind = may_post_in(&mut tx, id, &person, input.parent_id.is_some()).await?;
     // The files it carries: in this conversation, and the author's own, not sent yet.
     let files: Vec<(String, bool)> = sqlx::query_as(
         "SELECT uploader_subject, message_id IS NOT NULL FROM attachment

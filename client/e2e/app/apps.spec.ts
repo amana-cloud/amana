@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { loadProduct, publicChannel, setVisibility, timu, unique } from '../fixtures/timu';
+import { idOf, loadProduct, publicChannel, setVisibility, timu, unique } from '../fixtures/timu';
 import { test as base, expect, Mailbox } from './signed-in';
 
 /**
@@ -445,6 +445,32 @@ test('a Timu channel is described, gets a second manager, is archived, brought b
     .click();
   await expect(page.getByRole('heading', { name: salle, level: 2 })).toHaveCount(0);
   await expect(page.getByRole('link', { name: new RegExp(salle) })).toHaveCount(0);
+});
+
+test('in an announcement channel, its manager posts and the others answer in threads', async ({ mailbox, page }) => {
+  const annonces = unique('Annonces');
+  const me = await idOf(mailbox.person.username);
+  const channel = await timu('hugo', '/conversations', {
+    kind: 'channel',
+    name: annonces,
+    posting: 'managers',
+    members: [me],
+  });
+  await timu('hugo', `/conversations/${channel.id}/messages`, { body: 'La réunion passe à jeudi.' });
+  await page.goto(`/chat/${channel.id}`);
+  await expect(page.getByRole('heading', { name: annonces, level: 2 })).toBeVisible();
+  await expect(
+    page.getByText('Seuls les gestionnaires publient ici. Répondez à une annonce dans son fil.'),
+  ).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Écrire un message…' })).toHaveCount(0);
+  const history = page.getByRole('list', { name: 'Historique de la discussion' }).first();
+  const notice = history.getByRole('listitem').filter({ hasText: 'La réunion passe à jeudi.' });
+  await notice.hover();
+  await notice.getByRole('button', { name: 'Démarrer un fil' }).click();
+  const thread = page.getByRole('complementary', { name: 'Fil' });
+  await thread.getByRole('textbox', { name: 'Écrire un message…' }).fill('À quelle heure ?');
+  await thread.getByRole('textbox', { name: 'Écrire un message…' }).press('Enter');
+  await expect(thread.getByText('À quelle heure ?')).toBeVisible();
 });
 
 test('the bell gathers a Timu mention, opens it, and @ names a member as you type', async ({
