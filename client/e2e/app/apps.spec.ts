@@ -500,7 +500,7 @@ test('a Timu channel is muted, and notifications are paused for a while', async 
   const calme = unique('Calme');
   const channel = await timu(mailbox.person.username, '/conversations', { kind: 'channel', name: calme });
   await page.goto(`/chat/${channel.id}`);
-  await page.getByRole('button', { name: `Notifications de ${calme}` }).click();
+  await page.getByRole('button', { name: 'Préférences de notification' }).click();
   const dialog = page.getByRole('dialog', { name: `Notifications de ${calme}` });
   await expect(dialog.getByRole('radio', { name: /Mentions et réponses/ })).toBeChecked();
   await dialog.getByRole('checkbox', { name: /Mettre en sourdine/ }).check();

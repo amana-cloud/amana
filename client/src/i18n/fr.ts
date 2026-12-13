@@ -544,6 +544,7 @@ export const fr = {
   timuEditHint: 'Entrée pour enregistrer, Échap pour annuler',
   timuEditFailed: 'Le message n’a pas pu être modifié.',
   timuNotifyFor: (name: string) => `Notifications de ${name}`,
+  timuNotifyPreferences: 'Préférences de notification',
   timuNotifyAll: 'Tous les nouveaux messages',
   timuNotifyAllHint: 'Chaque message vous est signalé.',
   timuNotifyMentions: 'Mentions et réponses',

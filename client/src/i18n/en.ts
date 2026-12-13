@@ -514,6 +514,7 @@ export const en: Messages = {
   timuEditHint: 'Enter to save, Escape to cancel',
   timuEditFailed: 'The message could not be changed.',
   timuNotifyFor: (name) => `Notifications for ${name}`,
+  timuNotifyPreferences: 'Notification preferences',
   timuNotifyAll: 'All new messages',
   timuNotifyAllHint: 'You hear of every message.',
   timuNotifyMentions: 'Mentions and replies',

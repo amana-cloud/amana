@@ -138,6 +138,8 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
     if (!offersTimu) {
       return;
     }
+    // Not to be disturbed, read at once: the center may open before Timu's activity comes.
+    readQuiet();
     let cancelled = false;
     let requestId = 0;
     const refreshCalls = async () => {

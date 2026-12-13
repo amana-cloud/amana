@@ -318,6 +318,7 @@ export const en: Messages = {
   messageDeletedQuote: 'Deleted message',
   messageActionsHint: 'Long press to edit or delete it',
   notifyFor: (name) => `Notifications for ${name}`,
+  notifyPreferences: 'Notification preferences',
   notifyAll: 'All new messages',
   notifyAllHint: 'You hear of every message.',
   notifyMentions: 'Mentions and replies',

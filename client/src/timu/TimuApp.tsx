@@ -543,7 +543,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           {active && (
             <IconButton
               icon={active.muted || active.notify === 'none' ? BellOff : Bell}
-              label={t.timuNotifyFor(title(active))}
+              label={t.timuNotifyPreferences}
               onClick={() => setHearing(true)}
             />
           )}

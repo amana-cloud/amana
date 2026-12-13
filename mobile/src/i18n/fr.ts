@@ -338,6 +338,7 @@ export const fr = {
   messageDeletedQuote: 'Message supprimé',
   messageActionsHint: 'Appui long pour le modifier ou le supprimer',
   notifyFor: (name: string) => `Notifications de ${name}`,
+  notifyPreferences: 'Préférences de notification',
   notifyAll: 'Tous les nouveaux messages',
   notifyAllHint: 'Chaque message vous est signalé.',
   notifyMentions: 'Mentions et réponses',

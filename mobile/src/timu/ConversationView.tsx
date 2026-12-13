@@ -348,7 +348,7 @@ export function ConversationView({
           )}
         </View>
         <IconButton
-          label={t.notifyFor(title)}
+          label={t.notifyPreferences}
           icon={conversation.muted || conversation.notify === 'none' ? 'bell-off' : 'bell'}
           color={c.ink}
           onPress={() => setHearing(true)}
