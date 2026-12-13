@@ -19,6 +19,14 @@ export interface DeviceCalls {
   query(body: unknown): Promise<unknown>;
   claim(body: unknown): Promise<unknown>;
   send(type: string, txn: string, body: unknown): Promise<unknown>;
+  signatures(body: unknown): Promise<unknown>;
+}
+
+/** The private keys of the account's identity, each seed in unpadded base64. */
+export interface PrivateKeys {
+  master: string;
+  self_signing: string;
+  user_signing: string;
 }
 
 /**
@@ -45,6 +53,8 @@ export async function deviceKeys(subject: string, id: string, userId: string) {
         reply = await calls.claim(body);
       } else if (request.type === RequestType.ToDevice && calls.send && 'event_type' in request) {
         reply = await calls.send(request.event_type, request.txn_id, body);
+      } else if (request.type === RequestType.SignatureUpload && calls.signatures) {
+        reply = await calls.signatures(body);
       } else {
         continue;
       }
@@ -69,9 +79,50 @@ export async function deviceKeys(subject: string, id: string, userId: string) {
         new Set(sync.device_unused_fallback_key_types ?? []),
       );
     },
-    /** Sends what the SDK asks for: keys to publish, devices to ask for, keys to claim, messages. */
+    /** Sends what the SDK asks for: keys to publish, devices to ask for, keys to claim, messages, signatures. */
     send: (calls: DeviceCalls) =>
-      answer(calls, [RequestType.KeysUpload, RequestType.KeysQuery, RequestType.KeysClaim, RequestType.ToDevice]),
+      answer(calls, [
+        RequestType.KeysUpload,
+        RequestType.KeysQuery,
+        RequestType.KeysClaim,
+        RequestType.ToDevice,
+        RequestType.SignatureUpload,
+      ]),
+    /** The public master key of the account's identity this browser holds the private keys of, if any. */
+    async ownMaster(): Promise<string | null> {
+      const status = await machine.crossSigningStatus();
+      if (!status.hasMaster) {
+        return null;
+      }
+      const identity = await machine.getIdentity(new UserId(userId));
+      const master = identity && 'masterKey' in identity ? JSON.parse(identity.masterKey) : null;
+      const [key] = Object.values((master?.keys ?? {}) as Record<string, string>);
+      return key ?? null;
+    },
+    /**
+     * Makes the account's identity, its three keys, signs this browser with it, and publishes both:
+     * first the keys, then the signatures.
+     */
+    async createIdentity(
+      calls: Pick<DeviceCalls, 'upload' | 'signatures'> & { signingKeys(body: unknown): Promise<unknown> },
+    ) {
+      const requests = await machine.bootstrapCrossSigning(true);
+      const upload = requests.uploadKeysRequest;
+      if (upload) {
+        const reply = await calls.upload(JSON.parse(upload.body));
+        await machine.markRequestAsSent(upload.id, upload.type, JSON.stringify(reply));
+      }
+      await calls.signingKeys(JSON.parse(requests.uploadSigningKeysRequest.body));
+      await calls.signatures(JSON.parse(requests.uploadSignaturesRequest.body));
+    },
+    /** The private keys of the account's identity this browser holds, to keep under the recovery key. */
+    async privateKeys(): Promise<PrivateKeys | null> {
+      const exported = await machine.exportCrossSigningKeys();
+      const { masterKey, self_signing_key, userSigningKey } = exported ?? {};
+      return masterKey && self_signing_key && userSigningKey
+        ? { master: masterKey, self_signing: self_signing_key, user_signing: userSigningKey }
+        : null;
+    },
     close() {
       machine.close();
     },
