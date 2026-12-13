@@ -99,8 +99,9 @@ was when a device first asked for it: changing `MAIL_DOMAIN` later keeps every i
 
 Amana publishes the signed device keys (Ed25519 signing key, Curve25519 agreement key) and
 one-time keys to the authenticated account's device registry. The registry also takes a fallback
-key, which the SDK makes once it reads the device's sync; the web app does not sync devices yet, so
-it neither publishes one nor publishes more one-time keys once the first ones are claimed. The server checks only
+key, which the SDK makes once it reads the device's sync. In the web app, one tab of the browser
+profile at a time (the one holding the account's Web Lock) keeps the SDK open and syncs the device:
+it publishes the fallback key, and more one-time keys as others claim them. The server checks only
 that they belong to the account and to the device: their signatures are for the other devices to
 check. Once attached, the device keys stay bound to the registration. Losing the local keys creates
 a new device on enrollment, which keeps the name the person gave the browser; the device it
