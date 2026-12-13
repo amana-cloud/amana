@@ -89,6 +89,8 @@ Adding a person from the administration:
 | The person's filters and automatic reply | Mail server (one Sieve script, `amana`, written by the web app) |
 | The "personal" mark on a folder | Mail server (folder metadata, written by the web app) |
 | Reading settings, new mail notifications on or off, sender rules, reminders already shown | The browser (local storage) |
+| The account devices, their published keys, the messages between devices | Amana's database (the sync service) |
 
-The sync service keeps nothing of its own: everything it needs is read again from the identity
-provider and the mail server on each round.
+Apart from the account devices (their keys and the messages between them, in Amana's own
+database), the sync service keeps nothing of its own: everything it needs is read again from the
+identity provider and the mail server on each round.

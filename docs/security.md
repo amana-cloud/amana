@@ -53,6 +53,14 @@ a new device on enrollment. Forgetting a device keeps a record of it: its ID is 
 on, so a stolen session cannot bring back a device others trusted, only enroll a new, unverified
 one. A registration identifies a browser profile. Verification by another device is a separate step.
 
+A new device gets a secret when it is registered, the only time the server gives it; the server
+keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
+acknowledging what other devices sent it all ask for that secret. Another session of the account,
+a stolen token among them, can list, rename and forget devices, but cannot read a device's
+messages, empty its inbox or publish keys in its name. A device without a secret, registered
+before secrets existed or whose registration answer was lost, could read no message: its keys are
+no longer served to the other devices, and it starts again as a new device.
+
 The SDK's store is not encrypted with a passphrase: a passphrase would have to be kept in the
 same browser profile, where it protects nothing a script running on the origin cannot reach.
 The keys are as safe as the origin, which is what the policy below defends. A browser that cannot

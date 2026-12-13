@@ -1879,7 +1879,11 @@ mod tests {
         let token = served.token(&[]);
         assert_eq!(served.agent.get(&devices).call().unwrap().status(), 401);
         let write = served.agent.put(&device).header("Authorization", &token).send_json(json!({"name":"Desktop"}));
-        assert_eq!(write.unwrap().status(), 204);
+        let (status, _, registered) = read(write.unwrap());
+        assert_eq!(status, 201);
+        assert_eq!(registered["secret"].as_str().map(str::len), Some(43), "the new device's secret");
+        let rename = served.agent.put(&device).header("Authorization", &token).send_json(json!({"name":"Desktop"}));
+        assert_eq!(read(rename.unwrap()).0, 204);
         let (_, _, rows) = read(served.agent.get(&devices).header("Authorization", &token).call().unwrap());
         assert!(
             rows.as_array().unwrap().contains(&json!({"id":"550e8400-e29b-41d4-a716-446655440000", "name":"Desktop"}))
@@ -1913,6 +1917,13 @@ mod tests {
         let put = |url: &str, body: Value| {
             read(served.agent.put(url).header("Authorization", &token).send_json(body).unwrap())
         };
+        // As the device, its secret given.
+        let secret = std::cell::RefCell::new(String::new());
+        let put_as = |url: &str, body: Value| {
+            let header = format!("{id} {}", secret.borrow());
+            let request = served.agent.put(url).header("Authorization", &token).header("x-amana-device", &header);
+            read(request.send_json(body).unwrap())
+        };
         let upload = |user: &str, device_id: &str, ed25519: &str| {
             json!({
                 "device_keys": {
@@ -1930,18 +1941,22 @@ mod tests {
         };
         let ed25519 = "A".repeat(43);
         // Keys of a device the account has not registered: another account's, or none.
-        assert_eq!(put(&keys, upload(user_id, &id, &ed25519)).0, 404);
-        assert_eq!(put(&device, json!({"name":"Laptop"})).0, 204);
-        assert_eq!(put(&keys, upload("@someone:amana.test", &id, &ed25519)).0, 400);
-        assert_eq!(put(&keys, upload(user_id, "550e8400-e29b-41d4-a716-446655440000", &ed25519)).0, 400);
-        assert_eq!(put(&keys, json!({ "one_time_keys": upload(user_id, &id, &ed25519)["one_time_keys"] })).0, 409);
+        assert_eq!(put_as(&keys, upload(user_id, &id, &ed25519)).0, 410);
+        let (status, _, registered) = put(&device, json!({"name":"Laptop"}));
+        assert_eq!(status, 201);
+        *secret.borrow_mut() = registered["secret"].as_str().unwrap().to_owned();
+        // Another session of the account, without the device's secret, publishes nothing in its name.
+        assert_eq!(put(&keys, upload(user_id, &id, &ed25519)).0, 410);
+        assert_eq!(put_as(&keys, upload("@someone:amana.test", &id, &ed25519)).0, 400);
+        assert_eq!(put_as(&keys, upload(user_id, "550e8400-e29b-41d4-a716-446655440000", &ed25519)).0, 400);
+        assert_eq!(put_as(&keys, json!({ "one_time_keys": upload(user_id, &id, &ed25519)["one_time_keys"] })).0, 409);
         for _ in 0..2 {
-            let (status, _, counts) = put(&keys, upload(user_id, &id, &ed25519));
+            let (status, _, counts) = put_as(&keys, upload(user_id, &id, &ed25519));
             assert_eq!((status, counts), (200, json!({ "one_time_key_counts": { "signed_curve25519": 1 } })));
         }
         let more = json!({ "one_time_keys": { "signed_curve25519:AAAAAw": { "key": "E".repeat(42) + "A", "signatures": {} } } });
-        assert_eq!(put(&keys, more).2, json!({ "one_time_key_counts": { "signed_curve25519": 2 } }));
-        assert_eq!(put(&keys, upload(user_id, &id, &("F".repeat(42) + "A"))).0, 409);
+        assert_eq!(put_as(&keys, more).2, json!({ "one_time_key_counts": { "signed_curve25519": 2 } }));
+        assert_eq!(put_as(&keys, upload(user_id, &id, &("F".repeat(42) + "A"))).0, 409);
         let (_, _, rows) =
             read(served.agent.get(served.url("/api/me/devices")).header("Authorization", &token).call().unwrap());
         let row = rows.as_array().unwrap().iter().find(|row| row["id"] == json!(id)).unwrap().clone();
@@ -1949,7 +1964,7 @@ mod tests {
 
         assert_eq!(served.agent.delete(&device).header("Authorization", &token).call().unwrap().status(), 204);
         assert_eq!(put(&device, json!({"name":"Laptop"})).0, 410);
-        assert_eq!(put(&keys, upload(user_id, &id, &ed25519)).0, 410);
+        assert_eq!(put_as(&keys, upload(user_id, &id, &ed25519)).0, 410);
     }
 
     #[test]

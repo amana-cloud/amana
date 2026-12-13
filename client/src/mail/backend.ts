@@ -6,14 +6,24 @@ import { type AdminApi, AdminError, type AdminRefusal, ForbiddenError, type Pers
 const REFUSALS: AdminRefusal[] = ['taken', 'kept', 'invalid', 'primary', 'in-use'];
 
 /** A request to Amana's backend, the answer when it is a success. */
-export type Backend = (method: string, path: string, body?: unknown) => Promise<Response>;
+export type Backend = (
+  method: string,
+  path: string,
+  body?: unknown,
+  headers?: Record<string, string>,
+) => Promise<Response>;
 
 export function backendOf(authFetch: JmapClient['authFetch']): Backend {
   /** Amana's backend, on the app's origin like the mail server, with the same token. */
-  return async function backend(method: string, path: string, body?: unknown): Promise<Response> {
+  return async function backend(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>,
+  ): Promise<Response> {
     const res = await authFetch(path.startsWith('/') ? `/api${path}` : `/api/admin/${path}`, {
       method,
-      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (res.ok) {
@@ -76,10 +86,17 @@ export function adminApi(backend: Backend): AdminApi {
 export function personalApi(backend: Backend): PersonalApi {
   return {
     devices: async () => (await backend('GET', '/me/devices')).json(),
-    registerDevice: async (id, name) => void (await backend('PUT', `/me/devices/${encodeURIComponent(id)}`, { name })),
+    registerDevice: async (id, name) => {
+      const res = await backend('PUT', `/me/devices/${encodeURIComponent(id)}`, { name });
+      return res.status === 201 ? ((await res.json()) as { secret: string }).secret : null;
+    },
     cryptoIdentity: async () => (await backend('GET', '/me/crypto')).json(),
-    publishDeviceKeys: async (id, upload) =>
-      (await backend('PUT', `/me/devices/${encodeURIComponent(id)}/keys`, upload)).json(),
+    publishDeviceKeys: async (id, secret, upload) =>
+      (
+        await backend('PUT', `/me/devices/${encodeURIComponent(id)}/keys`, upload, {
+          'x-amana-device': `${id} ${secret}`,
+        })
+      ).json(),
     forgetDevice: async (id) => void (await backend('DELETE', `/me/devices/${encodeURIComponent(id)}`)),
     profile: async (id) => (await backend('GET', id ? `/profiles/${encodeURIComponent(id)}` : '/me/profile')).json(),
     saveProfile: async (profile) => void (await backend('PUT', '/me/profile', profile)),

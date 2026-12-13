@@ -39,8 +39,13 @@ function Devices({ api }: Props) {
     },
   });
   const change = useMutation({
-    mutationFn: (action: { forget: string } | { rename: string }) =>
-      'forget' in action ? api.forgetDevice(action.forget) : api.registerDevice(action.rename, name.trim()),
+    mutationFn: async (action: { forget: string } | { rename: string }) => {
+      if ('forget' in action) {
+        await api.forgetDevice(action.forget);
+      } else {
+        await api.registerDevice(action.rename, name.trim());
+      }
+    },
     onSuccess: async () => {
       setEditing(false);
       await devices.refetch();

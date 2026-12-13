@@ -8,13 +8,16 @@ use uuid::Uuid;
 
 use axum::{
     Extension, Json, Router,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use serde::{Deserialize, Serialize};
 pub use sqlx::PgPool;
 
 mod crypto;
+mod secret;
+mod to_device;
 
 /// Inserted by the host after it authenticates the enabled account.
 #[derive(Clone)]
@@ -35,17 +38,25 @@ pub fn router(db: PgPool, server_name: Option<String>) -> Router {
             .route("/crypto", get(identity))
             .route("/crypto/keys/query", post(crypto::query))
             .route("/crypto/keys/claim", post(crypto::claim))
+            .route("/crypto/sendToDevice/{kind}/{txn}", put(to_device::send))
+            .route("/devices/{id}/sync", get(to_device::sync))
             .route("/devices/{id}/keys", put(publish_keys))
     } else {
         router
     };
-    router.with_state(Devices { db, server_name: server_name.unwrap_or_default() })
+    let wake = crypto.then(|| {
+        to_device::expire(db.clone());
+        to_device::Wake::listen(db.clone())
+    });
+    router.with_state(Devices { db, server_name: server_name.unwrap_or_default(), wake })
 }
 
 #[derive(Clone)]
 struct Devices {
     db: PgPool,
     server_name: String,
+    /// Wakes the devices waiting for messages; with crypto only.
+    wake: Option<to_device::Wake>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -100,12 +111,14 @@ async fn list(
         .map_err(failed)
 }
 
+/// Registers a device, or renames one. A new device gets its secret in the answer, the only time it
+/// is given: a device whose answer was lost never has it, and starts again under a new ID.
 async fn register(
     State(devices): State<Devices>,
     Extension(Subject(subject)): Extension<Subject>,
     Path(id): Path<Uuid>,
     Json(input): Json<Registration>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<Response, StatusCode> {
     let name = input.name.trim();
     if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
         return Err(StatusCode::BAD_REQUEST);
@@ -115,15 +128,28 @@ async fn register(
     if forgotten(&mut tx, &subject, id).await? {
         return Err(StatusCode::GONE);
     }
-    sqlx::query("INSERT INTO device (subject, id, name) VALUES ($1, $2, $3) ON CONFLICT (subject, id) DO UPDATE SET name = EXCLUDED.name, updated_at = now()")
+    let renamed = sqlx::query("UPDATE device SET name = $3, updated_at = now() WHERE subject = $1 AND id = $2")
         .bind(&subject)
         .bind(id)
         .bind(name)
         .execute(&mut *tx)
         .await
         .map_err(failed)?;
+    if renamed.rows_affected() > 0 {
+        tx.commit().await.map_err(failed)?;
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let (given, kept) = secret::new_secret();
+    sqlx::query("INSERT INTO device (subject, id, name, secret) VALUES ($1, $2, $3, $4)")
+        .bind(&subject)
+        .bind(id)
+        .bind(name)
+        .bind(kept)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
     tx.commit().await.map_err(failed)?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok((StatusCode::CREATED, Json(json!({ "secret": given }))).into_response())
 }
 
 async fn forget(
@@ -147,6 +173,11 @@ async fn forget(
             .execute(&mut *tx)
             .await
             .map_err(failed)?;
+        // The others stop sharing keys with it.
+        if devices.wake.is_some() {
+            let user = user_id(&devices, &subject).await?;
+            to_device::changed(&mut tx, &user).await.map_err(failed)?;
+        }
     }
     tx.commit().await.map_err(failed)?;
     Ok(StatusCode::NO_CONTENT)
@@ -154,10 +185,14 @@ async fn forget(
 
 /// The account's crypto user ID: a digest keeps it within Matrix's 255 bytes whatever the subject.
 async fn user_id(devices: &Devices, subject: &str) -> Result<String, StatusCode> {
-    let name = server_name(devices).await?;
+    Ok(crypto_user_id(&server_name(devices).await?, subject))
+}
+
+/// `@<SHA-256 of the subject>:<server name>`.
+fn crypto_user_id(server_name: &str, subject: &str) -> String {
     let digest = Sha256::digest(subject.as_bytes());
     let localpart: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!("@{localpart}:{name}"))
+    format!("@{localpart}:{server_name}")
 }
 
 /// The deployment's name in crypto user IDs: the one kept at its first use, whatever the
@@ -239,11 +274,13 @@ fn identity_keys(keys: &Value, user_id: &str, device_id: &str) -> Option<(String
     Some((key("ed25519")?, key("curve25519")?))
 }
 
-/// Answers as the SDK expects: the one-time keys the server holds for the device.
+/// Answers as the SDK expects: the one-time keys the server holds for the device. Only the device
+/// itself publishes them, its secret given.
 async fn publish_keys(
     State(devices): State<Devices>,
     Extension(Subject(subject)): Extension<Subject>,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
     Json(upload): Json<KeysUpload>,
 ) -> Result<Json<Value>, StatusCode> {
     let user_id = user_id(&devices, &subject).await?;
@@ -261,8 +298,8 @@ async fn publish_keys(
 
     let mut tx = devices.db.begin().await.map_err(failed)?;
     lock(&mut tx, &subject, id).await?;
-    if forgotten(&mut tx, &subject, id).await? {
-        return Err(StatusCode::GONE);
+    if forgotten(&mut tx, &subject, id).await? || secret::acting(&mut tx, &subject, &headers).await? != id {
+        return Err(secret::refused());
     }
     let published: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT ed25519, curve25519 FROM device WHERE subject = $1 AND id = $2 FOR UPDATE")
@@ -278,6 +315,10 @@ async fn publish_keys(
             Publication::Other => return Err(StatusCode::CONFLICT),
             // Its keys for the first time, or again: kept as the device signed them.
             Publication::First | Publication::Same => {
+                // A new device the others can share keys with.
+                if publication(current, &ed25519, &curve25519) == Publication::First {
+                    to_device::changed(&mut tx, &user_id).await.map_err(failed)?;
+                }
                 sqlx::query(
                     "UPDATE device SET ed25519 = $3, curve25519 = $4, keys = $5, updated_at = now()
                     WHERE subject = $1 AND id = $2",
@@ -378,6 +419,8 @@ fn publication(published: Option<(&str, &str)>, ed25519: &str, curve25519: &str)
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use serde_json::{Value, json};
@@ -404,17 +447,51 @@ mod tests {
     }
 
     async fn request(app: &Router, method: &str, path: &str, subject: &str, input: Value) -> (StatusCode, Value) {
-        let request = Request::builder()
+        request_as(app, method, path, subject, None, input).await
+    }
+
+    /// A request of a device: its ID and secret, as `secret::HEADER` carries them.
+    async fn request_as(
+        app: &Router,
+        method: &str,
+        path: &str,
+        subject: &str,
+        device: Option<(&str, &str)>,
+        input: Value,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header("x-subject", subject)
-            .header("content-type", "application/json")
-            .body(Body::from(input.to_string()))
-            .unwrap();
+            .header("content-type", "application/json");
+        if let Some((id, secret)) = device {
+            request = request.header(secret::HEADER, format!("{id} {secret}"));
+        }
+        let request = request.body(Body::from(input.to_string())).unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Registers a new device of `subject`: its secret.
+    async fn enroll(app: &Router, subject: &str, device: &str) -> String {
+        let (status, registered) =
+            request(app, "PUT", &format!("/devices/{device}"), subject, json!({"name":"Portable"})).await;
+        assert_eq!(status, StatusCode::CREATED);
+        registered["secret"].as_str().unwrap().to_owned()
+    }
+
+    /// Registers a new device of `subject` and publishes its keys, with `n` one-time keys: its
+    /// crypto user ID and secret.
+    async fn enroll_with_keys(app: &Router, subject: &str, device: &str, n: usize) -> (String, String) {
+        let secret = enroll(app, subject, device).await;
+        let user = request(app, "GET", "/crypto", subject, Value::Null).await.1["user_id"].as_str().unwrap().to_owned();
+        let path = format!("/devices/{device}/keys");
+        let (status, _) =
+            request_as(app, "PUT", &path, subject, Some((device, &secret)), upload(&user, device, n)).await;
+        assert_eq!(status, StatusCode::OK);
+        (user, secret)
     }
 
     /// The keys a device publishes, as the crypto SDK uploads them: `n` one-time keys and a fallback.
@@ -443,13 +520,19 @@ mod tests {
         // The name the other test of this database gives too, whichever comes first.
         let app = app_named(db.clone(), "first.test");
         let device = "0b6f2f9e-5a39-4bd4-9c63-2f0f5e8f1a01";
-        assert_eq!(
-            request(&app, "PUT", &format!("/devices/{device}"), "nina", json!({"name":"Portable"})).await.0,
-            StatusCode::NO_CONTENT
-        );
+        let secret = enroll(&app, "nina", device).await;
         let nina = request(&app, "GET", "/crypto", "nina", Value::Null).await.1["user_id"].as_str().unwrap().to_owned();
+        // Another session of the account, without the device's secret or with another's, publishes
+        // nothing in its name.
+        let keys = format!("/devices/{device}/keys");
+        let other = "0b6f2f9e-5a39-4bd4-9c63-2f0f5e8f1a02";
+        let other_secret = enroll(&app, "nina", other).await;
+        for wrong in [None, Some((device, "not-the-secret")), Some((other, other_secret.as_str()))] {
+            let (status, _) = request_as(&app, "PUT", &keys, "nina", wrong, upload(&nina, device, 3)).await;
+            assert_eq!(status, StatusCode::GONE, "{wrong:?}");
+        }
         let (status, _) =
-            request(&app, "PUT", &format!("/devices/{device}/keys"), "nina", upload(&nina, device, 3)).await;
+            request_as(&app, "PUT", &keys, "nina", Some((device, &secret)), upload(&nina, device, 3)).await;
         assert_eq!(status, StatusCode::OK);
 
         // Read by a colleague: all of Nina's devices, or the one named; nobody else's.
@@ -462,7 +545,7 @@ mod tests {
         let (_, found) =
             request(&app, "POST", "/crypto/keys/query", "omar", json!({ "device_keys": { "@nobody:first.test": [] } }))
                 .await;
-        assert_eq!(found["device_keys"], json!({}));
+        assert_eq!(found["device_keys"], json!({ "@nobody:first.test": {} }));
 
         // Six claims at once: the three one-time keys, one each, then the fallback, marked used.
         let ask = json!({ "one_time_keys": { &nina: { device: "signed_curve25519" } } });
@@ -496,10 +579,193 @@ mod tests {
             .await
             .unwrap();
         assert!(used);
+        // A device registered before secrets existed: its keys are no longer served nor claimed.
+        sqlx::query("UPDATE device SET secret = NULL WHERE id = $1::uuid").bind(device).execute(&db).await.unwrap();
+        let (_, found) =
+            request(&app, "POST", "/crypto/keys/query", "omar", json!({ "device_keys": { &nina: [] } })).await;
+        assert_eq!(found["device_keys"][&nina], json!({}), "{found}");
+        let (_, nothing) = request(&app, "POST", "/crypto/keys/claim", "omar", ask.clone()).await;
+        assert_eq!(nothing["one_time_keys"], json!({}));
         // Another algorithm, or a device nobody has: nothing.
         let other = json!({ "one_time_keys": { &nina: { device: "curve25519" }, "@nobody:first.test": { device: "signed_curve25519" } } });
         let (_, nothing) = request(&app, "POST", "/crypto/keys/claim", "omar", other).await;
         assert_eq!(nothing["one_time_keys"], json!({}));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_message_waits_for_its_device_until_acknowledged_and_wakes_it() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (lina_device, omid_device) =
+            ("6c1f1d64-1111-4f4f-8a8a-000000000001", "6c1f1d64-2222-4f4f-8a8a-000000000002");
+        let (_, lina_secret) = enroll_with_keys(&app, "lina", lina_device, 3).await;
+        let (omid_user, omid_secret) = enroll_with_keys(&app, "omid", omid_device, 3).await;
+        let (lina, omid) = (Some((lina_device, lina_secret.as_str())), Some((omid_device, omid_secret.as_str())));
+        let sync = format!("/devices/{omid_device}/sync");
+        let (status, first) = request_as(&app, "GET", &sync, "omid", omid, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(first["to_device"], json!({ "events": [] }));
+        assert_eq!(first["device_one_time_keys_count"]["signed_curve25519"], json!(3));
+        assert_eq!(first["device_unused_fallback_key_types"], json!(["signed_curve25519"]));
+        let start = first["next_batch"].as_str().unwrap().to_owned();
+
+        // Sent twice under one transaction of the sending device: there once.
+        let message = json!({ "messages": { &omid_user: { "*": { "secret": 1 } } } });
+        for _ in 0..2 {
+            let (status, _) =
+                request_as(&app, "PUT", "/crypto/sendToDevice/m.room_key/t1", "lina", lina, message.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        // Only a device sends: another session of the account, without a secret, does not.
+        let (status, _) = request(&app, "PUT", "/crypto/sendToDevice/m.room_key/t9", "lina", message.clone()).await;
+        assert_eq!(status, StatusCode::GONE);
+        let from = |since: &str| format!("{sync}?since={since}");
+        let (_, got) = request_as(&app, "GET", &from(&start), "omid", omid, Value::Null).await;
+        let events = got["to_device"]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((&events[0]["type"], &events[0]["content"]), (&json!("m.room_key"), &json!({ "secret": 1 })));
+        assert!(events[0]["sender"].as_str().unwrap().starts_with('@'));
+        // Another session of Omid's account reads nor acknowledges anything of the device's.
+        let past = got["next_batch"].as_str().unwrap().to_owned();
+        for wrong in [None, lina, Some((omid_device, "not-the-secret"))] {
+            assert_eq!(request_as(&app, "GET", &from(&past), "omid", wrong, Value::Null).await.0, StatusCode::GONE);
+        }
+        // The answer lost: asked again from the same place, the message is still there.
+        let (_, again) = request_as(&app, "GET", &from(&start), "omid", omid, Value::Null).await;
+        assert_eq!(again["to_device"]["events"].as_array().unwrap().len(), 1);
+        // Asked past it: gone for good.
+        let (_, after) = request_as(&app, "GET", &from(&past), "omid", omid, Value::Null).await;
+        assert_eq!(after["to_device"]["events"], json!([]));
+        let (_, before) = request_as(&app, "GET", &from(&start), "omid", omid, Value::Null).await;
+        assert_eq!(before["to_device"]["events"], json!([]));
+
+        // A device waiting is woken by the next message, well before its timeout. Other tests'
+        // device list changes may wake it before: it waits again from there.
+        let wait_until = |since: String, done: fn(&(StatusCode, Value)) -> bool| {
+            let (app, secret, sync) = (app.clone(), omid_secret.clone(), sync.clone());
+            tokio::spawn(async move {
+                let (start, mut since) = (std::time::Instant::now(), since);
+                loop {
+                    let path = format!("{sync}?since={since}&timeout=20000");
+                    let answer =
+                        request_as(&app, "GET", &path, "omid", Some((omid_device, &secret)), Value::Null).await;
+                    if done(&answer) || start.elapsed() > std::time::Duration::from_secs(20) {
+                        return (start.elapsed(), answer);
+                    }
+                    since = answer.1["next_batch"].as_str().unwrap().to_owned();
+                }
+            })
+        };
+        let waiting = wait_until(past.clone(), |(_, got)| got["to_device"]["events"] != json!([]));
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let next = json!({ "messages": { &omid_user: { omid_device: { "secret": 2 } } } });
+        request_as(&app, "PUT", "/crypto/sendToDevice/m.room_key/t2", "lina", lina, next).await;
+        let (took, (_, got)) = waiting.await.unwrap();
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+        assert_eq!(got["to_device"]["events"][0]["content"], json!({ "secret": 2 }));
+
+        // A new device of someone shows among the changed device lists.
+        let since = got["next_batch"].as_str().unwrap().to_owned();
+        let (rhea, _) = enroll_with_keys(&app, "rhea", "6c1f1d64-3333-4f4f-8a8a-000000000003", 1).await;
+        let (_, got) = request_as(&app, "GET", &from(&since), "omid", omid, Value::Null).await;
+        assert!(got["device_lists"]["changed"].as_array().unwrap().contains(&json!(rhea)), "{got}");
+        assert_eq!(
+            request_as(&app, "GET", &from("nonsense"), "omid", omid, Value::Null).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        // Forgotten while it waits: the wait ends with nothing for it.
+        let waiting =
+            wait_until(got["next_batch"].as_str().unwrap().to_owned(), |(status, _)| *status != StatusCode::OK);
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let forget = request(&app, "DELETE", &format!("/devices/{omid_device}"), "omid", Value::Null).await;
+        assert_eq!(forget.0, StatusCode::NO_CONTENT);
+        let (took, (status, _)) = waiting.await.unwrap();
+        assert_eq!(status, StatusCode::GONE);
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_device_that_missed_expired_changes_hears_of_everyone_even_without_devices() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (yan_device, zed_device) = ("8e3f3f86-1111-4f4f-8a8a-000000000001", "8e3f3f86-2222-4f4f-8a8a-000000000002");
+        let (_, yan_secret) = enroll_with_keys(&app, "yan", yan_device, 1).await;
+        let (zed, _) = enroll_with_keys(&app, "zed", zed_device, 1).await;
+        let yan = Some((yan_device, yan_secret.as_str()));
+        let sync = format!("/devices/{yan_device}/sync");
+        let since =
+            request_as(&app, "GET", &sync, "yan", yan, Value::Null).await.1["next_batch"].as_str().unwrap().to_owned();
+        // Zed's only device is forgotten while Yan is away, and the change ages out.
+        request(&app, "DELETE", &format!("/devices/{zed_device}"), "zed", Value::Null).await;
+        sqlx::query("UPDATE device_list_change SET created_at = now() - interval '8 days'").execute(&db).await.unwrap();
+        to_device::expire_once(&db).await.unwrap();
+        let (_, got) = request_as(&app, "GET", &format!("{sync}?since={since}"), "yan", yan, Value::Null).await;
+        assert!(got["device_lists"]["changed"].as_array().unwrap().contains(&json!(zed)), "{got}");
+        // A device syncing for the first time starts past what aged out: nothing missed.
+        let xan_device = "8e3f3f86-3333-4f4f-8a8a-000000000003";
+        let (_, xan_secret) = enroll_with_keys(&app, "xan", xan_device, 1).await;
+        let xan = Some((xan_device, xan_secret.as_str()));
+        let xan_sync = format!("/devices/{xan_device}/sync");
+        let first = request_as(&app, "GET", &xan_sync, "xan", xan, Value::Null).await.1;
+        let next = first["next_batch"].as_str().unwrap();
+        let (_, got) = request_as(&app, "GET", &format!("{xan_sync}?since={next}"), "xan", xan, Value::Null).await;
+        assert!(!got["device_lists"]["changed"].as_array().unwrap().contains(&json!(zed)), "{got}");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn messages_sent_at_once_all_reach_a_device_that_reads_and_acknowledges_meanwhile() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let reader = "7d2e2e75-1111-4f4f-8a8a-000000000001";
+        let (user, secret) = enroll_with_keys(&app, "sami", reader, 1).await;
+        let mut senders = Vec::new();
+        for i in 0..4 {
+            let device = format!("7d2e2e75-2222-4f4f-8a8a-00000000000{i}");
+            let (_, secret) = enroll_with_keys(&app, &format!("s{i}"), &device, 1).await;
+            senders.push((format!("s{i}"), device, secret));
+        }
+        // Each sender sends ten messages, the four at once, while the reader reads and acknowledges.
+        let sending: Vec<_> = senders
+            .into_iter()
+            .map(|(subject, device, secret)| {
+                let (app, user) = (app.clone(), user.clone());
+                tokio::spawn(async move {
+                    for n in 0..10 {
+                        let message = json!({ "messages": { &user: { "*": { "from": subject, "n": n } } } });
+                        let path = format!("/crypto/sendToDevice/m.test/{n}");
+                        let (status, _) =
+                            request_as(&app, "PUT", &path, &subject, Some((&device, &secret)), message).await;
+                        assert_eq!(status, StatusCode::OK);
+                    }
+                })
+            })
+            .collect();
+        let sync = format!("/devices/{reader}/sync");
+        let mut since: Option<String> = None;
+        let mut got = BTreeSet::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while got.len() < 40 && std::time::Instant::now() < deadline {
+            let path =
+                since.as_ref().map_or(format!("{sync}?timeout=1000"), |s| format!("{sync}?since={s}&timeout=1000"));
+            let (status, answer) = request_as(&app, "GET", &path, "sami", Some((reader, &secret)), Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            for event in answer["to_device"]["events"].as_array().unwrap() {
+                let content = &event["content"];
+                assert!(got.insert((content["from"].to_string(), content["n"].as_i64().unwrap())), "twice: {content}");
+            }
+            since = Some(answer["next_batch"].as_str().unwrap().to_owned());
+        }
+        for sender in sending {
+            sender.await.unwrap();
+        }
+        assert_eq!(got.len(), 40, "a message was acknowledged before the device read it");
     }
 
     #[tokio::test]
@@ -514,9 +780,11 @@ mod tests {
         let id = "550e8400-e29b-41d4-a716-446655440000";
         let device = format!("{devices}/{id}");
         assert_eq!(request(&app, "PUT", &device, "alice", json!({"name":" "})).await.0, StatusCode::BAD_REQUEST);
-        for name in ["Laptop", " Laptop "] {
-            assert_eq!(request(&app, "PUT", &device, "alice", json!({ "name": name })).await.0, StatusCode::NO_CONTENT);
-        }
+        // Created with its secret, then renamed without one.
+        let (status, created) = request(&app, "PUT", &device, "alice", json!({"name":"Laptop"})).await;
+        assert_eq!((status, created["secret"].as_str().map(str::len)), (StatusCode::CREATED, Some(43)));
+        let (status, renamed) = request(&app, "PUT", &device, "alice", json!({"name":" Laptop "})).await;
+        assert_eq!((status, renamed), (StatusCode::NO_CONTENT, Value::Null));
         let renamed: bool = sqlx::query_scalar("SELECT updated_at > created_at FROM device WHERE subject = 'alice'")
             .fetch_one(&db)
             .await
