@@ -21,16 +21,20 @@ pub fn native_redirect(redirect: &str) -> Option<String> {
 }
 
 /// Where the web app returns after signing in: a path of this site, never another site. `/` when
-/// none is given or it is not one.
+/// none is given or it is not one. Checked as the browser will read it, dot segments resolved:
+/// `/a/..//host` is `//host`, another site.
 pub fn return_path(asked: Option<&str>) -> String {
     let Some(path) = asked else { return "/".into() };
-    let own = path.starts_with('/')
-        // `//host` and `/\host` are other sites to a browser.
-        && !path.starts_with("//")
-        && !path.starts_with("/\\")
-        && path.len() <= 2048
-        && !path.chars().any(|c| c.is_control() || c == '\\');
-    if own { path.to_owned() } else { "/".into() }
+    if !path.starts_with('/') || path.len() > 2048 || path.chars().any(|c| c.is_control() || c == '\\') {
+        return "/".into();
+    }
+    let base = url::Url::parse("https://amana.invalid/").expect("a URL");
+    let Ok(url) = base.join(path) else { return "/".into() };
+    let normalized = &url[url::Position::BeforePath..];
+    if url.origin() != base.origin() || normalized.starts_with("//") {
+        return "/".into();
+    }
+    normalized.to_owned()
 }
 
 /// A PKCE challenge as RFC 7636 makes it with S256: 43 characters of base64url.
@@ -96,7 +100,18 @@ mod tests {
     fn returns_to_a_path_of_this_site_only() {
         assert_eq!(return_path(Some("/mail/inbox?x=1#top")), "/mail/inbox?x=1#top");
         assert_eq!(return_path(None), "/");
-        for refused in ["//evil.example/", "/\\evil.example", "https://evil.example/", "mail", "/a\nb", "/a\\b"] {
+        assert_eq!(return_path(Some("/mail/./inbox/../sent")), "/mail/sent");
+        for refused in [
+            "//evil.example/",
+            "/\\evil.example",
+            "https://evil.example/",
+            "mail",
+            "/a\nb",
+            "/a\\b",
+            "/a/..//evil.example",
+            "/././/evil.example",
+            "/%2e%2e//evil.example",
+        ] {
             assert_eq!(return_path(Some(refused)), "/", "{refused}");
         }
     }

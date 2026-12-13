@@ -28,22 +28,37 @@ pub struct Provider {
     agent: Agent,
 }
 
+/// The longest an access token is trusted for, whatever the provider says: a day.
+const MAX_LIFETIME: i64 = 24 * 60 * 60;
+
 /// The provider's tokens, as the sessions keep them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tokens {
     pub access: String,
     pub refresh: Option<String>,
     pub id_token: Option<String>,
-    /// When the access token expires, in Unix seconds.
-    pub access_expires_at: u64,
+    /// When the access token is renewed before use, in Unix seconds: a little before it
+    /// expires, so that it does not expire on its way.
+    pub renew_at: i64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// The provider said no: the code or refresh token is spent, revoked or someone else's.
+    /// The provider said no, with OAuth's error code: `invalid_grant` when the code or refresh
+    /// token is spent, revoked or someone else's; another code when this service is refused.
     Refused(String),
-    /// It could not be reached, or answered something else.
+    /// It could not be reached, or answered with an error of its own: the request did nothing.
     Unavailable(String),
+    /// The request may have reached it, but no answer came back: a refresh token may have been
+    /// spent for tokens that were lost.
+    Ambiguous(String),
+}
+
+impl Failure {
+    /// The grant itself is over: the session that held it ends.
+    pub fn ends_the_grant(&self) -> bool {
+        matches!(self, Self::Refused(code) if code == "invalid_grant")
+    }
 }
 
 impl std::fmt::Display for Failure {
@@ -51,7 +66,39 @@ impl std::fmt::Display for Failure {
         match self {
             Self::Refused(error) => write!(f, "the identity provider refused: {error}"),
             Self::Unavailable(error) => write!(f, "the identity provider did not answer: {error}"),
+            Self::Ambiguous(error) => write!(f, "the identity provider's answer was lost: {error}"),
         }
+    }
+}
+
+/// Whether a request that failed this way may have reached the provider.
+fn failed(error: ureq::Error) -> Failure {
+    use ureq::{Error, Timeout};
+    match error {
+        // Never sent: nothing happened at the provider.
+        Error::HostNotFound
+        | Error::ConnectionFailed
+        | Error::BadUri(_)
+        | Error::Http(_)
+        | Error::InvalidProxyUrl
+        | Error::ConnectProxyFailed(_)
+        | Error::Tls(_)
+        | Error::TlsRequired
+        | Error::Timeout(Timeout::Resolve | Timeout::Connect) => Failure::Unavailable(error.to_string()),
+        // Refused or unreachable while connecting: nothing was sent either.
+        Error::Io(ref io)
+            if matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::HostUnreachable
+                    | std::io::ErrorKind::NetworkUnreachable
+                    | std::io::ErrorKind::AddrNotAvailable
+            ) =>
+        {
+            Failure::Unavailable(error.to_string())
+        }
+        // Sent, at least in part.
+        error => Failure::Ambiguous(error.to_string()),
     }
 }
 
@@ -107,22 +154,20 @@ impl Provider {
         url.into()
     }
 
-    /// Where the browser goes to end its session at the provider, then comes back to Amana.
-    pub fn end_session_url(&self, id_token: Option<&str>) -> String {
+    /// Where the browser goes to end its session at the provider, then comes back to Amana. No
+    /// ID token in it: the address may end up in the provider's logs, so the client and its
+    /// registered address say who asks, and the provider may ask the person to confirm.
+    pub fn end_session_url(&self) -> String {
         let mut url = url::Url::parse(&format!("{}/protocol/openid-connect/logout", self.issuer))
             .expect("the issuer is an absolute URL");
-        {
-            let mut query = url.query_pairs_mut();
-            query.append_pair("client_id", &self.client_id).append_pair("post_logout_redirect_uri", &self.signed_out);
-            if let Some(id_token) = id_token {
-                query.append_pair("id_token_hint", id_token);
-            }
-        }
+        url.query_pairs_mut()
+            .append_pair("client_id", &self.client_id)
+            .append_pair("post_logout_redirect_uri", &self.signed_out);
         url.into()
     }
 
     /// The tokens for the code the provider sent back, with the verifier of its PKCE challenge.
-    pub fn redeem(&self, code: &str, verifier: &str, now: u64) -> Result<Tokens, Failure> {
+    pub fn redeem(&self, code: &str, verifier: &str, now: i64) -> Result<Tokens, Failure> {
         let answer = self.token(&[
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -132,10 +177,12 @@ impl Provider {
         Ok(tokens(answer, None, now))
     }
 
-    /// New tokens for a session. The provider may keep the refresh token without sending it.
-    pub fn refresh(&self, refresh: &str, now: u64) -> Result<Tokens, Failure> {
+    /// New tokens for a session. The provider may keep the refresh token, or the ID token, without
+    /// sending them again.
+    pub fn refresh(&self, previous: &Tokens, now: i64) -> Result<Tokens, Failure> {
+        let refresh = previous.refresh.as_deref().ok_or_else(|| Failure::Refused("invalid_grant".into()))?;
         let answer = self.token(&[("grant_type", "refresh_token"), ("refresh_token", refresh)])?;
-        Ok(tokens(answer, Some(refresh), now))
+        Ok(tokens(answer, Some(previous), now))
     }
 
     /// Revokes a session's refresh token at the provider (RFC 7009).
@@ -149,7 +196,7 @@ impl Provider {
                 ("client_id", &self.client_id),
                 ("client_secret", &self.client_secret),
             ])
-            .map_err(|error| Failure::Unavailable(error.to_string()))?;
+            .map_err(failed)?;
         match response.status().as_u16() {
             200..=299 => Ok(()),
             status => Err(Failure::Unavailable(format!("revocation answered {status}"))),
@@ -162,9 +209,10 @@ impl Provider {
             .agent
             .post(format!("{}/protocol/openid-connect/token", self.internal))
             .send_form(fields.iter().copied().chain(client))
-            .map_err(|error| Failure::Unavailable(error.to_string()))?;
+            .map_err(failed)?;
         match response.status().as_u16() {
-            200..=299 => response.body_mut().read_json().map_err(|error| Failure::Unavailable(error.to_string())),
+            // Answered, but unreadable: the provider did grant, so the tokens are lost.
+            200..=299 => response.body_mut().read_json().map_err(|error| Failure::Ambiguous(error.to_string())),
             // RFC 6749 §5.2: the grant is spent, or the client was refused.
             400 | 401 => {
                 #[derive(Deserialize, Default)]
@@ -180,13 +228,21 @@ impl Provider {
     }
 }
 
-fn tokens(answer: Answer, kept_refresh: Option<&str>, now: u64) -> Tokens {
+fn tokens(answer: Answer, previous: Option<&Tokens>, now: i64) -> Tokens {
     Tokens {
         access: answer.access_token,
-        refresh: answer.refresh_token.or_else(|| kept_refresh.map(str::to_owned)),
-        id_token: answer.id_token,
-        access_expires_at: now + answer.expires_in,
+        refresh: answer.refresh_token.or_else(|| previous.and_then(|p| p.refresh.clone())),
+        id_token: answer.id_token.or_else(|| previous.and_then(|p| p.id_token.clone())),
+        renew_at: renew_at(answer.expires_in, now),
     }
+}
+
+/// When to renew an access token that lasts `expires_in` seconds: a minute before it expires, or
+/// halfway for a short one, so that a fresh token is never already due.
+fn renew_at(expires_in: u64, now: i64) -> i64 {
+    let lifetime = i64::try_from(expires_in).unwrap_or(MAX_LIFETIME).clamp(1, MAX_LIFETIME);
+    let margin = (lifetime / 2).min(60);
+    now.saturating_add(lifetime - margin)
 }
 
 #[cfg(test)]
@@ -224,10 +280,10 @@ mod tests {
         // The secret never goes through the browser.
         assert!(!url.as_str().contains("s3cret"));
 
-        let logout = provider("x").end_session_url(Some("id.token"));
+        let logout = provider("x").end_session_url();
         assert!(logout.starts_with("http://issuerd.localhost:8592/realms/amana/protocol/openid-connect/logout?"));
         assert!(logout.contains("post_logout_redirect_uri=https%3A%2F%2Famana.example.org%2F"));
-        assert!(logout.contains("id_token_hint=id.token"));
+        assert!(logout.contains("client_id=amana") && !logout.contains("id_token_hint"));
     }
 
     /// A token endpoint that answers once with `status` and `body`, and gives the form it got.
@@ -274,12 +330,7 @@ mod tests {
         let tokens = provider(&url).redeem("the-code", "the-verifier", 1000).unwrap();
         assert_eq!(
             tokens,
-            Tokens {
-                access: "a".into(),
-                refresh: Some("r".into()),
-                id_token: Some("i".into()),
-                access_expires_at: 1300
-            }
+            Tokens { access: "a".into(), refresh: Some("r".into()), id_token: Some("i".into()), renew_at: 1240 }
         );
         let form = served.join().unwrap();
         for field in [
@@ -294,21 +345,54 @@ mod tests {
         }
     }
 
-    #[test]
-    fn keeps_the_refresh_token_the_provider_does_not_send_again() {
-        let (url, served) = token_endpoint("200 OK", r#"{"access_token":"a2","expires_in":60}"#);
-        let tokens = provider(&url).refresh("r1", 10).unwrap();
-        assert_eq!((tokens.refresh.as_deref(), tokens.access_expires_at), (Some("r1"), 70));
-        assert!(served.join().unwrap().contains("grant_type=refresh_token"));
+    fn previous() -> Tokens {
+        Tokens { access: "a1".into(), refresh: Some("r1".into()), id_token: Some("i1".into()), renew_at: 0 }
     }
 
     #[test]
-    fn tells_a_spent_grant_from_a_provider_that_does_not_answer() {
+    fn keeps_the_tokens_the_provider_does_not_send_again() {
+        let (url, served) = token_endpoint("200 OK", r#"{"access_token":"a2","expires_in":300}"#);
+        let tokens = provider(&url).refresh(&previous(), 10).unwrap();
+        assert_eq!((tokens.refresh.as_deref(), tokens.id_token.as_deref()), (Some("r1"), Some("i1")));
+        let form = served.join().unwrap();
+        assert!(form.contains("grant_type=refresh_token") && form.contains("refresh_token=r1"));
+    }
+
+    #[test]
+    fn renews_a_minute_early_or_halfway_and_never_trusts_a_lifetime_beyond_a_day() {
+        assert_eq!(renew_at(300, 1000), 1240);
+        assert_eq!(renew_at(60, 1000), 1030);
+        assert_eq!(renew_at(1, 1000), 1001);
+        assert_eq!(renew_at(0, 1000), 1001);
+        assert_eq!(renew_at(u64::MAX, 1000), 1000 + MAX_LIFETIME - 60);
+        assert_eq!(renew_at(300, i64::MAX - 10), i64::MAX);
+    }
+
+    #[test]
+    fn tells_a_spent_grant_from_a_refusal_of_this_service_and_from_silence() {
         let (url, served) = token_endpoint("400 Bad Request", r#"{"error":"invalid_grant"}"#);
-        assert_eq!(provider(&url).refresh("r1", 10), Err(Failure::Refused("invalid_grant".into())));
+        assert!(provider(&url).refresh(&previous(), 10).unwrap_err().ends_the_grant());
+        served.join().unwrap();
+        // A secret that changed is this service's problem: the sessions stay.
+        let (url, served) = token_endpoint("401 Unauthorized", r#"{"error":"invalid_client"}"#);
+        let refused = provider(&url).refresh(&previous(), 10).unwrap_err();
+        assert_eq!(refused, Failure::Refused("invalid_client".into()));
+        assert!(!refused.ends_the_grant());
         served.join().unwrap();
         let (url, served) = token_endpoint("503 Service Unavailable", "{}");
-        assert!(matches!(provider(&url).refresh("r1", 10), Err(Failure::Unavailable(_))));
+        assert!(matches!(provider(&url).refresh(&previous(), 10), Err(Failure::Unavailable(_))));
+        served.join().unwrap();
+        // Nobody listening: never sent.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/realms/amana", closed.local_addr().unwrap());
+        drop(closed);
+        assert!(matches!(provider(&url).refresh(&previous(), 10), Err(Failure::Unavailable(_))));
+    }
+
+    #[test]
+    fn takes_an_unreadable_grant_as_lost_tokens() {
+        let (url, served) = token_endpoint("200 OK", "not json");
+        assert!(matches!(provider(&url).refresh(&previous(), 10), Err(Failure::Ambiguous(_))));
         served.join().unwrap();
     }
 }

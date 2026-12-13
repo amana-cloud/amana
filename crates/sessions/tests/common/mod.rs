@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use amana_identity::auth::testing::Signer;
 use amana_sessions::provider::Provider;
@@ -15,7 +16,10 @@ use sqlx::PgPool;
 
 pub const ISSUER: &str = "http://issuerd.localhost:8592/realms/amana";
 pub const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
-pub const NOW: i64 = 1_800_000_000;
+
+/// The time the tests run at: the routes read the clock, so the tokens follow it.
+pub static NOW: LazyLock<i64> =
+    LazyLock::new(|| SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64);
 
 /// Signs the fake provider's ID tokens; the sessions trust it.
 pub static SIGNER: LazyLock<Signer> = LazyLock::new(Signer::new);
@@ -24,10 +28,16 @@ pub static SIGNER: LazyLock<Signer> = LazyLock::new(Signer::new);
 #[derive(Default)]
 pub struct Provided {
     pub redeemed: usize,
+    /// Refresh requests, granted or not.
+    pub refresh_attempts: usize,
+    /// Refresh requests granted.
     pub refreshes: usize,
     pub revoked: Vec<String>,
-    /// Refresh tokens it refuses, as if revoked.
-    pub refused: Vec<String>,
+    /// The one refresh token it takes: it rotates them, and refuses one already used, as issuerd.
+    pub latest_refresh: String,
+    /// How it answers the next refresh request, instead of granting it: `invalid_client`,
+    /// `invalid_grant` or `unreadable`.
+    pub next_refresh: Option<&'static str>,
 }
 
 /// A token endpoint and a revocation endpoint. A code it redeems is taken as the nonce of the ID
@@ -56,36 +66,7 @@ pub fn fake_provider(expires_in: u64) -> (String, Arc<Mutex<Provided>>) {
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let form: HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
-            let mut state = state.lock().unwrap();
-            let (status, answer) = if form.get("client_secret").map(String::as_str) != Some("s3cret") {
-                ("401 Unauthorized", json!({ "error": "invalid_client" }))
-            } else if path.ends_with("/revoke") {
-                state.revoked.push(form["token"].clone());
-                ("200 OK", json!({}))
-            } else if form["grant_type"] == "authorization_code" {
-                state.redeemed += 1;
-                let id_token = SIGNER.token(&json!({
-                    "iss": ISSUER, "aud": "amana", "sub": "u1", "typ": "ID",
-                    "exp": NOW as u64 + 300, "nonce": form["code"],
-                }));
-                let tokens = json!({
-                    "access_token": access_token(0), "refresh_token": "refresh-0",
-                    "id_token": id_token, "expires_in": expires_in,
-                });
-                ("200 OK", tokens)
-            } else if state.refused.contains(&form["refresh_token"]) {
-                ("400 Bad Request", json!({ "error": "invalid_grant" }))
-            } else {
-                state.refreshes += 1;
-                let n = state.refreshes;
-                // Slow, so that requests racing on a session all find it renewing.
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                let tokens = json!({
-                    "access_token": access_token(n), "refresh_token": format!("refresh-{n}"), "expires_in": 300,
-                });
-                ("200 OK", tokens)
-            };
-            let answer = answer.to_string();
+            let (status, answer) = answer(&state, &path, &form, expires_in);
             let mut stream = reader.into_inner();
             let _ = write!(
                 stream,
@@ -97,11 +78,58 @@ pub fn fake_provider(expires_in: u64) -> (String, Arc<Mutex<Provided>>) {
     (url, provided)
 }
 
+fn answer(
+    state: &Mutex<Provided>,
+    path: &str,
+    form: &HashMap<String, String>,
+    expires_in: u64,
+) -> (&'static str, String) {
+    let mut state = state.lock().unwrap();
+    if form.get("client_secret").map(String::as_str) != Some("s3cret") {
+        return ("401 Unauthorized", json!({ "error": "invalid_client" }).to_string());
+    }
+    if path.ends_with("/revoke") {
+        state.revoked.push(form["token"].clone());
+        return ("200 OK", "{}".into());
+    }
+    if form["grant_type"] == "authorization_code" {
+        state.redeemed += 1;
+        state.latest_refresh = "refresh-0".into();
+        let id_token = SIGNER.token(&json!({
+            "iss": ISSUER, "aud": "amana", "sub": "u1", "typ": "ID", "preferred_username": "camille",
+            "exp": *NOW as u64 + 300, "nonce": form["code"],
+        }));
+        let tokens = json!({
+            "access_token": access_token(0), "refresh_token": "refresh-0",
+            "id_token": id_token, "expires_in": expires_in,
+        });
+        return ("200 OK", tokens.to_string());
+    }
+    state.refresh_attempts += 1;
+    match state.next_refresh.take() {
+        Some("invalid_client") => return ("401 Unauthorized", json!({ "error": "invalid_client" }).to_string()),
+        Some("invalid_grant") => return ("400 Bad Request", json!({ "error": "invalid_grant" }).to_string()),
+        Some("unreadable") => return ("200 OK", "not json".into()),
+        _ => {}
+    }
+    if form["refresh_token"] != state.latest_refresh {
+        return ("400 Bad Request", json!({ "error": "invalid_grant" }).to_string());
+    }
+    state.refreshes += 1;
+    let n = state.refreshes;
+    state.latest_refresh = format!("refresh-{n}");
+    drop(state);
+    // Slow, so that requests racing on a session all find it renewing.
+    std::thread::sleep(Duration::from_millis(200));
+    let tokens = json!({ "access_token": access_token(n), "refresh_token": format!("refresh-{n}"), "expires_in": 300 });
+    ("200 OK", tokens.to_string())
+}
+
 /// An access token of the fake provider, numbered by renewal: 0 when signing in.
 fn access_token(generation: usize) -> String {
     SIGNER.token(&json!({
-        "iss": ISSUER, "aud": "amana-web", "sub": "u1", "typ": "Bearer", "exp": NOW as u64 + 3600,
-        "preferred_username": "moi", "realm_access": { "roles": ["amana-admin"] }, "generation": generation,
+        "iss": ISSUER, "aud": "amana-web", "sub": "u1", "typ": "Bearer", "exp": *NOW as u64 + 3600,
+        "preferred_username": "camille", "realm_access": { "roles": ["amana-admin"] }, "generation": generation,
     }))
 }
 
@@ -142,4 +170,15 @@ pub fn query(url: &str) -> HashMap<String, String> {
 pub fn back_from(authorize: &str) -> Callback {
     let asked = query(authorize);
     Callback { state: Some(asked["state"].clone()), code: Some(asked["nonce"].clone()), ..Callback::default() }
+}
+
+/// Waits for the background revocations to reach the fake provider.
+pub async fn revoked(provided: &Mutex<Provided>, count: usize) -> Vec<String> {
+    for _ in 0..50 {
+        if provided.lock().unwrap().revoked.len() >= count {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    provided.lock().unwrap().revoked.clone()
 }

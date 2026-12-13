@@ -43,8 +43,6 @@ pub struct SessionsConfig {
     pub realm_url: String,
     pub issuer: String,
     pub jwks_url: String,
-    /// The client the apps' tokens are for, which the mail server and the API accept.
-    pub audience: String,
     pub trusted_proxies: Vec<IpAddr>,
 }
 
@@ -143,7 +141,6 @@ fn sessions(provider: &ProviderConfig, oidc: &OidcConfig, api: Option<&ApiConfig
         realm_url: format!("{}/realms/{}", provider.url, provider.realm),
         issuer: oidc.issuer.clone(),
         jwks_url: oidc.jwks_url.clone(),
-        audience: oidc.audience.clone(),
         trusted_proxies: api.trusted_proxies.clone(),
     }))
 }
