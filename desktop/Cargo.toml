@@ -1,0 +1,63 @@
+# Amana's desktop client: Rust, drawn by Blitz (HTML and CSS without
+# JavaScript) through Dioxus Native.
+[package]
+name = "amana-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Kept out of the services' workspace: its rendering dependencies are heavy
+# and none of the services need them.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+# Dioxus and Blitz are pinned: Dioxus Native requires these exact versions,
+# and their APIs still change between pre-releases.
+dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"] }
+# Without `net`: nothing a page points to is fetched (remote images, tracking
+# pixels); without `hot-reload`: no development server in the app.
+dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = [
+    "accessibility",
+    "apple-font-embolden",
+    "complex-scripts",
+    "html",
+    "svg",
+    "system-fonts",
+    "text-transform-icu",
+    "vello-gpu",
+    "woff",
+] }
+# Rendering without a window, for tests and captures.
+anyrender = "=0.15.1"
+anyrender_vello_cpu = "=0.19.0"
+atomic_refcell = "0.1"
+blitz-dom = "=0.3.0-beta.6"
+blitz-paint = "=0.3.0-beta.6"
+blitz-traits = "=0.3.0-beta.6"
+dioxus-native-dom = "=0.8.0-alpha.4"
+env_logger = "0.11"
+log = "0.4"
+# Blitz's text engine, to add Onest to the system's fonts.
+parley = "=0.13.0"
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The system's language, which the app speaks if it can.
+sys-locale = "0.3"
+# Blocking HTTP, on threads of its own: the app needs no async runtime.
+ureq = { version = "3", features = ["json"] }
+url = "2"
+
+# Style, layout and painting are far too slow unoptimized, even while
+# developing: optimize dependencies in debug builds too.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+strip = true
+lto = true

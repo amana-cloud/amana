@@ -1,0 +1,37 @@
+# Amana desktop
+
+Amana's desktop client for Linux, macOS and Windows. It is written in Rust and
+drawn by [Blitz](https://github.com/DioxusLabs/blitz), an HTML and CSS engine
+without JavaScript, through Dioxus Native: screens are Dioxus components,
+styled with CSS.
+
+The crate is kept out of the services' Cargo workspace. Its library holds
+what the app is made of, and its binary is the app:
+
+- `core`: the session with the Amana server and its APIs, without any interface.
+- `ui`: the theme, the fonts, and rendering without a window. Knows nothing of Amana's data.
+- `app` (binary): the shell and the screens.
+
+The look comes from the web client's own design tokens: `client/src/styles/`
+is read at build time, then `assets/app.css`, which uses the tokens only. The
+app ships Onest, the web client's typeface (`assets/fonts/`, SIL Open Font
+License 1.1), and draws with the system's fonts what Onest lacks.
+
+Dioxus Native is built without its network feature: nothing a page points to
+is fetched.
+
+The app speaks English and French, as the web and mobile apps: the system's
+language chooses, English otherwise. Every text it shows is in
+`src/app/i18n.rs`, in both.
+
+```sh
+cargo run --release
+cargo run --release -- --capture shell.png --dark --lang fr
+```
+
+`--capture` draws the app without a window and saves it as a PNG; the tests
+drive the app the same way, clicking the elements they name.
+
+Building on Linux needs `pkg-config` and fontconfig (`libfontconfig-dev`).
+The CI checks the crate with `cargo fmt --check`, `cargo clippy --all-targets
+-- -D warnings` and `cargo test`, run from this folder.

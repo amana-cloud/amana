@@ -24,6 +24,7 @@ jobs:
     outputs:
       client: ${{ steps.paths.outputs.client }}
       mobile: ${{ steps.paths.outputs.mobile }}
+      desktop: ${{ steps.paths.outputs.desktop }}
       rust: ${{ steps.paths.outputs.rust }}
       stack: ${{ steps.paths.outputs.stack }}
       model: ${{ steps.paths.outputs.model }}
@@ -77,6 +78,29 @@ jobs:
       - run: bun run typecheck
       - run: bun run lint
       - run: bun run test
+
+  desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # Pinned to a commit: the toolchain is named here, not read from the reference.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: desktop
+      # Blitz lists the system's fonts through fontconfig; Stylo generates code with Python.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig-dev pkg-config
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
 
   rust:
     name: ${{ matrix.service }}

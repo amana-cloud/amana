@@ -1,0 +1,148 @@
+//! The app without a window: built, styled, laid out and painted on the CPU,
+//! clicked at the elements tests name. Tests check what the app shows and
+//! does through it; `--capture` saves a picture of it.
+
+use std::io::BufWriter;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, anyhow};
+use anyrender::ImageRenderer;
+use anyrender_vello_cpu::VelloCpuImageRenderer;
+use atomic_refcell::AtomicRefCell;
+use blitz_dom::{BaseDocument, Document, DocumentConfig, FontContext, NodeId};
+use blitz_traits::events::{
+    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
+};
+use blitz_traits::shell::{ColorScheme, Viewport};
+use dioxus::prelude::VirtualDom;
+use dioxus_native_dom::DioxusDocument;
+
+pub struct Headless {
+    doc: DioxusDocument,
+    width: u32,
+    height: u32,
+    scale: f32,
+}
+
+impl Headless {
+    /// The app in a window of `width` by `height` logical pixels, drawn at
+    /// `scale` physical pixels each.
+    pub fn new(app: VirtualDom, width: u32, height: u32, scale: f32, fonts: FontContext) -> Self {
+        let (width, height) = ((width as f32 * scale) as u32, (height as f32 * scale) as u32);
+        let mut doc = DioxusDocument::new(
+            app,
+            DocumentConfig {
+                viewport: Some(Viewport::new(width, height, scale, ColorScheme::Light)),
+                font_ctx: Some(fonts),
+                ..Default::default()
+            },
+        );
+        doc.initial_build();
+        let mut headless = Self { doc, width, height, scale };
+        headless.settle();
+        headless
+    }
+
+    /// Runs what changed state asked for, then styles and lays out again.
+    fn settle(&mut self) {
+        // The app may react to its own changes: let it, a bounded number of times.
+        for _ in 0..16 {
+            if !self.doc.poll(None) {
+                break;
+            }
+        }
+        self.doc.inner_mut().resolve(0.0);
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&BaseDocument) -> T) -> T {
+        f(&self.doc.inner())
+    }
+
+    fn find(&self, selector: &str) -> Result<NodeId> {
+        self.with(|doc| doc.query_selector(selector))
+            .map_err(|error| anyhow!("{selector}: {error:?}"))?
+            .ok_or_else(|| anyhow!("nothing matches {selector}"))
+    }
+
+    pub fn exists(&self, selector: &str) -> bool {
+        self.find(selector).is_ok()
+    }
+
+    pub fn count(&self, selector: &str) -> usize {
+        self.with(|doc| doc.query_selector_all(selector).map(|nodes| nodes.len()).unwrap_or(0))
+    }
+
+    /// The text of the first element `selector` matches.
+    pub fn text(&self, selector: &str) -> Result<String> {
+        let node = self.find(selector)?;
+        Ok(self.with(|doc| doc.get_node(node).map(|node| node.text_content()).unwrap_or_default()))
+    }
+
+    pub fn attr(&self, selector: &str, name: &str) -> Result<Option<String>> {
+        let node = self.find(selector)?;
+        Ok(self.with(|doc| {
+            doc.get_node(node)
+                .and_then(|node| node.element_data()?.attr(blitz_dom::LocalName::from(name)).map(str::to_owned))
+        }))
+    }
+
+    /// Where the element is, in logical pixels: left, top, width, height.
+    pub fn rect(&self, selector: &str) -> Result<(f64, f64, f64, f64)> {
+        let node = self.find(selector)?;
+        let rect =
+            self.with(|doc| doc.get_client_bounding_rect(node)).ok_or_else(|| anyhow!("{selector} has no box"))?;
+        Ok((rect.x, rect.y, rect.width, rect.height))
+    }
+
+    /// Presses and releases the main mouse button over the element's middle,
+    /// as a person would: the event goes through hit testing to whatever is
+    /// drawn there.
+    pub fn click(&mut self, selector: &str) -> Result<()> {
+        let (x, y, width, height) = self.rect(selector)?;
+        let (x, y) = ((x + width / 2.0) as f32, (y + height / 2.0) as f32);
+        for (pressed, event) in [(true, UiEvent::PointerDown as fn(_) -> _), (false, UiEvent::PointerUp)] {
+            self.doc.handle_ui_event(event(pointer(x, y, pressed)));
+        }
+        self.settle();
+        Ok(())
+    }
+
+    /// The app painted: RGBA, alpha premultiplied, row after row.
+    pub fn paint(&mut self) -> Vec<u8> {
+        let (width, height, scale) = (self.width, self.height, f64::from(self.scale));
+        let mut renderer = VelloCpuImageRenderer::new(width, height);
+        let mut pixels = Vec::new();
+        let mut doc = self.doc.inner_mut();
+        renderer
+            .render_to_vec(|scene| blitz_paint::paint_scene(scene, &mut doc, scale, width, height, 0, 0), &mut pixels);
+        pixels
+    }
+
+    pub fn save_png(&mut self, path: &Path) -> Result<()> {
+        let pixels = self.paint();
+        let file = std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
+        let mut encoder = png::Encoder::new(BufWriter::new(file), self.width, self.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&pixels))
+            .with_context(|| format!("writing {}", path.display()))
+    }
+}
+
+/// The mouse at (`x`, `y`) in the window, its main button pressed or not.
+fn pointer(x: f32, y: f32, pressed: bool) -> BlitzPointerEvent {
+    BlitzPointerEvent {
+        id: BlitzPointerId::MOUSE,
+        is_primary: true,
+        coords: PointerCoords { page_x: x, page_y: y, screen_x: x, screen_y: y, client_x: x, client_y: y },
+        button: MouseEventButton::Main,
+        buttons: if pressed { MouseEventButtons::Primary } else { MouseEventButtons::None },
+        mods: Default::default(),
+        details: PointerDetails { pressure: if pressed { 0.5 } else { 0.0 }, ..Default::default() },
+        element: Default::default(),
+        active_pointers: Arc::new(AtomicRefCell::new(Vec::new())),
+    }
+}
