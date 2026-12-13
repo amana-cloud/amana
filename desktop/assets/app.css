@@ -1054,3 +1054,63 @@ body {
   background: var(--control-transparent-bgColor-hover);
   color: var(--fgColor-default);
 }
+
+/* The files attached to the message being written. */
+.pending-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-6);
+  margin: 0;
+  padding: var(--base-size-8) var(--base-size-8) 0;
+  list-style: none;
+}
+
+.pending-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 260px;
+  padding: var(--base-size-6) var(--base-size-6) var(--base-size-6) 10px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+}
+
+.pending-file > .icon {
+  flex-shrink: 0;
+  width: var(--base-size-16);
+  height: var(--base-size-16);
+}
+
+.pending-file .tool {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+}
+
+.pending-file .tool .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.pending-file.failed {
+  border-color: var(--borderColor-danger-emphasis);
+}
+
+.pending-file.failed .file-detail {
+  color: var(--fgColor-danger);
+}
+
+/* Files dragged over the field. */
+.dropping .compose-box {
+  border-color: var(--fgColor-accent);
+  border-style: dashed;
+}
+
+.drop-hint {
+  margin: 0 0 var(--base-size-6);
+  color: var(--fgColor-accent);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+}

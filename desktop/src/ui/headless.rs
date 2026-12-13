@@ -13,8 +13,8 @@ use anyrender_vello_cpu::VelloCpuImageRenderer;
 use atomic_refcell::AtomicRefCell;
 use blitz_dom::{BaseDocument, Document, DocumentConfig, FontContext, NodeId};
 use blitz_traits::events::{
-    BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState, MouseEventButton, MouseEventButtons,
-    PointerCoords, PointerDetails, UiEvent,
+    BlitzDataTransfer, BlitzDragEvent, BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState,
+    MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
 use dioxus::prelude::VirtualDom;
@@ -107,6 +107,25 @@ impl Headless {
         for (pressed, event) in [(true, UiEvent::PointerDown as fn(_) -> _), (false, UiEvent::PointerUp)] {
             self.doc.handle_ui_event(event(pointer(x, y, pressed)));
         }
+        self.settle();
+        Ok(())
+    }
+
+    /// Drags the files at `paths` from another app over the element's middle,
+    /// and drops them there.
+    pub fn drop_files(&mut self, selector: &str, paths: &[std::path::PathBuf]) -> Result<()> {
+        let (x, y, width, height) = self.rect(selector)?;
+        let (x, y) = ((x + width / 2.0) as f32, (y + height / 2.0) as f32);
+        let coords = PointerCoords { page_x: x, page_y: y, screen_x: x, screen_y: y, client_x: x, client_y: y };
+        let mut data = BlitzDataTransfer::new();
+        for path in paths {
+            data.add_file(path.clone());
+        }
+        // One drag, its data shared: the drop does what the last `dragover` accepted.
+        let drag = BlitzDragEvent::new(coords, data);
+        self.doc.handle_ui_event(UiEvent::DragOver(drag.clone()));
+        self.settle();
+        self.doc.handle_ui_event(UiEvent::Drop(drag));
         self.settle();
         Ok(())
     }

@@ -89,6 +89,27 @@ impl Server {
         read(response)
     }
 
+    /// Sends `bytes` of `content_type` as the request's body, a file's for
+    /// instance, with time for a large one to go up.
+    pub fn post_bytes<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &str,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> Result<T> {
+        let response = self
+            .agent
+            .post(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Content-Type", content_type)
+            .config()
+            .timeout_global(Some(Duration::from_secs(180)))
+            .build()
+            .send(bytes);
+        read(response)
+    }
+
     /// A call whose answer has no body to read.
     pub fn post_empty<B: Serialize>(&self, path: &str, token: &str, body: &B) -> Result<()> {
         let response = self
