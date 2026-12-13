@@ -56,14 +56,14 @@ When the service signs people in itself, it adds `signIn: { version: 1, path: "/
 ### Signing in through the sync service
 
 The sync service can sign people in itself (a backend for frontend): it is then the identity
-provider's client, keeps the provider's tokens, and gives the web app an `HttpOnly` session cookie
-and the native apps a session token, under `/api/auth` (see `crates/sessions`). The identity
+provider's client, keeps the provider's tokens, and gives every app, web, desktop or mobile, a session
+token it sends as a bearer token, under `/api/auth` (see `crates/sessions`). The identity
 provider then needs one redirect URI, `PUBLIC_URL` followed by `/api/auth/callback`, whatever the
 apps. Set the four variables together, with `API_LISTEN` and `AMANA_DATABASE_URL`:
 
 | Variable | Meaning |
 | --- | --- |
-| `PUBLIC_URL` | Amana's address as the browser opens it, `https://` (plain `http://` only for `127.0.0.1` or `localhost`). The sessions' cookies are host-only and `Secure` under HTTPS. |
+| `PUBLIC_URL` | Amana's address as the browser opens it, `https://` (plain `http://` only for `127.0.0.1` or `localhost`). The web app is sent back to a page of it after signing in. |
 | `OIDC_LOGIN_CLIENT_ID`, `OIDC_LOGIN_CLIENT_SECRET` | The confidential client the service signs people in as (`amana-sessions` in the development realm). |
 | `SESSION_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`), kept outside the database: the provider's tokens are sealed with it there. Changing it ends every session. |
 

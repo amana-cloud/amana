@@ -31,31 +31,31 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   short-lived (five minutes in the development realm).
 - When the sync service signs people in itself (`PUBLIC_URL`, see the configuration), the apps
   never hold the provider's tokens. It is the provider's confidential client: the provider sends
-  the browser back to it alone, and it redeems the code with its secret and the PKCE verifier,
-  checks the ID token (signature, issuer, its own audience alone, expiry, nonce), then:
-  - gives the web app a session cookie, `HttpOnly`, `SameSite=Strict`, host-only and `Secure`
-    under HTTPS; a request it carries that changes something must come from Amana's own pages
-    (`Origin`), or it is refused, and a request may not carry both the cookie and a token;
-  - for a native app, sent back to its loopback port (`http://127.0.0.1:<port>/` exactly, RFC
-    8252), first asks the person, on a page of its own that no other site may frame, whether the
-    app on this computer may sign in to their account: any program of the computer can start such
-    a sign-in, and the provider may not ask for a password if the person is already signed in
-    there. Once allowed, the app gets a code that is good once, for a minute, and only with the
-    verifier of the PKCE challenge it sent: then a session token, which it sends as a bearer
-    token. Refused, its tokens are revoked.
-  A sign-in, and the question to the person, are bound to the browser that started them, by a
-  cookie of their own: another browser, or a request without it, neither finishes nor spends them.
+  the browser back to it alone, and it redeems the code with its secret and the PKCE verifier and
+  checks the ID token (signature, issuer, its own audience alone, expiry, nonce). Then every app,
+  web, desktop or mobile, gets the same thing: sent back to its own address with a code, good once, for a
+  minute, and only with the verifier of the PKCE challenge it sent, it claims a session token,
+  which it sends as a bearer token. An app checks that the `state` it gets back is the one it
+  sent: a code it did not ask for is not its own.
+  - The web app is sent back only to a page of `PUBLIC_URL`; the desktop app only to its loopback
+    port (`http://127.0.0.1:<port>/` exactly, RFC 8252). No address is taken for the mobile app
+    yet: another app of the phone may claim its own scheme, `amana://`, so how it is sent back
+    remains to be settled.
+  - Before an installed app gets its code, the sync service asks the person, on a page of its own
+    that no other site may frame, whether the app on this device may sign in to their account:
+    any program of the device can start such a sign-in, and the provider may not ask for a
+    password if the person is already signed in there. Refused, or left unanswered, its tokens are
+    revoked; so are those of a code nobody claims.
   The provider's tokens are kept sealed (AES-256-GCM, under `SESSION_KEY`, which the database does
   not hold), and sessions, codes and states are looked up by their SHA-256 digest. Each request's
-  session is swapped for the provider's access token before the API and the relay see it, and
-  Amana's own cookies are removed from every request on its way to them: they check the token as
-  above. A token due for renewal is renewed by one request at a time, which holds no database
-  connection while the provider answers. Only the provider ending the grant (`invalid_grant`) ends
-  the session; if a renewal's answer is lost after it was sent, the session ends too, rather than
-  send a refresh token the provider may already have spent. Signing out ends the session at once
-  and asks the provider to revoke its refresh token, in the background and without retrying; the
-  web app gets the provider's logout address, without an ID token in it. A session lasts 90 days
-  at most.
+  session token is swapped for the provider's access token before the API and the relay see it:
+  they check it as above. A token due for renewal is renewed by one request at a time, which holds
+  no database connection while the provider answers. Only the provider ending the grant
+  (`invalid_grant`) ends the session; but if a renewal's answer is lost, or the request renewing
+  it stopped midway, the session ends too, rather than send a refresh token the provider may
+  already have spent. Signing out ends the session at once and asks the provider to revoke its
+  refresh token, in the background and without retrying; the app gets the provider's logout
+  address, without an ID token in it. A session lasts 90 days at most.
 - The backend API checks a token's signature, issuer, audience and expiry, and that its holder is
   still in the directory and enabled: a disabled person's token stops working at once, not when it
   expires.
