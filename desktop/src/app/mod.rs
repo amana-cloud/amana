@@ -1,13 +1,20 @@
-//! The app: Timu, the chat, for now the only one.
+//! The app: signing in, then Timu, the chat, for now the only one.
 
+mod account;
 pub mod i18n;
 mod icons;
+mod sign_in;
+
+use std::sync::Arc;
 
 use amana_desktop::ui::theme::{self, Theme};
 use dioxus::prelude::*;
 
+pub use account::{Account, Live, Offline};
+use account::{Failure, Signed, off_thread};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
+use sign_in::SignIn;
 
 /// How the app opens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,48 +23,110 @@ pub struct Start {
     pub lang: Lang,
 }
 
-/// The root component; it opens as the `Start` in its context says.
+/// What the app shows.
+#[derive(Clone)]
+enum Screen {
+    /// Renewing the session kept from an earlier launch.
+    Starting,
+    SignIn(Option<Failure>),
+    Signed(Signed),
+}
+
+/// The root component; it opens as the `Start` in its context says, on the
+/// `Arc<dyn Account>` in its context, or on none.
 pub fn root() -> Element {
     let start = try_consume_context::<Start>().unwrap_or_default();
     // The screens below take the language from here.
     let lang = use_context_provider(|| start.lang);
     let t = lang.texts();
+    let account = use_hook(|| {
+        let account = try_consume_context::<Arc<dyn Account>>().unwrap_or_else(|| Arc::new(Offline));
+        provide_context(account)
+    });
     let mut theme = use_signal(|| start.theme);
     let css = use_hook(theme::stylesheet);
+    let mut screen = use_signal(|| Screen::Starting);
+
+    use_hook(move || {
+        spawn(async move {
+            let resumed = off_thread(move || account.resume()).await;
+            screen.set(match resumed {
+                Ok(Some(signed)) => Screen::Signed(signed),
+                Ok(None) => Screen::SignIn(None),
+                Err(failure) => Screen::SignIn(Some(failure)),
+            });
+        })
+    });
+
+    let theme_button = rsx! {
+        button {
+            class: "rail-button",
+            "data-action": "theme",
+            title: theme_label(t, theme()),
+            "aria-label": theme_label(t, theme()),
+            onclick: move |_| theme.set(theme().other()),
+            Svg { icon: if theme() == Theme::Dark { Icon::Sun } else { Icon::Moon } }
+        }
+    };
 
     rsx! {
         style { {css} }
-        div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang),
-            nav { class: "rail", "aria-label": t.applications,
-                button {
-                    class: "rail-button",
-                    "data-app": "timu",
-                    title: t.timu,
-                    "aria-label": t.timu,
-                    "aria-current": "page",
-                    Svg { icon: Icon::MessagesSquare }
+        match screen() {
+            Screen::Starting => rsx! {
+                div { class: "app starting", "data-theme": theme().name(), lang: lang_tag(lang), "aria-busy": "true",
+                    p { class: "starting-text", {t.starting} }
                 }
-                div { class: "rail-spacer" }
-                button {
-                    class: "rail-button",
-                    "data-action": "theme",
-                    title: theme_label(t, theme()),
-                    "aria-label": theme_label(t, theme()),
-                    onclick: move |_| theme.set(theme().other()),
-                    Svg { icon: if theme() == Theme::Dark { Icon::Sun } else { Icon::Moon } }
+            },
+            Screen::SignIn(failure) => rsx! {
+                div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang),
+                    SignIn { failure, on_signed: move |signed| screen.set(Screen::Signed(signed)) }
                 }
-            }
-            aside { class: "sidebar",
-                h2 { class: "sidebar-title", {t.timu} }
-            }
-            main { class: "content",
-                header { class: "content-header",
-                    h1 { class: "content-title", {t.timu} }
+            },
+            Screen::Signed(signed) => rsx! {
+                div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang),
+                    nav { class: "rail", "aria-label": t.applications,
+                        button {
+                            class: "rail-button",
+                            "data-app": "timu",
+                            title: t.timu,
+                            "aria-label": t.timu,
+                            "aria-current": "page",
+                            Svg { icon: Icon::MessagesSquare }
+                        }
+                        div { class: "rail-spacer" }
+                        {theme_button}
+                        button {
+                            class: "rail-button",
+                            "data-action": "sign-out",
+                            title: "{t.sign_out_of} {host(&signed.origin)}",
+                            "aria-label": t.sign_out,
+                            onclick: move |_| {
+                                // Off the interface's thread: the secret store and the server may be slow.
+                                let signed = signed.clone();
+                                std::thread::spawn(move || signed.sign_out());
+                                screen.set(Screen::SignIn(None));
+                            },
+                            Svg { icon: Icon::LogOut }
+                        }
+                    }
+                    aside { class: "sidebar",
+                        h2 { class: "sidebar-title", {t.timu} }
+                    }
+                    main { class: "content",
+                        header { class: "content-header",
+                            h1 { class: "content-title", {t.timu} }
+                        }
+                        div { class: "content-body" }
+                    }
                 }
-                div { class: "content-body" }
-            }
+            },
         }
     }
+}
+
+/// The server's name, as the person would type it.
+pub(super) fn host(origin: &str) -> &str {
+    origin.split_once("://").map_or(origin, |(_, rest)| rest)
 }
 
 /// What the theme button does: switch to the other theme.
@@ -78,20 +147,286 @@ fn lang_tag(lang: Lang) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
     use amana_desktop::ui::fonts;
     use amana_desktop::ui::headless::Headless;
     use dioxus::prelude::VirtualDom;
 
+    use super::account::{Account, Failure, Found, Signed};
     use super::i18n::Lang;
     use super::{Start, root};
 
-    fn open_in(lang: Lang) -> Headless {
-        let vdom = VirtualDom::new(root).with_root_context(Start { lang, ..Start::default() });
-        Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only())
+    /// An account without a server, answering as told.
+    struct Fake {
+        last: Option<String>,
+        kept: bool,
+        /// What the server says it takes: passwords, or the browser only.
+        found: Result<bool, Failure>,
+        sign_in: Result<(), Failure>,
+        password: Result<(), Failure>,
+        /// How long signing in takes, as if the person were in the browser.
+        delay: Duration,
+        asked: Mutex<Vec<String>>,
+        /// The sign-ins the screen took, to keep.
+        accepted: Mutex<Vec<String>>,
     }
 
+    impl Default for Fake {
+        fn default() -> Self {
+            Self {
+                last: None,
+                kept: false,
+                found: Ok(true),
+                sign_in: Ok(()),
+                password: Ok(()),
+                delay: Duration::ZERO,
+                asked: Mutex::default(),
+                accepted: Mutex::default(),
+            }
+        }
+    }
+
+    impl Fake {
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+
+        fn accepted(&self) -> Vec<String> {
+            self.accepted.lock().unwrap().clone()
+        }
+    }
+
+    impl Account for Fake {
+        fn last_server(&self) -> Option<String> {
+            self.last.clone()
+        }
+
+        fn resume(&self) -> Result<Option<Signed>, Failure> {
+            Ok(self.kept.then(|| Signed::without_session("https://kept.example.org")))
+        }
+
+        fn discover(&self, origin: &str) -> Result<Found, Failure> {
+            self.asked.lock().unwrap().push(format!("discover {origin}"));
+            self.found.map(|password| Found { origin: origin.to_owned(), password })
+        }
+
+        fn sign_in(&self, origin: &str) -> Result<Signed, Failure> {
+            self.asked.lock().unwrap().push(format!("browser {origin}"));
+            std::thread::sleep(self.delay);
+            self.sign_in.map(|()| Signed::without_session(origin))
+        }
+
+        fn sign_in_with_password(&self, origin: &str, username: &str, password: &str) -> Result<Signed, Failure> {
+            self.asked.lock().unwrap().push(format!("password {origin} {username} {password}"));
+            std::thread::sleep(self.delay);
+            self.password.map(|()| Signed::without_session(origin))
+        }
+
+        fn accept(&self, signed: &Signed) {
+            self.accepted.lock().unwrap().push(signed.origin.clone());
+        }
+    }
+
+    fn open_with(fake: &Arc<Fake>) -> Headless {
+        open_in(fake, Lang::Fr)
+    }
+
+    fn open_in(fake: &Arc<Fake>, lang: Lang) -> Headless {
+        let account: Arc<dyn Account> = fake.clone();
+        let start = Start { lang, ..Start::default() };
+        let vdom = VirtualDom::new(root).with_root_context(start).with_root_context(account);
+        let mut app = Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only());
+        assert!(app.wait_until(|app| !app.exists(".starting")), "the app is still opening");
+        app
+    }
+
+    /// Signed in, on Timu.
     fn open() -> Headless {
-        open_in(Lang::Fr)
+        open_with(&Arc::new(Fake { kept: true, ..Fake::default() }))
+    }
+
+    /// Gives the server's address, and waits for the second step.
+    fn find(app: &mut Headless, server: &str) {
+        app.type_into(r#"[data-field="server"]"#, server).unwrap();
+        app.click(r#"[data-action="continue"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-field="found"]"#)), "the server is found");
+    }
+
+    /// Types the person's credentials.
+    fn fill(app: &mut Headless) {
+        app.type_into(r#"[data-field="username"]"#, "camille").unwrap();
+        app.type_into(r#"[data-field="password"]"#, "secret").unwrap();
+    }
+
+    #[test]
+    fn opens_on_the_kept_session() {
+        let app = open();
+        assert!(!app.exists(".sign-in"));
+        assert_eq!(
+            app.attr(r#"[data-action="sign-out"]"#, "title").unwrap().as_deref(),
+            Some("Se déconnecter de kept.example.org")
+        );
+    }
+
+    #[test]
+    fn asks_for_the_server_first_suggesting_the_last_one() {
+        let fake = Arc::new(Fake { last: Some("https://amana.example.org".into()), ..Fake::default() });
+        let app = open_with(&fake);
+        assert!(app.exists(".sign-in") && !app.exists(".rail"));
+        assert_eq!(
+            app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(),
+            Some("https://amana.example.org")
+        );
+        // No credentials before the server says it takes them.
+        assert!(!app.exists(r#"[data-field="username"]"#) && !app.exists(r#"[data-field="password"]"#));
+        assert!(!app.exists(".sign-in-error"));
+    }
+
+    #[test]
+    fn speaks_the_language_it_opens_in() {
+        let fake = Arc::new(Fake { found: Err(Failure::NotAmana), ..Fake::default() });
+        let mut english = open_in(&fake, Lang::En);
+        assert_eq!(english.attr(".app", "lang").unwrap().as_deref(), Some("en"));
+        assert_eq!(english.text(".sign-in-title").unwrap(), "Your Amana server");
+        assert_eq!(english.text(r#"[data-action="continue"]"#).unwrap(), "Continue");
+        english.type_into(r#"[data-field="server"]"#, "example.org").unwrap();
+        english.press_enter();
+        assert!(english.wait_until(|app| app.exists(".sign-in-error")));
+        assert_eq!(english.text(".sign-in-error").unwrap(), "No Amana server answers at this address.");
+
+        let french = open_in(&fake, Lang::Fr);
+        assert_eq!(french.attr(".app", "lang").unwrap().as_deref(), Some("fr"));
+        assert_eq!(french.text(".sign-in-title").unwrap(), "Votre instance Amana");
+    }
+
+    #[test]
+    fn refuses_what_cannot_be_an_address_without_asking_the_server() {
+        let fake = Arc::new(Fake::default());
+        let mut app = open_with(&fake);
+        app.type_into(r#"[data-field="server"]"#, "ftp://example.org").unwrap();
+        app.click(r#"[data-action="continue"]"#).unwrap();
+        assert_eq!(app.text(".sign-in-error").unwrap(), "Cette adresse n’est pas valide.");
+        assert!(fake.asked().is_empty());
+    }
+
+    #[test]
+    fn tells_why_the_server_cannot_be_used() {
+        let fake = Arc::new(Fake { found: Err(Failure::NotAmana), ..Fake::default() });
+        let mut app = open_with(&fake);
+        app.type_into(r#"[data-field="server"]"#, "example.org").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.exists(".sign-in-error")));
+        assert_eq!(app.text(".sign-in-error").unwrap(), "Aucune instance Amana ne répond à cette adresse.");
+        assert!(app.exists(r#"[data-field="server"]"#) && !app.exists(r#"[data-field="username"]"#));
+    }
+
+    #[test]
+    fn signs_in_with_the_password_on_enter() {
+        let fake = Arc::new(Fake::default());
+        let mut app = open_with(&fake);
+        find(&mut app, "amana.example.org");
+        assert_eq!(app.text(r#"[data-field="found"]"#).unwrap(), "amana.example.org · Changer d’instance");
+        fill(&mut app);
+        assert_eq!(app.attr(r#"[data-field="password"]"#, "type").unwrap().as_deref(), Some("password"));
+        app.press_enter();
+        assert!(app.wait_until(|app| app.exists(".rail")), "signed in");
+        assert_eq!(
+            fake.asked(),
+            ["discover https://amana.example.org", "password https://amana.example.org camille secret"]
+        );
+        assert_eq!(fake.accepted(), ["https://amana.example.org"], "kept for the next launch");
+        assert_eq!(app.text(".content-title").unwrap(), "Timu");
+    }
+
+    #[test]
+    fn asks_nothing_without_a_username_and_a_password() {
+        let fake = Arc::new(Fake::default());
+        let mut app = open_with(&fake);
+        find(&mut app, "amana.example.org");
+        assert!(app.attr(r#"[data-action="sign-in"]"#, "disabled").unwrap().is_some());
+        app.type_into(r#"[data-field="username"]"#, "camille").unwrap();
+        app.press_enter();
+        assert_eq!(fake.asked(), ["discover https://amana.example.org"]);
+    }
+
+    #[test]
+    fn tells_why_signing_in_failed_and_lets_the_person_try_again() {
+        let fake = Arc::new(Fake { password: Err(Failure::WrongCredentials), ..Fake::default() });
+        let mut app = open_with(&fake);
+        find(&mut app, "example.org");
+        fill(&mut app);
+        app.click(r#"[data-action="sign-in"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".sign-in-error")));
+        assert_eq!(app.text(".sign-in-error").unwrap(), "Identifiant ou mot de passe incorrect.");
+        // The password is typed again; the rest stays.
+        assert_eq!(app.attr(r#"[data-field="password"]"#, "value").unwrap().as_deref(), Some(""));
+        assert_eq!(app.attr(r#"[data-field="username"]"#, "value").unwrap().as_deref(), Some("camille"));
+        assert!(app.exists(r#"[data-action="sign-in"]"#));
+    }
+
+    #[test]
+    fn goes_on_in_the_browser_when_the_server_asks_for_it() {
+        let fake = Arc::new(Fake { password: Err(Failure::AccountNeedsBrowser), ..Fake::default() });
+        let mut app = open_with(&fake);
+        find(&mut app, "amana.example.org");
+        fill(&mut app);
+        app.click(r#"[data-action="sign-in"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".sign-in-error")));
+        assert_eq!(app.text(r#"[data-action="sign-in-browser"]"#).unwrap(), "Continuer dans le navigateur");
+        app.click(r#"[data-action="sign-in-browser"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".rail")), "signed in");
+        assert_eq!(fake.asked().last().map(String::as_str), Some("browser https://amana.example.org"));
+    }
+
+    #[test]
+    fn asks_for_no_password_where_the_server_takes_none() {
+        let fake = Arc::new(Fake { found: Ok(false), ..Fake::default() });
+        let mut app = open_with(&fake);
+        find(&mut app, "amana.example.org");
+        assert!(!app.exists(r#"[data-field="username"]"#) && !app.exists(r#"[data-field="password"]"#));
+        assert!(!app.exists(r#"[data-action="sign-in"]"#));
+        app.click(r#"[data-action="sign-in-browser"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".rail")), "signed in");
+        assert_eq!(fake.asked(), ["discover https://amana.example.org", "browser https://amana.example.org"]);
+    }
+
+    #[test]
+    fn goes_back_to_another_server() {
+        let fake = Arc::new(Fake::default());
+        let mut app = open_with(&fake);
+        find(&mut app, "amana.example.org");
+        app.click(r#"[data-action="change-server"]"#).unwrap();
+        assert!(app.exists(r#"[data-field="server"]"#) && !app.exists(r#"[data-field="username"]"#));
+        assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some("amana.example.org"));
+    }
+
+    #[test]
+    fn waits_for_the_browser_and_drops_a_cancelled_sign_in() {
+        let fake = Arc::new(Fake { delay: Duration::from_millis(300), ..Fake::default() });
+        let mut app = open_with(&fake);
+        find(&mut app, "amana.example.org");
+        assert_eq!(app.text(r#"[data-action="sign-in-browser"]"#).unwrap(), "Se connecter avec le navigateur");
+        app.click(r#"[data-action="sign-in-browser"]"#).unwrap();
+        assert_eq!(app.text(".sign-in-waiting").unwrap(), "Terminez la connexion dans votre navigateur.");
+        assert!(app.attr(r#"[data-field="username"]"#, "disabled").unwrap().is_some());
+
+        app.click(r#"[data-action="cancel"]"#).unwrap();
+        assert!(app.exists(r#"[data-action="sign-in-browser"]"#));
+        // The cancelled sign-in ends, and the app stays where it is.
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!app.wait_until(|app| app.exists(".rail")));
+        assert!(app.exists(".sign-in"));
+        // Gone through all the same, it is not kept.
+        assert!(fake.accepted().is_empty());
+    }
+
+    #[test]
+    fn signs_out() {
+        let mut app = open();
+        app.click(r#"[data-action="sign-out"]"#).unwrap();
+        assert!(app.exists(".sign-in") && !app.exists(".rail"));
     }
 
     #[test]
@@ -112,16 +447,6 @@ mod tests {
         assert_eq!(app.attr(r#"[data-action="theme"]"#, "aria-label").unwrap().as_deref(), Some("Thème clair"));
         app.click(r#"[data-action="theme"]"#).unwrap();
         assert_eq!(app.attr(".app", "data-theme").unwrap().as_deref(), Some("light"));
-    }
-
-    #[test]
-    fn speaks_the_language_it_opens_in() {
-        let english = open_in(Lang::En);
-        assert_eq!(english.attr(".app", "lang").unwrap().as_deref(), Some("en"));
-        assert_eq!(english.attr(r#"[data-action="theme"]"#, "aria-label").unwrap().as_deref(), Some("Dark theme"));
-        let french = open_in(Lang::Fr);
-        assert_eq!(french.attr(".app", "lang").unwrap().as_deref(), Some("fr"));
-        assert_eq!(french.attr(r#"[data-action="theme"]"#, "aria-label").unwrap().as_deref(), Some("Thème sombre"));
     }
 
     #[test]
