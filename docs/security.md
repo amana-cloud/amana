@@ -13,7 +13,9 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   folder in its metadata); the sync never shares it with delegates or a successor. Filing a
   conversation there takes its labels off (a label is a folder too) and moves its drafts with it.
 - **Amana's own services read no message.** The relay passes requests through unread; the backend
-  API manages people and access, not mail.
+  API manages people and access, not mail. The messages devices send each other pass through the
+  sync service and its database as the sending device wrote them: their content is the device's to
+  encrypt, as the crypto SDK does for the keys of encrypted conversations.
 - **An administrator manages people and access, not mail.** The admin role lets them add and disable
   people, set groups, storage, aliases, domains, delegations and departures. It opens no mailbox by
   itself, but an administrator choosing someone's delegates or successor may choose themselves:
@@ -45,19 +47,28 @@ the private keys in that origin's IndexedDB. The account's crypto user ID is
 `@<SHA-256 of the subject>:<server name>`, the server name being the deployment's mail domain as it
 was when a device first asked for it: changing `MAIL_DOMAIN` later keeps every identity.
 
-Amana publishes the signed device keys (Ed25519 signing key, Curve25519 agreement key), one-time
-keys and a fallback key to the authenticated account's device registry. The server checks only
+Amana publishes the signed device keys (Ed25519 signing key, Curve25519 agreement key) and
+one-time keys to the authenticated account's device registry. The registry also takes a fallback
+key, which the SDK makes once it reads the device's sync; the web app does not sync devices yet, so
+it neither publishes one nor publishes more one-time keys once the first ones are claimed. The server checks only
 that they belong to the account and to the device: their signatures are for the other devices to
 check. Once attached, the device keys stay bound to the registration. Losing the local keys creates
 a new device on enrollment. Forgetting a device keeps a record of it: its ID is refused from then
 on, so a stolen session cannot bring back a device others trusted, only enroll a new, unverified
 one. A registration identifies a browser profile. Verification by another device is a separate step.
 
+A disabled person's devices are served to no one: their keys are not given out, and nothing is
+sent to them, from the moment the sync service's copy of the directory (at most ten seconds old)
+says so; the other devices are told that the person's devices changed, when disabled and when
+enabled again, so that they ask for them again. Each one-time key is handed out once, and is not taken back when the device sends the same
+upload again.
+
 A new device gets a secret when it is registered, the only time the server gives it; the server
 keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
 acknowledging what other devices sent it all ask for that secret. Another session of the account,
-a stolen token among them, can list, rename and forget devices, but cannot read a device's
-messages, empty its inbox or publish keys in its name. A device without a secret, registered
+a stolen token among them, can list, rename and forget devices, but cannot read or acknowledge a
+device's messages, send as it or publish keys in its name. Forgetting a device deletes the messages
+still waiting for it. A device without a secret, registered
 before secrets existed or whose registration answer was lost, could read no message: its keys are
 no longer served to the other devices, and it starts again as a new device.
 

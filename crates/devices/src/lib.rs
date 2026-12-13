@@ -1,4 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
@@ -15,6 +18,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 pub use sqlx::PgPool;
 
+mod accounts;
 mod crypto;
 mod secret;
 mod to_device;
@@ -23,14 +27,35 @@ mod to_device;
 #[derive(Clone)]
 pub struct Subject(pub String);
 
+/// How long a request waits for a connection: a database that does not answer fails it soon.
+const ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The connections to the devices' database, made as they are needed.
+pub fn pool(url: &str) -> Result<PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new().acquire_timeout(ACQUIRE_TIMEOUT).connect_lazy(url)
+}
+
 /// Brings the device tables of this database up to date: once each, in order, whatever ran before.
 pub async fn migrate(db: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     sqlx::migrate!("./migrations").run(db).await
 }
 
-/// The account's devices. With a server name (the deployment's mail domain, kept from its first
-/// use), also their crypto identity and the publication of their keys.
-pub fn router(db: PgPool, server_name: Option<String>) -> Router {
+/// Of these accounts (their subjects), those enabled, as the host knows them; an error when it
+/// cannot tell.
+pub type Enabled =
+    Arc<dyn Fn(Vec<String>) -> Pin<Box<dyn Future<Output = Result<BTreeSet<String>, String>> + Send>> + Send + Sync>;
+
+/// What the devices need to exchange keys: the deployment's mail domain as the server name (kept
+/// from its first use), and who is enabled, so that a disabled account's devices are not served.
+pub struct Crypto {
+    pub server_name: String,
+    pub enabled: Enabled,
+}
+
+/// The account's devices. With crypto, also their crypto identity, the publication of their keys,
+/// and the messages between them.
+pub fn router(db: PgPool, crypto: Option<Crypto>) -> Router {
+    let (server_name, enabled) = crypto.map(|c| (c.server_name, c.enabled)).unzip();
     let crypto = server_name.is_some();
     let router = Router::new().route("/devices", get(list)).route("/devices/{id}", put(register).delete(forget));
     let router = if crypto {
@@ -48,7 +73,11 @@ pub fn router(db: PgPool, server_name: Option<String>) -> Router {
         to_device::expire(db.clone());
         to_device::Wake::listen(db.clone())
     });
-    router.with_state(Devices { db, server_name: server_name.unwrap_or_default(), wake })
+    let devices = Devices { db, server_name: server_name.unwrap_or_default(), wake, enabled };
+    if crypto {
+        accounts::watch(devices.clone());
+    }
+    router.with_state(devices)
 }
 
 #[derive(Clone)]
@@ -57,6 +86,21 @@ struct Devices {
     server_name: String,
     /// Wakes the devices waiting for messages; with crypto only.
     wake: Option<to_device::Wake>,
+    /// Who is enabled; with crypto only.
+    enabled: Option<Enabled>,
+}
+
+/// Of these accounts, those enabled: a disabled person's devices are served to no one.
+async fn enabled_among<'a>(
+    devices: &Devices,
+    subjects: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeSet<String>, StatusCode> {
+    let Some(enabled) = &devices.enabled else { return Ok(BTreeSet::new()) };
+    let subjects: BTreeSet<&str> = subjects.into_iter().collect();
+    enabled(subjects.into_iter().map(str::to_owned).collect()).await.map_err(|error| {
+        eprintln!("devices: who is enabled: {error}");
+        StatusCode::SERVICE_UNAVAILABLE
+    })
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -339,7 +383,18 @@ async fn publish_keys(
         }
         _ => {}
     }
-    for (key_id, key) in &upload.one_time_keys {
+    // A key handed out already, sent again by an upload whose answer was lost, is not taken back.
+    let uploaded: Vec<&str> = upload.one_time_keys.keys().map(String::as_str).collect();
+    let claimed: Vec<String> = sqlx::query_scalar(
+        "SELECT key_id FROM claimed_one_time_key WHERE subject = $1 AND device_id = $2 AND key_id = ANY($3)",
+    )
+    .bind(&subject)
+    .bind(id)
+    .bind(&uploaded)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(failed)?;
+    for (key_id, key) in unclaimed(&upload.one_time_keys, &claimed) {
         // The same key again, from an upload whose answer was lost, changes nothing.
         sqlx::query(
             "INSERT INTO one_time_key (subject, device_id, key_id, key) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
@@ -391,6 +446,11 @@ async fn publish_keys(
     Ok(Json(json!({ "one_time_key_counts": { ALGORITHM: count } })))
 }
 
+/// The one-time keys of an upload not handed out already.
+fn unclaimed<'a>(uploaded: &'a BTreeMap<String, Value>, claimed: &[String]) -> Vec<(&'a String, &'a Value)> {
+    uploaded.iter().filter(|(key_id, _)| !claimed.contains(key_id)).collect()
+}
+
 /// Whether a device's fallback key counts as used once it publishes one: the same key again keeps
 /// what it was; a new key replaces it, unused.
 fn still_used(current: Option<(&str, bool)>, published: &str) -> bool {
@@ -433,9 +493,23 @@ mod tests {
         with_subject(router(db, None))
     }
 
-    /// The same, with crypto under this server name.
+    /// The accounts a test disabled, shared by every app of the tests: their watchers agree.
+    static DISABLED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+
+    /// Every account enabled but those whose subject starts with `off-`, and those in `DISABLED`.
+    fn test_enabled() -> Enabled {
+        Arc::new(|subjects: Vec<String>| {
+            let disabled = DISABLED.lock().unwrap().clone();
+            Box::pin(async move {
+                Ok(subjects.into_iter().filter(|s| !s.starts_with("off-") && !disabled.contains(s)).collect())
+            })
+        })
+    }
+
+    /// The same, with crypto under this server name, as `test_enabled` says who is enabled.
     fn app_named(db: PgPool, server_name: &str) -> Router {
-        with_subject(router(db, Some(server_name.to_owned())))
+        let crypto = Crypto { server_name: server_name.to_owned(), enabled: test_enabled() };
+        with_subject(router(db, Some(crypto)))
     }
 
     fn with_subject(router: Router) -> Router {
@@ -497,8 +571,10 @@ mod tests {
     /// The keys a device publishes, as the crypto SDK uploads them: `n` one-time keys and a fallback.
     fn upload(user: &str, device: &str, n: usize) -> Value {
         let key = |c: char| format!("{}A", c.to_string().repeat(42));
-        let one_time: serde_json::Map<String, Value> =
-            (0..n).map(|i| (format!("signed_curve25519:k{i}"), json!({ "key": key('C'), "signatures": {} }))).collect();
+        // Each one-time key its own.
+        let one_time: serde_json::Map<String, Value> = (0..n)
+            .map(|i| (format!("signed_curve25519:k{i}"), json!({ "key": format!("{i:C>42}A"), "signatures": {} })))
+            .collect();
         json!({
             "device_keys": {
                 "user_id": user,
@@ -579,6 +655,11 @@ mod tests {
             .await
             .unwrap();
         assert!(used);
+        // The upload sent again, its answer lost after the claims: the keys handed out stay gone.
+        let path = format!("/devices/{device}/keys");
+        let (status, counts) =
+            request_as(&app, "PUT", &path, "nina", Some((device, &secret)), upload(&nina, device, 3)).await;
+        assert_eq!((status, &counts["one_time_key_counts"]["signed_curve25519"]), (StatusCode::OK, &json!(0)));
         // A device registered before secrets existed: its keys are no longer served nor claimed.
         sqlx::query("UPDATE device SET secret = NULL WHERE id = $1::uuid").bind(device).execute(&db).await.unwrap();
         let (_, found) =
@@ -719,6 +800,120 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_disabled_person_s_devices_are_served_to_no_one() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (dora_device, vic_device) =
+            ("a1b2c3d4-1111-4f4f-8a8a-000000000001", "a1b2c3d4-2222-4f4f-8a8a-000000000002");
+        let (dora, dora_secret) = enroll_with_keys(&app, "off-dora", dora_device, 2).await;
+        let (_, vic_secret) = enroll_with_keys(&app, "vic", vic_device, 1).await;
+        let (_, found) =
+            request(&app, "POST", "/crypto/keys/query", "vic", json!({ "device_keys": { &dora: [] } })).await;
+        assert_eq!(found["device_keys"], json!({ &dora: {} }));
+        let ask = json!({ "one_time_keys": { &dora: { dora_device: "signed_curve25519" } } });
+        let (_, nothing) = request(&app, "POST", "/crypto/keys/claim", "vic", ask).await;
+        assert_eq!(nothing["one_time_keys"], json!({}));
+        let message = json!({ "messages": { &dora: { "*": { "key": 1 } } } });
+        let vic = Some((vic_device, vic_secret.as_str()));
+        let (status, _) = request_as(&app, "PUT", "/crypto/sendToDevice/m.room_key/d1", "vic", vic, message).await;
+        assert_eq!(status, StatusCode::OK);
+        let sync = format!("/devices/{dora_device}/sync");
+        let (_, got) = request_as(&app, "GET", &sync, "off-dora", Some((dora_device, &dora_secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"], json!([]));
+        assert_eq!(got["device_one_time_keys_count"]["signed_curve25519"], json!(2), "no key handed out");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn the_others_hear_when_a_person_is_disabled_and_enabled_again() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let devices =
+            Devices { db: db.clone(), server_name: "first.test".into(), wake: None, enabled: Some(test_enabled()) };
+        let (wes_device, pat_device) = ("b2c3d4e5-1111-4f4f-8a8a-000000000001", "b2c3d4e5-2222-4f4f-8a8a-000000000002");
+        let (wes, _) = enroll_with_keys(&app, "wes", wes_device, 1).await;
+        let (_, pat_secret) = enroll_with_keys(&app, "pat", pat_device, 1).await;
+        let pat = Some((pat_device, pat_secret.as_str()));
+        let sync = format!("/devices/{pat_device}/sync");
+        let mut since =
+            request_as(&app, "GET", &sync, "pat", pat, Value::Null).await.1["next_batch"].as_str().unwrap().to_owned();
+        let query = json!({ "device_keys": { &wes: [] } });
+        for enabled in [false, true] {
+            if enabled {
+                DISABLED.lock().unwrap().remove("wes");
+            } else {
+                DISABLED.lock().unwrap().insert("wes".to_owned());
+            }
+            accounts::watch_once(&devices).await.unwrap();
+            let (_, got) = request_as(&app, "GET", &format!("{sync}?since={since}"), "pat", pat, Value::Null).await;
+            assert!(got["device_lists"]["changed"].as_array().unwrap().contains(&json!(wes)), "{enabled}: {got}");
+            since = got["next_batch"].as_str().unwrap().to_owned();
+            let (_, found) = request(&app, "POST", "/crypto/keys/query", "pat", query.clone()).await;
+            let served = found["device_keys"][&wes].as_object().unwrap().contains_key(wes_device);
+            assert_eq!(served, enabled, "{found}");
+        }
+        // Nothing changed since: no change recorded. (Counted rather than read from a sync: another
+        // test drops old changes, which tells every device that everyone may have changed.)
+        let count =
+            || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM device_list_change WHERE user_id = $1").bind(&wes);
+        let before = count().fetch_one(&db).await.unwrap();
+        accounts::watch_once(&devices).await.unwrap();
+        assert!(count().fetch_one(&db).await.unwrap() <= before);
+        let _ = since;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn a_sending_to_a_full_device_is_refused_until_it_reads_and_then_goes_whole() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let (full, other) = ("9f404097-1111-4f4f-8a8a-000000000001", "9f404097-2222-4f4f-8a8a-000000000002");
+        let (user, secret) = enroll_with_keys(&app, "tess", full, 1).await;
+        let (_, other_secret) = enroll_with_keys(&app, "tess", other, 1).await;
+        let sender = "9f404097-3333-4f4f-8a8a-000000000003";
+        let (_, sender_secret) = enroll_with_keys(&app, "ugo", sender, 1).await;
+        let as_sender = Some((sender, sender_secret.as_str()));
+        // A thousand messages wait for one of Tess's devices.
+        sqlx::query(
+            "INSERT INTO to_device (subject, device_id, position, sender, sender_device, type, content)
+             SELECT 'tess', $1, n, '@x:first.test', $2, 'm.test', '{}' FROM generate_series(1, 1000) AS n",
+        )
+        .bind(Uuid::parse_str(full).unwrap())
+        .bind(Uuid::parse_str(sender).unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE device SET last_position = 1000 WHERE id = $1::uuid")
+            .bind(full)
+            .execute(&db)
+            .await
+            .unwrap();
+        let message = json!({ "messages": { &user: { "*": { "key": 1 } } } });
+        let path = "/crypto/sendToDevice/m.room_key/k1";
+        let (status, refusal) = request_as(&app, "PUT", path, "ugo", as_sender, message.clone()).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refusal["errcode"], json!("M_LIMIT_EXCEEDED"));
+        assert!(refusal["retry_after_ms"].as_u64().unwrap() > 0);
+        // Not even to Tess's other device.
+        let other_sync = format!("/devices/{other}/sync");
+        let (_, got) = request_as(&app, "GET", &other_sync, "tess", Some((other, &other_secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"], json!([]));
+        // Once the full device read its messages, the same transaction goes to both.
+        let sync = format!("/devices/{full}/sync?since=1000_0");
+        request_as(&app, "GET", &sync, "tess", Some((full, &secret)), Value::Null).await;
+        let (status, _) = request_as(&app, "PUT", path, "ugo", as_sender, message).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, got) = request_as(&app, "GET", &sync, "tess", Some((full, &secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"][0]["content"], json!({ "key": 1 }));
+        let (_, got) = request_as(&app, "GET", &other_sync, "tess", Some((other, &other_secret)), Value::Null).await;
+        assert_eq!(got["to_device"]["events"][0]["content"], json!({ "key": 1 }));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
     async fn messages_sent_at_once_all_reach_a_device_that_reads_and_acknowledges_meanwhile() {
         let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
         migrate(&db).await.unwrap();
@@ -807,6 +1002,14 @@ mod tests {
             let user_id = request(&crypto, "GET", "/crypto", "alice", Value::Null).await.1["user_id"].clone();
             assert!(user_id.as_str().unwrap().ends_with(":first.test"), "{user_id}");
         }
+    }
+
+    #[test]
+    fn a_one_time_key_handed_out_is_not_taken_back() {
+        let uploaded = BTreeMap::from([("k0".to_owned(), json!(0)), ("k1".to_owned(), json!(1))]);
+        let kept: Vec<&String> = unclaimed(&uploaded, &["k0".to_owned()]).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(kept, ["k1"]);
+        assert_eq!(unclaimed(&uploaded, &[]).len(), 2);
     }
 
     #[test]

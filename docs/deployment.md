@@ -38,9 +38,9 @@ Set the public web origin, mail domain, and identity issuer before provisioning 
 
 ## Persistent data and backups
 
-Use persistent volumes for PostgreSQL and any self-hosted object storage. Stalwart keeps mailbox metadata, search indexes, accounts, and settings in PostgreSQL. Message bodies and attachments live in its S3 bucket. Timu uses its own database and object storage bucket. Issuerd also stores its realm and directory data in PostgreSQL. Keep credentials and buckets separate for each service.
+Use persistent volumes for PostgreSQL and any self-hosted object storage. Stalwart keeps mailbox metadata, search indexes, accounts, and settings in PostgreSQL. Message bodies and attachments live in its S3 bucket. Timu uses its own database and object storage bucket. Issuerd also stores its realm and directory data in PostgreSQL. The sync service keeps the account devices in its own database (`amana`): their registrations, published keys, the messages waiting for them, and the crypto server name fixed at first use. Keep credentials and buckets separate for each service.
 
-Back up PostgreSQL and object storage together and test restoring them as a consistent set. Include identity provider data, Stalwart's database and mail bucket, and Timu's database and bucket. Preserve encryption keys and credentials needed to read restored data. Define retention, restore objectives, and storage capacity before production use. ClamAV signatures can be downloaded again, though persisting them avoids a full signature download after each restart.
+Back up PostgreSQL and object storage together and test restoring them as a consistent set. Include identity provider data, Stalwart's database and mail bucket, Amana's database, and Timu's database and bucket. Preserve encryption keys and credentials needed to read restored data. Define retention, restore objectives, and storage capacity before production use. ClamAV signatures can be downloaded again, though persisting them avoids a full signature download after each restart.
 
 ## Upgrading
 
