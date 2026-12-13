@@ -302,8 +302,9 @@ pub(crate) async fn signatures_of(
     Ok(by_key)
 }
 
-/// Counts a password given by the account, if it may give one now: whether it may.
-async fn attempt(db: &sqlx::PgPool, subject: &str) -> sqlx::Result<bool> {
+/// Counts a password given by the account, if it may give one now: when it was counted, to give it
+/// back if the password is right.
+async fn attempt(db: &sqlx::PgPool, subject: &str) -> sqlx::Result<Option<String>> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
         .bind(subject)
@@ -322,11 +323,28 @@ async fn attempt(db: &sqlx::PgPool, subject: &str) -> sqlx::Result<bool> {
             .await?;
     let now: i64 = sqlx::query_scalar("SELECT floor(extract(epoch FROM now()))::bigint").fetch_one(&mut *tx).await?;
     if !may_try(&given, now) {
-        return Ok(false);
+        return Ok(None);
     }
-    sqlx::query("INSERT INTO password_attempt (subject) VALUES ($1)").bind(subject).execute(&mut *tx).await?;
+    let at: String = sqlx::query_scalar("INSERT INTO password_attempt (subject) VALUES ($1) RETURNING at::text")
+        .bind(subject)
+        .fetch_one(&mut *tx)
+        .await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(Some(at))
+}
+
+/// Gives back an attempt the right password was given in: only wrong ones are held against the
+/// account. One of those counted at that time, which are all the same.
+async fn give_back(db: &sqlx::PgPool, subject: &str, at: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM password_attempt WHERE ctid = (SELECT ctid FROM password_attempt
+         WHERE subject = $1 AND at = $2::timestamptz LIMIT 1)",
+    )
+    .bind(subject)
+    .bind(at)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// The current cross-signing keys of these people, as `(subject, user ID, usage, public key, key)`.
@@ -380,13 +398,20 @@ pub(crate) async fn check_password(
         .check_password
         .clone()
         .ok_or_else(|| conflict("password-unavailable", "Passwords cannot be checked here"))?;
-    // Counted before the provider is asked, whatever it answers: requests at once, or on another
-    // instance, cannot give more.
-    if !attempt(&devices.db, subject).await.map_err(|e| refused(failed(e)))? {
-        return Err(refused(StatusCode::TOO_MANY_REQUESTS));
-    }
+    // Counted before the provider is asked: requests at once, or on another instance, cannot give
+    // more. Given back when the password is right: a reset asks for it once per secret it replaces.
+    let Some(at) = attempt(&devices.db, subject).await.map_err(|e| refused(failed(e)))? else {
+        // Told apart from the other limits: this one passes with time.
+        let body = json!({
+            "errcode": "M_LIMIT_EXCEEDED",
+            "reason": "too-many",
+            "error": "Too many passwords given lately",
+            "retry_after_ms": ATTEMPTS_WINDOW * 1000,
+        });
+        return Err(Box::new((StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response()));
+    };
     match check(subject.to_owned(), password.to_owned()).await {
-        PasswordCheck::Right => Ok(()),
+        PasswordCheck::Right => give_back(&devices.db, subject, &at).await.map_err(|e| refused(failed(e))),
         PasswordCheck::Wrong => Err(conflict("password-wrong", "This is not the account's password")),
         PasswordCheck::NotOffered => Err(conflict("password-unavailable", "Passwords cannot be checked here")),
         PasswordCheck::Unavailable => Err(refused(StatusCode::SERVICE_UNAVAILABLE)),
