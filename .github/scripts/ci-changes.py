@@ -16,9 +16,9 @@ paths = {
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
         "config/issuerd/*", "config/postgres/*", "config/stalwart/*", "config/livekit/*",
         "script/generate-certs.sh", "script/setup-*.sh", "script/seed-mail.ts",
-        "sync/Dockerfile", "crates/devices/*", "timu/*",
+        "sync/Dockerfile", "crates/*", "timu/*",
     ),
-    "sync": ("sync/*", "crates/identity/*", "crates/devices/*", *rust_workspace),
+    "sync": ("sync/*", "crates/*", *rust_workspace),
     "timu": ("timu/*.rs", "timu/Cargo.toml", "timu/Dockerfile", *rust_workspace),
     "model": ("timu/migrations/*", "timu/tests/*.sql"),
 }
