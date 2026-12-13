@@ -21,7 +21,10 @@ type Answer = { id: string; result?: unknown; error?: string };
 
 const channelName = (subject: string) => `amana.device.commands.${subject}`;
 
-/** Asks the leading tab: its answer, or an error when none answers in time. */
+/**
+ * Asks the leading tab: its answer, or an error when none answers in time. Asked again when a tab
+ * starts answering: what it was asked before it listened went unheard.
+ */
 export function ask<T>(subject: string, command: Command, timeout = 30_000): Promise<T> {
   const channel = new BroadcastChannel(channelName(subject));
   const id = crypto.randomUUID();
@@ -30,7 +33,11 @@ export function ask<T>(subject: string, command: Command, timeout = 30_000): Pro
       channel.close();
       reject(new Error('No tab keeps this device'));
     }, timeout);
-    channel.onmessage = (event: MessageEvent<Answer>) => {
+    channel.onmessage = (event: MessageEvent<Answer | { ready: true }>) => {
+      if (typeof event.data === 'object' && event.data !== null && 'ready' in event.data) {
+        channel.postMessage({ id, command });
+        return;
+      }
       if (event.data?.id !== id || !('result' in event.data || 'error' in event.data)) {
         return;
       }
@@ -67,18 +74,7 @@ export function answer(subject: string, handle: (command: Command) => Promise<un
       }
     });
   };
-  // Asked before it listened, a tab heard nothing: it asks again on this.
+  // What was asked before it listened is asked again on this.
   channel.postMessage({ ready: true });
-  return () => channel.close();
-}
-
-/** Calls back each time a tab starts answering: what was asked before went unheard. */
-export function onReady(subject: string, ready: () => void): () => void {
-  const channel = new BroadcastChannel(channelName(subject));
-  channel.onmessage = (event: MessageEvent<{ ready?: boolean }>) => {
-    if (event.data?.ready === true) {
-      ready();
-    }
-  };
   return () => channel.close();
 }

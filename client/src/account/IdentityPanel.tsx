@@ -1,8 +1,8 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useI18n } from '../i18n';
 import type { PersonalApi } from '../mail/source';
-import { ask, type IdentityState, onReady } from './deviceCommands';
+import { ask, type IdentityState } from './deviceCommands';
 import { OTHER_RECOVERY_KEY, STORAGE_ELSEWHERE } from './identity';
 import { decodeRecoveryKey, encodeRecoveryKey, newKey } from './secretStorage';
 
@@ -23,9 +23,6 @@ export function IdentityPanel({ api }: { api: PersonalApi }) {
     retry: 1,
     queryFn: () => ask<IdentityState>(subject.data as string, { kind: 'identity' }, 15_000),
   });
-  const { refetch } = identity;
-  const asked = subject.data;
-  useEffect(() => (asked === undefined ? undefined : onReady(asked, () => void refetch())), [asked, refetch]);
   const create = useMutation({
     mutationFn: (key: Uint8Array<ArrayBuffer>) =>
       ask<IdentityState>(subject.data as string, { kind: 'createIdentity', recoveryKey: [...key] }, 60_000),
