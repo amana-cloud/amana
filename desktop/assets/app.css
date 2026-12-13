@@ -19,6 +19,8 @@ body,
 #main {
   margin: 0;
   height: 100%;
+  /* The window never scrolls: its panes do. */
+  overflow: hidden;
 }
 
 body {
@@ -90,60 +92,186 @@ body {
   height: 19px;
 }
 
-/* The current app's own menu. */
+/* Timu's sidebar: its mark, then the conversations, channels first. */
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--base-size-2);
   width: var(--sidebar-width);
-  padding: var(--base-size-16) var(--base-size-12);
-  background: var(--sidebar-bgColor);
-  color: var(--sidebar-fgColor-rest);
+  min-height: 0;
+  background: var(--bgColor-muted);
+  border-right: 1px solid var(--borderColor-default);
+  color: var(--fgColor-muted);
 }
 
-.sidebar-title {
-  margin: 0 var(--base-size-8) var(--base-size-12);
-  color: var(--sidebar-fgColor-active);
-  font-size: var(--text-body-size-large);
-  font-weight: var(--base-text-weight-semibold);
+/* A landscape at sunrise, a little deeper at night, as on the web. Its
+   colours are the web's own for this mark: no token names them. */
+.cover {
+  --cover-sky: #bdeacf;
+  --cover-ink: #142f31;
+  --cover-sun: #ef9b6b;
+  --cover-hill: #437e69;
+  --cover-ridge: #669f87;
+  --cover-ridge-light: #a6d9bb;
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-end;
+  height: 100px;
+  padding: var(--base-size-16) var(--base-size-20);
+  overflow: hidden;
+  background: var(--cover-sky);
+  color: var(--cover-ink);
 }
 
-/* Timu's conversations, in the sidebar. */
+[data-theme="dark"] .cover {
+  --cover-sky: #1d3a32;
+  --cover-ink: #d9f3e5;
+  --cover-sun: #e08a5c;
+  --cover-hill: #2f5f4f;
+  --cover-ridge: #3f7563;
+  --cover-ridge-light: #285246;
+}
+
+.landscape {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  /* Its hills reach below the cover, clipped when drawn but not when Blitz
+     finds what is under the pointer: they must not take the clicks meant
+     for the conversations. */
+  pointer-events: none;
+}
+
+.landscape .sun {
+  position: absolute;
+  top: 14%;
+  right: 27%;
+  width: var(--base-size-32);
+  height: var(--base-size-32);
+  border-radius: var(--borderRadius-full);
+  background: var(--cover-sun);
+}
+
+.landscape .ridge,
+.landscape .hill {
+  position: absolute;
+  right: -50px;
+  bottom: -133px;
+  width: 200px;
+  height: 200px;
+  border-radius: 44%;
+  background: repeating-radial-gradient(ellipse at 70% 50%, var(--cover-ridge) 0 3px, var(--cover-ridge-light) 4px 8px);
+  transform: rotate(30deg);
+}
+
+.landscape .hill {
+  right: -106px;
+  bottom: -110px;
+  background: var(--cover-hill);
+  transform: rotate(-24deg);
+}
+
+.cover-title {
+  position: relative;
+  margin: 0;
+  font-size: var(--base-size-32);
+  font-weight: 780;
+  letter-spacing: -0.075em;
+  line-height: 1;
+}
+
+.sidebar-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--base-size-12) 10px var(--base-size-20);
+}
+
 .conversations {
   display: flex;
   flex-direction: column;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
   gap: var(--base-size-2);
-  min-height: 0;
-  overflow-y: auto;
+  margin-top: var(--base-size-12);
+}
+
+.section:first-child {
+  margin-top: 0;
+}
+
+.section-heading {
+  margin: 0;
+  padding: var(--base-size-6) var(--base-size-4);
+  color: var(--fgColor-muted);
+  font-size: var(--text-caption-size);
+  font-weight: var(--base-text-weight-semibold);
 }
 
 .conversation {
+  display: flex;
   /* The list scrolls; its rows keep their height. */
   flex-shrink: 0;
-  padding: var(--base-size-6) var(--base-size-8);
+  align-items: center;
+  gap: 9px;
+  height: var(--base-size-32);
+  padding: 0 var(--base-size-8);
   border: none;
   border-radius: var(--borderRadius-medium);
   background: transparent;
-  color: var(--sidebar-fgColor-rest);
+  color: var(--fgColor-muted);
   font: inherit;
+  font-size: var(--text-body-size-medium);
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
 }
 
 .conversation:hover {
-  background: var(--sidebar-bgColor-hover);
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
 }
 
 .conversation[aria-current="page"] {
-  background: var(--sidebar-bgColor-active);
-  color: var(--sidebar-fgColor-active);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.conversation-mark {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: center;
+  width: 22px;
+}
+
+.conversation-mark .icon {
+  width: var(--base-size-16);
+  height: var(--base-size-16);
+}
+
+.conversation[aria-current="page"] .conversation-mark {
+  color: var(--fgColor-accent);
+}
+
+.conversation-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-note {
-  margin: 0 var(--base-size-8);
+  margin: 0;
+  padding: var(--base-size-6) var(--base-size-8);
   font-size: var(--text-body-size-small);
 }
 
@@ -154,107 +282,398 @@ body {
   padding: var(--base-size-4) var(--base-size-8);
   border: 1px solid var(--borderColor-default);
   border-radius: var(--borderRadius-medium);
-  background: transparent;
-  color: inherit;
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
   font: inherit;
+  font-size: var(--text-body-size-small);
   cursor: pointer;
 }
 
 .sidebar-retry {
-  margin: var(--base-size-8);
-  border-color: var(--sidebar-borderColor);
+  margin: 0 var(--base-size-8);
 }
 
-/* What the app shows. */
+/* A person: their initials on a colour of their own, as on the web. The
+   hue and the size are set on each, from the person. */
+.avatar {
+  --avatar-hue: 0;
+  --avatar-size: 36px;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--avatar-size);
+  height: var(--avatar-size);
+  border-radius: var(--borderRadius-full);
+  background: hsl(var(--avatar-hue) 60% 92%);
+  color: hsl(var(--avatar-hue) 45% 30%);
+  font-size: calc(var(--avatar-size) * 0.36);
+  font-weight: var(--base-text-weight-semibold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+[data-theme="dark"] .avatar {
+  background: hsl(var(--avatar-hue) 28% 24%);
+  color: hsl(var(--avatar-hue) 60% 80%);
+}
+
+/* A channel's mark, and a group by the number of the others. */
+.channel-badge,
+.group-badge {
+  --badge-size: 32px;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--badge-size);
+  height: var(--badge-size);
+}
+
+.channel-badge {
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+}
+
+.channel-badge .icon {
+  width: calc(var(--badge-size) * 0.53);
+  height: calc(var(--badge-size) * 0.53);
+}
+
+.group-badge {
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-inset);
+  color: var(--fgColor-muted);
+  font-size: max(10px, calc(var(--badge-size) * 0.38));
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* The conversation open. */
 .content {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  margin: var(--base-size-8);
-  overflow: hidden;
   background: var(--bgColor-default);
-  border: 1px solid var(--borderColor-default);
-  border-radius: var(--borderRadius-large);
 }
 
 .content-header {
-  padding: var(--base-size-16) var(--base-size-20);
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  /* In line with the messages' avatars. */
+  padding: 0 var(--base-size-12) 0 calc(var(--base-size-20) + 10px);
   border-bottom: 1px solid var(--borderColor-default);
+}
+
+.content-heading {
+  min-width: 0;
 }
 
 .content-title {
   margin: 0;
-  font-size: var(--text-title-size-medium);
-  font-weight: var(--base-text-weight-semibold);
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content-subtitle {
+  margin: 0;
+  overflow: hidden;
+  color: var(--fgColor-muted);
+  font-size: var(--text-caption-size);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .content-body {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
-  padding: var(--base-size-20);
   color: var(--fgColor-muted);
 }
 
-/* A conversation's messages, oldest first. */
+/* A conversation's messages, oldest first, the newest at the bottom. */
 .thread {
   display: flex;
   flex-direction: column-reverse;
+}
+
+.thread-inner {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  /* The messages' hover background reaches 10 px into the sides. */
+  padding: var(--base-size-16) var(--base-size-20) var(--base-size-20);
 }
 
 .content-note {
   margin: 0;
 }
 
-.messages {
+.older {
+  align-self: center;
+  margin-bottom: var(--base-size-8);
+}
+
+/* A conversation without messages yet. */
+.first {
   display: flex;
   flex-direction: column;
-  gap: var(--base-size-16);
+  align-items: flex-start;
+  margin: 0 10px var(--base-size-8);
+  padding-bottom: var(--base-size-20);
+  border-bottom: 1px solid var(--borderColor-default);
+}
+
+.first-title {
+  margin: var(--base-size-12) 0 0;
+  color: var(--fgColor-default);
+  font-size: 22px;
+  font-weight: var(--base-text-weight-bold);
+  letter-spacing: -0.02em;
+}
+
+.first-note {
+  margin: var(--base-size-2) 0 0;
+}
+
+.messages {
   margin: 0;
   padding: 0;
   list-style: none;
   color: var(--fgColor-default);
 }
 
-.older {
-  margin-bottom: var(--base-size-16);
+.first-of-group {
+  margin-top: 10px;
+}
+
+/* The line over a day's first message. */
+.day {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-12);
+  margin: var(--base-size-20) 10px var(--base-size-8);
+  color: var(--fgColor-muted);
+  font-size: 11px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.day::before,
+.day::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--borderColor-default);
+}
+
+.message {
+  display: flex;
+  gap: var(--base-size-12);
+  padding: 1px 10px;
+  border-radius: var(--borderRadius-medium);
+}
+
+.first-of-group > .message {
+  padding: var(--base-size-4) 10px var(--base-size-2);
+}
+
+.message:hover {
+  background: var(--bgColor-muted);
+}
+
+/* A message naming the person. */
+.message.for-me {
+  background: var(--bgColor-attention-muted);
+  box-shadow: inset 2px 0 0 var(--fgColor-attention);
+}
+
+/* The author's avatar; on a grouped message, its time, shown on hover. */
+.gutter {
+  flex-shrink: 0;
+  width: var(--base-size-36);
+}
+
+.gutter-time {
+  display: block;
+  padding-top: 3px;
+  color: var(--fgColor-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0;
+}
+
+.message:hover .gutter-time {
+  opacity: 1;
+}
+
+.message-main {
+  flex: 1;
+  min-width: 0;
 }
 
 .message-meta {
   display: flex;
-  gap: var(--base-size-8);
+  flex-wrap: wrap;
   align-items: baseline;
+  gap: var(--base-size-8);
+  line-height: 1.3;
 }
 
 .message-author {
-  font-weight: var(--base-text-weight-semibold);
+  font-size: var(--text-body-size-medium);
+  font-weight: 650;
 }
 
 .message-time {
   color: var(--fgColor-muted);
-  font-size: var(--text-caption-size);
+  font-size: 11px;
 }
 
 .message-body {
-  margin: var(--base-size-4) 0 0;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.message-attachments {
+.mention {
+  padding: 0 var(--base-size-2);
+  border-radius: 4px;
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.mention-me {
+  background: var(--bgColor-attention-muted);
+  color: var(--fgColor-default);
+}
+
+/* The message another one answers. */
+.quote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-2);
+  min-width: 0;
+  margin: var(--base-size-4) 0;
+  padding: 3px 10px;
+  border-left: 3px solid var(--fgColor-accent);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+.quote-excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The files a message carries. */
+.message-files {
   display: flex;
   flex-wrap: wrap;
   gap: var(--base-size-8);
-  margin: var(--base-size-4) 0 0;
+  margin: var(--base-size-6) 0 0;
   padding: 0;
   list-style: none;
 }
 
-.message-attachment {
-  padding: var(--base-size-4) var(--base-size-8);
+.file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 320px;
+  padding: var(--base-size-8) var(--base-size-12);
   border: 1px solid var(--borderColor-default);
   border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+}
+
+.file-card .icon {
+  width: var(--base-size-20);
+  height: var(--base-size-20);
+  flex-shrink: 0;
+}
+
+.file-text {
+  min-width: 0;
+}
+
+.file-name {
+  display: block;
+  overflow: hidden;
+  color: var(--fgColor-default);
   font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-detail {
+  display: block;
+  font-size: var(--text-caption-size);
+}
+
+/* Reactions: one pill per emoji, the person's own in the accent colour. */
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-4);
+  margin-top: var(--base-size-4);
+}
+
+.reaction {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--base-size-24);
+  padding: 0 var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+.reaction[data-mine="true"] {
+  border-color: var(--fgColor-accent);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* A message's thread: how many replies, and when the last came. */
+.thread-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-6);
+  margin: var(--base-size-4) 0 var(--base-size-2);
+  color: var(--fgColor-muted);
+  font-size: var(--text-body-size-small);
+}
+
+.thread-summary .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.thread-summary strong {
+  color: var(--fgColor-accent);
+  font-weight: var(--base-text-weight-semibold);
 }
 
 /* Opening: the kept session is being renewed. */

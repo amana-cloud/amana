@@ -39,6 +39,80 @@ impl Lang {
     }
 }
 
+/// A day: its number in the month, its month from 1 and its year.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Date {
+    pub day: u32,
+    pub month: u32,
+    pub year: i32,
+}
+
+const EN_MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const EN_SHORT_MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const FR_MONTHS: [&str; 12] = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+];
+const FR_SHORT_MONTHS: [&str; 12] =
+    ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+
+fn month(names: &[&'static str; 12], date: Date) -> &'static str {
+    names[(date.month.clamp(1, 12) - 1) as usize]
+}
+
+/// Bytes, kilobytes or megabytes, with at most one decimal, as the web client
+/// writes them; `point` is the language's decimal separator.
+fn size(bytes: u64, point: char, units: [&str; 3]) -> String {
+    let (value, unit) = match bytes {
+        1_000_000.. => (bytes as f64 / 1_000_000.0, units[2]),
+        1000.. => (bytes as f64 / 1000.0, units[1]),
+        _ => (bytes as f64, units[0]),
+    };
+    let tenths = (value * 10.0).round() as u64;
+    let number = if tenths.is_multiple_of(10) {
+        format!("{}", tenths / 10)
+    } else {
+        format!("{}{point}{}", tenths / 10, tenths % 10)
+    };
+    format!("{number}\u{a0}{unit}")
+}
+
+/// Names joined as a sentence lists them: "a, b and c".
+fn list(names: &[&str], and: &str, serial_comma: bool) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => {
+            let comma = if serial_comma && rest.len() > 1 { "," } else { "" };
+            format!("{}{comma} {and} {last}", rest.join(", "))
+        }
+    }
+}
+
 /// Every text the app shows, in one language.
 pub struct Texts {
     /// The rail of the apps, as assistive technologies name it.
@@ -82,10 +156,35 @@ pub struct Texts {
     pub retry: &'static str,
     pub no_conversations: &'static str,
     pub choose_conversation: &'static str,
-    pub no_messages: &'static str,
+    /// The sidebar's sections.
+    pub channels: &'static str,
+    pub direct_messages: &'static str,
+    /// Under a conversation's title: what it is.
+    pub public_channel: &'static str,
+    pub private_channel: &'static str,
+    pub member_count: fn(usize) -> String,
+    /// A conversation without messages.
+    pub first_message: &'static str,
     pub older_messages: &'static str,
+    /// The messages, as assistive technologies name the list.
+    pub history: &'static str,
     pub attachments: &'static str,
-    /// When a message was sent (chrono's format): today, and before.
+    /// A message quoting another, by its author's name.
+    pub in_reply_to: fn(&str) -> String,
+    /// A reaction: the names of who put it, the person as "you", and the emoji.
+    pub reacted_by: fn(&[&str], &str) -> String,
+    pub you: &'static str,
+    /// A message's thread: how many replies, and when the last came, today or before.
+    pub reply_count: fn(u32) -> String,
+    pub last_reply: fn(&str, bool) -> String,
+    /// A file's size, from its bytes.
+    pub file_size: fn(u64) -> String,
+    /// The day the messages under it were sent: today, or its date.
+    pub today: &'static str,
+    pub long_date: fn(Date) -> String,
+    /// A date of this year, in few words.
+    pub short_date: fn(Date) -> String,
+    /// When a message was sent (chrono's format): its time, and its date and time.
     pub time_format: &'static str,
     pub date_time_format: &'static str,
     /// Why signing in did not work.
@@ -136,9 +235,24 @@ static EN: Texts = Texts {
     retry: "Try again",
     no_conversations: "No conversations yet.",
     choose_conversation: "Choose a conversation.",
-    no_messages: "No messages yet.",
+    channels: "Channels",
+    direct_messages: "Direct messages",
+    public_channel: "Public channel",
+    private_channel: "Private channel",
+    member_count: |count| if count == 1 { "1 member".into() } else { format!("{count} members") },
+    first_message: "Write the first message.",
     older_messages: "Older messages",
-    attachments: "Attachments",
+    history: "Conversation history",
+    attachments: "Attached files",
+    in_reply_to: |name| format!("In reply to {name}"),
+    reacted_by: |names, emoji| format!("{}: {emoji}", list(names, "and", true)),
+    you: "you",
+    reply_count: |count| if count == 1 { "1 reply".into() } else { format!("{count} replies") },
+    last_reply: |when, today| if today { format!("last at {when}") } else { format!("last on {when}") },
+    file_size: |bytes| size(bytes, '.', ["byte", "kB", "MB"]),
+    today: "Today",
+    long_date: |date| format!("{} {}, {}", month(&EN_MONTHS, date), date.day, date.year),
+    short_date: |date| format!("{} {}", month(&EN_SHORT_MONTHS, date), date.day),
     time_format: "%H:%M",
     date_time_format: "%b %-d, %Y, %H:%M",
     invalid_address: "This address isn’t valid.",
@@ -188,9 +302,24 @@ static FR: Texts = Texts {
     retry: "Réessayer",
     no_conversations: "Aucune conversation pour l’instant.",
     choose_conversation: "Choisissez une conversation.",
-    no_messages: "Aucun message pour l’instant.",
+    channels: "Canaux",
+    direct_messages: "Messages directs",
+    public_channel: "Canal public",
+    private_channel: "Canal privé",
+    member_count: |count| if count > 1 { format!("{count} membres") } else { format!("{count} membre") },
+    first_message: "Écrivez le premier message.",
     older_messages: "Messages plus anciens",
-    attachments: "Pièces jointes",
+    history: "Historique de la discussion",
+    attachments: "Fichiers joints",
+    in_reply_to: |name| format!("En réponse à {name}"),
+    reacted_by: |names, emoji| format!("{}\u{a0}: {emoji}", list(names, "et", false)),
+    you: "vous",
+    reply_count: |count| if count > 1 { format!("{count} réponses") } else { "1 réponse".into() },
+    last_reply: |when, today| if today { format!("dernière à {when}") } else { format!("dernière le {when}") },
+    file_size: |bytes| size(bytes, ',', ["octet", "ko", "Mo"]),
+    today: "Aujourd’hui",
+    long_date: |date| format!("{} {} {}", date.day, month(&FR_MONTHS, date), date.year),
+    short_date: |date| format!("{} {}", date.day, month(&FR_SHORT_MONTHS, date)),
     time_format: "%H:%M",
     date_time_format: "%d/%m/%Y %H:%M",
     invalid_address: "Cette adresse n’est pas valide.",
@@ -209,7 +338,7 @@ static FR: Texts = Texts {
 
 #[cfg(test)]
 mod tests {
-    use super::Lang;
+    use super::{Date, Lang};
 
     #[test]
     fn speaks_french_to_french_locales_and_english_to_the_others() {
@@ -226,5 +355,20 @@ mod tests {
         assert_eq!(Lang::named("fr"), Some(Lang::Fr));
         assert_eq!(Lang::named("en"), Some(Lang::En));
         assert_eq!(Lang::named("de"), None);
+    }
+
+    #[test]
+    fn writes_dates_sizes_and_lists_as_the_web_client() {
+        let (en, fr) = (Lang::En.texts(), Lang::Fr.texts());
+        let date = Date { day: 1, month: 12, year: 2026 };
+        assert_eq!(((en.long_date)(date), (fr.long_date)(date)), ("December 1, 2026".into(), "1 décembre 2026".into()));
+        assert_eq!(((en.short_date)(date), (fr.short_date)(date)), ("Dec 1".into(), "1 déc.".into()));
+        assert_eq!((en.file_size)(512), "512\u{a0}byte");
+        assert_eq!((en.file_size)(2048), "2\u{a0}kB");
+        assert_eq!((fr.file_size)(1_550_000), "1,6\u{a0}Mo");
+        assert_eq!((en.reacted_by)(&["you", "Hugo", "Camille"], "👀"), "you, Hugo, and Camille: 👀");
+        assert_eq!((en.reacted_by)(&["you", "Hugo"], "👀"), "you and Hugo: 👀");
+        assert_eq!((fr.reacted_by)(&["vous", "Hugo", "Camille"], "👀"), "vous, Hugo et Camille\u{a0}: 👀");
+        assert_eq!(((fr.member_count)(1), (fr.member_count)(3)), ("1 membre".into(), "3 membres".into()));
     }
 }
