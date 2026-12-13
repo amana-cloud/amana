@@ -18,6 +18,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 pub use sqlx::PgPool;
 
+mod accounts;
 mod crypto;
 mod secret;
 mod to_device;
@@ -72,7 +73,11 @@ pub fn router(db: PgPool, crypto: Option<Crypto>) -> Router {
         to_device::expire(db.clone());
         to_device::Wake::listen(db.clone())
     });
-    router.with_state(Devices { db, server_name: server_name.unwrap_or_default(), wake, enabled })
+    let devices = Devices { db, server_name: server_name.unwrap_or_default(), wake, enabled };
+    if crypto {
+        accounts::watch(devices.clone());
+    }
+    router.with_state(devices)
 }
 
 #[derive(Clone)]
@@ -488,13 +493,23 @@ mod tests {
         with_subject(router(db, None))
     }
 
-    /// The same, with crypto under this server name, every account enabled but those whose subject
-    /// starts with `off-`.
+    /// The accounts a test disabled, shared by every app of the tests: their watchers agree.
+    static DISABLED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+
+    /// Every account enabled but those whose subject starts with `off-`, and those in `DISABLED`.
+    fn test_enabled() -> Enabled {
+        Arc::new(|subjects: Vec<String>| {
+            let disabled = DISABLED.lock().unwrap().clone();
+            Box::pin(async move {
+                Ok(subjects.into_iter().filter(|s| !s.starts_with("off-") && !disabled.contains(s)).collect())
+            })
+        })
+    }
+
+    /// The same, with crypto under this server name, as `test_enabled` says who is enabled.
     fn app_named(db: PgPool, server_name: &str) -> Router {
-        let enabled: Enabled = Arc::new(|subjects: Vec<String>| {
-            Box::pin(async move { Ok(subjects.into_iter().filter(|s| !s.starts_with("off-")).collect()) })
-        });
-        with_subject(router(db, Some(Crypto { server_name: server_name.to_owned(), enabled })))
+        let crypto = Crypto { server_name: server_name.to_owned(), enabled: test_enabled() };
+        with_subject(router(db, Some(crypto)))
     }
 
     fn with_subject(router: Router) -> Router {
@@ -807,6 +822,46 @@ mod tests {
         let (_, got) = request_as(&app, "GET", &sync, "off-dora", Some((dora_device, &dora_secret)), Value::Null).await;
         assert_eq!(got["to_device"]["events"], json!([]));
         assert_eq!(got["device_one_time_keys_count"]["signed_curve25519"], json!(2), "no key handed out");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty, disposable AMANA_TEST_DATABASE_URL"]
+    async fn the_others_hear_when_a_person_is_disabled_and_enabled_again() {
+        let db = PgPool::connect(&std::env::var("AMANA_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        migrate(&db).await.unwrap();
+        let app = app_named(db.clone(), "first.test");
+        let devices =
+            Devices { db: db.clone(), server_name: "first.test".into(), wake: None, enabled: Some(test_enabled()) };
+        let (wes_device, pat_device) = ("b2c3d4e5-1111-4f4f-8a8a-000000000001", "b2c3d4e5-2222-4f4f-8a8a-000000000002");
+        let (wes, _) = enroll_with_keys(&app, "wes", wes_device, 1).await;
+        let (_, pat_secret) = enroll_with_keys(&app, "pat", pat_device, 1).await;
+        let pat = Some((pat_device, pat_secret.as_str()));
+        let sync = format!("/devices/{pat_device}/sync");
+        let mut since =
+            request_as(&app, "GET", &sync, "pat", pat, Value::Null).await.1["next_batch"].as_str().unwrap().to_owned();
+        let query = json!({ "device_keys": { &wes: [] } });
+        for enabled in [false, true] {
+            if enabled {
+                DISABLED.lock().unwrap().remove("wes");
+            } else {
+                DISABLED.lock().unwrap().insert("wes".to_owned());
+            }
+            accounts::watch_once(&devices).await.unwrap();
+            let (_, got) = request_as(&app, "GET", &format!("{sync}?since={since}"), "pat", pat, Value::Null).await;
+            assert!(got["device_lists"]["changed"].as_array().unwrap().contains(&json!(wes)), "{enabled}: {got}");
+            since = got["next_batch"].as_str().unwrap().to_owned();
+            let (_, found) = request(&app, "POST", "/crypto/keys/query", "pat", query.clone()).await;
+            let served = found["device_keys"][&wes].as_object().unwrap().contains_key(wes_device);
+            assert_eq!(served, enabled, "{found}");
+        }
+        // Nothing changed since: no change recorded. (Counted rather than read from a sync: another
+        // test drops old changes, which tells every device that everyone may have changed.)
+        let count =
+            || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM device_list_change WHERE user_id = $1").bind(&wes);
+        let before = count().fetch_one(&db).await.unwrap();
+        accounts::watch_once(&devices).await.unwrap();
+        assert!(count().fetch_one(&db).await.unwrap() <= before);
+        let _ = since;
     }
 
     #[tokio::test]
