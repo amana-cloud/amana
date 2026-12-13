@@ -11,6 +11,7 @@ use amana_desktop::core::instance::{self, Instance};
 use amana_desktop::core::server::LastServer;
 use amana_desktop::core::session::{Keyring, Session};
 
+use super::chat::{self, Chat};
 use super::i18n::{Lang, Texts};
 
 /// Why the person is not signed in, as the sign-in screen tells them.
@@ -41,6 +42,8 @@ pub enum Failure {
     AccountNeedsBrowser,
     /// The server takes no passwords from the app: in the browser.
     ProviderNeedsBrowser,
+    /// The session ended while the app was open.
+    SessionOver,
 }
 
 impl Failure {
@@ -59,6 +62,7 @@ impl Failure {
             Self::TooManyAttempts => t.too_many_attempts,
             Self::AccountNeedsBrowser => t.account_needs_browser,
             Self::ProviderNeedsBrowser => t.provider_needs_browser,
+            Self::SessionOver => t.session_over,
         }
     }
 
@@ -74,12 +78,14 @@ pub struct Signed {
     pub origin: String,
     /// None in tests, which sign in without a server.
     session: Option<Arc<Session>>,
+    /// Timu, with this session.
+    pub chat: Arc<dyn Chat>,
 }
 
 impl Signed {
     #[cfg(test)]
-    pub fn without_session(origin: &str) -> Self {
-        Self { origin: origin.to_owned(), session: None }
+    pub fn without_session(origin: &str, chat: Arc<dyn Chat>) -> Self {
+        Self { origin: origin.to_owned(), session: None, chat }
     }
 
     /// Keeps the session for the next launch.
@@ -150,7 +156,7 @@ impl Account for Live {
         let Some(origin) = self.last_server() else { return Ok(None) };
         let instance = Instance::discover(&origin).map_err(discovery_failed)?;
         match Session::resume(instance, Box::new(Keyring)) {
-            Ok(session) => Ok(session.map(|session| Signed { origin, session: Some(Arc::new(session)) })),
+            Ok(session) => Ok(session.map(|session| self.signed(session))),
             Err(Error::Network(_)) => Err(Failure::Unreachable),
             // Anything else the person settles by signing in again.
             Err(_) => Ok(None),
@@ -206,7 +212,9 @@ impl Account for Live {
 
 impl Live {
     fn signed(&self, session: Session) -> Signed {
-        Signed { origin: session.instance().origin.clone(), session: Some(Arc::new(session)) }
+        let session = Arc::new(session);
+        let chat = Arc::new(chat::Live::new(session.clone()));
+        Signed { origin: session.instance().origin.clone(), session: Some(session), chat }
     }
 }
 

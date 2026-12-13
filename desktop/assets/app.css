@@ -108,6 +108,63 @@ body {
   font-weight: var(--base-text-weight-semibold);
 }
 
+/* Timu's conversations, in the sidebar. */
+.conversations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-2);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.conversation {
+  /* The list scrolls; its rows keep their height. */
+  flex-shrink: 0;
+  padding: var(--base-size-6) var(--base-size-8);
+  border: none;
+  border-radius: var(--borderRadius-medium);
+  background: transparent;
+  color: var(--sidebar-fgColor-rest);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.conversation:hover {
+  background: var(--sidebar-bgColor-hover);
+}
+
+.conversation[aria-current="page"] {
+  background: var(--sidebar-bgColor-active);
+  color: var(--sidebar-fgColor-active);
+}
+
+.sidebar-note {
+  margin: 0 var(--base-size-8);
+  font-size: var(--text-body-size-small);
+}
+
+.sidebar-retry,
+.content-retry,
+.older {
+  align-self: flex-start;
+  padding: var(--base-size-4) var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sidebar-retry {
+  margin: var(--base-size-8);
+  border-color: var(--sidebar-borderColor);
+}
+
 /* What the app shows. */
 .content {
   display: flex;
@@ -138,6 +195,66 @@ body {
   overflow-y: auto;
   padding: var(--base-size-20);
   color: var(--fgColor-muted);
+}
+
+/* A conversation's messages, oldest first. */
+.thread {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.content-note {
+  margin: 0;
+}
+
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-16);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fgColor-default);
+}
+
+.older {
+  margin-bottom: var(--base-size-16);
+}
+
+.message-meta {
+  display: flex;
+  gap: var(--base-size-8);
+  align-items: baseline;
+}
+
+.message-author {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.message-time {
+  color: var(--fgColor-muted);
+  font-size: var(--text-caption-size);
+}
+
+.message-body {
+  margin: var(--base-size-4) 0 0;
+  white-space: pre-wrap;
+}
+
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-8);
+  margin: var(--base-size-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-attachment {
+  padding: var(--base-size-4) var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  font-size: var(--text-body-size-small);
 }
 
 /* Opening: the kept session is being renewed. */
