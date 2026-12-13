@@ -57,6 +57,11 @@ a new device on enrollment. Forgetting a device keeps a record of it: its ID is 
 on, so a stolen session cannot bring back a device others trusted, only enroll a new, unverified
 one. A registration identifies a browser profile. Verification by another device is a separate step.
 
+A disabled person's devices are served to no one: their keys are not given out, and nothing is
+sent to them, from the moment the sync service's copy of the directory (at most ten seconds old)
+says so. Each one-time key is handed out once, and is not taken back when the device sends the same
+upload again.
+
 A new device gets a secret when it is registered, the only time the server gives it; the server
 keeps only its SHA-256. Publishing the device's keys, sending messages as the device and reading or
 acknowledging what other devices sent it all ask for that secret. Another session of the account,
