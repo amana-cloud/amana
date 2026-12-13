@@ -192,34 +192,48 @@ pub(crate) struct Delivery<'a> {
     pub(crate) content: &'a Value,
 }
 
+/// Why a sending sends nothing.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Refusal {
+    /// More recipient devices than `MAX_RECIPIENTS`, `*` unfolded: never sent.
+    TooMany,
+    /// A recipient device is full: sent once it has read some.
+    Full,
+}
+
+/// The message a sending has for a device: the one naming it, or the one for every device of its
+/// person (`*`).
+fn content_for<'a>(
+    messages: &'a BTreeMap<String, BTreeMap<String, Value>>,
+    recipient: &Recipient,
+) -> Option<&'a Value> {
+    let theirs = messages.get(&recipient.user_id)?;
+    theirs.get(&recipient.device.to_string()).or_else(|| theirs.get("*"))
+}
+
 /// What a sending does: the message for each device it names, or for every device of a person
-/// for `*`. `None` when one of them is full: nothing is sent, so that a retry sends it all.
+/// for `*`. Nothing when there are too many of them, or one is full: a retry then sends it all.
 pub(crate) fn deliveries<'a>(
     messages: &'a BTreeMap<String, BTreeMap<String, Value>>,
     devices: &'a [Recipient],
-) -> Option<Vec<Delivery<'a>>> {
-    let going: Vec<(&Recipient, &Value)> = devices
-        .iter()
-        .filter_map(|recipient| {
-            let theirs = messages.get(&recipient.user_id)?;
-            let content = theirs.get(&recipient.device.to_string()).or_else(|| theirs.get("*"))?;
-            Some((recipient, content))
-        })
-        .collect();
-    if going.iter().any(|(recipient, _)| recipient.waiting >= MAX_WAITING) {
-        return None;
+) -> Result<Vec<Delivery<'a>>, Refusal> {
+    let going: Vec<(&Recipient, &Value)> =
+        devices.iter().filter_map(|recipient| Some((recipient, content_for(messages, recipient)?))).collect();
+    if going.len() > MAX_RECIPIENTS {
+        return Err(Refusal::TooMany);
     }
-    Some(
-        going
-            .into_iter()
-            .map(|(recipient, content)| Delivery {
-                subject: &recipient.subject,
-                device: recipient.device,
-                position: recipient.last_position + 1,
-                content,
-            })
-            .collect(),
-    )
+    if going.iter().any(|(recipient, _)| recipient.waiting >= MAX_WAITING) {
+        return Err(Refusal::Full);
+    }
+    Ok(going
+        .into_iter()
+        .map(|(recipient, content)| Delivery {
+            subject: &recipient.subject,
+            device: recipient.device,
+            position: recipient.last_position + 1,
+            content,
+        })
+        .collect())
 }
 
 /// How long a sync may wait, from its `timeout` in milliseconds: not at all when none is given.
@@ -288,21 +302,38 @@ async fn deliver(
         // Sent before: its answer was lost.
         return Ok(Json(json!({})));
     }
-    // Locked in one order by every sending: a device being forgotten waits, or is gone already. A
-    // device without a secret can read nothing: it gets nothing.
+    // The devices the sending goes to, those of enabled people only, found before any is locked:
+    // asking who is enabled may wait on the identity provider. A device without a secret can read
+    // nothing: it gets nothing.
     let people: Vec<&str> = sending.messages.keys().map(String::as_str).collect();
-    let mut found: Vec<Recipient> = sqlx::query_as(
+    let candidates: Vec<Recipient> = sqlx::query_as(
         "SELECT keys->>'user_id' AS user_id, subject, id AS device, last_position, 0::bigint AS waiting
-         FROM device WHERE keys IS NOT NULL AND secret IS NOT NULL AND keys->>'user_id' = ANY($1)
-         ORDER BY subject, id FOR UPDATE",
+         FROM device WHERE keys IS NOT NULL AND secret IS NOT NULL AND keys->>'user_id' = ANY($1)",
     )
     .bind(&people)
+    .fetch_all(&devices.db)
+    .await
+    .map_err(failed)?;
+    let named: Vec<&Recipient> = candidates.iter().filter(|r| content_for(&sending.messages, r).is_some()).collect();
+    if named.len() > MAX_RECIPIENTS {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let enabled = enabled_among(&devices, named.iter().map(|r| r.subject.as_str())).await?;
+    let named: Vec<&Recipient> = named.into_iter().filter(|r| enabled.contains(&r.subject)).collect();
+    // Locked in one order by every sending and claim: a device being forgotten waits, or is gone
+    // already, and its position is read once locked.
+    let subjects: Vec<&str> = named.iter().map(|r| r.subject.as_str()).collect();
+    let ids: Vec<Uuid> = named.iter().map(|r| r.device).collect();
+    let mut found: Vec<Recipient> = sqlx::query_as(
+        "SELECT keys->>'user_id' AS user_id, subject, id AS device, last_position, 0::bigint AS waiting
+         FROM device JOIN unnest($1::text[], $2::uuid[]) AS m(s, d) ON device.subject = m.s AND device.id = m.d
+         WHERE keys IS NOT NULL AND secret IS NOT NULL ORDER BY subject, id FOR UPDATE OF device",
+    )
+    .bind(&subjects)
+    .bind(&ids)
     .fetch_all(&mut *tx)
     .await
     .map_err(failed)?;
-    // A disabled person's devices get nothing.
-    let enabled = enabled_among(&devices, found.iter().map(|r| r.subject.as_str())).await?;
-    found.retain(|recipient| enabled.contains(&recipient.subject));
     // Counted once the devices are locked, in a statement of its own: it sees what the sendings it
     // waited for added.
     let subjects: Vec<&str> = found.iter().map(|r| r.subject.as_str()).collect();
@@ -317,16 +348,15 @@ async fn deliver(
     .fetch_all(&mut *tx)
     .await
     .map_err(failed)?;
+    let waiting: BTreeMap<(&str, Uuid), i64> =
+        waiting.iter().map(|(subject, device, count)| ((subject.as_str(), *device), *count)).collect();
     for recipient in &mut found {
-        recipient.waiting = waiting
-            .iter()
-            .find(|(subject, device, _)| *subject == recipient.subject && *device == recipient.device)
-            .map_or(0, |(_, _, count)| *count);
+        recipient.waiting = waiting.get(&(recipient.subject.as_str(), recipient.device)).copied().unwrap_or(0);
     }
-    let going = deliveries(&sending.messages, &found).ok_or(StatusCode::TOO_MANY_REQUESTS)?;
-    if going.len() > MAX_RECIPIENTS {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    let going = deliveries(&sending.messages, &found).map_err(|refusal| match refusal {
+        Refusal::TooMany => StatusCode::BAD_REQUEST,
+        Refusal::Full => StatusCode::TOO_MANY_REQUESTS,
+    })?;
     let subjects: Vec<&str> = going.iter().map(|d| d.subject).collect();
     let ids: Vec<Uuid> = going.iter().map(|d| d.device).collect();
     let positions: Vec<i64> = going.iter().map(|d| d.position).collect();
@@ -534,9 +564,18 @@ mod tests {
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let devices = [recipient("@alice:x", a, 3, MAX_WAITING), recipient("@alice:x", b, 0, 0)];
         let to_all = BTreeMap::from([("@alice:x".to_owned(), BTreeMap::from([("*".to_owned(), json!({}))]))]);
-        assert!(deliveries(&to_all, &devices).is_none());
+        assert_eq!(deliveries(&to_all, &devices).err(), Some(Refusal::Full));
         let to_b = BTreeMap::from([("@alice:x".to_owned(), BTreeMap::from([(b.to_string(), json!({}))]))]);
         assert_eq!(deliveries(&to_b, &devices).unwrap().iter().map(|d| d.device).collect::<Vec<_>>(), [b]);
+    }
+
+    #[test]
+    fn too_many_devices_are_refused_for_good_even_with_one_full() {
+        let devices: Vec<Recipient> = (0..=MAX_RECIPIENTS as u128)
+            .map(|n| recipient("@alice:x", Uuid::from_u128(n), 0, if n == 0 { MAX_WAITING } else { 0 }))
+            .collect();
+        let to_all = BTreeMap::from([("@alice:x".to_owned(), BTreeMap::from([("*".to_owned(), json!({}))]))]);
+        assert_eq!(deliveries(&to_all, &devices).err(), Some(Refusal::TooMany));
     }
 
     #[test]
