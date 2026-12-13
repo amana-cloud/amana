@@ -92,6 +92,13 @@ struct Directory {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct People(HashMap<String, String>);
 
+impl FromIterator<(String, String)> for People {
+    /// People from their subjects and names.
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(names: T) -> Self {
+        Self(names.into_iter().collect())
+    }
+}
+
 impl People {
     /// The person's name; someone the directory does not know is "?".
     pub fn name<'a>(&'a self, subject: &str) -> &'a str {
@@ -112,6 +119,19 @@ struct Send<'a> {
 #[derive(Serialize)]
 struct ReadUpTo<'a> {
     message_id: &'a str,
+}
+
+/// How many entries Timu's lists hold at most: a full one may have more after it.
+const PAGE: usize = 50;
+/// The most pages read in a row.
+const MAX_PAGES: usize = 100;
+
+/// Some of a conversation's messages, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Page {
+    pub messages: Vec<Message>,
+    /// Whether older messages may come before them.
+    pub older: bool,
 }
 
 /// Timu's API on the server, called with the session's access token.
@@ -135,18 +155,43 @@ impl Timu {
         Ok(People(directory.people.into_iter().map(|person| (person.id, person.name)).collect()))
     }
 
-    /// The person's conversations.
+    /// All the person's conversations, page after page.
     pub fn conversations(&self, token: &str) -> Result<Vec<Conversation>> {
-        self.server.get("/timu/conversations", Some(token))
+        let mut all: Vec<Conversation> = Vec::new();
+        let mut before: Option<String> = None;
+        // A bound, should the server keep answering full pages.
+        for page_number in 0..MAX_PAGES {
+            if page_number + 1 == MAX_PAGES {
+                log::warn!("Timu: more than {} conversations; the oldest are left out", MAX_PAGES * PAGE);
+            }
+            let path = match &before {
+                Some(id) => format!("/timu/conversations?before={}", segment(id)?),
+                None => "/timu/conversations".to_owned(),
+            };
+            let page: Vec<Conversation> = self.server.get(&path, Some(token))?;
+            let full = page.len() >= PAGE;
+            let last = page.last().map(|conversation| conversation.id.clone());
+            all.extend(page);
+            if !full || last.is_none() || last == before {
+                break;
+            }
+            before = last;
+        }
+        Ok(all)
     }
 
-    /// The conversation's top-level messages, oldest first.
-    pub fn messages(&self, token: &str, conversation: &str) -> Result<Vec<Message>> {
-        let path = format!("/timu/conversations/{}/messages", segment(conversation)?);
+    /// A page of the conversation's top-level messages, oldest first: the
+    /// newest ones, or those before the message `before`.
+    pub fn messages(&self, token: &str, conversation: &str, before: Option<&str>) -> Result<Page> {
+        let mut path = format!("/timu/conversations/{}/messages", segment(conversation)?);
+        if let Some(before) = before {
+            path = format!("{path}?before={}", segment(before)?);
+        }
         // The server lists them newest first.
         let mut messages: Vec<Message> = self.server.get(&path, Some(token))?;
+        let older = messages.len() >= PAGE;
         messages.reverse();
-        Ok(messages)
+        Ok(Page { messages, older })
     }
 
     pub fn send(&self, token: &str, conversation: &str, body: &str) -> Result<Message> {
@@ -246,6 +291,88 @@ mod tests {
         assert_eq!(stranger.title("u1", &people()), "?");
     }
 
+    /// A Timu that lists `count` conversations, and as many messages in each, newest first, 50 at
+    /// a time as the real one; it answers every request it gets.
+    fn paging_timu(count: u32) -> (super::Timu, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (asked, asks) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                let mut reader = BufReader::new(&stream);
+                reader.read_line(&mut line).unwrap();
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header == "\r\n" {
+                        break;
+                    }
+                }
+                let target = line.split_whitespace().nth(1).unwrap().to_owned();
+                let before = target.split("before=").nth(1).map(|id| u32::from_str_radix(id, 16).unwrap());
+                let top = before.map_or(count, |id| id - 1);
+                let ids = (1..=top).rev().take(50);
+                let body = if target.starts_with("/timu/conversations?") || target == "/timu/conversations" {
+                    let items: Vec<String> = ids
+                        .map(|id| format!(r#"{{"id":"{id:08x}","kind":"channel","name":"c{id}","members":[]}}"#))
+                        .collect();
+                    format!("[{}]", items.join(","))
+                } else {
+                    let items: Vec<String> = ids
+                        .map(|id| {
+                            format!(r#"{{"id":"{id:08x}","author_subject":"u1","body":"m{id}","created_at_ms":{id}}}"#)
+                        })
+                        .collect();
+                    format!("[{}]", items.join(","))
+                };
+                asked.send(target).unwrap();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (super::Timu::new(crate::core::http::Server::new(&origin)), asks)
+    }
+
+    #[test]
+    fn reads_every_page_of_conversations() {
+        let (timu, asks) = paging_timu(120);
+        let conversations = timu.conversations("token").unwrap();
+        assert_eq!(conversations.len(), 120);
+        assert_eq!((conversations[0].name.as_deref(), conversations[119].name.as_deref()), (Some("c120"), Some("c1")));
+        let asked: Vec<String> = asks.try_iter().collect();
+        assert_eq!(
+            asked,
+            ["/timu/conversations", "/timu/conversations?before=00000047", "/timu/conversations?before=00000015"]
+        );
+    }
+
+    #[test]
+    fn reads_messages_a_page_at_a_time_oldest_first() {
+        let (timu, asks) = paging_timu(60);
+        let conversation = "00000001";
+        let newest = timu.messages("token", conversation, None).unwrap();
+        assert_eq!(newest.messages.len(), 50);
+        assert_eq!((newest.messages[0].body.as_str(), newest.messages[49].body.as_str()), ("m11", "m60"));
+        assert!(newest.older, "a full page may have older ones");
+        let older = timu.messages("token", conversation, Some(&newest.messages[0].id)).unwrap();
+        assert_eq!(
+            older.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(),
+            (1..=10).map(|n| format!("m{n}")).collect::<Vec<_>>()
+        );
+        assert!(!older.older);
+        let asked: Vec<String> = asks.try_iter().collect();
+        assert_eq!(
+            asked,
+            ["/timu/conversations/00000001/messages", "/timu/conversations/00000001/messages?before=0000000b"]
+        );
+    }
+
     #[test]
     fn puts_only_identifiers_in_paths() {
         assert_eq!(segment("01a26c96-a567-7365-ac68-74786ec1cbb2"), Ok("01a26c96-a567-7365-ac68-74786ec1cbb2"));
@@ -307,7 +434,7 @@ mod stack {
         let sent = timu.send(&camille, &shared.id, &body).unwrap();
         assert_eq!(sent.body, body);
 
-        let messages = timu.messages(&camille, &shared.id).unwrap();
+        let messages = timu.messages(&camille, &shared.id, None).unwrap().messages;
         assert_eq!(messages.last().map(|message| message.id.as_str()), Some(sent.id.as_str()), "oldest first");
         let event = loop {
             match hear.recv_timeout(Duration::from_secs(10)).expect("an event within 10 s") {

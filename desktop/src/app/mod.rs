@@ -1,9 +1,11 @@
 //! The app: signing in, then Timu, the chat, for now the only one.
 
 mod account;
+mod chat;
 pub mod i18n;
 mod icons;
 mod sign_in;
+mod timu;
 
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ use account::{Failure, Signed, off_thread};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
 use sign_in::SignIn;
+use timu::TimuView;
 
 /// How the app opens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,14 +112,10 @@ pub fn root() -> Element {
                             Svg { icon: Icon::LogOut }
                         }
                     }
-                    aside { class: "sidebar",
-                        h2 { class: "sidebar-title", {t.timu} }
-                    }
-                    main { class: "content",
-                        header { class: "content-header",
-                            h1 { class: "content-title", {t.timu} }
-                        }
-                        div { class: "content-body" }
+                    TimuView {
+                        key: "{signed.origin}",
+                        chat: chat::Shared(signed.chat.clone()),
+                        on_session_over: move |()| screen.set(Screen::SignIn(Some(Failure::SessionOver))),
                     }
                 }
             },
@@ -154,8 +153,88 @@ mod tests {
     use amana_desktop::ui::headless::Headless;
     use dioxus::prelude::VirtualDom;
 
+    use amana_desktop::core::timu::{Attachment, Conversation, Kind, Message, Page};
+
     use super::account::{Account, Failure, Found, Signed};
+    use super::chat::{Chat, ChatFailure, Opened};
     use super::i18n::Lang;
+
+    /// A Timu without a server: Camille, a channel with Hugo of 60 messages, and a direct
+    /// conversation with him, empty.
+    #[derive(Default)]
+    struct FakeChat {
+        open: Mutex<Option<ChatFailure>>,
+        /// How asking for older messages fails, if it does.
+        older: Mutex<Option<ChatFailure>>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl FakeChat {
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl Chat for FakeChat {
+        fn open(&self) -> Result<Opened, ChatFailure> {
+            self.asked.lock().unwrap().push("open".into());
+            if let Some(failure) = *self.open.lock().unwrap() {
+                return Err(failure);
+            }
+            let conversation = |id: &str, kind, name: Option<&str>| Conversation {
+                id: id.into(),
+                kind,
+                name: name.map(Into::into),
+                members: vec!["u1".into(), "u2".into()],
+            };
+            Ok(Opened {
+                me: "u1".into(),
+                people: [("u1", "Camille Laurent"), ("u2", "Hugo Bernard")]
+                    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+                    .into_iter()
+                    .collect(),
+                conversations: vec![
+                    conversation("a1", Kind::Channel, Some("produit")),
+                    conversation("b2", Kind::Direct, None),
+                ],
+            })
+        }
+
+        fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("messages {conversation} {}", before.unwrap_or("-")));
+            if conversation != "a1" {
+                return Ok(Page::default());
+            }
+            if before.is_some()
+                && let Some(failure) = *self.older.lock().unwrap()
+            {
+                return Err(failure);
+            }
+            // The newest is a file sent without a word.
+            let message = |n: i64| Message {
+                id: format!("m{n}"),
+                author_subject: if n % 2 == 0 { "u1" } else { "u2" }.into(),
+                body: if n == 60 { String::new() } else { format!("Message {n}") },
+                created_at_ms: n,
+                reply_count: 0,
+                reactions: vec![],
+                attachments: if n == 60 {
+                    vec![Attachment {
+                        id: "f1".into(),
+                        name: "devis.pdf".into(),
+                        content_type: "application/pdf".into(),
+                        size: 2048,
+                    }]
+                } else {
+                    vec![]
+                },
+            };
+            Ok(match before {
+                None => Page { messages: (11..=60).map(message).collect(), older: true },
+                Some(_) => Page { messages: (1..=10).map(message).collect(), older: false },
+            })
+        }
+    }
     use super::{Start, root};
 
     /// An account without a server, answering as told.
@@ -171,6 +250,7 @@ mod tests {
         asked: Mutex<Vec<String>>,
         /// The sign-ins the screen took, to keep.
         accepted: Mutex<Vec<String>>,
+        chat: Arc<FakeChat>,
     }
 
     impl Default for Fake {
@@ -184,6 +264,7 @@ mod tests {
                 delay: Duration::ZERO,
                 asked: Mutex::default(),
                 accepted: Mutex::default(),
+                chat: Arc::default(),
             }
         }
     }
@@ -204,7 +285,7 @@ mod tests {
         }
 
         fn resume(&self) -> Result<Option<Signed>, Failure> {
-            Ok(self.kept.then(|| Signed::without_session("https://kept.example.org")))
+            Ok(self.kept.then(|| Signed::without_session("https://kept.example.org", self.chat.clone())))
         }
 
         fn discover(&self, origin: &str) -> Result<Found, Failure> {
@@ -215,13 +296,13 @@ mod tests {
         fn sign_in(&self, origin: &str) -> Result<Signed, Failure> {
             self.asked.lock().unwrap().push(format!("browser {origin}"));
             std::thread::sleep(self.delay);
-            self.sign_in.map(|()| Signed::without_session(origin))
+            self.sign_in.map(|()| Signed::without_session(origin, self.chat.clone()))
         }
 
         fn sign_in_with_password(&self, origin: &str, username: &str, password: &str) -> Result<Signed, Failure> {
             self.asked.lock().unwrap().push(format!("password {origin} {username} {password}"));
             std::thread::sleep(self.delay);
-            self.password.map(|()| Signed::without_session(origin))
+            self.password.map(|()| Signed::without_session(origin, self.chat.clone()))
         }
 
         fn accept(&self, signed: &Signed) {
@@ -420,6 +501,103 @@ mod tests {
         assert!(app.exists(".sign-in"));
         // Gone through all the same, it is not kept.
         assert!(fake.accepted().is_empty());
+    }
+
+    /// Signed in, Timu's conversations listed.
+    fn on_timu(fake: &Arc<Fake>) -> Headless {
+        let mut app = open_with(fake);
+        assert!(app.wait_until(|app| app.count(".conversation") == 2), "the conversations are listed");
+        app
+    }
+
+    #[test]
+    fn lists_the_conversations_and_opens_one() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        assert_eq!(app.text(r#"[data-conversation="a1"]"#).unwrap(), "# produit");
+        assert_eq!(app.text(r#"[data-conversation="b2"]"#).unwrap(), "Hugo Bernard");
+        assert_eq!(app.text(".content-note").unwrap(), "Choisissez une conversation.");
+
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50), "the newest page");
+        assert_eq!(app.text(".content-title").unwrap(), "# produit");
+        assert_eq!(app.attr(r#"[data-conversation="a1"]"#, "aria-current").unwrap().as_deref(), Some("page"));
+        // Oldest first, each by its author's name.
+        assert_eq!(app.text(r#"[data-message="m11"] .message-body"#).unwrap(), "Message 11");
+        assert_eq!(app.text(r#"[data-message="m11"] .message-author"#).unwrap(), "Hugo Bernard");
+        assert_eq!(app.text(r#"[data-message="m12"] .message-author"#).unwrap(), "Camille Laurent");
+        assert_eq!(fake.chat.asked(), ["open", "messages a1 -"]);
+    }
+
+    #[test]
+    fn reads_older_messages_on_request() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        app.click(r#"[data-action="older"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 60), "the older page, before");
+        assert!(app.exists(r#"[data-message="m1"]"#));
+        assert!(!app.exists(r#"[data-action="older"]"#), "none older left");
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some("messages a1 m11"));
+    }
+
+    #[test]
+    fn keeps_what_was_read_when_older_messages_do_not_come() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.older.lock().unwrap() = Some(ChatFailure::Unavailable);
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        app.click(r#"[data-action="older"]"#).unwrap();
+        assert!(app.wait_until(|app| app.text(r#"[data-action="older"]"#).ok().as_deref() == Some("Réessayer")));
+        assert_eq!(app.count(".message"), 50, "the messages read stay");
+        *fake.chat.older.lock().unwrap() = None;
+        app.click(r#"[data-action="older"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 60));
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some("messages a1 m11"), "from where it was");
+    }
+
+    #[test]
+    fn names_a_file_sent_without_a_word() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        assert!(!app.exists(r#"[data-message="m60"] .message-body"#));
+        assert_eq!(app.text(r#"[data-message="m60"] .message-attachment"#).unwrap(), "devis.pdf");
+    }
+
+    #[test]
+    fn says_when_a_conversation_has_no_message() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(
+            app.wait_until(|app| app.text(".content-note").ok().as_deref() == Some("Aucun message pour l’instant."))
+        );
+        assert_eq!(app.text(".content-title").unwrap(), "Hugo Bernard");
+    }
+
+    #[test]
+    fn asks_to_sign_in_again_once_the_session_is_over() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.open.lock().unwrap() = Some(ChatFailure::SessionOver);
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.exists(".sign-in")), "back to signing in");
+        assert_eq!(app.text(".sign-in-error").unwrap(), "Votre session a pris fin. Reconnectez-vous.");
+    }
+
+    #[test]
+    fn tries_timu_again_when_it_did_not_answer() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.open.lock().unwrap() = Some(ChatFailure::Unavailable);
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="retry"]"#)));
+        assert_eq!(app.text(".sidebar-note").unwrap(), "Timu ne répond pas. Réessayez.");
+        *fake.chat.open.lock().unwrap() = None;
+        app.click(r#"[data-action="retry"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".conversation") == 2));
     }
 
     #[test]
