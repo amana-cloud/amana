@@ -413,7 +413,6 @@ test('Timu creates a private channel, changes its visibility and joins a public 
 test('a Timu channel is described, gets a second manager, is archived, brought back and left', async ({
   mailbox,
   page,
-  isMobile,
 }) => {
   const salle = unique('Salle');
   await (await mailbox.sidebarButton('Applications')).click();
