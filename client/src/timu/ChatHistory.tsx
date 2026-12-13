@@ -52,8 +52,11 @@ interface Props {
   target?: { id: string } | null;
   /** Opens a message's thread (the conversation only). */
   onOpenThread?: (message: ChatMessage) => void;
-  /** An archived channel: read, not written to; restored from here by those who manage it. */
-  archived?: { onRestore?: () => void };
+  /**
+   * Why the person does not write here, in place of the composer: an archived channel (restored from
+   * here by those who manage it), or an announcement channel where they answer in threads.
+   */
+  closed?: { text: string; action?: { label: string; run: () => void } };
 }
 
 export function ChatHistory({
@@ -72,7 +75,7 @@ export function ChatHistory({
   thread,
   target,
   onOpenThread,
-  archived,
+  closed,
 }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
@@ -570,13 +573,13 @@ export function ChatHistory({
         {typing.typing.length > 0 &&
           `${typing.typing.map((subject) => person(subject).name).join(', ')} ${typing.typing.length === 1 ? t.typingOne : t.typingMany}`}
       </p>
-      {archived ? (
+      {closed ? (
         <div className="timu-archived" role="status">
           <Archive size={16} aria-hidden="true" />
-          <span>{t.timuArchived}</span>
-          {archived.onRestore && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={archived.onRestore}>
-              {t.timuRestore}
+          <span>{closed.text}</span>
+          {closed.action && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={closed.action.run}>
+              {closed.action.label}
             </button>
           )}
         </div>

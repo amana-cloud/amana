@@ -1,4 +1,5 @@
 export type Visibility = 'public' | 'private';
+export type Posting = 'everyone' | 'managers';
 
 export interface Conversation {
   visibility: Visibility;
@@ -9,6 +10,8 @@ export interface Conversation {
   description: string;
   /** Archived: read, not written to. */
   archived: boolean;
+  /** Who posts in it: everyone, or its managers only, the others answering in threads. */
+  posting: Posting;
   members: string[];
   /** Those of the members who manage the channel. */
   managers: string[];
@@ -19,6 +22,7 @@ export interface ChannelChanges {
   name?: string;
   description?: string;
   visibility?: Visibility;
+  posting?: Posting;
   add_members?: string[];
   remove_members?: string[];
   add_managers?: string[];
@@ -157,7 +161,13 @@ export interface TimuApi {
   /** One conversation: to its members, and a channel to the organization's administrators. */
   conversation(id: string): Promise<Conversation>;
   joinChannel(id: string): Promise<Conversation>;
-  createChannel(name: string, visibility: Visibility, members: string[], description?: string): Promise<Conversation>;
+  createChannel(
+    name: string,
+    visibility: Visibility,
+    members: string[],
+    description?: string,
+    posting?: Posting,
+  ): Promise<Conversation>;
   manageChannel(id: string, changes: ChannelChanges): Promise<Conversation>;
   leaveChannel(id: string): Promise<void>;
   /** Deletes a channel and all that was said in it: the organization's administrators only. */
@@ -350,8 +360,8 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     administered: (before) => fetchJson(`/timu/admin/channels${cursor(before)}`),
     conversation: (id) => request(`/${encodeURIComponent(id)}`),
     joinChannel: (id) => request(`/${encodeURIComponent(id)}/join`, {}),
-    createChannel: (name, visibility, members, description = '') =>
-      request('', { kind: 'channel', name, description, visibility, members }),
+    createChannel: (name, visibility, members, description = '', posting = 'everyone') =>
+      request('', { kind: 'channel', name, description, visibility, posting, members }),
     manageChannel: (id, changes) => request(`/${encodeURIComponent(id)}`, changes, 'PATCH'),
     leaveChannel: (id) => request(`/${encodeURIComponent(id)}/leave`, {}),
     deleteChannel: (id) => request(`/${encodeURIComponent(id)}`, {}, 'DELETE'),

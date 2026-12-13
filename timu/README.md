@@ -13,7 +13,7 @@ The client routes use the Amana bearer token. Health is public and the LiveKit w
 | GET /timu/admin/channels | Every channel, private ones included, for the organization's administrators (403 to others): ID, name, description, visibility, `archived`, `member_count`, and whether the caller is a `member`. |
 | GET /timu/conversations/{id} | One conversation, as listed above, to its members; a channel to the organization's administrators too. |
 | POST /timu/conversations/{id}/join | Join a public channel. Repeated joins return the same membership. |
-| PATCH /timu/conversations/{id} | A channel's managers, and the organization's administrators (members or not), change `name`, `description` and `visibility`, add colleagues with `add_members`, take people out with `remove_members`, name managers among the members with `add_managers` and `remove_managers`, and archive it or bring it back with `archived`. Every field is optional. An archived channel answers 409 to any other change until `"archived":false` brings it back. A direct conversation is managed by nobody. |
+| PATCH /timu/conversations/{id} | A channel's managers, and the organization's administrators (members or not), change `name`, `description`, `visibility` and `posting` (`everyone`, or `managers` for an announcement channel), add colleagues with `add_members`, take people out with `remove_members`, name managers among the members with `add_managers` and `remove_managers`, and archive it or bring it back with `archived`. Every field is optional. An archived channel answers 409 to any other change until `"archived":false` brings it back. A direct conversation is managed by nobody. |
 | POST /timu/conversations/{id}/leave | A member leaves a channel: 204. A direct conversation is not left: 400. |
 | DELETE /timu/conversations/{id} | An administrator of the organization deletes a channel, with its messages, reactions, notifications and files: 204. 403 to anyone else. |
 | POST /timu/conversations/{id}/messages | Send UTF-8 text with `{"body":"Salut Léa"}`. Add `"parent_id":"019ac8cc-7467-7de1-87e3-f137ebdf0c64"` to post in that message’s thread. Use `reply_to_id` to quote a message in the current conversation or thread. The response includes the original author and excerpt in `quote`. Add `"attachments":["…"]` to carry files sent with the route below; the text may then be empty. Returns the stored message with status 201. |
@@ -58,6 +58,8 @@ alone until a message carries it, and is removed after a day if none does. Messa
 
 Messages are limited to 16 KiB of UTF-8 text. Only members can read or post in a conversation.
 An archived channel is read only: sending a message, a reaction, a file or typing answers 409.
+In a channel whose `posting` is `managers`, only its managers and the organization's administrators
+post messages; the other members answer in threads, a top-level message answering 403.
 Someone taken out of a conversation, or who leaves it, hears a `conversation` event of it once.
 Channels default to `private`. A `public` channel is discoverable by anyone signed in to the organization.
 Joining grants access to the full history. Making a channel private keeps its current members.

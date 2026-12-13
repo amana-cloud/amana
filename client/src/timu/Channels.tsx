@@ -7,6 +7,8 @@ import {
   Hash,
   LockKeyhole,
   LogOut,
+  Megaphone,
+  MessagesSquare,
   Plus,
   Search,
   Shield,
@@ -20,7 +22,7 @@ import { IconButton } from '../components/IconButton';
 import { Modal, ModalHeader } from '../components/Modal';
 import { useI18n } from '../i18n';
 import type { Colleague, Contact } from '../types';
-import { type ChannelChanges, type Conversation, nextPage, type TimuApi, type Visibility } from './api';
+import { type ChannelChanges, type Conversation, nextPage, type Posting, type TimuApi, type Visibility } from './api';
 
 interface Props {
   api: TimuApi;
@@ -299,6 +301,7 @@ export function ChannelSettings({
   const [name, setName] = useState(channel?.name ?? '');
   const [description, setDescription] = useState(channel?.description ?? '');
   const [visibility, setVisibility] = useState<Visibility>(channel?.visibility ?? 'private');
+  const [posting, setPosting] = useState<Posting>(channel?.posting ?? 'everyone');
   const [members, setMembers] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -307,13 +310,14 @@ export function ChannelSettings({
     ...(name.trim() !== channel?.name && { name: name.trim() }),
     ...(description.trim() !== channel?.description && { description: description.trim() }),
     ...(visibility !== channel?.visibility && { visibility }),
+    ...(posting !== channel?.posting && { posting }),
     ...(members.length > 0 && { add_members: members }),
   });
   const save = useMutation({
     mutationFn: () =>
       channel
         ? api.manageChannel(channel.id, changes())
-        : api.createChannel(name.trim(), visibility, members, description.trim()),
+        : api.createChannel(name.trim(), visibility, members, description.trim(), posting),
     onSuccess: onOpen,
   });
   /** A change that applies at once: a member out, a manager named. The dialog stays open. */
@@ -461,6 +465,40 @@ export function ChannelSettings({
                     </label>
                   );
                 })}
+              </div>
+            </fieldset>
+          )}
+          {editable && (
+            <fieldset>
+              <legend className="mb-2 font-semibold">{t.timuPosting}</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(['everyone', 'managers'] as const).map((value) => (
+                  <label
+                    key={value}
+                    className="border-line has-checked:border-focus has-checked:bg-accent-muted hover:border-line-emphasis has-focus-visible:outline-focus relative flex cursor-pointer flex-col gap-1 rounded-lg border p-3 has-focus-visible:outline-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      {value === 'everyone' ? (
+                        <MessagesSquare size={16} className="text-fg-muted shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Megaphone size={16} className="text-fg-muted shrink-0" aria-hidden="true" />
+                      )}
+                      <strong className="flex-1 font-semibold">
+                        {value === 'everyone' ? t.timuPostingEveryone : t.timuPostingManagers}
+                      </strong>
+                      <input
+                        type="radio"
+                        name="posting"
+                        checked={posting === value}
+                        onChange={() => setPosting(value)}
+                        className="accent-primary"
+                      />
+                    </span>
+                    <span className="text-fg-muted text-sm leading-snug">
+                      {value === 'everyone' ? t.timuPostingEveryoneHint : t.timuPostingManagersHint}
+                    </span>
+                  </label>
+                ))}
               </div>
             </fieldset>
           )}

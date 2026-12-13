@@ -340,15 +340,20 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
   }
   const admin = people.data?.admin ?? false;
   const manages = (row: Conversation) => admin || row.managers.includes(people.data?.id ?? '');
-  /** What the composer gives way to in an archived channel: restoring it, for those who manage it. */
-  const archivedNotice = (row: Conversation) => ({
-    onRestore: manages(row)
-      ? () =>
-          void source.timu
-            .manageChannel(row.id, { archived: false })
-            .then(() => client.invalidateQueries({ queryKey: ['conversations'] }))
-      : undefined,
-  });
+  /**
+   * What the composer gives way to: an archived channel, restored from there by those who manage
+   * it; in the conversation of an announcement channel, posting left to its managers.
+   */
+  const closed = (row: Conversation, inThread: boolean) => {
+    if (row.archived) {
+      const restore = () =>
+        void source.timu
+          .manageChannel(row.id, { archived: false })
+          .then(() => client.invalidateQueries({ queryKey: ['conversations'] }));
+      return { text: t.timuArchived, action: manages(row) ? { label: t.timuRestore, run: restore } : undefined };
+    }
+    return row.posting === 'managers' && !inThread && !manages(row) ? { text: t.timuAnnouncements } : undefined;
+  };
   const channels = rows.filter((row) => row.name);
   const directs = rows.filter((row) => !row.name);
   return (
@@ -548,7 +553,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 {...composer(active.id)}
                 members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                 me={self}
-                archived={active.archived ? archivedNotice(active) : undefined}
+                closed={closed(active, false)}
                 onOpenThread={(message) => {
                   setThread(message.id);
                   setMembersOpen(false);
@@ -576,7 +581,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                   {...composer(`${active.id}:${thread}`)}
                   members={active.members.filter((id) => id !== people.data?.id).map(mentionable)}
                   me={self}
-                  archived={active.archived ? archivedNotice(active) : undefined}
+                  closed={closed(active, true)}
                 />
               </aside>
             )}

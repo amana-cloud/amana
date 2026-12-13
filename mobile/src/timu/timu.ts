@@ -17,6 +17,8 @@ export interface Conversation {
   description: string;
   /** Archived: read, not written to. */
   archived: boolean;
+  /** Who posts in it: everyone, or its managers only (an announcement channel). */
+  posting: 'everyone' | 'managers';
   members: string[];
   /** Those of the members who manage the channel. */
   managers: string[];
@@ -26,6 +28,7 @@ export interface Conversation {
 export interface ChannelChanges {
   name?: string;
   description?: string;
+  posting?: 'everyone' | 'managers';
   remove_members?: string[];
   add_managers?: string[];
   remove_managers?: string[];

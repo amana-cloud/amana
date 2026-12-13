@@ -18,6 +18,16 @@ pub(crate) enum Visibility {
     Public,
 }
 
+/// Who posts in a channel: everyone, or its managers only, the others answering in threads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub(crate) enum Posting {
+    #[default]
+    Everyone,
+    Managers,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -39,6 +49,8 @@ pub(crate) enum Open {
         #[serde(default)]
         visibility: Visibility,
         #[serde(default)]
+        posting: Posting,
+        #[serde(default)]
         members: Vec<String>,
     },
 }
@@ -55,6 +67,8 @@ pub(crate) struct Conversation {
     owner_subject: Option<String>,
     /// Archived: read, not written to.
     archived: bool,
+    /// Who posts in it.
+    posting: Posting,
     members: Vec<String>,
     /// Those of the members who manage it.
     managers: Vec<String>,
@@ -62,7 +76,7 @@ pub(crate) struct Conversation {
 
 /// A conversation's columns, its members and managers each sorted by subject.
 const COLUMNS: &str = "c.id, c.kind, c.name, c.description, c.directory_group_id, c.visibility, c.owner_subject,
-    c.archived_at IS NOT NULL AS archived,
+    c.archived_at IS NOT NULL AS archived, c.posting,
     ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\") AS members,
     ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id AND manager ORDER BY subject COLLATE \"C\") AS managers";
 
@@ -82,6 +96,29 @@ pub(crate) async fn member_of<'e>(db: impl PgExecutor<'e>, id: Uuid, subject: &s
     .fetch_optional(db)
     .await?;
     Ok(kind.ok_or(StatusCode::NOT_FOUND)?)
+}
+
+/// Whether the person may post a message here: `writable_by`, and in an announcement channel a
+/// manager or an administrator, unless they answer in a thread (403 otherwise).
+pub(crate) async fn may_post_in(
+    db: &mut PgConnection,
+    id: Uuid,
+    person: &Person,
+    in_thread: bool,
+) -> Result<Kind, Error> {
+    let kind = writable_by(&mut *db, id, &person.id).await?;
+    let (posting, manager): (Posting, bool) = sqlx::query_as(
+        "SELECT c.posting, m.manager FROM conversation c
+         JOIN conversation_member m ON m.conversation_id = c.id WHERE c.id = $1 AND m.subject = $2",
+    )
+    .bind(id)
+    .bind(&person.id)
+    .fetch_one(&mut *db)
+    .await?;
+    if !domain::may_post(posting, in_thread, Standing { manager, admin: person.admin }) {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    Ok(kind)
 }
 
 /// A conversation the person may write to: a member, of a conversation that is not archived. An
@@ -141,11 +178,13 @@ pub(crate) async fn open(
     State(state): State<App>,
     Json(input): Json<Open>,
 ) -> Result<(StatusCode, Json<Conversation>), Error> {
-    let (kind, name, description, visibility, owner_subject, mut members) = match input {
-        Open::Direct { members } => (Kind::Direct, None, String::new(), Visibility::Private, None, members),
-        Open::Channel { name, description, visibility, members } => {
+    let (kind, name, description, visibility, posting, owner_subject, mut members) = match input {
+        Open::Direct { members } => {
+            (Kind::Direct, None, String::new(), Visibility::Private, Posting::Everyone, None, members)
+        }
+        Open::Channel { name, description, visibility, posting, members } => {
             let (name, description) = (channel_name(&name)?, channel_description(&description)?);
-            (Kind::Channel, Some(name), description, visibility, Some(person.id.clone()), members)
+            (Kind::Channel, Some(name), description, visibility, posting, Some(person.id.clone()), members)
         }
     };
     members.push(person.id.clone());
@@ -181,12 +220,14 @@ pub(crate) async fn open(
         }
     }
     let id = sqlx::query_scalar(
-        "INSERT INTO conversation(kind,name,description,visibility,owner_subject) VALUES($1,$2,$3,$4,$5) RETURNING id",
+        "INSERT INTO conversation(kind,name,description,visibility,posting,owner_subject)
+         VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
     )
     .bind(kind)
     .bind(&name)
     .bind(&description)
     .bind(visibility)
+    .bind(posting)
     .bind(&owner_subject)
     .fetch_one(&mut *tx)
     .await?;
@@ -359,6 +400,7 @@ pub(crate) struct ChannelSettings {
     name: Option<String>,
     description: Option<String>,
     visibility: Option<Visibility>,
+    posting: Option<Posting>,
     #[serde(default)]
     add_members: Vec<String>,
     #[serde(default)]
@@ -377,6 +419,7 @@ impl ChannelSettings {
         self.name.is_some()
             || self.description.is_some()
             || self.visibility.is_some()
+            || self.posting.is_some()
             || !self.add_members.is_empty()
             || !self.remove_members.is_empty()
             || !self.add_managers.is_empty()
@@ -469,6 +512,9 @@ pub(crate) async fn manage(
             .bind(visibility)
             .execute(&mut *tx)
             .await?;
+    }
+    if let Some(posting) = input.posting {
+        sqlx::query("UPDATE conversation SET posting=$2 WHERE id=$1").bind(id).bind(posting).execute(&mut *tx).await?;
     }
     add_members(&mut tx, id, &input.add_members).await?;
     let removed = remove_members(&mut tx, id, &input.remove_members).await?;

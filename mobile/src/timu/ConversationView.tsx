@@ -385,7 +385,11 @@ export function ConversationView({
           );
         }}
       />
-      {conversation.archived ? (
+      {!conversation.archived && conversation.posting === 'managers' && !source.manages(conversation) ? (
+        <View style={styles.archived}>
+          <Text style={[styles.subtitle, { flex: 1 }]}>{t.channelAnnouncements}</Text>
+        </View>
+      ) : conversation.archived ? (
         <View style={styles.archived}>
           <Text style={[styles.subtitle, { flex: 1 }]}>{t.channelArchived}</Text>
           {source.manages(conversation) && (
