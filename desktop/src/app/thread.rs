@@ -3,7 +3,7 @@
 //! minutes of each other grouped under their name and avatar.
 
 use amana_desktop::core::markup::plain;
-use amana_desktop::core::timu::{AROUND, Conversation, EVERYONE, Message, Part, People};
+use amana_desktop::core::timu::{AROUND, Conversation, EVERYONE, Message, Part, People, Sealing};
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use dioxus::prelude::*;
 
@@ -151,16 +151,39 @@ pub fn Messages(
     target: Option<String>,
     changes: Changes,
     on_reply: EventHandler<Quoted>,
+    /// Older messages are yet to be read: where encryption was turned on may be among them.
+    #[props(default)]
+    older: bool,
 ) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
     let today = chrono::Utc::now().with_timezone(&zone).date_naive();
-    let rows = rows(&messages, &zone);
+    let mut rows = rows(&messages, &zone);
+    // Where encryption was turned on: before the first message sent since, or after the last
+    // one; not above the page while older messages, maybe after it too, are not read.
+    let encrypted =
+        conversation.encrypted_by.clone().zip(conversation.encrypted_at_ms).filter(|_| conversation.encrypted);
+    let before = encrypted
+        .as_ref()
+        .map(|(_, at)| messages.iter().position(|it| it.created_at_ms >= *at).unwrap_or(messages.len()));
+    let note = before.filter(|before| !(*before == 0 && older));
+    // The first one sent encrypted starts a group, under the note.
+    if let Some(row) = note.and_then(|before| rows.get_mut(before)) {
+        row.grouped = false;
+    }
+    let said = encrypted
+        .map(|(by, _)| if by == me { t.encrypted_by_you.to_owned() } else { (t.encrypted_by)(people.name(&by)) });
     rsx! {
         ol { class: "messages", "aria-label": t.history,
-            for (message, row) in messages.iter().zip(rows) {
+            for (index, (message, row)) in messages.iter().zip(rows).enumerate() {
+                Fragment { key: "{message.id}",
+                if note == Some(index) {
+                    li { class: "encrypted-note", role: "note",
+                        Svg { icon: Icon::LockKeyhole }
+                        span { {said.clone()} }
+                    }
+                }
                 MessageRow {
-                    key: "{message.id}",
                     message: message.clone(),
                     row,
                     today,
@@ -174,6 +197,13 @@ pub fn Messages(
                     targeted: target.as_deref() == Some(message.id.as_str()),
                     changes,
                     on_reply,
+                }
+                }
+            }
+            if note == Some(messages.len()) {
+                li { class: "encrypted-note", role: "note",
+                    Svg { icon: Icon::LockKeyhole }
+                    span { {said.clone()} }
                 }
             }
         }
@@ -403,6 +433,12 @@ fn MessageRow(
                     }
                     if message.deleted {
                         p { class: "message-body deleted", {t.deleted} }
+                    } else if message.sealing == Some(Sealing::Unreadable) {
+                        p { class: "message-body deleted", "data-sealing": "unreadable",
+                            Svg { icon: Icon::LockKeyhole }
+                            " "
+                            {t.unreadable}
+                        }
                     } else if let Some(editing) = editing {
                         Editor { editing, changes }
                     } else if !message.body.is_empty() {
@@ -410,6 +446,9 @@ fn MessageRow(
                         if let Some(when) = edited.as_ref().filter(|_| row.grouped) {
                             span { class: "edited", title: "{when}", {t.edited} }
                         }
+                    }
+                    if message.sealing == Some(Sealing::Untrusted) && !message.deleted {
+                        p { class: "untrusted", "data-sealing": "untrusted", {t.untrusted_device} }
                     }
                     if let Some(deleting) = deleting {
                         div { class: "confirm", role: "alert",
@@ -588,6 +627,7 @@ mod tests {
             deleted: false,
             encrypted: None,
             sealing: None,
+            sealed_files: None,
         }
     }
 

@@ -153,8 +153,12 @@ pub fn CreateChannel(
     on_open: EventHandler<Conversation>,
     on_close: EventHandler<()>,
     on_session_over: EventHandler<()>,
+    /// Timu offers to encrypt conversations.
+    #[props(default)]
+    offer_encryption: bool,
 ) -> Element {
     let t = use_context::<Lang>().texts();
+    let mut encrypted = use_signal(|| false);
     let mut name = use_signal(String::new);
     let mut description = use_signal(String::new);
     let mut visibility = use_signal(|| Visibility::Private);
@@ -162,7 +166,15 @@ pub fn CreateChannel(
     let mut query = use_signal(String::new);
     let mut saving = use_signal(|| false);
     let mut failed = use_signal(|| false);
-    let channel = NewChannel { name: name(), description: description(), visibility: visibility(), members: members() };
+    let channel = NewChannel {
+        name: name(),
+        description: description(),
+        visibility: visibility(),
+        members: members(),
+        // Chosen for a private channel, it is asked for, offered still or not: Timu refuses rather
+        // than creates it unencrypted. A public one is not encrypted, its option not shown.
+        encrypted: encrypted() && visibility() == Visibility::Private,
+    };
     let name_too_long = channel.name.trim().len() > MAX_CHANNEL_NAME;
     let description_too_long = channel.description.trim().chars().count() > MAX_DESCRIPTION;
     let valid = channel.valid();
@@ -238,6 +250,20 @@ pub fn CreateChannel(
                         }
                     }
                 }
+                if (offer_encryption || encrypted()) && visibility() == Visibility::Private {
+                    button {
+                        class: "toggle",
+                        role: "switch",
+                        "data-action": "encrypt-at-creation",
+                        "aria-checked": if encrypted() { "true" } else { "false" },
+                        onclick: move |_| encrypted.set(!encrypted()),
+                        span { class: "toggle-mark" }
+                        span { class: "dialog-row-text",
+                            strong { {t.encrypt_at_creation} }
+                            small { {t.encrypt_at_creation_hint} }
+                        }
+                    }
+                }
                 div { class: "field-label", {t.add_members} }
                 Chosen { chosen: members(), people: people.clone(), on_remove: move |subject: String| members.write().retain(|it| *it != subject) }
                 Search { label: t.find_colleague, field: "member-search", value: query(), on_input: move |text| query.set(text) }
@@ -284,8 +310,12 @@ pub fn NewDirect(
     on_open: EventHandler<Conversation>,
     on_close: EventHandler<()>,
     on_session_over: EventHandler<()>,
+    /// Timu offers to encrypt conversations.
+    #[props(default)]
+    offer_encryption: bool,
 ) -> Element {
     let t = use_context::<Lang>().texts();
+    let mut encrypted = use_signal(|| false);
     let mut recipients = use_signal(Vec::<String>::new);
     let mut query = use_signal(String::new);
     let mut opening = use_signal(|| false);
@@ -300,9 +330,10 @@ pub fn NewDirect(
             }
             opening.set(true);
             failed.set(false);
-            let chat = chat.clone();
+            // Chosen, it is asked for, offered still or not: Timu refuses rather than opens it unencrypted.
+            let (chat, encrypted) = (chat.clone(), encrypted());
             spawn(async move {
-                match off_thread(move || chat.open_direct(&chosen)).await {
+                match off_thread(move || chat.open_direct(&chosen, encrypted)).await {
                     Ok(conversation) => on_open.call(conversation),
                     Err(ChatFailure::SessionOver) => on_session_over.call(()),
                     Err(ChatFailure::Unavailable) => {
@@ -357,6 +388,20 @@ pub fn NewDirect(
                         value: "{query}",
                         oninput: move |event| query.set(event.value()),
                         onkeydown: on_keydown,
+                    }
+                }
+                if offer_encryption || encrypted() {
+                    button {
+                        class: "toggle",
+                        role: "switch",
+                        "data-action": "encrypt-at-creation",
+                        "aria-checked": if encrypted() { "true" } else { "false" },
+                        onclick: move |_| encrypted.set(!encrypted()),
+                        span { class: "toggle-mark" }
+                        span { class: "dialog-row-text",
+                            strong { {t.encrypt_at_creation} }
+                            small { {t.encrypt_at_creation_hint} }
+                        }
                     }
                 }
                 if failed() {

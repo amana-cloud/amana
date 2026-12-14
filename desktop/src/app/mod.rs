@@ -8,6 +8,7 @@ mod chat;
 mod composer;
 mod dialog;
 mod emoji_picker;
+mod encrypt;
 mod encryption;
 mod files;
 mod hearing;
@@ -21,6 +22,7 @@ mod microphone;
 mod new_conversation;
 mod notifier;
 mod presence;
+mod sealed;
 mod search;
 mod sign_in;
 mod speaker;
@@ -311,12 +313,20 @@ pub fn root() -> Element {
                         encryption::EncryptionDialog {
                             key: "{signed.origin}",
                             identity,
-                            on_close: move |()| encrypting.set(false),
+                            on_close: {
+                                let changes = signed.changes.clone();
+                                // This computer may be verified now: what is encrypted is read again.
+                                move |()| {
+                                    encrypting.set(false);
+                                    changes.keys();
+                                }
+                            },
                         }
                     }
                     TimuView {
                         key: "{signed.origin}",
                         origin: signed.origin.clone(),
+                        on_set_up_encryption: move |()| encrypting.set(true),
                         chat: chat::Shared(signed.chat.clone()),
                         changes: signed.changes.clone(),
                         opening,
@@ -378,13 +388,14 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
-    use std::collections::VecDeque;
+    use std::collections::{BTreeMap, VecDeque};
 
     use amana_desktop::core::events::Event;
     use amana_desktop::core::notifications::{Notification, Told};
+    use amana_desktop::core::sealing::{Changed, Readiness};
     use amana_desktop::core::timu::{
         Attachment, Conversation, FoundIn, Group, Kind, Message, NewChannel, NewMessage, Notify, Page, People, Person,
-        Posting, Presence, PublicChannel, Quote, Reaction, SearchHit, Status, Unread, Visibility,
+        Posting, Presence, PublicChannel, Quote, Reaction, Sealing, SearchHit, Status, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -394,7 +405,7 @@ mod tests {
     use super::speaker::{Playing, Speaker};
 
     use super::account::{Account, Failure, Found, Signed};
-    use super::chat::{Chat, ChatFailure, Opened};
+    use super::chat::{Chat, ChatFailure, Encryption, Opened, SendFailure, Standing};
     use super::i18n::Lang;
 
     /// 2026-12-01 12:00 UTC: the same day in every time zone of Europe.
@@ -418,6 +429,7 @@ mod tests {
             deleted: false,
             encrypted: None,
             sealing: None,
+            sealed_files: None,
         }
     }
 
@@ -468,6 +480,14 @@ mod tests {
         notifications_read: Mutex<u32>,
         /// How she hears each conversation she set: its level, muted or not.
         hearing: Mutex<Vec<(String, Notify, bool)>>,
+        /// What this computer does with encrypted conversations.
+        encryption: Mutex<Encryption>,
+        /// The conversation with Hugo is encrypted, since the day after noon, by him.
+        sealed: Mutex<bool>,
+        /// The members whose identity changed, unaccepted.
+        changed: Mutex<Vec<Changed>>,
+        /// The keys of what this computer could not read came.
+        keys_given: Mutex<bool>,
     }
 
     impl FakeChat {
@@ -498,10 +518,11 @@ mod tests {
                 kind,
                 conversation_id: conversation.0.into(),
                 name: conversation.1.map(Into::into),
-                message_id: message.into(),
+                message_id: Some(message.into()),
                 thread_id: thread.map(Into::into),
                 author_subject: "u2".into(),
                 body: "Le **devis** <signé>".into(),
+                encrypted: false,
                 created_at_ms: NOON,
                 read: false,
             };
@@ -542,6 +563,11 @@ mod tests {
                 all.push(conversation("d4", Kind::Channel, Some("design"), &["u1", "u3"]));
             }
             all.extend(self.started.lock().unwrap().iter().cloned());
+            if *self.sealed.lock().unwrap() {
+                all[1].encrypted = true;
+                all[1].encrypted_by = Some("u2".into());
+                all[1].encrypted_at_ms = Some(NOON + DAY);
+            }
             all[0].description = "Le produit, ses versions et ses clients".into();
             all[0].managers = vec!["u2".into()];
             all[0].archived = *self.archived.lock().unwrap();
@@ -674,6 +700,24 @@ mod tests {
                         older: false,
                     });
                 }
+                if conversation == "b2" && *self.sealed.lock().unwrap() {
+                    // One before encryption, then one read, one this computer cannot read, one
+                    // from a device Hugo did not verify.
+                    let sealed = |id: &str, at: i64, body: &str, sealing: Sealing| Message {
+                        encrypted: Some(serde_json::json!({"algorithm": "m.megolm.v1.aes-sha2"})),
+                        sealing: Some(sealing),
+                        ..said(id, "u2", at, body)
+                    };
+                    return Ok(Page {
+                        messages: vec![
+                            said("p1", "u2", NOON, "Avant le chiffrement"),
+                            sealed("s1", NOON + DAY + MINUTE, "Entre nous", Sealing::Trusted),
+                            sealed("s2", NOON + DAY + 2 * MINUTE, "", Sealing::Unreadable),
+                            sealed("s3", NOON + DAY + 3 * MINUTE, "D’un appareil inconnu", Sealing::Untrusted),
+                        ],
+                        older: false,
+                    });
+                }
                 if conversation != "a1" {
                     return Ok(Page::default());
                 }
@@ -724,7 +768,8 @@ mod tests {
             Ok(page)
         }
 
-        fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, ChatFailure> {
+        fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, SendFailure> {
+            let changed = self.changed.lock().unwrap().clone();
             let mut asked = self.asked.lock().unwrap();
             let NewMessage { body, mentions, reply_to_id, groups, broadcast, .. } = message;
             asked.push(format!("send {conversation} {body:?} {mentions:?} {reply_to_id:?}"));
@@ -732,7 +777,10 @@ mod tests {
                 asked.push(format!("naming {groups:?} {broadcast:?}"));
             }
             if let Some(failure) = *self.send.lock().unwrap() {
-                return Err(failure);
+                return Err(failure.into());
+            }
+            if !changed.is_empty() {
+                return Err(SendFailure::IdentityChanged(changed));
             }
             let mut sent = said(&format!("sent{}", asked.len()), "u1", NOON + 2 * DAY, body);
             sent.attachments = message
@@ -744,10 +792,14 @@ mod tests {
         }
 
         /// Changes the text, as Timu does, at the time of the next message.
-        fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, ChatFailure> {
+        fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, SendFailure> {
             self.asked.lock().unwrap().push(format!("edit {conversation} {message} {body:?}"));
             if let Some(failure) = *self.send.lock().unwrap() {
-                return Err(failure);
+                return Err(failure.into());
+            }
+            let changed = self.changed.lock().unwrap().clone();
+            if !changed.is_empty() {
+                return Err(SendFailure::IdentityChanged(changed));
             }
             let n: i64 = message.trim_start_matches('m').parse().unwrap_or_default();
             let mut changed = said(message, "u1", NOON + n * MINUTE, body);
@@ -855,8 +907,12 @@ mod tests {
         }
 
         fn create_channel(&self, channel: &NewChannel) -> Result<Conversation, ChatFailure> {
-            let NewChannel { name, description, visibility, members } = channel;
-            self.asked.lock().unwrap().push(format!("create {name:?} {description:?} {visibility:?} {members:?}"));
+            let NewChannel { name, description, visibility, members, encrypted } = channel;
+            let sealed = if *encrypted { " encrypted" } else { "" };
+            self.asked
+                .lock()
+                .unwrap()
+                .push(format!("create {name:?} {description:?} {visibility:?} {members:?}{sealed}"));
             let mut all = vec!["u1".to_owned()];
             all.extend(members.iter().cloned());
             let created = Conversation {
@@ -871,9 +927,54 @@ mod tests {
             Ok(created)
         }
 
+        /// Decrypts anew what is shown: once keys are given, the unreadable one reads.
+        fn reread(&self, _conversation: &str, messages: Vec<Message>) -> Result<Vec<Message>, ChatFailure> {
+            self.asked.lock().unwrap().push("reread".into());
+            let given = *self.keys_given.lock().unwrap();
+            Ok(messages
+                .into_iter()
+                .map(|mut message| {
+                    if given && message.sealing == Some(Sealing::Unreadable) {
+                        message.body = "Enfin lisible".into();
+                        message.sealing = Some(Sealing::Trusted);
+                    }
+                    message
+                })
+                .collect())
+        }
+
+        fn encryption(&self) -> Result<Encryption, ChatFailure> {
+            Ok(*self.encryption.lock().unwrap())
+        }
+
+        fn encrypt_conversation(&self, conversation: &str) -> Result<Conversation, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("encrypt {conversation}"));
+            *self.sealed.lock().unwrap() = true;
+            FakeChat::conversations(self).into_iter().find(|c| c.id == conversation).ok_or(ChatFailure::Unavailable)
+        }
+
+        /// Camille reads what is encrypted; Hugo, on no verified device; Inès has no identity.
+        fn readiness(&self, members: &[String]) -> Result<BTreeMap<String, Readiness>, ChatFailure> {
+            let of = |member: &str| match member {
+                "u1" => Readiness::Ready,
+                "u2" => Readiness::NoVerifiedDevice,
+                _ => Readiness::NoIdentity,
+            };
+            Ok(members.iter().map(|member| (member.clone(), of(member))).collect())
+        }
+
+        /// Accepts the keys asked, those found changed since staying so.
+        fn accept_identities(&self, accepted: &[Changed]) -> Result<(), ChatFailure> {
+            let told: Vec<String> = accepted.iter().map(|it| format!("{}:{}", it.subject, it.master_key)).collect();
+            self.asked.lock().unwrap().push(format!("accept {}", told.join(" ")));
+            self.changed.lock().unwrap().retain(|it| !accepted.contains(it));
+            Ok(())
+        }
+
         /// The one Camille shares with Hugo alone is found again.
-        fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure> {
-            self.asked.lock().unwrap().push(format!("direct {members:?}"));
+        fn open_direct(&self, members: &[String], encrypted: bool) -> Result<Conversation, ChatFailure> {
+            let sealed = if encrypted { " encrypted" } else { "" };
+            self.asked.lock().unwrap().push(format!("direct {members:?}{sealed}"));
             if members == ["u2"] {
                 return Ok(FakeChat::conversations(self).into_iter().find(|c| c.id == "b2").unwrap());
             }
@@ -1078,6 +1179,8 @@ mod tests {
         opener: Arc<FakeOpener>,
         speaker: Arc<FakeSpeaker>,
         notifier: Arc<FakeNotifier>,
+        /// The kept instance's changes, to tell of keys as this computer's device would.
+        hub: Mutex<Option<super::live::Hub>>,
     }
 
     impl Default for Fake {
@@ -1099,6 +1202,7 @@ mod tests {
                 opener: Arc::default(),
                 speaker: Arc::default(),
                 notifier: Arc::default(),
+                hub: Mutex::default(),
             }
         }
     }
@@ -1127,7 +1231,11 @@ mod tests {
         fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure> {
             let kept = self.servers().iter().any(|it| it == origin);
             let chat = if origin == KEPT { self.chat.clone() } else { self.elsewhere.clone() };
-            Ok(kept.then(|| Signed::without_session(origin, chat)))
+            let signed = kept.then(|| Signed::without_session(origin, chat));
+            if let Some(signed) = signed.as_ref().filter(|_| origin == KEPT) {
+                *self.hub.lock().unwrap() = Some(signed.changes.clone());
+            }
+            Ok(signed)
         }
 
         fn activate(&self, origin: &str) {
@@ -2197,6 +2305,29 @@ mod tests {
     }
 
     #[test]
+    fn creates_a_private_channel_encrypted_and_a_public_one_not() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="create-channel"]"#).unwrap();
+        app.type_into(r#"[data-field="channel-name"]"#, "secret").unwrap();
+        app.click(r#"[data-action="encrypt-at-creation"]"#).unwrap();
+        // Chosen, then made public: not encrypted, as its option no longer shows.
+        app.click(r#"[data-visibility="public"]"#).unwrap();
+        assert!(!app.exists(r#"[data-action="encrypt-at-creation"]"#));
+        app.click(r#"[data-action="create"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")));
+        assert!(fake.chat.asked().contains(&r#"create "secret" "" Public []"#.to_owned()));
+
+        app.click(r#"[data-action="create-channel"]"#).unwrap();
+        app.type_into(r#"[data-field="channel-name"]"#, "secret2").unwrap();
+        app.click(r#"[data-action="encrypt-at-creation"]"#).unwrap();
+        app.click(r#"[data-action="create"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")));
+        assert!(fake.chat.asked().contains(&r#"create "secret2" "" Private [] encrypted"#.to_owned()));
+    }
+
+    #[test]
     fn opens_a_conversation_with_one_colleague_or_several() {
         let fake = Arc::new(Fake { kept: true, ..Fake::default() });
         let mut app = on_timu(&fake);
@@ -2713,5 +2844,274 @@ mod tests {
         fake.elsewhere.tell(Event::Read { conversation: None });
         let dot = format!("[data-instance=\"{OTHER}\"] .instance-dot");
         assert!(app.wait_until(|app| app.exists(&dot)));
+    }
+
+    /// On Timu, in the conversation with Hugo, encrypted; this computer verified unless said.
+    fn in_sealed(fake: &Arc<Fake>) -> Headless {
+        *fake.chat.sealed.lock().unwrap() = true;
+        let mut app = on_timu(fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 4), "the conversation is read");
+        app
+    }
+
+    fn verified() -> Encryption {
+        Encryption { offered: true, computer: Standing::Verified }
+    }
+
+    #[test]
+    fn shows_where_encryption_started_and_what_this_computer_cannot_read() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        let app = in_sealed(&fake);
+        assert!(app.exists(".content-title .encrypted-mark"), "the conversation is marked encrypted");
+        assert!(
+            app.text(".encrypted-note").unwrap().starts_with("Hugo Bernard a activé le chiffrement de bout en bout."),
+            "who turned it on is told"
+        );
+        // Between what came before and what came encrypted, the first of which starts a group.
+        let order = app.texts(".messages > li");
+        let note = order.iter().position(|it| it.contains("a activé le chiffrement")).unwrap();
+        assert!(order[note - 1].contains("Avant le chiffrement") && order[note + 1].contains("Entre nous"));
+        assert!(order[note + 1].contains("Hugo Bernard"), "its author shown again");
+        assert_eq!(
+            app.text(r#"[data-sealing="unreadable"]"#).unwrap().trim(),
+            "Message chiffré, illisible sur cet ordinateur pour le moment. Vérifiez cet ordinateur depuis le cadenas."
+        );
+        assert_eq!(
+            app.text(r#"[data-sealing="untrusted"]"#).unwrap(),
+            "Cet ordinateur n’a pas pu vérifier l’appareil d’où vient ce message."
+        );
+        assert_eq!(app.count("[data-sealing]"), 2, "the message read from a verified device says nothing more");
+        assert!(app.exists(FIELD), "this computer writes in it");
+        assert!(!app.exists(r#"[data-action="encrypt"]"#), "encrypted already");
+    }
+
+    #[test]
+    fn closes_the_field_of_an_encrypted_conversation_until_this_computer_is_verified() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = Encryption { offered: true, computer: Standing::Unverified };
+        let app = in_sealed(&fake);
+        assert!(!app.exists(FIELD));
+        assert_eq!(
+            app.text(r#"[data-closed="encryption"] p"#).unwrap(),
+            "Cette conversation est chiffrée de bout en bout. Vérifiez cet ordinateur pour lire les nouveaux messages et y répondre."
+        );
+        assert_eq!(app.text(r#"[data-action="set-up-encryption"]"#).unwrap(), "Configurer le chiffrement");
+
+        // Without an identity yet, it is the identity to create.
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = Encryption { offered: true, computer: Standing::NoIdentity };
+        let app = in_sealed(&fake);
+        assert!(app.text(r#"[data-closed="encryption"] p"#).unwrap().contains("Créez l’identité de chiffrement"));
+
+        // Its device being registered still, or its standing not read: closed too.
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = Encryption { offered: true, computer: Standing::Unknown };
+        let app = in_sealed(&fake);
+        assert!(!app.exists(FIELD));
+        assert!(
+            app.text(r#"[data-closed="encryption"] p"#)
+                .unwrap()
+                .starts_with("Cette conversation est chiffrée de bout en bout. Impossible de savoir")
+        );
+    }
+
+    #[test]
+    fn encrypts_a_conversation_once_told_who_will_not_read_it() {
+        // Not while Timu does not offer it.
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="hearing"]"#)));
+        assert!(!app.exists(r#"[data-action="encrypt"]"#), "not offered by Timu");
+
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        assert!(!app.exists(r#"[data-action="encrypt"]"#), "a public channel is not encrypted");
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="encrypt"]"#)));
+        // Asked for one conversation, it does not encrypt another a notification opens meanwhile.
+        assert!(app.wait_until(|_| fake.chat.notifications_read()));
+        app.click(r#"[data-action="encrypt"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".encrypt")));
+        fake.chat.tell_of("n1", Told::Direct, ("c3", None), "m3", None);
+        assert!(app.wait_until(|_| fake.notifier.shown().len() == 1));
+        fake.notifier.open(0);
+        assert!(app.wait_until(|app| {
+            app.attr(r#"[data-conversation="c3"]"#, "aria-current").unwrap().as_deref() == Some("page")
+        }));
+        assert!(!app.exists(".encrypt"), "closed with its conversation");
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="encrypt"]"#)));
+        assert!(!app.exists(".encrypt"), "not opened again by itself");
+        app.click(r#"[data-action="encrypt"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-readiness="missing"]"#)), "who cannot read is told");
+        assert_eq!(app.text(r#"[data-readiness="missing"] li"#).unwrap(), "Hugo Bernard n’a aucun appareil vérifié.");
+        app.click(r#"[data-action="confirm-encrypt"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".content-title .encrypted-mark")), "marked encrypted");
+        assert!(fake.chat.asked().contains(&"encrypt b2".to_owned()));
+        assert!(!app.exists(".encrypt"), "the dialog closed");
+        assert!(app.wait_until(|app| app.exists(".encrypted-note")), "the conversation read again, with its note");
+    }
+
+    #[test]
+    fn sends_once_the_changed_identity_of_a_member_is_accepted() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        let mut app = in_sealed(&fake);
+        // One that did not go for another reason, which Timu may have kept: not sent again.
+        *fake.chat.send.lock().unwrap() = Some(ChatFailure::Unavailable);
+        app.type_into(FIELD, "Perdu en route").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.exists(r#"[data-action="restore-draft"]"#)));
+        *fake.chat.send.lock().unwrap() = None;
+        *fake.chat.changed.lock().unwrap() = vec![hugo_as("K1")];
+        app.type_into(FIELD, "Rien que pour toi").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.exists(".identity-changed")), "the person is asked");
+        assert!(
+            app.text(".identity-changed p").unwrap().starts_with("L’identité de chiffrement de Hugo Bernard a changé.")
+        );
+        app.click(r#"[data-action="accept-identity"]"#).unwrap();
+        assert!(
+            app.wait_until(|app| !app.exists(".identity-changed") && app.count(".pending-message") == 1),
+            "it went"
+        );
+        let asked = fake.chat.asked();
+        let accepted = asked.iter().position(|it| it == "accept u2:K1").expect("accepted");
+        assert!(asked[accepted + 1..].iter().any(|it| it.starts_with(r#"send b2 "Rien que pour toi""#)), "sent again");
+        assert!(!asked[accepted + 1..].iter().any(|it| it.contains("Perdu en route")), "the other is not");
+        assert_eq!(app.count(r#"[data-action="restore-draft"]"#), 1, "it waits to be taken back still");
+    }
+
+    fn hugo_as(master_key: &str) -> Changed {
+        Changed { subject: "u2".into(), master_key: master_key.into() }
+    }
+
+    #[test]
+    fn accepts_the_identity_told_of_not_one_found_since() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        let mut app = in_sealed(&fake);
+        *fake.chat.changed.lock().unwrap() = vec![hugo_as("K1")];
+        app.type_into(FIELD, "Un").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.exists(".identity-changed")));
+        // Hugo's changes again while the person reads the alert: the next message finds it.
+        *fake.chat.changed.lock().unwrap() = vec![hugo_as("K2")];
+        app.type_into(FIELD, "Deux").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.count(r#"[data-action="restore-draft"]"#) == 2));
+        app.click(r#"[data-action="accept-identity"]"#).unwrap();
+        // The one told of is asked, not pinned as Hugo's is another now: that one is told of in turn.
+        assert!(app.wait_until(|_| fake.chat.asked().iter().any(|it| it == "accept u2:K1")));
+        assert!(app.wait_until(|app| app.exists(".identity-changed") && !app.exists(".identity-changed [disabled]")));
+        app.click(r#"[data-action="accept-identity"]"#).unwrap();
+        assert!(app.wait_until(|_| fake.chat.asked().iter().any(|it| it == "accept u2:K2")));
+        assert!(app.wait_until(|app| !app.exists(".identity-changed") && !app.exists(".pending-message")), "both went");
+    }
+
+    #[test]
+    fn saves_a_change_held_back_once_the_identity_is_accepted() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        *fake.chat.sealed.lock().unwrap() = true;
+        fake.chat.arrived.lock().unwrap().push(("b2".into(), {
+            let mut mine = said("m7", "u1", NOON + DAY + 10 * MINUTE, "Brouillon");
+            mine.encrypted = Some(serde_json::json!({"algorithm": "m.megolm.v1.aes-sha2"}));
+            mine.sealing = Some(Sealing::Trusted);
+            mine
+        }));
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m7"]"#)));
+        *fake.chat.changed.lock().unwrap() = vec![hugo_as("K1")];
+        app.click(r#"[data-message="m7"] [data-action="edit"]"#).unwrap();
+        app.type_into(r#"[data-field="edit"]"#, " final").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.exists(".identity-changed")), "the person is asked");
+        app.click(r#"[data-action="accept-identity"]"#).unwrap();
+        assert!(
+            app.wait_until(|_| fake.chat.asked().iter().filter(|it| it.starts_with("edit b2 m7")).count() == 2),
+            "saved again by itself"
+        );
+        assert!(app.wait_until(|app| !app.exists(r#"[data-field="edit"]"#)), "the change done");
+    }
+
+    #[test]
+    fn reads_in_place_what_keys_coming_later_open() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        let mut app = in_sealed(&fake);
+        assert!(app.exists(r#"[data-message="s2"] [data-sealing="unreadable"]"#));
+        let messages = |fake: &Fake| fake.chat.asked().iter().filter(|it| it.starts_with("messages b2")).count();
+        let read = messages(&fake);
+        *fake.chat.keys_given.lock().unwrap() = true;
+        fake.hub.lock().unwrap().as_ref().unwrap().keys();
+        assert!(
+            app.wait_until(|app| app
+                .text(r#"[data-message="s2"] .message-body"#)
+                .is_ok_and(|it| it == "Enfin lisible"))
+        );
+        assert!(!app.exists(r#"[data-sealing="unreadable"]"#));
+        assert_eq!(messages(&fake), read, "decrypted here, nothing asked of Timu");
+    }
+
+    #[test]
+    fn leaves_a_change_typed_further_to_the_person() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = verified();
+        *fake.chat.sealed.lock().unwrap() = true;
+        fake.chat.arrived.lock().unwrap().push(("b2".into(), {
+            let mut mine = said("m7", "u1", NOON + DAY + 10 * MINUTE, "Brouillon");
+            mine.encrypted = Some(serde_json::json!({"algorithm": "m.megolm.v1.aes-sha2"}));
+            mine.sealing = Some(Sealing::Trusted);
+            mine
+        }));
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m7"]"#)));
+        *fake.chat.changed.lock().unwrap() = vec![hugo_as("K1")];
+        app.click(r#"[data-message="m7"] [data-action="edit"]"#).unwrap();
+        app.type_into(r#"[data-field="edit"]"#, " final").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| app.exists(".identity-changed")));
+        // Typed in after it was held back, even back to the same text: saved when the person
+        // says so, not by itself.
+        app.type_into(r#"[data-field="edit"]"#, "x").unwrap();
+        app.press_backspace();
+        app.click(r#"[data-action="accept-identity"]"#).unwrap();
+        assert!(app.wait_until(|_| fake.chat.asked().iter().any(|it| it == "accept u2:K1")));
+        assert!(app.wait_until(|app| !app.exists(".identity-changed")));
+        assert_eq!(fake.chat.asked().iter().filter(|it| it.starts_with("edit b2 m7")).count(), 1);
+        assert!(app.exists(r#"[data-field="edit"]"#), "the change waits");
+    }
+
+    #[test]
+    fn changes_nothing_encrypted_while_this_computer_s_standing_is_not_known() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.encryption.lock().unwrap() = Encryption { offered: true, computer: Standing::Unknown };
+        *fake.chat.sealed.lock().unwrap() = true;
+        fake.chat.arrived.lock().unwrap().push(("b2".into(), {
+            let mut mine = said("m7", "u1", NOON + DAY + 10 * MINUTE, "Brouillon");
+            mine.encrypted = Some(serde_json::json!({"algorithm": "m.megolm.v1.aes-sha2"}));
+            mine.sealing = Some(Sealing::Trusted);
+            mine
+        }));
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m7"]"#)));
+        app.click(r#"[data-message="m7"] [data-action="edit"]"#).unwrap();
+        app.type_into(r#"[data-field="edit"]"#, " final").unwrap();
+        app.press_enter();
+        // Long enough for a change asked to reach Timu.
+        let until = Instant::now() + Duration::from_millis(500);
+        app.wait_until(|_| Instant::now() > until);
+        assert!(fake.chat.asked().iter().all(|it| !it.starts_with("edit b2")), "nothing written");
+        assert!(app.exists(r#"[data-field="edit"]"#), "the change waits");
     }
 }

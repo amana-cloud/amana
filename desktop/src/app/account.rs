@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use amana_desktop::core::auth::{BrowserPages, BrowserSignInFailed, PasswordRefused};
-use amana_desktop::core::device::{Device, Enrolled, Place};
+use amana_desktop::core::device::{Device, Enrolled, Place, Stopped};
 use amana_desktop::core::http::Error;
 use amana_desktop::core::http::Server;
 use amana_desktop::core::instance::{self, Instance};
@@ -133,8 +133,8 @@ impl Signed {
         if self.device.swap(true, Ordering::SeqCst) {
             return;
         }
-        let (out, slot) = (self.out.clone(), self.slot.clone());
-        std::thread::spawn(move || run_device(&session, signed_in, &out, &slot));
+        let (out, slot, changes) = (self.out.clone(), self.slot.clone(), self.changes.clone());
+        std::thread::spawn(move || run_device(&session, signed_in, &out, &slot, &changes));
     }
 
     /// Ends the session, here and at the server. Blocks.
@@ -307,8 +307,8 @@ impl Account for Live {
 impl Live {
     fn signed(&self, session: Session) -> Signed {
         let session = Arc::new(session);
-        let chat: Arc<dyn Chat> = Arc::new(chat::Live::new(session.clone()));
         let slot = Slot::default();
+        let chat: Arc<dyn Chat> = Arc::new(chat::Live::new(session.clone(), slot.clone()));
         let identity = encryption::Shared(Arc::new(encryption::Live::new(session.clone(), slot.clone())));
         Signed {
             origin: session.instance().origin.clone(),
@@ -336,7 +336,7 @@ fn device_name() -> String {
 
 /// Registers this computer's device for the session's account, then keeps it in step until it
 /// is forgotten or the session is over. Tried again a while after a failure to reach the server.
-fn run_device(session: &Session, signed_in: bool, out: &AtomicBool, slot: &Slot) {
+fn run_device(session: &Session, signed_in: bool, out: &AtomicBool, slot: &Slot, changes: &Hub) {
     let Some(config) = config_dir() else { return };
     let origin = session.instance().origin.clone();
     let server = Server::new(&origin);
@@ -374,8 +374,16 @@ fn run_device(session: &Session, signed_in: bool, out: &AtomicBool, slot: &Slot)
     // Reachable by the app's identity from now on, as long as it runs.
     let device = Arc::new(*device);
     *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(device.clone());
-    let stopped = device.sync(&token, &|| {});
+    // Encrypted conversations are read with it from now on.
+    changes.keys();
+    let stopped = device.sync(&token, &|| changes.keys());
     slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    // Encrypted conversations are no longer read nor written here; the session over, the person
+    // signs in again.
+    changes.device_gone();
+    if matches!(stopped, Stopped::SessionOver) {
+        changes.session_over();
+    }
     log::info!("this computer's device stopped: {stopped:?}");
 }
 

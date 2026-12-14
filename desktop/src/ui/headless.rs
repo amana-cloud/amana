@@ -103,6 +103,14 @@ impl Headless {
         Ok(self.with(|doc| doc.get_node(node).map(|node| node.text_content()).unwrap_or_default()))
     }
 
+    /// The text of every element `selector` matches, in the document's order.
+    pub fn texts(&self, selector: &str) -> Vec<String> {
+        self.with(|doc| {
+            let nodes = doc.query_selector_all(selector).unwrap_or_default();
+            nodes.iter().filter_map(|&node| doc.get_node(node).map(|node| node.text_content())).collect()
+        })
+    }
+
     pub fn attr(&self, selector: &str, name: &str) -> Result<Option<String>> {
         let node = self.find(selector)?;
         Ok(self.with(|doc| {
@@ -184,6 +192,11 @@ impl Headless {
     /// Presses and releases Escape in the focused element.
     pub fn press_escape(&mut self) {
         self.press(NamedKey::Escape, Code::Escape, Modifiers::empty());
+    }
+
+    /// Presses and releases Backspace in the focused element.
+    pub fn press_backspace(&mut self) {
+        self.press(NamedKey::Backspace, Code::Backspace, Modifiers::empty());
     }
 
     fn press_enter_with(&mut self, modifiers: Modifiers) {

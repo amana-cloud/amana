@@ -58,7 +58,7 @@ pub fn InstanceBadge(chat: Shared, changes: Hub) -> Element {
                             Event::Message { .. } | Event::Read { .. } | Event::Conversation { .. } | Event::Resync,
                         )
                         | Change::Fallback => read.call(()),
-                        Change::Event(_) => {}
+                        Change::Event(_) | Change::Keys | Change::DeviceGone => {}
                         Change::SessionOver => return,
                     }
                 }
