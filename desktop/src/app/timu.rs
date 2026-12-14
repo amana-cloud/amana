@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use amana_desktop::core::events::Event;
-use amana_desktop::core::timu::{Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility};
+use amana_desktop::core::timu::{
+    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility,
+};
 use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
 
@@ -24,7 +26,7 @@ use super::icons::{Icon, Svg};
 use super::live::{self, Change};
 use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
-use super::new_conversation::{BrowseChannels, CreateChannel, NewDirect, Starting};
+use super::new_conversation::{BrowseChannels, ChannelDetails, CreateChannel, NewDirect, Starting};
 use super::thread::{Changes, Deleting, Editing, Messages};
 
 /// Something read from Timu, on its way or there.
@@ -797,10 +799,13 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }),
     };
 
-    // The dialog starting a conversation, if one is open.
+    // The dialog starting a conversation, if one is open, and the open
+    // channel's details.
     let mut starting = use_signal(|| None::<Starting>);
+    let mut details = use_signal(|| false);
 
     let choose = use_callback(move |conversation: String| {
+        details.set(false);
         editing.set(None);
         deleting.set(None);
         picking.set(None);
@@ -914,6 +919,16 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             h1 { class: "content-title", {conversation.title(&it.me, &it.people)} }
                             p { class: "content-subtitle", {subtitle(t, conversation, &it.me, &it.people)} }
                         }
+                        if conversation.kind == Kind::Channel {
+                            button {
+                                class: "icon-action header-action",
+                                "data-action": "channel-details",
+                                title: t.channel_details,
+                                "aria-label": t.channel_details,
+                                onclick: move |_| details.set(true),
+                                Svg { icon: Icon::Settings }
+                            }
+                        }
                     },
                     _ => rsx! {
                         h1 { class: "content-title", {t.timu} }
@@ -995,7 +1010,14 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                     {typing_line(t, typers().get(&conversation.id), &it.people)}
                 }
             }
-            if let (Some(it), Some(conversation)) = (&ready, &current) {
+            if let Some(closed) = ready.as_ref().zip(current.as_ref()).and_then(|(it, c)| c.closed(&it.me, it.admin)) {
+                p { class: "closed", role: "status",
+                    match closed {
+                        Closed::Archived => t.archived,
+                        Closed::Announcements => t.announcements,
+                    }
+                }
+            } else if let (Some(it), Some(conversation)) = (&ready, &current) {
                 Composer {
                     key: "{conversation.id}",
                     draft: drafts().get(&conversation.id).cloned().unwrap_or_default(),
@@ -1050,6 +1072,22 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         }
                     },
                 }
+            }
+        }
+        if let (true, Some(it), Some(channel)) = (details(), &ready, &current) {
+            ChannelDetails {
+                chat: Shared(chat.clone()),
+                channel: channel.clone(),
+                people: it.people.clone(),
+                on_left: move |id: String| {
+                    details.set(false);
+                    selected.set(None);
+                    if let Load::Ready(it) = &mut *opened.write() {
+                        it.conversations.retain(|c| c.id != id);
+                    }
+                },
+                on_close: move |()| details.set(false),
+                on_session_over,
             }
         }
         if let (Some(start), Some(it)) = (starting(), &ready) {
@@ -1342,7 +1380,7 @@ mod tests {
             name: Some("produit".into()),
             visibility: Visibility::Public,
             members: vec![],
-            muted: false,
+            ..Default::default()
         };
         let counts = |unread, mentions| vec![Unread { conversation_id: "c1".into(), unread, mentions }];
         assert_eq!(shown_unread(&counts(3, 0), &conversation, None).map(|u| u.unread), Some(3));

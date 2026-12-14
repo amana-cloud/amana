@@ -305,8 +305,8 @@ mod tests {
 
     use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, PublicChannel,
-        Quote, Reaction, Unread, Visibility,
+        Attachment, Conversation, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, Posting,
+        PublicChannel, Quote, Reaction, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -372,6 +372,11 @@ mod tests {
         started: Mutex<Vec<Conversation>>,
         /// Her signals that she is typing, or no longer.
         typed: Mutex<Vec<String>>,
+        /// #produit is archived, or an announcement channel that Hugo manages.
+        archived: Mutex<bool>,
+        announcements: Mutex<bool>,
+        /// The channels she left.
+        left: Mutex<Vec<String>>,
     }
 
     impl FakeChat {
@@ -401,7 +406,7 @@ mod tests {
                 name: name.map(Into::into),
                 visibility: if name.is_some() { Visibility::Public } else { Visibility::Private },
                 members: members.iter().map(|&member| member.into()).collect(),
-                muted: false,
+                ..Default::default()
             };
             let mut all = vec![
                 conversation("a1", Kind::Channel, Some("produit"), &["u1", "u2"]),
@@ -412,6 +417,14 @@ mod tests {
                 all.push(conversation("d4", Kind::Channel, Some("design"), &["u1", "u3"]));
             }
             all.extend(self.started.lock().unwrap().iter().cloned());
+            all[0].description = "Le produit, ses versions et ses clients".into();
+            all[0].managers = vec!["u2".into()];
+            all[0].archived = *self.archived.lock().unwrap();
+            if *self.announcements.lock().unwrap() {
+                all[0].posting = Posting::Managers;
+            }
+            let left = self.left.lock().unwrap();
+            all.retain(|conversation| !left.contains(&conversation.id));
             all
         }
     }
@@ -601,6 +614,12 @@ mod tests {
         }
 
         /// Two: support, and compta, which fails to be joined.
+        fn leave_channel(&self, channel: &str) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("leave {channel}"));
+            self.left.lock().unwrap().push(channel.into());
+            Ok(())
+        }
+
         fn typing(&self, conversation: &str, active: bool) -> Result<(), ChatFailure> {
             self.typed.lock().unwrap().push(format!("{conversation} {active}"));
             Ok(())
@@ -626,7 +645,7 @@ mod tests {
                 name: Some("support".into()),
                 visibility: Visibility::Public,
                 members: vec!["u1".into(), "u3".into()],
-                muted: false,
+                ..Default::default()
             };
             self.started.lock().unwrap().push(joined.clone());
             Ok(joined)
@@ -643,7 +662,7 @@ mod tests {
                 name: Some(name.trim().into()),
                 visibility: *visibility,
                 members: all,
-                muted: false,
+                ..Default::default()
             };
             self.started.lock().unwrap().push(created.clone());
             Ok(created)
@@ -663,7 +682,7 @@ mod tests {
                 name: None,
                 visibility: Visibility::Private,
                 members: all,
-                muted: false,
+                ..Default::default()
             };
             self.started.lock().unwrap().push(opened.clone());
             Ok(opened)
@@ -1955,5 +1974,60 @@ mod tests {
         assert!(app.wait_until(|_| typed() == ["a1 true"]), "once, not at every key");
         app.press_enter();
         assert!(app.wait_until(|_| typed() == ["a1 true", "a1 false"]), "no longer once sent");
+    }
+
+    #[test]
+    fn shows_a_channel_s_details_and_leaves_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="channel-details"]"#).unwrap();
+        assert_eq!(app.text(".channel-details .dialog-header h2").unwrap(), "Détails du canal");
+        assert_eq!(app.text(".channel-description").unwrap(), "Le produit, ses versions et ses clients");
+        assert_eq!(app.count(".channel-details [data-member]"), 2);
+        assert_eq!(app.text(r#"[data-member="u2"] .badge"#).unwrap(), "Gestionnaire");
+        assert!(!app.exists(r#"[data-member="u1"] .badge"#));
+        app.click(r#"[data-action="leave"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")), "closed once left");
+        assert!(fake.chat.asked().contains(&"leave a1".to_owned()));
+        assert!(!app.exists(r#"[data-conversation="a1"]"#), "no longer listed");
+        assert_eq!(app.text(".content-title").unwrap(), "Timu");
+    }
+
+    #[test]
+    fn offers_no_details_for_a_direct_conversation() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(FIELD)));
+        assert!(!app.exists(r#"[data-action="channel-details"]"#));
+    }
+
+    #[test]
+    fn says_why_the_person_cannot_write_in_a_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.announcements.lock().unwrap() = true;
+        let mut app = in_channel(&fake);
+        assert!(!app.exists(FIELD), "no field");
+        assert_eq!(
+            app.text(".closed").unwrap(),
+            "Seuls les gestionnaires publient ici. Répondez à une annonce dans son fil."
+        );
+
+        *fake.chat.announcements.lock().unwrap() = false;
+        *fake.chat.archived.lock().unwrap() = true;
+        fake.chat.tell(Event::Conversation { conversation: "a1".into() });
+        assert!(
+            app.wait_until(|app| app.text(".closed").ok().as_deref()
+                == Some("Ce canal est archivé : on peut le lire, plus y écrire."))
+        );
+    }
+
+    #[test]
+    fn lets_an_administrator_post_in_an_announcement_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.announcements.lock().unwrap() = true;
+        *fake.chat.admin.lock().unwrap() = true;
+        let app = in_channel(&fake);
+        assert!(app.exists(FIELD) && !app.exists(".closed"));
     }
 }

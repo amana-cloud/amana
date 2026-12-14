@@ -20,6 +20,7 @@ pub enum Icon {
     Reply,
     Search,
     Send,
+    Settings,
     Smile,
     SmilePlus,
     Square,
@@ -123,6 +124,12 @@ pub fn Svg(icon: Icon) -> Element {
                 Icon::Reply => rsx! {
                     polyline { points: "9 17 4 12 9 7" }
                     path { d: "M20 18v-2a4 4 0 0 0-4-4H4" }
+                },
+                Icon::Settings => rsx! {
+                    path { d: "M20 7h-9" }
+                    path { d: "M14 17H5" }
+                    circle { cx: "17", cy: "17", r: "3" }
+                    circle { cx: "7", cy: "7", r: "3" }
                 },
                 Icon::Smile => rsx! {
                     circle { cx: "12", cy: "12", r: "10" }

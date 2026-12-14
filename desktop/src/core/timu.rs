@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use super::http::{Error, Result, Server};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    #[default]
     Direct,
     Channel,
 }
@@ -25,7 +26,7 @@ pub enum Visibility {
     Private,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Conversation {
     pub id: String,
     pub kind: Kind,
@@ -38,6 +39,35 @@ pub struct Conversation {
     /// The person hears nothing of it: only what names them counts as unread.
     #[serde(default)]
     pub muted: bool,
+    /// What a channel is for.
+    #[serde(default)]
+    pub description: String,
+    /// Read only: an archived channel takes no message.
+    #[serde(default)]
+    pub archived: bool,
+    /// Those who manage a channel, among its members.
+    #[serde(default)]
+    pub managers: Vec<String>,
+    #[serde(default)]
+    pub posting: Posting,
+}
+
+/// Who writes in a channel: every member, or its managers alone, the others
+/// answering in threads.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Posting {
+    #[default]
+    Everyone,
+    Managers,
+}
+
+/// Why the person cannot write in a conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closed {
+    Archived,
+    /// Its managers alone post in it.
+    Announcements,
 }
 
 impl Conversation {
@@ -52,6 +82,16 @@ impl Conversation {
                 if others.is_empty() { people.name(me).to_owned() } else { others.join(", ") }
             }
         }
+    }
+
+    /// Why `me` cannot write in it, if they cannot; `admin` administers the
+    /// organization, and manages every channel.
+    pub fn closed(&self, me: &str, admin: bool) -> Option<Closed> {
+        if self.archived {
+            return Some(Closed::Archived);
+        }
+        let manages = admin || self.managers.iter().any(|manager| manager == me);
+        (self.posting == Posting::Managers && !manages).then_some(Closed::Announcements)
     }
 
     /// A direct conversation of more than two.
@@ -604,6 +644,15 @@ impl Timu {
         self.server.patch(&path, token, &Edit { body })
     }
 
+    /// Leaves a channel.
+    pub fn leave(&self, token: &str, channel: &str) -> Result<()> {
+        self.server.post_empty(
+            &format!("/timu/conversations/{}/leave", segment(channel)?),
+            token,
+            &serde_json::json!({}),
+        )
+    }
+
     /// Tells the conversation's members that the person is typing, or no longer.
     pub fn typing(&self, token: &str, conversation: &str, active: bool) -> Result<()> {
         #[derive(Serialize)]
@@ -752,7 +801,7 @@ mod tests {
             name: name.map(Into::into),
             visibility: Visibility::Private,
             members: members.iter().map(|&member| member.into()).collect(),
-            muted: false,
+            ..Default::default()
         }
     }
 
@@ -855,6 +904,25 @@ mod tests {
             super::NewMessage { groups: vec!["g1".into()], broadcast: Some("here".into()), ..Default::default() };
         let sent = serde_json::to_value(&to_all).unwrap();
         assert_eq!((&sent["groups"], &sent["broadcast"]), (&serde_json::json!(["g1"]), &serde_json::json!("here")));
+    }
+
+    #[test]
+    fn closes_an_archived_channel_and_an_announcement_one_to_its_members() {
+        let mut channel = conversation(Kind::Channel, Some("annonces"), &["u1", "u2"]);
+        assert_eq!(channel.closed("u1", false), None);
+        channel.posting = super::Posting::Managers;
+        channel.managers = vec!["u2".into()];
+        assert_eq!(channel.closed("u1", false), Some(super::Closed::Announcements));
+        assert_eq!(channel.closed("u2", false), None, "its manager posts");
+        assert_eq!(channel.closed("u1", true), None, "an administrator manages it");
+        channel.archived = true;
+        assert_eq!(channel.closed("u2", true), Some(super::Closed::Archived));
+        let listed: super::Conversation = serde_json::from_str(
+            r#"{"id": "c1", "kind": "channel", "name": "annonces", "members": ["u1"], "description": "Les nouvelles",
+                "archived": false, "managers": ["u1"], "posting": "managers"}"#,
+        )
+        .unwrap();
+        assert_eq!((listed.posting, listed.description.as_str()), (super::Posting::Managers, "Les nouvelles"));
     }
 
     #[test]

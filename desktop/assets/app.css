@@ -429,6 +429,11 @@ body {
   /* In line with the messages' avatars. */
   padding: 0 var(--base-size-12) 0 calc(var(--base-size-20) + 10px);
   border-bottom: 1px solid var(--borderColor-default);
+  /* Over the messages scrolled under it: Blitz finds what is clicked among
+     them too, clipped as they are. */
+  position: relative;
+  z-index: 1;
+  background: var(--bgColor-default);
 }
 
 .content-heading {
@@ -1459,6 +1464,46 @@ body {
 .restore-draft:disabled {
   color: var(--fgColor-disabled);
   cursor: default;
+}
+
+/* In place of the field, why the person cannot write here. */
+.closed {
+  flex-shrink: 0;
+  margin: 0 var(--base-size-16) var(--base-size-16);
+  padding: var(--base-size-12) var(--base-size-16);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.header-action {
+  margin-left: auto;
+}
+
+.channel-description {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: 14px;
+  white-space: pre-line;
+}
+
+.field-label .count {
+  color: var(--fgColor-muted);
+  font-weight: normal;
+}
+
+.badge {
+  padding: 2px var(--base-size-8);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+  font-size: 12px;
+}
+
+.members .dialog-row-text {
+  font-size: 14px;
 }
 
 /* Who is typing, over the field: a line kept even empty, so that nothing
