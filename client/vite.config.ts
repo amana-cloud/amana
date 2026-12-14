@@ -58,7 +58,8 @@ export default defineConfig(() => ({
     // API, and the mail server's JMAP it relays.
     proxy: {
       '/jmap': { target: 'http://127.0.0.1:8590', changeOrigin: true },
-      '/timu': { target: 'http://127.0.0.1:8591', changeOrigin: true },
+      // TIMU_URL: another Timu than the stack's, such as one built from a branch, on its own database.
+      '/timu': { target: process.env.TIMU_URL ?? 'http://127.0.0.1:8591', changeOrigin: true },
       '/api': { target: 'http://127.0.0.1:8590', changeOrigin: true },
     },
   },
