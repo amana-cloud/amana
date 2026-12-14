@@ -1,6 +1,8 @@
 //! The app's words, in each language it speaks: English and French, as the
 //! web and mobile apps. The system's language chooses, English otherwise.
 
+use amana_desktop::core::notifications::Ago;
+
 /// A language the app speaks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lang {
@@ -227,6 +229,15 @@ pub struct Texts {
     pub notif_conversation: &'static str,
     /// What a notification offers.
     pub notif_open: &'static str,
+    /// The notifications' panel, from the bell in the rail.
+    pub notifications: &'static str,
+    pub notifications_new: fn(usize) -> String,
+    pub no_notifications: &'static str,
+    pub no_notifications_hint: &'static str,
+    pub notif_mark_all_read: &'static str,
+    pub notif_unread: &'static str,
+    /// How long ago, as the web client says it.
+    pub ago: fn(Ago) -> String,
     /// Who is typing in the conversation open: their names, then this.
     pub typing_one: &'static str,
     pub typing_many: &'static str,
@@ -458,6 +469,19 @@ static EN: Texts = Texts {
     notif_quoted_reply: |author, place| format!("{author} replied to your message in {place}"),
     notif_conversation: "a conversation",
     notif_open: "Open",
+    notifications: "Notifications",
+    notifications_new: |count| format!("Notifications, {count} new"),
+    no_notifications: "Nothing new",
+    no_notifications_hint: "Mentions and messages show up here.",
+    notif_mark_all_read: "Mark all as read",
+    notif_unread: "Unread",
+    ago: |ago| match ago {
+        Ago::Now => "this minute".into(),
+        Ago::Minutes(n) => format!("{n} min. ago"),
+        Ago::Hours(n) => format!("{n} hr. ago"),
+        Ago::Days(1) => "yesterday".into(),
+        Ago::Days(n) => format!("{n} days ago"),
+    },
     typing_one: "is typing…",
     typing_many: "are typing…",
     instances: "Amana instances",
@@ -671,6 +695,21 @@ static FR: Texts = Texts {
     notif_quoted_reply: |author, place| format!("{author} a répondu à votre message dans {place}"),
     notif_conversation: "une discussion",
     notif_open: "Ouvrir",
+    notifications: "Notifications",
+    notifications_new: |count| {
+        if count == 1 { "Notifications, 1 nouvelle".into() } else { format!("Notifications, {count} nouvelles") }
+    },
+    no_notifications: "Rien de nouveau",
+    no_notifications_hint: "Les mentions et les messages arrivent ici.",
+    notif_mark_all_read: "Tout marquer comme lu",
+    notif_unread: "Non lu",
+    ago: |ago| match ago {
+        Ago::Now => "cette minute-ci".into(),
+        Ago::Minutes(n) => format!("il y a {n} min"),
+        Ago::Hours(n) => format!("il y a {n} h"),
+        Ago::Days(1) => "hier".into(),
+        Ago::Days(n) => format!("il y a {n} j"),
+    },
     typing_one: "est en train d’écrire…",
     typing_many: "sont en train d’écrire…",
     instances: "Instances Amana",

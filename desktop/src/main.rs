@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use amana_desktop::core::emoji::Recent;
+use amana_desktop::core::notifications::Seen;
 use amana_desktop::ui::fonts;
 use amana_desktop::ui::headless::Headless;
 use amana_desktop::ui::theme::Theme;
@@ -40,12 +41,15 @@ fn main() -> Result<()> {
     // The emojis picked last, kept between launches: given by the window
     // alone, so that nothing else writes the person's.
     let recent = Recent::in_config_dir();
+    // When the person last looked at each instance's notifications.
+    let seen = Seen::in_config_dir();
     dioxus_native::launch_cfg(
         app::root,
         vec![
             Box::new(move || Box::new(start)),
             Box::new(move || Box::new(account.clone())),
             Box::new(move || Box::new(recent.clone())),
+            Box::new(move || Box::new(seen.clone())),
         ],
         vec![Box::new(config)],
     );

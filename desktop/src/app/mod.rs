@@ -259,6 +259,22 @@ pub fn root() -> Element {
                             }
                         }
                         div { class: "rail-spacer" }
+                        // Every instance tells of its messages, the one shown or not.
+                        for instance in instances() {
+                            Herald {
+                                key: "{instance.origin}",
+                                origin: instance.origin.clone(),
+                                chat: chat::Shared(instance.chat.clone()),
+                                changes: instance.changes.clone(),
+                                shown: instance.origin == signed.origin,
+                                on_open: move |asked: Opening| {
+                                    if active.peek().as_deref() != Some(asked.origin.as_str()) {
+                                        go_to.call(asked.origin.clone());
+                                    }
+                                    opening.set(Some(asked));
+                                },
+                            }
+                        }
                         {theme_button}
                         button {
                             class: "rail-button",
@@ -275,21 +291,6 @@ pub fn root() -> Element {
                                 }
                             },
                             Svg { icon: Icon::LogOut }
-                        }
-                    }
-                    // Every instance tells of its messages, the one shown or not.
-                    for instance in instances() {
-                        Herald {
-                            key: "{instance.origin}",
-                            origin: instance.origin.clone(),
-                            chat: chat::Shared(instance.chat.clone()),
-                            changes: instance.changes.clone(),
-                            on_open: move |asked: Opening| {
-                                if active.peek().as_deref() != Some(asked.origin.as_str()) {
-                                    go_to.call(asked.origin.clone());
-                                }
-                                opening.set(Some(asked));
-                            },
                         }
                     }
                     TimuView {
@@ -574,6 +575,16 @@ mod tests {
 
         fn people(&self) -> Result<People, ChatFailure> {
             Ok(directory())
+        }
+
+        fn read_notifications(&self, ids: &[String]) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("read notifications {}", ids.join(" ")).trim_end().to_owned());
+            for notification in self.notifications.lock().unwrap().iter_mut() {
+                if ids.is_empty() || ids.contains(&notification.id) {
+                    notification.read = true;
+                }
+            }
+            Ok(())
         }
 
         fn unread(&self) -> Result<Vec<Unread>, ChatFailure> {
@@ -2409,6 +2420,51 @@ mod tests {
         };
         assert!(app.wait_until(|app| current(app, KEPT)), "its instance shown");
         assert!(app.wait_until(|app| app.exists(r#"[data-message="m5"].search-match"#)));
+    }
+
+    #[test]
+    fn lists_the_notifications_under_the_bell_and_opens_one() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        fake.chat.tell_of("n1", Told::Direct, ("b2", None), "m4", None);
+        fake.chat.tell_of("n2", Told::Mention, ("a1", Some("produit")), "m5", None);
+        let mut app = on_timu(&fake);
+        let bell = r#"[data-action="notifications"]"#;
+        assert!(app.wait_until(|app| app.text(&format!("{bell} .instance-badge")).ok().as_deref() == Some("2")));
+        assert_eq!(app.attr(bell, "aria-label").unwrap().as_deref(), Some("Notifications, 2 nouvelles"));
+        app.click(bell).unwrap();
+        assert_eq!(app.text(".notifications-panel h2").unwrap(), "Notifications");
+        assert!(!app.exists(&format!("{bell} .instance-badge")), "seen once looked at");
+        assert_eq!(app.count(".notice.not-read"), 2);
+        assert_eq!(
+            app.text(r#"[data-notification="n2"] .notice-title"#).unwrap(),
+            "Hugo Bernard vous a mentionné dans #produit",
+            "newest first"
+        );
+        assert_eq!(app.text(r#"[data-notification="n2"] .notice-body"#).unwrap(), "Le devis <signé>");
+        assert!(app.exists(r#"[data-notification="n2"] .notice-mark.mention"#));
+        app.click(r#"[data-notification="n2"]"#).unwrap();
+        assert!(!app.exists(".notifications-panel"), "closed");
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m5"].search-match"#)), "its message shown");
+        assert!(app.wait_until(|_| fake.chat.asked().contains(&"read notifications n2".to_owned())));
+
+        app.click(bell).unwrap();
+        assert!(app.wait_until(|app| app.count(".notice.not-read") == 1), "read once opened");
+        app.click(r#"[data-action="read-all"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".notice.not-read") == 0));
+        assert!(fake.chat.asked().contains(&"read notifications".to_owned()));
+        assert!(!app.exists(r#"[data-action="read-all"]"#), "nothing left to read");
+        app.click(".panel-overlay").unwrap();
+        assert!(!app.exists(".notifications-panel"), "closed by a click beside it");
+    }
+
+    #[test]
+    fn says_when_nothing_was_told() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        assert!(app.wait_until(|_| fake.chat.notifications_read()));
+        app.click(r#"[data-action="notifications"]"#).unwrap();
+        assert_eq!(app.text(".notifications-panel .dialog-empty strong").unwrap(), "Rien de nouveau");
+        assert_eq!(app.count(".notice"), 0);
     }
 
     #[test]

@@ -2258,3 +2258,159 @@ button.file-card:hover {
   width: 13px;
   height: 13px;
 }
+
+/* The bell in the rail, its count of new notifications over it as an
+   instance's mentions are. */
+.rail-bell {
+  position: relative;
+}
+
+.rail-bell .instance-badge {
+  top: -2px;
+  right: -4px;
+}
+
+/* A click beside the panel closes it, the rest of the window left as is.
+   It holds the panel at the bottom, beside the rail. */
+.panel-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 0 var(--base-size-12) calc(var(--base-size-48) + var(--base-size-8) + var(--base-size-6));
+}
+
+/* The notifications' panel. */
+.notifications-panel {
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-height: 560px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-floating-large);
+  color: var(--fgColor-default);
+}
+
+.notifications-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-8);
+  padding: var(--base-size-8) var(--base-size-8) var(--base-size-8) var(--base-size-16);
+  border-bottom: 1px solid var(--borderColor-default);
+}
+
+.notifications-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* The list scrolls past the panel's height. */
+.notices {
+  min-height: 0;
+  margin: 0;
+  padding: var(--base-size-4);
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* As the dialogs' buttons: drawn inline, its text ran into its right edge. */
+.notifications-header .small-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--base-size-12);
+  width: 100%;
+  padding: 10px var(--base-size-12);
+  border: 0;
+  border-radius: var(--borderRadius-medium);
+  background: transparent;
+  color: var(--fgColor-default);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notice:hover {
+  background: var(--control-transparent-bgColor-hover);
+}
+
+.notice-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+}
+
+.notice-mark.mention {
+  background: var(--bgColor-accent-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
+.notice-mark .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.notice-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.notice-heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--base-size-8);
+}
+
+.notice-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.notice.not-read .notice-title {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.notice-time {
+  flex: none;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+}
+
+/* Two lines of the message at most. */
+.notice-body {
+  max-height: 2.8em;
+  overflow: hidden;
+  color: var(--fgColor-muted);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.notice-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: var(--base-size-8);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-accent-emphasis);
+}
