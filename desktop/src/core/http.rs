@@ -13,6 +13,9 @@ pub enum Error {
     Unauthorized,
     /// The server answered with another error status.
     Status(u16),
+    /// The server refused, saying why (409 and 429, as Amana's API words them: `password-wrong`,
+    /// `too-many`…).
+    Refused(u16, String),
     /// The server could not be reached, or the connection broke.
     Network(String),
     /// The answer was not what the API says.
@@ -24,6 +27,7 @@ impl fmt::Display for Error {
         match self {
             Self::Unauthorized => write!(f, "the session is no longer accepted"),
             Self::Status(status) => write!(f, "the server answered {status}"),
+            Self::Refused(status, reason) => write!(f, "the server answered {status}: {reason}"),
             Self::Network(error) => write!(f, "the server could not be reached: {error}"),
             Self::Decode(error) => write!(f, "unexpected answer from the server: {error}"),
         }
@@ -210,7 +214,14 @@ impl Server {
         let request =
             self.agent.configure_request(request).timeout_global(Some(wait + Duration::from_secs(30))).build();
         let mut response = self.agent.run(request).map_err(|error| Error::Network(error.to_string()))?;
-        check(response.status().as_u16())?;
+        let status = response.status().as_u16();
+        if matches!(status, 409 | 429) {
+            let answer: serde_json::Value = response.body_mut().read_json().unwrap_or_default();
+            if let Some(reason) = answer["reason"].as_str() {
+                return Err(Error::Refused(status, reason.to_owned()));
+            }
+        }
+        check(status)?;
         response.body_mut().read_to_vec().map_err(|error| Error::Network(error.to_string()))
     }
 

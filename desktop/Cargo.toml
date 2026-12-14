@@ -74,7 +74,7 @@ matrix-sdk-crypto = "0.20"
 matrix-sdk-sqlite = { version = "0.20", default-features = false, features = ["crypto-store", "bundled"] }
 # Matrix's types, as the crypto SDK asks for them and answers with.
 ruma = { version = "0.18", features = ["client-api-c"] }
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 # The system's notifications: D-Bus on Linux, through the zbus the secret
 # store already uses.
 notify-rust = "4"

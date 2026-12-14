@@ -7,7 +7,8 @@
 //!
 //! The SDK keeps the device's keys in SQLite, in the app's folder, encrypted
 //! with a passphrase the secret store keeps beside the device's secret. It is
-//! asynchronous: it runs on a runtime of its own, on the device's thread.
+//! asynchronous: it runs on a runtime of its own, which the device's thread
+//! and the app's calls (the account's identity, its conversations) share.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -208,7 +209,9 @@ impl Device {
         signed_in: bool,
     ) -> Result<Enrolled> {
         let Some(lock) = place.hold()? else { return Ok(Enrolled::KeptElsewhere) };
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        // One worker: the device's sync and the app's calls take turns on it, each from its thread.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_time()
             .build()
             .map_err(|error| Error::Network(error.to_string()))?;
@@ -326,6 +329,100 @@ impl Device {
     /// Its Ed25519 key, in unpadded base64, as the devices page shows it.
     pub fn ed25519(&self) -> String {
         self.machine.identity_keys().ed25519.to_base64()
+    }
+
+    /// The crypto SDK's machine, for what the account does with the device's keys.
+    pub(crate) fn machine(&self) -> &OlmMachine {
+        &self.machine
+    }
+
+    /// Runs one of the machine's futures to its end, from the calling thread.
+    pub(crate) fn wait<T>(&self, future: impl std::future::Future<Output = T>) -> T {
+        self.runtime.block_on(future)
+    }
+
+    /// Whether a reset of the account's identity this device began is not finished.
+    pub(crate) fn resetting(&self) -> bool {
+        self.place.folder.join("resetting").exists()
+    }
+
+    pub(crate) fn set_resetting(&self, resetting: bool) -> Result<()> {
+        if resetting {
+            self.place.write("resetting", "")
+        } else {
+            match fs::remove_file(self.place.folder.join("resetting")) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::Network(error.to_string())),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    /// The account's data of a type, as this device: none when there is none.
+    pub(crate) fn account_data(&self, token: &str, kind: &str) -> Result<Option<serde_json::Value>> {
+        let device = Some((self.id.as_str(), self.secret.as_str()));
+        let path = format!("/api/me/crypto/account_data/{}", segment(kind));
+        match self.server.as_device("GET", &path, token, device, None, WAIT) {
+            Ok(bytes) => Ok(decode::<serde_json::Value>(&bytes)?.get("content").cloned()),
+            Err(Error::Status(404)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Keeps data for the account, as this device; replacing one of its secrets asks for `auth`,
+    /// the person's password as Matrix's password stage has it.
+    pub(crate) fn keep_account_data(
+        &self,
+        token: &str,
+        kind: &str,
+        content: &serde_json::Value,
+        auth: Option<&serde_json::Value>,
+    ) -> Result<()> {
+        let device = Some((self.id.as_str(), self.secret.as_str()));
+        let mut body = serde_json::json!({ "content": content });
+        if let Some(auth) = auth {
+            body["auth"] = auth.clone();
+        }
+        let body = serde_json::to_vec(&body).map_err(|error| Error::Decode(error.to_string()))?;
+        self.server.as_device(
+            "PUT",
+            &format!("/api/me/crypto/account_data/{}", segment(kind)),
+            token,
+            device,
+            Some(&body),
+            WAIT,
+        )?;
+        Ok(())
+    }
+
+    /// Sends a call of the account's keys that is not the device's own: its identity's.
+    pub(crate) fn post(&self, token: &str, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+        let body = serde_json::to_vec(body).map_err(|error| Error::Decode(error.to_string()))?;
+        decode(&self.server.as_device("POST", path, token, None, Some(&body), WAIT)?)
+    }
+
+    /// Asks the server for the account's own keys now, and tells the SDK: what it knows of its
+    /// identity and devices is current.
+    pub(crate) fn refresh(&self, token: &str) -> Result<()> {
+        let user = self.machine.user_id().to_owned();
+        let (id, query) = self.machine.query_keys_for_users([user.as_ref()]);
+        let body = serde_json::json!({ "device_keys": query.device_keys });
+        let bytes = serde_json::to_vec(&body).map_err(|error| Error::Decode(error.to_string()))?;
+        let answer = self.server.as_device("POST", "/api/me/crypto/keys/query", token, None, Some(&bytes), WAIT)?;
+        self.mark(&id, &response::<get_keys::v3::Response>(&answer)?)
+    }
+
+    /// Sends the signatures the SDK made, checked each: one refused is a failure.
+    pub(crate) fn upload_signatures(&self, token: &str, signed_keys: serde_json::Value) -> Result<()> {
+        let answer = self.post(token, "/api/me/crypto/keys/signatures/upload", &signed_keys)?;
+        if answer["failures"].as_object().is_some_and(|failures| !failures.is_empty()) {
+            return Err(Error::Decode(format!("signatures refused: {}", answer["failures"])));
+        }
+        Ok(())
+    }
+
+    /// Sends what the SDK asks for, as the device: keys to publish, devices to ask for.
+    pub(crate) fn send_now(&self, token: &str) -> Result<()> {
+        self.send(token)
     }
 
     /// Keeps the device in step with the server until it is forgotten or the
@@ -464,6 +561,20 @@ impl Device {
             .block_on(self.machine.mark_request_as_sent(id, response))
             .map_err(|error| Error::Decode(error.to_string()))
     }
+}
+
+/// `text` as one segment of a path: what is not a letter, a digit or `-._~` written `%XX`, as a
+/// type of account data may hold any printable character.
+fn segment(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
 }
 
 /// The account's devices, as the server lists them.
