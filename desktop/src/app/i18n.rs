@@ -166,6 +166,8 @@ pub struct Texts {
     /// Beside a conversation in the list: what is unread in it.
     pub unread_count: fn(u32) -> String,
     pub unread_mentions: fn(u32) -> String,
+    /// On an instance not shown: messages wait there.
+    pub unread_elsewhere: &'static str,
     /// What a channel's messages name beyond people, with @channel, @here and
     /// a group's name.
     pub everyone: &'static str,
@@ -378,6 +380,7 @@ static EN: Texts = Texts {
     member_count: |count| if count == 1 { "1 member".into() } else { format!("{count} members") },
     unread_count: |count| if count == 1 { "1 unread message".into() } else { format!("{count} unread messages") },
     unread_mentions: |count| if count == 1 { "1 unread mention".into() } else { format!("{count} unread mentions") },
+    unread_elsewhere: "Unread messages",
     everyone: "Everyone in the channel",
     around: "Members around",
     group: |name| format!("Group {name}"),
@@ -572,6 +575,7 @@ static FR: Texts = Texts {
     member_count: |count| if count > 1 { format!("{count} membres") } else { format!("{count} membre") },
     unread_count: |count| if count > 1 { format!("{count} messages non lus") } else { "1 message non lu".into() },
     unread_mentions: |count| if count > 1 { format!("{count} mentions non lues") } else { "1 mention non lue".into() },
+    unread_elsewhere: "Messages non lus",
     everyone: "Tous les membres du canal",
     around: "Les membres présents",
     group: |name| format!("Groupe {name}"),

@@ -80,6 +80,40 @@ body {
   border-radius: var(--borderRadius-medium);
 }
 
+/* What waits on an instance not shown, over its badge's corner. */
+.rail-instance {
+  position: relative;
+}
+
+.instance-badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid var(--sidebar-bgColor);
+  border-radius: var(--borderRadius-full);
+  /* Red, as mentions are in Slack's rail: the rail's green would hide it. */
+  background: var(--borderColor-danger-emphasis);
+  color: var(--fgColor-onEmphasis);
+  font-size: 11px;
+  font-weight: var(--base-text-weight-semibold);
+  line-height: 14px;
+  text-align: center;
+}
+
+.instance-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--sidebar-bgColor);
+  border-radius: 50%;
+  background: var(--sidebar-fgColor-active);
+}
+
 .rail-instance[aria-current="true"] {
   border-color: var(--sidebar-fgColor-active);
 }

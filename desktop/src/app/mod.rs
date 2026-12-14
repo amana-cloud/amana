@@ -11,6 +11,7 @@ mod emoji_picker;
 mod files;
 pub mod i18n;
 mod icons;
+mod instance_badge;
 mod live;
 mod markup;
 mod microphone;
@@ -33,6 +34,7 @@ use avatar::Avatar;
 pub use files::{Opener, Picker, SystemOpener, SystemPicker};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
+use instance_badge::InstanceBadge;
 pub use microphone::{Microphone, SystemMicrophone};
 use sign_in::SignIn;
 pub use speaker::{Speaker, SystemSpeaker};
@@ -225,6 +227,10 @@ pub fn root() -> Element {
                                         move |_| go_to.call(origin.clone())
                                     },
                                     Avatar { name: instance_name(&instance.origin), seed: instance.origin.clone(), size: 32 }
+                                    // The instance shown counts its unread in its own list.
+                                    if instance.origin != signed.origin {
+                                        InstanceBadge { chat: chat::Shared(instance.chat.clone()) }
+                                    }
                                 }
                             }
                             button {
@@ -889,6 +895,8 @@ mod tests {
         /// The sign-ins the screen took, to keep.
         accepted: Mutex<Vec<String>>,
         chat: Arc<FakeChat>,
+        /// The Timu of the other servers, apart from the first's.
+        elsewhere: Arc<FakeChat>,
         picker: Arc<FakePicker>,
         microphone: Arc<FakeMicrophone>,
         opener: Arc<FakeOpener>,
@@ -908,6 +916,7 @@ mod tests {
                 asked: Mutex::default(),
                 accepted: Mutex::default(),
                 chat: Arc::default(),
+                elsewhere: Arc::default(),
                 picker: Arc::default(),
                 microphone: Arc::default(),
                 opener: Arc::default(),
@@ -939,7 +948,8 @@ mod tests {
 
         fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure> {
             let kept = self.servers().iter().any(|it| it == origin);
-            Ok(kept.then(|| Signed::without_session(origin, self.chat.clone())))
+            let chat = if origin == KEPT { self.chat.clone() } else { self.elsewhere.clone() };
+            Ok(kept.then(|| Signed::without_session(origin, chat)))
         }
 
         fn activate(&self, origin: &str) {
@@ -2070,7 +2080,7 @@ mod tests {
     fn asks_to_sign_in_again_to_a_server_whose_session_is_over() {
         let fake =
             Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
-        *fake.chat.open.lock().unwrap() = Some(ChatFailure::SessionOver);
+        *fake.elsewhere.open.lock().unwrap() = Some(ChatFailure::SessionOver);
         let mut app = open_with(&fake);
         assert!(app.wait_until(|app| app.exists(".sign-in")), "asked to sign in again");
         assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some(OTHER));
@@ -2336,5 +2346,24 @@ mod tests {
         app.click(r#"[data-conversation="a1"]"#).unwrap();
         assert!(app.wait_until(|app| app.count(".message") == 50));
         assert!(!app.exists(".search-match"));
+    }
+
+    #[test]
+    fn counts_what_waits_on_the_instance_not_shown() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(KEPT.into()), ..Fake::default() });
+        *fake.elsewhere.unread.lock().unwrap() = vec![Unread { conversation_id: "c3".into(), unread: 2, mentions: 1 }];
+        let mut app = open_with(&fake);
+        let badge = format!("[data-instance=\"{OTHER}\"] .instance-badge");
+        assert!(app.wait_until(|app| app.exists(&badge)), "counted in the background");
+        assert_eq!(app.text(&badge).unwrap(), "1");
+        assert_eq!(app.attr(&badge, "aria-label").unwrap().as_deref(), Some("1 mention non lue"));
+        assert!(!app.exists(&format!("[data-instance=\"{KEPT}\"] .instance-badge")), "not on the one shown");
+
+        // Only unread messages, no mention: a dot.
+        *fake.elsewhere.unread.lock().unwrap() = vec![Unread { conversation_id: "b2".into(), unread: 1, mentions: 0 }];
+        fake.elsewhere.tell(Event::Read { conversation: None });
+        let dot = format!("[data-instance=\"{OTHER}\"] .instance-dot");
+        assert!(app.wait_until(|app| app.exists(&dot)));
     }
 }
