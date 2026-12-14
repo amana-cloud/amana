@@ -2,6 +2,7 @@
 // identity, made there. Across the browser profile's tabs, the leading one's included.
 
 import { AdminError } from '../mail/source';
+import type { SealedMessage } from './conversationKeys';
 
 /** The account's identity, as the device sees it. */
 export interface IdentityState {
@@ -23,7 +24,15 @@ export type Command =
   | { kind: 'identity' }
   | { kind: 'createIdentity'; recoveryKey: number[] }
   | { kind: 'recoverIdentity'; recoveryKey: number[] }
-  | { kind: 'resetIdentity'; recoveryKey: number[]; password: string };
+  | { kind: 'resetIdentity'; recoveryKey: number[]; password: string }
+  /** Encrypts a message's content for a conversation's members, by subject. */
+  | { kind: 'seal'; conversation: string; members: string[]; content: Record<string, unknown> }
+  /** Decrypts a conversation's messages. */
+  | { kind: 'open'; conversation: string; messages: SealedMessage[] }
+  /** Accepts a person's new identity. */
+  | { kind: 'acceptIdentity'; subject: string }
+  /** Whether these people, by subject, read what is encrypted for them. */
+  | { kind: 'readiness'; members: string[] };
 
 type Answer = { id: string; result?: unknown; error?: string };
 
@@ -87,5 +96,21 @@ export function answer(subject: string, handle: (command: Command) => Promise<un
   };
   // What was asked before it listened is asked again on this.
   channel.postMessage({ ready: true });
+  return () => channel.close();
+}
+
+const keysName = (subject: string) => `amana.device.keys.${subject}`;
+
+/** Tells the tabs that keys came for the device: messages that could not be read may be now. */
+export function keysCame(subject: string) {
+  const channel = new BroadcastChannel(keysName(subject));
+  channel.postMessage(true);
+  channel.close();
+}
+
+/** Calls back each time keys come for the device, until the returned function is called. */
+export function onKeys(subject: string, came: () => void): () => void {
+  const channel = new BroadcastChannel(keysName(subject));
+  channel.onmessage = () => came();
   return () => channel.close();
 }

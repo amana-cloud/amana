@@ -1,6 +1,7 @@
 import { AdminError, AuthError, ForbiddenError, type PersonalApi } from '../mail/source';
 import { alone, browserId, sharedLocks } from './browserId';
-import { answer } from './deviceCommands';
+import { accept, open, readiness, seal } from './conversationKeys';
+import { answer, keysCame } from './deviceCommands';
 import type { DeviceCalls, DeviceKeys, DeviceSync } from './deviceKeys';
 import { deleteDeviceStore, deleteLegacyDeviceStore, hasDeviceStore } from './deviceStore';
 import { createIdentity, identityState, recoverIdentity, resetIdentity } from './identity';
@@ -258,24 +259,33 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * for (keys to publish again, devices to ask for, keys to claim, messages). Until the device is
  * forgotten or refused: then it returns; or the session is over: then it throws.
  */
-async function syncDevice(api: PersonalApi, subject: string, id: string, secret: string, keys: DeviceKeys) {
-  const calls: DeviceCalls = {
+/** The calls the SDK asks for, made as the device. */
+function calls(api: PersonalApi, id: string, secret: string): DeviceCalls {
+  return {
     upload: (body) => api.publishDeviceKeys(id, secret, body),
     query: (body) => api.queryDeviceKeys(body),
     claim: (body) => api.claimDeviceKeys(body),
     send: (type, txn, body) => api.sendToDevices(id, secret, type, txn, body),
     signatures: (body) => api.uploadSignatures(body),
   };
+}
+
+async function syncDevice(api: PersonalApi, subject: string, id: string, secret: string, keys: DeviceKeys) {
+  const made = calls(api, id, secret);
   for (let failures = 0; ; ) {
     try {
-      await keys.send(calls);
+      await keys.send(made);
       const since = localStorage.getItem(cursorKey(subject, id));
       // The first one at once: it starts the device off.
       const sync = (await api.syncDevice(id, secret, since, since === null ? 0 : WAIT)) as DeviceSync;
       await keys.receive(sync);
       // Kept once the SDK has what came: asking past it acknowledges it.
       localStorage.setItem(cursorKey(subject, id), sync.next_batch);
-      await keys.send(calls);
+      // Keys for conversations come as messages between devices: the tabs read again what they could not.
+      if (sync.to_device?.events?.length) {
+        keysCame(subject);
+      }
+      await keys.send(made);
       failures = 0;
     } catch (error) {
       if (gone(error)) {
@@ -382,6 +392,21 @@ export async function runDevice(api: PersonalApi, fallback: string, signedIn = f
                 return recoverIdentity(device, Uint8Array.from(command.recoveryKey));
               case 'resetIdentity':
                 return resetIdentity(device, Uint8Array.from(command.recoveryKey), command.password);
+              case 'seal':
+                return seal(
+                  keys,
+                  userId,
+                  calls(api, id, secret),
+                  command.conversation,
+                  command.members,
+                  command.content,
+                );
+              case 'open':
+                return open(keys, userId, calls(api, id, secret), command.conversation, command.messages);
+              case 'acceptIdentity':
+                return accept(keys, userId, command.subject);
+              case 'readiness':
+                return readiness(keys, userId, calls(api, id, secret), command.members);
             }
           });
           try {

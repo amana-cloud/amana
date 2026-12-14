@@ -72,15 +72,21 @@ async fn download(app: &Router, path: &str, user: &str) -> (StatusCode, HeaderMa
     (status, headers, to_bytes(response.into_body(), 2_000_000).await.unwrap().to_vec())
 }
 
-#[tokio::test]
-#[ignore = "requires an empty, disposable TIMU_TEST_DATABASE_URL"]
-async fn conversations_are_private_to_their_members() {
-    let db = PgPool::connect(&env::var("TIMU_TEST_DATABASE_URL").unwrap()).await.unwrap();
-    migrations::run(&db).await.unwrap();
+/// Timu as the tests use it, its encryption offered, on a sync that knows a few people: its app,
+/// its event hub and calls, and the server answering for sync.
+struct Served {
+    app: Router,
+    hub: events::Hub,
+    service: Arc<calls::LiveKit>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+async fn serve(db: &PgPool) -> Served {
+    migrations::run(db).await.unwrap();
     let upstream = Router::new().route(
         "/api/me",
         get(|headers: HeaderMap| async move {
-            let users = ["alice", "lea", "paul", "root"];
+            let users = ["alice", "lea", "paul", "root", "nina", "omar", "pia"];
             let token = headers[header::AUTHORIZATION].to_str().unwrap();
             let id = token.strip_prefix("Bearer ").unwrap();
             if !users.contains(&id) {
@@ -101,8 +107,16 @@ async fn conversations_are_private_to_their_members() {
         .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { StatusCode::OK }))
         .route("/twirp/livekit.RoomService/ListRooms", post(|| async { StatusCode::OK }));
     let service = Arc::new(calls::LiveKit::new("ws://localhost".into(), &host, "test".into(), "test-secret".into()));
-    let app = router(&host, db.clone(), Some(files), hub.clone(), Some(service.clone()));
+    let app = router(&host, db.clone(), Some(files), hub.clone(), Some(service.clone()), true);
     let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    Served { app, hub, service, server }
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable TIMU_TEST_DATABASE_URL"]
+async fn conversations_are_private_to_their_members() {
+    let db = PgPool::connect(&env::var("TIMU_TEST_DATABASE_URL").unwrap()).await.unwrap();
+    let Served { app, hub, service, server } = serve(&db).await;
 
     let path = "/timu/conversations";
     let (a, b) = tokio::join!(
@@ -717,5 +731,141 @@ async fn conversations_are_private_to_their_members() {
     assert_eq!(request(&app, "GET", &team_messages, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
     let alice_rooms = request(&app, "GET", path, "alice", Value::Null).await.1;
     assert!(alice_rooms.as_array().unwrap().iter().all(|c| c["id"] != team["id"]));
+    server.abort();
+}
+
+/// A Megolm event as a device sends it: what Timu keeps without reading it.
+fn sealed(ciphertext: &str) -> Value {
+    json!({"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": ciphertext, "session_id": "s1",
+           "sender_key": "k1", "device_id": "d1"})
+}
+
+/// The franking tag sent with an encrypted message: what a report would check its content against.
+const TAG: &str = "8J+Ruu+4j+KAjfCfkagg8J+RqeKAjfCfkajimaDvuI8=";
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable TIMU_TEST_DATABASE_URL"]
+async fn an_encrypted_conversation_keeps_what_its_server_cannot_read() {
+    let db = PgPool::connect(&env::var("TIMU_TEST_DATABASE_URL").unwrap()).await.unwrap();
+    let Served { app, server, .. } = serve(&db).await;
+    assert_eq!(request(&app, "GET", "/timu/me", "nina", Value::Null).await.1["encryption"], true);
+    let (_, dm) =
+        request(&app, "POST", "/timu/conversations", "nina", json!({"kind":"direct","members":["omar"]})).await;
+    let dm_path = format!("/timu/conversations/{}", dm["id"].as_str().unwrap());
+    // In clear yet: text alone, and a file the antivirus could read.
+    let early = json!({"franking_tag": TAG, "encrypted": sealed("AwgAEi")});
+    assert_eq!(request(&app, "POST", &format!("{dm_path}/messages"), "nina", early).await.0, StatusCode::BAD_REQUEST);
+    let (_, clear_file) =
+        upload(&app, &format!("{dm_path}/attachments?name=plan.pdf"), "nina", "application/pdf", b"%PDF").await;
+    let early_file = format!("{dm_path}/attachments?name=x&encrypted=true");
+    assert_eq!(upload(&app, &early_file, "nina", "application/octet-stream", b"\x01").await.0, StatusCode::CONFLICT);
+    // Encrypted by a member, for good, said by whom and from when; nobody else sees it.
+    let encryption = format!("{dm_path}/encryption");
+    assert_eq!(request(&app, "POST", &encryption, "alice", Value::Null).await.0, StatusCode::NOT_FOUND);
+    let (status, encrypted) = request(&app, "POST", &encryption, "omar", Value::Null).await;
+    assert_eq!(
+        (status, &encrypted["encrypted"], &encrypted["encrypted_by"]),
+        (StatusCode::OK, &json!(true), &json!("omar"))
+    );
+    assert!(encrypted["encrypted_at_ms"].as_i64().is_some());
+    // Nina is told, as a notification of the conversation itself; read with the conversation.
+    let told = request(&app, "GET", "/timu/notifications", "nina", Value::Null).await.1;
+    let notice = told.as_array().unwrap().iter().find(|n| n["kind"] == "encrypted").unwrap().clone();
+    assert_eq!((&notice["conversation_id"], &notice["author_subject"]), (&dm["id"], &json!("omar")));
+    assert_eq!((&notice["message_id"], &notice["read"]), (&Value::Null, &json!(false)));
+    let omar_told = request(&app, "GET", "/timu/notifications", "omar", Value::Null).await.1;
+    assert!(omar_told.as_array().unwrap().iter().all(|n| n["kind"] != "encrypted"), "not the one who did it");
+    assert_eq!(request(&app, "POST", &encryption, "nina", Value::Null).await.1["encrypted_by"], "omar");
+    // Opened again, encrypted or not, it is the one they share.
+    let again = json!({"kind":"direct","members":["nina"],"encrypted":true});
+    assert_eq!(request(&app, "POST", "/timu/conversations", "omar", again).await.1["id"], dm["id"]);
+    // Opened encrypted between people who share none: encrypted from its first message.
+    let (status, fresh) = request(
+        &app,
+        "POST",
+        "/timu/conversations",
+        "nina",
+        json!({"kind":"direct","members":["pia"],"encrypted":true}),
+    )
+    .await;
+    assert_eq!((status, &fresh["encrypted_by"]), (StatusCode::CREATED, &json!("nina")));
+    let (messages, files) = (format!("{dm_path}/messages"), format!("{dm_path}/attachments"));
+    // Text is refused: the server would read it.
+    assert_eq!(request(&app, "POST", &messages, "nina", json!({"body":"Salut"})).await.0, StatusCode::BAD_REQUEST);
+    let both = json!({"body":"Salut","franking_tag": TAG, "encrypted": sealed("AwgAEi")});
+    assert_eq!(request(&app, "POST", &messages, "nina", both).await.0, StatusCode::BAD_REQUEST);
+    let olm = json!({"franking_tag": TAG, "encrypted": {"algorithm":"m.olm.v1.curve25519-aes-sha2","ciphertext":"c","session_id":"s"}});
+    assert_eq!(request(&app, "POST", &messages, "nina", olm).await.0, StatusCode::BAD_REQUEST);
+    // A file sent now is kept nameless, untyped; one sent before goes with no encrypted message.
+    let (_, file) =
+        upload(&app, &format!("{files}?name=secret.pdf&encrypted=true"), "nina", "application/pdf", b"\x01\x02").await;
+    // Sent as it is by an app that does not encrypt: refused, not kept readable.
+    let plain = upload(&app, &format!("{files}?name=clair.pdf"), "nina", "application/pdf", b"%PDF").await;
+    assert_eq!(plain.0, StatusCode::CONFLICT);
+    assert_eq!((&file["name"], &file["content_type"]), (&json!("encrypted"), &json!("application/octet-stream")));
+    let carrying_clear = json!({"franking_tag": TAG, "encrypted": sealed("AwgAEi"), "attachments": [clear_file["id"]]});
+    assert_eq!(request(&app, "POST", &messages, "nina", carrying_clear).await.0, StatusCode::BAD_REQUEST);
+    let message = json!({"franking_tag": TAG, "encrypted": sealed("AwgAEi"), "attachments": [file["id"]]});
+    // Without its franking tag, it could never be reported.
+    let untagged = json!({"encrypted": sealed("AwgAEi")});
+    assert_eq!(request(&app, "POST", &messages, "nina", untagged).await.0, StatusCode::BAD_REQUEST);
+    let (status, said) = request(&app, "POST", &messages, "nina", message).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let kept: Vec<u8> = sqlx::query_scalar("SELECT franking_tag FROM message WHERE id = $1::uuid")
+        .bind(said["id"].as_str().unwrap())
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(base64::engine::general_purpose::STANDARD.encode(kept), TAG);
+    assert_eq!((&said["body"], &said["encrypted"]), (&json!(""), &sealed("AwgAEi")));
+    // Read back as it came, quoted with nothing of its text.
+    let reply = json!({"franking_tag": TAG, "encrypted": sealed("BwgAEi"), "reply_to_id": said["id"]});
+    let (_, answer) = request(&app, "POST", &messages, "omar", reply).await;
+    assert_eq!((&answer["quote"]["excerpt"], &answer["quote"]["encrypted"]), (&json!(""), &sealed("AwgAEi")));
+    let history = request(&app, "GET", &messages, "omar", Value::Null).await.1;
+    assert!(history.as_array().unwrap().iter().any(|m| m["encrypted"] == sealed("AwgAEi")));
+    // Changed encrypted too.
+    let said_path = format!("{messages}/{}", said["id"].as_str().unwrap());
+    assert_eq!(request(&app, "PATCH", &said_path, "nina", json!({"body":"Oups"})).await.0, StatusCode::BAD_REQUEST);
+    let (status, changed) =
+        request(&app, "PATCH", &said_path, "nina", json!({"franking_tag": TAG, "encrypted": sealed("CwgAEi")})).await;
+    assert_eq!((status, &changed["encrypted"]), (StatusCode::OK, &sealed("CwgAEi")));
+    // Neither found by a search nor shown in a notification.
+    let found = request(&app, "GET", "/timu/search?q=CwgAEi", "nina", Value::Null).await.1;
+    assert_eq!(found, json!([]));
+    let notified = request(&app, "GET", "/timu/notifications", "omar", Value::Null).await.1;
+    let notice = notified.as_array().unwrap().iter().find(|n| n["message_id"] == said["id"]).unwrap();
+    assert_eq!((&notice["body"], &notice["encrypted"]), (&json!(""), &json!(true)));
+
+    // A public channel is never encrypted; an encrypted channel stays private, its managers' alone.
+    let channel = |visibility: &str| json!({"kind":"channel","name":"Projet","visibility":visibility,"members":["omar"],"encrypted":true});
+    assert_eq!(
+        request(&app, "POST", "/timu/conversations", "nina", channel("public")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let open_channel = json!({"kind":"channel","name":"Ouvert","visibility":"public"});
+    let (_, public) = request(&app, "POST", "/timu/conversations", "nina", open_channel).await;
+    let public_path = format!("/timu/conversations/{}", public["id"].as_str().unwrap());
+    let public_encryption = format!("{public_path}/encryption");
+    assert_eq!(request(&app, "POST", &public_encryption, "nina", Value::Null).await.0, StatusCode::CONFLICT);
+    let (status, private) = request(&app, "POST", "/timu/conversations", "nina", channel("private")).await;
+    assert_eq!((status, &private["encrypted"]), (StatusCode::CREATED, &json!(true)));
+    let private_path = format!("/timu/conversations/{}", private["id"].as_str().unwrap());
+    // A channel in clear is encrypted by its managers, not by its other members.
+    let clear_channel = json!({"kind":"channel","name":"Equipe","visibility":"private","members":["omar"]});
+    let (_, team) = request(&app, "POST", "/timu/conversations", "nina", clear_channel).await;
+    let team_path = format!("/timu/conversations/{}", team["id"].as_str().unwrap());
+    let team_encryption = format!("{team_path}/encryption");
+    assert_eq!(request(&app, "POST", &team_encryption, "omar", Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(request(&app, "POST", &team_encryption, "nina", Value::Null).await.1["encrypted"], true);
+    let made_public = json!({"visibility":"public"});
+    assert_eq!(request(&app, "PATCH", &private_path, "nina", made_public).await.0, StatusCode::CONFLICT);
+    let root_joins = json!({"add_members":["root"]});
+    assert_eq!(request(&app, "PATCH", &private_path, "root", root_joins.clone()).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(request(&app, "PATCH", &private_path, "nina", root_joins).await.0, StatusCode::OK);
+    // Gone, for the tests on the same database.
+    for channel in [&public_path, &private_path, &team_path] {
+        assert_eq!(request(&app, "DELETE", channel, "root", Value::Null).await.0, StatusCode::NO_CONTENT);
+    }
     server.abort();
 }

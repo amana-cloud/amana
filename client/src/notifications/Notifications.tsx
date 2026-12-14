@@ -1,4 +1,15 @@
-import { AtSign, Bell, BellOff, CalendarClock, CalendarPlus, Hash, Mail, MessagesSquare, Reply } from 'lucide-react';
+import {
+  AtSign,
+  Bell,
+  BellOff,
+  CalendarClock,
+  CalendarPlus,
+  Hash,
+  Lock,
+  Mail,
+  MessagesSquare,
+  Reply,
+} from 'lucide-react';
 import {
   createContext,
   type KeyboardEvent,
@@ -24,7 +35,7 @@ import { IncomingCallAlert } from './IncomingCallAlert';
 /** Something for the person, from one of Amana's apps. */
 export interface Notice {
   id: string;
-  kind: 'mention' | 'reply' | 'direct' | 'message' | 'mail' | 'invitation' | 'reminder';
+  kind: 'mention' | 'reply' | 'direct' | 'message' | 'encrypted' | 'mail' | 'invitation' | 'reminder';
   title: string;
   body: string;
   /** When it happened (Unix milliseconds). */
@@ -345,10 +356,13 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
 type Strings = ReturnType<typeof useI18n>['t'];
 
 function textOf(notice: TimuNotification, who: Map<string, string>, t: Strings) {
-  // What the message says once its formatting is read.
-  const a = { ...notice, body: plain(notice.body) };
+  // What the message says once its formatting is read; encrypted, only the person's app reads it.
+  const a = { ...notice, body: notice.encrypted ? t.timuEncryptedMessage : plain(notice.body) };
   const author = who.get(a.author_subject) ?? a.author_subject;
   const where = a.name ? `#${a.name}` : t.notifConversation;
+  if (a.kind === 'encrypted') {
+    return { title: t.notifEncrypted(author, where), body: t.notifEncryptedBody };
+  }
   if (a.kind === 'reply') {
     return { title: a.thread_id ? t.notifReply(author, where) : t.notifQuotedReply(author, where), body: a.body };
   }
@@ -366,6 +380,7 @@ const ICONS = {
   reply: Reply,
   direct: MessagesSquare,
   message: Hash,
+  encrypted: Lock,
   mail: Mail,
   invitation: CalendarPlus,
   reminder: CalendarClock,

@@ -311,6 +311,8 @@ export const fr = {
   noNotifications: 'Rien de nouveau',
   noNotificationsHint: 'Les mentions, messages, mails et rappels arrivent ici.',
   notifMessage: (author: string, where: string) => `${author} dans ${where}`,
+  notifEncrypted: (author: string, where: string) => `${author} a chiffré ${where}`,
+  notifEncryptedBody: 'Les nouveaux messages sont chiffrés de bout en bout.',
   quietPause: 'Suspendre les notifications',
   quietChoose: 'Pendant…',
   quietFor: (minutes: number) =>
@@ -672,6 +674,39 @@ export const fr = {
   timuLoadingRoom: 'Chargement de la conversation…',
   timuOpenFailed: 'Impossible d’ouvrir cette discussion.',
   timuFirst: 'Écrivez le premier message.',
+  timuEncryptedBy: (name: string) =>
+    `${name} a activé le chiffrement de bout en bout. Les messages suivants ne sont lisibles que par les membres de cette conversation, pas même par Amana.`,
+  timuEncryptedByYou:
+    'Vous avez activé le chiffrement de bout en bout. Les messages suivants ne sont lisibles que par les membres de cette conversation, pas même par Amana.',
+  timuUnreadable:
+    'Message chiffré, illisible sur ce navigateur pour le moment. Vérifiez ce navigateur dans Mes appareils.',
+  timuUntrustedDevice: 'Envoyé depuis un appareil que son auteur n’a pas vérifié.',
+  timuEncryptedMessage: 'Message chiffré',
+  timuEncryptedConversation: 'Conversation chiffrée de bout en bout',
+  timuEncrypt: 'Chiffrer cette conversation',
+  timuEncryptExplained:
+    'Les messages et fichiers envoyés ensuite ne seront lisibles que par les appareils vérifiés de ses membres, pas même par Amana. Ceux d’avant restent comme ils sont. On ne peut plus revenir en arrière.',
+  timuEncryptConfirm: 'Chiffrer',
+  timuEncryptedNeedsIdentity:
+    'Cette conversation est chiffrée de bout en bout. Créez l’identité de chiffrement de votre compte pour lire les nouveaux messages et y répondre.',
+  timuEncryptedNeedsVerification:
+    'Cette conversation est chiffrée de bout en bout. Vérifiez ce navigateur pour lire les nouveaux messages et y répondre.',
+  timuOpenDevices: 'Ouvrir Mes appareils',
+  timuCheckingMembers: 'Vérification des membres…',
+  timuAllCanRead: 'Tous les membres pourront lire les nouveaux messages.',
+  timuReadinessUnknown: 'Impossible de vérifier pour le moment qui pourra lire les nouveaux messages.',
+  timuCannotRead: 'Ces membres ne pourront pas lire les nouveaux messages pour le moment :',
+  timuNoIdentity: (name: string) => `${name} n’a pas encore d’identité de chiffrement.`,
+  timuNoVerifiedDevice: (name: string) => `${name} n’a aucun appareil vérifié.`,
+  timuEncryptFailed: 'La conversation n’a pas pu être chiffrée.',
+  timuEncryptAtCreation: 'Chiffrée de bout en bout',
+  timuEncryptAtCreationHint:
+    'Ses messages et fichiers ne seront lisibles que par les appareils vérifiés de ses membres, pas même par Amana. Pour toujours.',
+  timuIdentityChanged: (names: string) =>
+    `L’identité de chiffrement de ${names} a changé. Si ce n’est pas attendu, vérifiez auprès de la personne avant d’accepter : quelqu’un pourrait se faire passer pour elle.`,
+  timuAcceptIdentity: 'Accepter et envoyer',
+  timuNotEncryptedFor: (names: string) =>
+    `${names} ne pourra pas lire ce message : son compte n’a pas encore d’identité de chiffrement.`,
   timuWrite: 'Écrire un message…',
   timuHistory: 'Historique de la discussion',
   timuTooLong: 'Le message dépasse la limite de 16 Kio.',

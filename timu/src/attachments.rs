@@ -1,6 +1,8 @@
 //! Files sent to a conversation: their content in object storage, under the attachment's id, and
 //! what they are in the database. A file is scanned by the antivirus, when one is set, before it is
-//! stored. It is sent with a message afterwards, and read by the conversation's members only.
+//! stored. It is sent with a message afterwards, and read by the conversation's members only. In an
+//! encrypted conversation, its sender's app encrypts it first: Timu keeps it nameless, untyped and
+//! unscanned, its name, type and key in the encrypted message that carries it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +28,9 @@ use crate::{App, Person};
 pub(crate) const MAX_SIZE: usize = 25_000_000;
 /// The most files one message carries.
 pub(crate) const MAX_PER_MESSAGE: usize = 10;
+/// What an encrypted file is to Timu, whatever its sender named it.
+const ENCRYPTED_NAME: &str = "encrypted";
+const ENCRYPTED_TYPE: &str = "application/octet-stream";
 
 /// Where files are kept, and the antivirus that checks them first (clamd's `host:port`), if any.
 #[derive(Clone)]
@@ -47,6 +52,9 @@ pub(crate) struct Attachment {
 pub(crate) struct Upload {
     /// The file's name, as the person's computer has it.
     name: String,
+    /// Encrypted by the app, for an encrypted conversation: said by it, never assumed.
+    #[serde(default)]
+    encrypted: bool,
 }
 
 /// A member sends a file to a conversation: the request's body, of the type its `Content-Type`
@@ -66,7 +74,16 @@ pub(crate) async fn upload(
         return Err(StatusCode::BAD_REQUEST.into());
     }
     writable_by(&state.db, id, &person.id).await?;
-    if let Some(clamd) = &files.clamd {
+    // A file sent as it is to an encrypted conversation, by an app that does not encrypt, would be
+    // kept readable and unscanned; an encrypted one to another, unscanned and unreadable.
+    let encrypted = crate::messages::encrypted(&mut *state.db.acquire().await?, id).await?;
+    if upload.encrypted != encrypted {
+        return Err(StatusCode::CONFLICT.into());
+    }
+    // What it is stays with its sender: the server keeps bytes it cannot read.
+    let (name, content_type) =
+        if encrypted { (ENCRYPTED_NAME.to_owned(), ENCRYPTED_TYPE.to_owned()) } else { (name, content_type) };
+    if let Some(clamd) = files.clamd.as_ref().filter(|_| !encrypted) {
         match scan(clamd, &body).await {
             Ok(Verdict::Clean) => {}
             Ok(Verdict::Infected) => return Err(StatusCode::UNPROCESSABLE_ENTITY.into()),
@@ -77,14 +94,15 @@ pub(crate) async fn upload(
         }
     }
     let attachment: Attachment = sqlx::query_as(
-        "INSERT INTO attachment (conversation_id, uploader_subject, name, content_type, size)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id, name, content_type, size",
+        "INSERT INTO attachment (conversation_id, uploader_subject, name, content_type, size, encrypted)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, content_type, size",
     )
     .bind(id)
     .bind(&person.id)
     .bind(&name)
     .bind(&content_type)
     .bind(body.len() as i64)
+    .bind(encrypted)
     .fetch_one(&state.db)
     .await?;
     if let Err(error) = files.store.put(&key(attachment.id), PutPayload::from_bytes(body)).await {
@@ -103,8 +121,8 @@ pub(crate) async fn download(
 ) -> Result<Response, Error> {
     let files = state.files.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     member_of(&state.db, id, &person.id).await?;
-    let (name, content_type, uploader, sent): (String, String, String, bool) = sqlx::query_as(
-        "SELECT name, content_type, uploader_subject, message_id IS NOT NULL FROM attachment
+    let (name, content_type, uploader, sent, encrypted): (String, String, String, bool, bool) = sqlx::query_as(
+        "SELECT name, content_type, uploader_subject, message_id IS NOT NULL, encrypted FROM attachment
          WHERE id = $1 AND conversation_id = $2",
     )
     .bind(attachment)
@@ -112,7 +130,7 @@ pub(crate) async fn download(
     .fetch_optional(&state.db)
     .await?
     .ok_or(StatusCode::NOT_FOUND)?;
-    if !domain::may_open(&person.id, &File { uploader: &uploader, sent }) {
+    if !domain::may_open(&person.id, &File { uploader: &uploader, sent, encrypted }) {
         return Err(StatusCode::NOT_FOUND.into());
     }
     let object = files.store.get(&key(attachment)).await.map_err(|error| {

@@ -274,6 +274,8 @@ interface SettingsProps extends Props {
   onGone?: () => void;
   /** A change applied at once, the dialog staying open: a member out, a manager named. */
   onChanged?: (row: Conversation) => void;
+  /** Channels may be encrypted end to end: a private one is offered so at its creation. */
+  encryption?: boolean;
 }
 
 /**
@@ -292,16 +294,19 @@ export function ChannelSettings({
   onOpen,
   onGone,
   onChanged,
+  encryption = false,
 }: SettingsProps) {
   const { t } = useI18n();
   /** The channel as the last change left it. */
   const [channel, setChannel] = useState(initial);
-  const canManage = !channel || admin || (!!me && channel.managers.includes(me));
+  // An encrypted channel is its managers' alone; its deletion stays the administrators'.
+  const canManage = !channel || (admin && !channel.encrypted) || (!!me && channel.managers.includes(me));
   const member = !!channel && !!me && channel.members.includes(me);
   const [name, setName] = useState(channel?.name ?? '');
   const [description, setDescription] = useState(channel?.description ?? '');
   const [visibility, setVisibility] = useState<Visibility>(channel?.visibility ?? 'private');
   const [posting, setPosting] = useState<Posting>(channel?.posting ?? 'everyone');
+  const [encrypted, setEncrypted] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -317,7 +322,14 @@ export function ChannelSettings({
     mutationFn: () =>
       channel
         ? api.manageChannel(channel.id, changes())
-        : api.createChannel(name.trim(), visibility, members, description.trim(), posting),
+        : api.createChannel(
+            name.trim(),
+            visibility,
+            members,
+            description.trim(),
+            posting,
+            encrypted && visibility === 'private',
+          ),
     onSuccess: onOpen,
   });
   /** A change that applies at once: a member out, a manager named. The dialog stays open. */
@@ -456,6 +468,8 @@ export function ChannelSettings({
                           name="visibility"
                           checked={visibility === value}
                           onChange={() => setVisibility(value)}
+                          // Encrypted, a channel stays private: its keys are its members'.
+                          disabled={value === 'public' && !!channel?.encrypted}
                           className="accent-primary"
                         />
                       </span>
@@ -466,6 +480,20 @@ export function ChannelSettings({
                   );
                 })}
               </div>
+              {!channel && encryption && visibility === 'private' && (
+                <label className="mt-3 flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    className="accent-primary mt-1 size-4"
+                    checked={encrypted}
+                    onChange={(event) => setEncrypted(event.target.checked)}
+                  />
+                  <span>
+                    <strong className="block font-semibold">{t.timuEncryptAtCreation}</strong>
+                    <span className="text-fg-muted text-sm">{t.timuEncryptAtCreationHint}</span>
+                  </span>
+                </label>
+              )}
             </fieldset>
           )}
           {editable && (
@@ -587,7 +615,7 @@ export function ChannelSettings({
               </div>
             </fieldset>
           )}
-          {channel && (canManage || member) && (
+          {channel && (canManage || member || admin) && (
             <div className="flex flex-wrap gap-2">
               {canManage && (
                 <button

@@ -539,6 +539,40 @@
   flex: 1;
   border-top: 1px solid var(--borderColor-default);
 }
+/* Where encryption was turned on: said once, between the messages before and after. */
+.timu-encrypted {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  max-width: 34rem;
+  margin: 16px auto;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.timu-encrypted svg {
+  flex: none;
+  margin-top: 2px;
+}
+/* An encrypted conversation's mark, beside its name. */
+.timu-encrypted-mark {
+  display: inline;
+  margin-inline-start: 6px;
+  vertical-align: -1px;
+  color: var(--fgColor-muted);
+}
+/* A message from a device its author did not verify: said under it, quietly. */
+.timu-untrusted {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fgColor-attention);
+  font-size: 11px;
+}
 .timu-first-of-group {
   margin-top: 10px;
 }

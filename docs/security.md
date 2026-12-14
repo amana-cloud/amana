@@ -181,6 +181,37 @@ The keys are as safe as the origin, which is what the policy below defends. A br
 run the SDK (no IndexedDB, WebAssembly blocked), or whose tabs cannot take turns writing its
 store (no Web Locks), is still registered, without keys, and publishes them once it can.
 
+## Encrypted conversations
+
+With `TIMU_ENCRYPTION=on`, a Timu conversation is encrypted end to end, at its creation or by a
+member since, for good: any member of a direct conversation, a channel's managers alone, never a
+public channel, which anyone joins. What was said before stays as it was; the server read it. The
+messages and files sent after are encrypted in the web app, in the tab that keeps the device, with
+Matrix's Megolm, and their keys are given, through the devices' messages, to the devices the
+members' identities signed alone (`identityBasedStrategy`): a browser not verified, or an account
+without identity, reads nothing. Timu keeps the encrypted events, and the files encrypted in
+AES-CTR, their names, types and keys inside the message, unscanned. It keeps readable who wrote,
+when, in which thread, whom a message mentions and the reactions, as Matrix does: notifications and
+unread counts work as before, with no text in them; search leaves encrypted messages out.
+
+A channel encrypted stays private, and its managers alone manage it: an administrator who added
+themselves would be given its keys. Before turning it on, the app tells who would not read the new
+messages, and why; those who cannot read are shown the way to their devices in place of writing.
+
+The keys of a person whose identity changed since this browser saw it are not shared: the person
+sees it, and accepts the new identity before the message goes. Without that check, an administrator
+who reset someone's password could reset their identity (above) and be given the keys sent to them.
+
+Each encrypted message carries a franking tag (HMAC-SHA256 of its content under a random key kept
+inside the encryption), which Timu keeps with it: one who reads it can prove what its author said
+when reporting it, revealing nothing else of the conversation.
+
+Not covered: the server, which serves the web app's code, could serve one that reads the messages;
+only an app whose code the person installs, signed by its store, protects against that. Who talks
+with whom, and when, stays known to the server. The mobile and desktop apps do not read encrypted
+conversations yet: leave encryption off where they are used. The room keys are not backed up: a
+person who loses every device loses the encrypted history.
+
 ## The web app's own policy
 
 The web app's page carries a Content-Security-Policy (a meta element added when it is built, see
