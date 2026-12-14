@@ -15,6 +15,7 @@ import {
   ChevronDown,
   Compass,
   Hash,
+  Lock,
   LockKeyhole,
   Plus,
   Search,
@@ -24,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useContext, useEffect, useId, useRef, useState } from 'react';
+import { onKeys } from '../account/deviceCommands';
+import { useIdentity } from '../account/IdentityPanel';
 import type { AppId } from '../apps';
 import { AppMenu, AppRail, type MenuMode } from '../components/AppRail';
 import { IconButton } from '../components/IconButton';
@@ -171,6 +174,26 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     refetchInterval: FALLBACK,
   });
   useEffect(() => source.timu.subscribe((event) => refresh(client, event)), [source.timu, client]);
+  // What Timu offers the person: encrypting conversations, once every app reads them.
+  const timuMe = useQuery({ queryKey: ['timu-me'], queryFn: () => source.timu.me(), staleTime: FALLBACK });
+  // Keys came to this browser: encrypted messages it could not read may be read now.
+  const subject = people.data?.id;
+  useEffect(
+    () =>
+      subject
+        ? onKeys(subject, () => {
+            void client.invalidateQueries({ queryKey: ['messages'] });
+            void client.invalidateQueries({ queryKey: ['replies'] });
+          })
+        : undefined,
+    [subject, client],
+  );
+  const [encrypting, setEncrypting] = useState(false);
+  /** A new direct conversation is asked encrypted: the one these people share becomes so. */
+  const [startEncrypted, setStartEncrypted] = useState(false);
+  // Whether this browser reads encrypted conversations: else, in one, the way to.
+  const { identity } = useIdentity(source.personal);
+  const ownIdentity = identity.data;
   const rows = list.data?.pages.flat() ?? [];
   const active = roomId
     ? (rows.find((row) => row.id === roomId) ?? (selected?.id === roomId ? selected : undefined))
@@ -269,7 +292,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     }
   };
   const open = useMutation({
-    mutationFn: (ids: string[]) => source.timu.openDirect(ids),
+    mutationFn: (ids: string[]) => source.timu.openDirect(ids, startEncrypted),
     onSuccess: (row) => {
       select(row);
       setSearch('');
@@ -380,7 +403,8 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
     void client.invalidateQueries({ queryKey: ['conversations'] }).then(() => navigate('/chat'));
   }
   const admin = people.data?.admin ?? false;
-  const manages = (row: Conversation) => admin || row.managers.includes(people.data?.id ?? '');
+  // An encrypted channel is its managers' alone: an administrator would be given its keys.
+  const manages = (row: Conversation) => (admin && !row.encrypted) || row.managers.includes(people.data?.id ?? '');
   /**
    * What the composer gives way to: an archived channel, restored from there by those who manage
    * it; in the conversation of an announcement channel, posting left to its managers.
@@ -392,6 +416,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           .manageChannel(row.id, { archived: false })
           .then(() => client.invalidateQueries({ queryKey: ['conversations'] }));
       return { text: t.timuArchived, action: manages(row) ? { label: t.timuRestore, run: restore } : undefined };
+    }
+    // Encrypted, and this browser cannot encrypt for it: the way to, in place of writing.
+    if (row.encrypted && ownIdentity && !ownIdentity.signed) {
+      const text = ownIdentity.published ? t.timuEncryptedNeedsVerification : t.timuEncryptedNeedsIdentity;
+      return { text, encrypted: true, action: { label: t.timuOpenDevices, run: () => navigate('/account/devices') } };
     }
     return row.posting === 'managers' && !inThread && !manages(row) ? { text: t.timuAnnouncements } : undefined;
   };
@@ -542,6 +571,9 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
             <h2>
               {active ? title(active) : roomId ? t.appNames.timu : t.timuNew}
               {active && !active.name && !isGroup(active) && <StatusEmoji subject={peerId(active)} withText />}
+              {active?.encrypted && (
+                <Lock size={14} className="timu-encrypted-mark" role="img" aria-label={t.timuEncryptedConversation} />
+              )}
             </h2>
             {active && (
               <p>
@@ -588,6 +620,15 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
               onClick={() => setHearing(true)}
             />
           )}
+          {active &&
+            timuMe.data?.encryption &&
+            active.visibility === 'private' &&
+            !active.encrypted &&
+            !active.archived &&
+            // A channel's managers say how its members talk; anyone in a direct conversation.
+            (!active.name || active.managers.includes(people.data?.id ?? '')) && (
+              <IconButton icon={Lock} label={t.timuEncrypt} onClick={() => setEncrypting(true)} />
+            )}
           {active?.name && (
             <IconButton
               icon={Settings2}
@@ -621,6 +662,11 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 me={self}
                 closed={closed(active, false)}
                 moderate={admin && !!active.name}
+                encryption={
+                  active.encrypted && active.encrypted_by && active.encrypted_at_ms
+                    ? { by: active.encrypted_by, at: active.encrypted_at_ms }
+                    : undefined
+                }
                 onOpenThread={(message) => {
                   setThread(message.id);
                   setMembersOpen(false);
@@ -735,6 +781,18 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
                 <button type="submit" className="btn btn-primary" disabled={!recipients.length || open.isPending}>
                   {recipients.length > 1 ? t.timuStartGroup : t.timuStart}
                 </button>
+                {timuMe.data?.encryption && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="accent-primary size-4"
+                      checked={startEncrypted}
+                      onChange={(event) => setStartEncrypted(event.target.checked)}
+                    />
+                    <Lock size={14} aria-hidden="true" />
+                    {t.timuEncryptAtCreation}
+                  </label>
+                )}
               </form>
               <h4 id="timu-colleagues">{t.colleagues}</h4>
               {people.isPending && <p role="status">{t.adminLoading}</p>}
@@ -827,6 +885,18 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           }}
         />
       )}
+      {encrypting && active && (
+        <EncryptDialog
+          api={source.timu}
+          conversation={active}
+          others={active.members.filter((member) => member !== people.data?.id)}
+          name={(member) => person(member).name}
+          onDone={() => {
+            setEncrypting(false);
+            void client.invalidateQueries({ queryKey: ['conversations'] });
+          }}
+        />
+      )}
       {hearing && active && (
         <HearingDialog
           api={source.timu}
@@ -846,6 +916,7 @@ function Chat({ source, me, onSwitch, onOpenAdmin, menu, onMenu, account, focus,
           person={person}
           me={people.data?.id}
           admin={admin}
+          encryption={timuMe.data?.encryption}
           onOpen={channelChanged}
           onChanged={(row) => {
             setManaged((was) => was && row);
@@ -1130,6 +1201,73 @@ function StatusDialog({ api, current, onDone }: { api: TimuApi; current: Presenc
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+/**
+ * Encrypts a conversation end to end, for good, once the person read what it means, and who of
+ * the others would not read the new messages for now.
+ */
+function EncryptDialog({
+  api,
+  conversation,
+  others,
+  name,
+  onDone,
+}: {
+  api: TimuApi;
+  conversation: Conversation;
+  others: string[];
+  name: (member: string) => string;
+  onDone: () => void;
+}) {
+  const { t } = useI18n();
+  const encrypt = useMutation({ mutationFn: () => api.encryptConversation(conversation.id), onSuccess: onDone });
+  const readiness = useQuery({
+    queryKey: ['readiness', conversation.id, others],
+    queryFn: () => api.readiness(others),
+    retry: 1,
+  });
+  const left = others.filter((member) => readiness.data && readiness.data[member] !== 'ready');
+  return (
+    <Modal label={t.timuEncrypt} onClose={onDone}>
+      <ModalHeader title={t.timuEncrypt} onClose={onDone} />
+      <div className="flex flex-col gap-4 px-6 pt-2 pb-5">
+        <p>{t.timuEncryptExplained}</p>
+        {readiness.isPending && <p role="status">{t.timuCheckingMembers}</p>}
+        {readiness.isSuccess && left.length === 0 && <p>{t.timuAllCanRead}</p>}
+        {readiness.isError && <p role="alert">{t.timuReadinessUnknown}</p>}
+        {left.length > 0 && (
+          <div role="alert" className="flex flex-col gap-1">
+            <p>{t.timuCannotRead}</p>
+            <ul className="list-disc ps-5">
+              {left.map((member) => (
+                <li key={member}>
+                  {readiness.data?.[member] === 'no-identity'
+                    ? t.timuNoIdentity(name(member))
+                    : t.timuNoVerifiedDevice(name(member))}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {encrypt.isError && <p role="alert">{t.timuEncryptFailed}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn btn-secondary" onClick={onDone}>
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            // Not before the person is told who would not read it, or that it could not be told.
+            disabled={encrypt.isPending || readiness.isPending}
+            onClick={() => encrypt.mutate()}
+          >
+            {t.timuEncryptConfirm}
+          </button>
+        </div>
+      </div>
     </Modal>
   );
 }

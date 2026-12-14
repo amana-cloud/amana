@@ -13,12 +13,14 @@ import {
   Italic,
   List,
   ListOrdered,
+  Lock,
   MessageSquareText,
   Paperclip,
   Pencil,
   Plus,
   Reply,
   Send,
+  ShieldAlert,
   Smile,
   SmilePlus,
   SquareCode,
@@ -27,7 +29,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, ModalHeader } from '../components/Modal';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -57,6 +59,7 @@ import {
   splitMentions,
 } from './mentions';
 import { PersonAvatar as Avatar } from './PersonAvatar';
+import { IdentityChanged } from './sealed';
 import { useTyping } from './useTyping';
 import { VoiceRecorder } from './VoiceRecorder';
 
@@ -88,11 +91,14 @@ interface Props {
   onOpenThread?: (message: ChatMessage) => void;
   /**
    * Why the person does not write here, in place of the composer: an archived channel (restored from
-   * here by those who manage it), or an announcement channel where they answer in threads.
+   * here by those who manage it), an announcement channel where they answer in threads, or an
+   * encrypted conversation this browser cannot encrypt for yet.
    */
-  closed?: { text: string; action?: { label: string; run: () => void } };
+  closed?: { text: string; action?: { label: string; run: () => void }; encrypted?: boolean };
   /** The person administers the organization and this is a channel: they delete anyone's message. */
   moderate?: boolean;
+  /** Encrypted end to end: by whom, and from when, said where it happened. */
+  encryption?: { by: string; at: number };
 }
 
 export function ChatHistory({
@@ -113,6 +119,7 @@ export function ChatHistory({
   onOpenThread,
   closed,
   moderate = false,
+  encryption,
 }: Props) {
   const { t, lang } = useI18n();
   const client = useQueryClient();
@@ -319,10 +326,27 @@ export function ChatHistory({
     select: (mutation) => ({
       draft: mutation.state.variables as Outgoing,
       status: mutation.state.status,
+      error: mutation.state.error,
       mutationId: mutation.mutationId,
     }),
   }).filter((entry) => entry.status === 'pending' || entry.status === 'error');
   const pending = outgoing;
+  // Someone's identity changed: once the person accepts it, the message goes as it was written.
+  const accept = useMutation({
+    mutationFn: async ({ subjects }: { subjects: string[]; draft: Outgoing; mutationId: number }) => {
+      for (const subject of subjects) {
+        await api.acceptIdentity(subject);
+      }
+    },
+    onSuccess: (_, { draft, mutationId }) => {
+      const cache = client.getMutationCache();
+      const failed = cache.getAll().find((item) => item.mutationId === mutationId);
+      if (failed) {
+        cache.remove(failed);
+      }
+      send.mutate(draft);
+    },
+  });
   const tail = pending.at(-1)?.draft.key;
   useLayoutEffect(() => {
     if (tail && nearEnd.current && scroll.current) {
@@ -353,6 +377,16 @@ export function ChatHistory({
     </blockquote>
   );
   /** A plain piece of a message, its mentions standing out. */
+  // Where encryption was turned on: before the first message sent since, or after the last one, in
+  // the conversation only. Not above a page while older messages, maybe after it too, are not read.
+  const firstSince = encryption && !thread ? messages.findIndex((m) => m.created_at_ms >= encryption.at) : -1;
+  const encryptedBefore = firstSince === -1 ? messages.length : firstSince;
+  const encryptionNote = encryption && !thread && !(encryptedBefore === 0 && history.hasNextPage) && (
+    <li key="encrypted" className="timu-encrypted">
+      <Lock size={14} aria-hidden="true" />
+      <span>{encryption.by === me?.id ? t.timuEncryptedByYou : t.timuEncryptedBy(person(encryption.by).name)}</span>
+    </li>
+  );
   const withMentions = (piece: string) =>
     splitMentions(piece, people).map((part, i) =>
       typeof part === 'string' ? (
@@ -457,6 +491,8 @@ export function ChatHistory({
                 !newDay &&
                 // A thread's first reply starts under the message it answers.
                 !(thread && index === 1) &&
+                // So does the first one sent encrypted, under where encryption was turned on.
+                index !== encryptedBefore &&
                 prev.author_subject === m.author_subject &&
                 m.created_at_ms - prev.created_at_ms < 5 * 60_000;
               const author = person(m.author_subject);
@@ -465,202 +501,152 @@ export function ChatHistory({
                 m.author_subject !== me.id &&
                 mentionsIn(m.body, people).some((named) => named === me.id || named.startsWith('broadcast:'));
               const clock = time.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+              const encryptedHere = index === encryptedBefore;
               return (
-                <li
-                  key={m.id}
-                  data-search-match={target?.id === m.id ? true : undefined}
-                  className={grouped ? undefined : 'timu-first-of-group'}
-                >
-                  {newDay && (
-                    <div className="timu-day">
-                      <time dateTime={time.toISOString()}>
-                        {time.toDateString() === today ? t.today : time.toLocaleDateString(lang, { dateStyle: 'long' })}
-                      </time>
-                    </div>
-                  )}
-                  {thread && index === 1 && (
-                    <div className="timu-thread-divider">{t.timuReplyCount(messages.length - 1)}</div>
-                  )}
-                  <div className={cx('timu-message', forMe && 'timu-for-me')}>
-                    <div
-                      role="toolbar"
-                      hidden={m.deleted && !onOpenThread}
-                      aria-label={t.timuMessageActions}
-                      className={cx('timu-message-actions', picking === m.id && 'timu-picking')}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape' && picking === m.id) {
-                          e.stopPropagation();
-                          setPicking(null);
-                        }
-                      }}
-                    >
-                      {!m.deleted &&
-                        picking === m.id &&
-                        REACTIONS.map((emoji) => {
-                          const mine = !!m.reactions?.some(
-                            (r) => r.emoji === emoji && r.subjects.includes(me?.id ?? ''),
-                          );
-                          return (
-                            <button
-                              key={emoji}
-                              type="button"
-                              className="timu-quick-reaction"
-                              aria-label={t.timuReactWith(emoji)}
-                              aria-pressed={mine}
-                              onClick={() => toggle(m.id, emoji, mine)}
-                            >
-                              {emoji}
-                            </button>
-                          );
-                        })}
-                      {!m.deleted && picking === m.id && (
-                        <button
-                          type="button"
-                          className="timu-quick-reaction"
-                          aria-label={t.timuMoreEmoji}
-                          title={t.timuMoreEmoji}
-                          onClick={() => {
-                            setPicking(null);
-                            setReactingTo(m.id);
-                          }}
-                        >
-                          <Plus size={15} aria-hidden="true" />
-                        </button>
-                      )}
-                      {!m.deleted && (
-                        <button
-                          type="button"
-                          aria-label={t.timuReact}
-                          title={t.timuReact}
-                          aria-expanded={picking === m.id}
-                          onClick={() => setPicking(picking === m.id ? null : m.id)}
-                        >
-                          <SmilePlus size={15} aria-hidden="true" />
-                        </button>
-                      )}
-                      {!m.deleted && m.author_subject === me?.id && (
-                        <button
-                          type="button"
-                          aria-label={t.timuEdit}
-                          title={t.timuEdit}
-                          onClick={() => setEditing({ id: m.id, text: m.body })}
-                        >
-                          <Pencil size={15} aria-hidden="true" />
-                        </button>
-                      )}
-                      {!m.deleted && (m.author_subject === me?.id || moderate) && (
-                        <button
-                          type="button"
-                          aria-label={t.timuDelete}
-                          title={t.timuDelete}
-                          onClick={() => setConfirming(m.id)}
-                        >
-                          <Trash2 size={15} aria-hidden="true" />
-                        </button>
-                      )}
-                      {!m.deleted && (
-                        <button
-                          type="button"
-                          className="timu-labelled-action"
-                          aria-label={t.timuReplyTo(author.name)}
-                          title={t.timuReply}
-                          onClick={() => {
-                            setQuote({
-                              id: m.id,
-                              author_subject: m.author_subject,
-                              excerpt: plain(m.body).slice(0, 160) || m.attachments?.[0]?.name || '',
-                            });
-                            input.current?.focus();
-                          }}
-                        >
-                          <Reply size={15} aria-hidden="true" />
-                          <span>{t.timuReply}</span>
-                        </button>
-                      )}
-                      {onOpenThread && (
-                        <button
-                          type="button"
-                          className="timu-labelled-action"
-                          aria-label={m.reply_count ? t.timuOpenThread : t.timuStartThread}
-                          title={m.reply_count ? t.timuOpenThread : t.timuStartThread}
-                          onClick={() => onOpenThread(m)}
-                        >
-                          <MessageSquareText size={15} aria-hidden="true" />
-                          <span>{m.reply_count ? t.timuOpenThread : t.timuStartThread}</span>
-                        </button>
-                      )}
-                    </div>
-                    <div className="timu-gutter">
-                      {grouped ? (
-                        <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
-                          {clock}
+                <Fragment key={m.id}>
+                  {encryptedHere && encryptionNote}
+                  <li
+                    data-search-match={target?.id === m.id ? true : undefined}
+                    className={grouped ? undefined : 'timu-first-of-group'}
+                  >
+                    {newDay && (
+                      <div className="timu-day">
+                        <time dateTime={time.toISOString()}>
+                          {time.toDateString() === today
+                            ? t.today
+                            : time.toLocaleDateString(lang, { dateStyle: 'long' })}
                         </time>
-                      ) : (
-                        <Avatar contact={author} size={36} />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      {!grouped && (
-                        <div className="timu-meta">
-                          <strong>{author.name}</strong>
+                      </div>
+                    )}
+                    {thread && index === 1 && (
+                      <div className="timu-thread-divider">{t.timuReplyCount(messages.length - 1)}</div>
+                    )}
+                    <div className={cx('timu-message', forMe && 'timu-for-me')}>
+                      <div
+                        role="toolbar"
+                        hidden={m.deleted && !onOpenThread}
+                        aria-label={t.timuMessageActions}
+                        className={cx('timu-message-actions', picking === m.id && 'timu-picking')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape' && picking === m.id) {
+                            e.stopPropagation();
+                            setPicking(null);
+                          }
+                        }}
+                      >
+                        {!m.deleted &&
+                          picking === m.id &&
+                          REACTIONS.map((emoji) => {
+                            const mine = !!m.reactions?.some(
+                              (r) => r.emoji === emoji && r.subjects.includes(me?.id ?? ''),
+                            );
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                className="timu-quick-reaction"
+                                aria-label={t.timuReactWith(emoji)}
+                                aria-pressed={mine}
+                                onClick={() => toggle(m.id, emoji, mine)}
+                              >
+                                {emoji}
+                              </button>
+                            );
+                          })}
+                        {!m.deleted && picking === m.id && (
+                          <button
+                            type="button"
+                            className="timu-quick-reaction"
+                            aria-label={t.timuMoreEmoji}
+                            title={t.timuMoreEmoji}
+                            onClick={() => {
+                              setPicking(null);
+                              setReactingTo(m.id);
+                            }}
+                          >
+                            <Plus size={15} aria-hidden="true" />
+                          </button>
+                        )}
+                        {!m.deleted && (
+                          <button
+                            type="button"
+                            aria-label={t.timuReact}
+                            title={t.timuReact}
+                            aria-expanded={picking === m.id}
+                            onClick={() => setPicking(picking === m.id ? null : m.id)}
+                          >
+                            <SmilePlus size={15} aria-hidden="true" />
+                          </button>
+                        )}
+                        {!m.deleted && m.author_subject === me?.id && (
+                          <button
+                            type="button"
+                            aria-label={t.timuEdit}
+                            title={t.timuEdit}
+                            onClick={() => setEditing({ id: m.id, text: m.body })}
+                          >
+                            <Pencil size={15} aria-hidden="true" />
+                          </button>
+                        )}
+                        {!m.deleted && (m.author_subject === me?.id || moderate) && (
+                          <button
+                            type="button"
+                            aria-label={t.timuDelete}
+                            title={t.timuDelete}
+                            onClick={() => setConfirming(m.id)}
+                          >
+                            <Trash2 size={15} aria-hidden="true" />
+                          </button>
+                        )}
+                        {!m.deleted && (
+                          <button
+                            type="button"
+                            className="timu-labelled-action"
+                            aria-label={t.timuReplyTo(author.name)}
+                            title={t.timuReply}
+                            onClick={() => {
+                              setQuote({
+                                id: m.id,
+                                author_subject: m.author_subject,
+                                excerpt: plain(m.body).slice(0, 160) || m.attachments?.[0]?.name || '',
+                              });
+                              input.current?.focus();
+                            }}
+                          >
+                            <Reply size={15} aria-hidden="true" />
+                            <span>{t.timuReply}</span>
+                          </button>
+                        )}
+                        {onOpenThread && (
+                          <button
+                            type="button"
+                            className="timu-labelled-action"
+                            aria-label={m.reply_count ? t.timuOpenThread : t.timuStartThread}
+                            title={m.reply_count ? t.timuOpenThread : t.timuStartThread}
+                            onClick={() => onOpenThread(m)}
+                          >
+                            <MessageSquareText size={15} aria-hidden="true" />
+                            <span>{m.reply_count ? t.timuOpenThread : t.timuStartThread}</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="timu-gutter">
+                        {grouped ? (
                           <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
                             {clock}
                           </time>
-                          {m.edited_at_ms && !m.deleted && (
-                            <span
-                              className="timu-edited"
-                              title={t.timuEditedAt(new Date(m.edited_at_ms).toLocaleString(lang))}
-                            >
-                              {t.timuEdited}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {m.quote && !m.deleted && citation(m.quote)}
-                      {m.deleted && <p className="timu-body timu-deleted">{t.timuDeleted}</p>}
-                      {editing?.id === m.id ? (
-                        <form
-                          className="timu-editing"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            change.mutate({ message: m.id, body: editing.text });
-                          }}
-                        >
-                          <textarea
-                            aria-label={t.timuEdit}
-                            aria-describedby={`timu-edit-hint-${m.id}`}
-                            // biome-ignore lint/a11y/noAutofocus: editing starts where the person asked.
-                            autoFocus
-                            value={editing.text}
-                            onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Escape') {
-                                e.stopPropagation();
-                                setEditing(null);
-                              } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                                e.preventDefault();
-                                change.mutate({ message: m.id, body: editing.text });
-                              }
-                            }}
-                          />
-                          <div className="timu-editing-actions">
-                            <span id={`timu-edit-hint-${m.id}`} className="timu-grow">
-                              {t.timuEditHint}
-                            </span>
-                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(null)}>
-                              {t.cancel}
-                            </button>
-                            <button type="submit" className="btn btn-primary btn-sm" disabled={change.isPending}>
-                              {t.saveChanges}
-                            </button>
-                          </div>
-                          {change.isError && <p role="alert">{t.timuEditFailed}</p>}
-                        </form>
-                      ) : (
-                        !!m.body && (
-                          <div className="timu-body timu-rich wrap-anywhere">
-                            <Markup body={m.body} text={withMentions} />
-                            {grouped && m.edited_at_ms && (
+                        ) : (
+                          <Avatar contact={author} size={36} />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        {!grouped && (
+                          <div className="timu-meta">
+                            <strong>{author.name}</strong>
+                            <time dateTime={time.toISOString()} title={time.toLocaleString(lang)}>
+                              {clock}
+                            </time>
+                            {m.edited_at_ms && !m.deleted && (
                               <span
                                 className="timu-edited"
                                 title={t.timuEditedAt(new Date(m.edited_at_ms).toLocaleString(lang))}
@@ -669,89 +655,159 @@ export function ChatHistory({
                               </span>
                             )}
                           </div>
-                        )
-                      )}
-                      {confirming === m.id && (
-                        <div className="timu-confirm" role="alert">
-                          <span className="timu-grow">{t.timuDeleteMessage}</span>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setConfirming(null)}
+                        )}
+                        {m.quote && !m.deleted && citation(m.quote)}
+                        {m.deleted && <p className="timu-body timu-deleted">{t.timuDeleted}</p>}
+                        {!m.deleted && m.sealing && 'unreadable' in m.sealing && (
+                          <p className="timu-body timu-deleted">
+                            <Lock size={14} aria-hidden="true" /> {t.timuUnreadable}
+                          </p>
+                        )}
+                        {!m.deleted && m.sealing && 'trusted' in m.sealing && !m.sealing.trusted && (
+                          <p className="timu-untrusted">
+                            <ShieldAlert size={14} aria-hidden="true" /> {t.timuUntrustedDevice}
+                          </p>
+                        )}
+                        {editing?.id === m.id ? (
+                          <form
+                            className="timu-editing"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              change.mutate({ message: m.id, body: editing.text });
+                            }}
                           >
-                            {t.cancel}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm bg-danger-emphasis text-canvas hover:opacity-90"
-                            disabled={remove.isPending}
-                            onClick={() => remove.mutate(m.id)}
-                          >
-                            {t.timuDelete}
-                          </button>
-                        </div>
-                      )}
-                      {!!m.attachments?.length && <MessageFiles api={api} id={id} files={m.attachments} />}
-                      {!!m.reactions?.length && (
-                        <div className="timu-reactions">
-                          {m.reactions.map((reaction) => {
-                            const mine = reaction.subjects.includes(me?.id ?? '');
-                            return (
+                            <textarea
+                              aria-label={t.timuEdit}
+                              aria-describedby={`timu-edit-hint-${m.id}`}
+                              // biome-ignore lint/a11y/noAutofocus: editing starts where the person asked.
+                              autoFocus
+                              value={editing.text}
+                              onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setEditing(null);
+                                } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                  e.preventDefault();
+                                  change.mutate({ message: m.id, body: editing.text });
+                                }
+                              }}
+                            />
+                            <div className="timu-editing-actions">
+                              <span id={`timu-edit-hint-${m.id}`} className="timu-grow">
+                                {t.timuEditHint}
+                              </span>
                               <button
-                                key={reaction.emoji}
                                 type="button"
-                                className="timu-reaction"
-                                aria-pressed={mine}
-                                aria-label={reactedBy(reaction)}
-                                title={reactedBy(reaction)}
-                                onClick={() => toggle(m.id, reaction.emoji, mine)}
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => setEditing(null)}
                               >
-                                <span aria-hidden="true">
-                                  <EmojiText emoji={reaction.emoji} size={16} />
-                                </span>
-                                <span aria-hidden="true">{reaction.subjects.length}</span>
+                                {t.cancel}
                               </button>
-                            );
-                          })}
-                          <button
-                            type="button"
-                            className="timu-reaction timu-reaction-add"
-                            aria-label={t.timuReact}
-                            title={t.timuReact}
-                            onClick={() => setPicking(picking === m.id ? null : m.id)}
-                          >
-                            <SmilePlus size={14} aria-hidden="true" />
-                          </button>
-                        </div>
-                      )}
-                      {!thread && !!m.reply_count && onOpenThread && (
-                        <button type="button" className="timu-thread-link" onClick={() => onOpenThread(m)}>
-                          <MessageSquareText size={14} aria-hidden="true" />
-                          <strong>{t.timuReplyCount(m.reply_count)}</strong>
-                          {m.last_reply_at_ms && (
-                            <span>
-                              {t.timuLastReply(
-                                new Date(m.last_reply_at_ms).toDateString() === today
-                                  ? new Date(m.last_reply_at_ms).toLocaleTimeString(lang, {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })
-                                  : new Date(m.last_reply_at_ms).toLocaleDateString(lang, {
-                                      day: 'numeric',
-                                      month: 'short',
-                                    }),
-                                new Date(m.last_reply_at_ms).toDateString() === today,
+                              <button type="submit" className="btn btn-primary btn-sm" disabled={change.isPending}>
+                                {t.saveChanges}
+                              </button>
+                            </div>
+                            {change.isError && <p role="alert">{t.timuEditFailed}</p>}
+                          </form>
+                        ) : (
+                          !!m.body && (
+                            <div className="timu-body timu-rich wrap-anywhere">
+                              <Markup body={m.body} text={withMentions} />
+                              {grouped && m.edited_at_ms && (
+                                <span
+                                  className="timu-edited"
+                                  title={t.timuEditedAt(new Date(m.edited_at_ms).toLocaleString(lang))}
+                                >
+                                  {t.timuEdited}
+                                </span>
                               )}
-                            </span>
-                          )}
-                        </button>
-                      )}
+                            </div>
+                          )
+                        )}
+                        {confirming === m.id && (
+                          <div className="timu-confirm" role="alert">
+                            <span className="timu-grow">{t.timuDeleteMessage}</span>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setConfirming(null)}
+                            >
+                              {t.cancel}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm bg-danger-emphasis text-canvas hover:opacity-90"
+                              disabled={remove.isPending}
+                              onClick={() => remove.mutate(m.id)}
+                            >
+                              {t.timuDelete}
+                            </button>
+                          </div>
+                        )}
+                        {!!m.attachments?.length && <MessageFiles api={api} id={id} files={m.attachments} />}
+                        {!!m.reactions?.length && (
+                          <div className="timu-reactions">
+                            {m.reactions.map((reaction) => {
+                              const mine = reaction.subjects.includes(me?.id ?? '');
+                              return (
+                                <button
+                                  key={reaction.emoji}
+                                  type="button"
+                                  className="timu-reaction"
+                                  aria-pressed={mine}
+                                  aria-label={reactedBy(reaction)}
+                                  title={reactedBy(reaction)}
+                                  onClick={() => toggle(m.id, reaction.emoji, mine)}
+                                >
+                                  <span aria-hidden="true">
+                                    <EmojiText emoji={reaction.emoji} size={16} />
+                                  </span>
+                                  <span aria-hidden="true">{reaction.subjects.length}</span>
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              className="timu-reaction timu-reaction-add"
+                              aria-label={t.timuReact}
+                              title={t.timuReact}
+                              onClick={() => setPicking(picking === m.id ? null : m.id)}
+                            >
+                              <SmilePlus size={14} aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                        {!thread && !!m.reply_count && onOpenThread && (
+                          <button type="button" className="timu-thread-link" onClick={() => onOpenThread(m)}>
+                            <MessageSquareText size={14} aria-hidden="true" />
+                            <strong>{t.timuReplyCount(m.reply_count)}</strong>
+                            {m.last_reply_at_ms && (
+                              <span>
+                                {t.timuLastReply(
+                                  new Date(m.last_reply_at_ms).toDateString() === today
+                                    ? new Date(m.last_reply_at_ms).toLocaleTimeString(lang, {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })
+                                    : new Date(m.last_reply_at_ms).toLocaleDateString(lang, {
+                                        day: 'numeric',
+                                        month: 'short',
+                                      }),
+                                  new Date(m.last_reply_at_ms).toDateString() === today,
+                                )}
+                              </span>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </li>
+                  </li>
+                </Fragment>
               );
             })}
-            {pending.map(({ draft, status, mutationId }) => (
+            {encryptedBefore === messages.length && encryptionNote}
+            {pending.map(({ draft, status, error, mutationId }) => (
               <li key={draft.key} className="timu-outgoing">
                 <strong>{me?.name ?? t.timuYou}</strong>
                 {draft.quote && citation(draft.quote)}
@@ -763,7 +819,22 @@ export function ChatHistory({
                 <small className="timu-send-status" role="status">
                   {status === 'error' ? t.sendFailed : t.timuSending}
                 </small>
-                {status === 'error' && (
+                {status === 'error' && error instanceof IdentityChanged && (
+                  <div className="timu-confirm" role="alert">
+                    <span className="timu-grow">
+                      {t.timuIdentityChanged(error.subjects.map((subject) => person(subject).name).join(', '))}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={accept.isPending}
+                      onClick={() => accept.mutate({ subjects: error.subjects, draft, mutationId })}
+                    >
+                      {t.timuAcceptIdentity}
+                    </button>
+                  </div>
+                )}
+                {status === 'error' && !(error instanceof IdentityChanged) && (
                   <button
                     type="button"
                     className="underline"
@@ -812,7 +883,7 @@ export function ChatHistory({
       </p>
       {closed ? (
         <div className="timu-archived" role="status">
-          <Archive size={16} aria-hidden="true" />
+          {closed.encrypted ? <Lock size={16} aria-hidden="true" /> : <Archive size={16} aria-hidden="true" />}
           <span>{closed.text}</span>
           {closed.action && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={closed.action.run}>

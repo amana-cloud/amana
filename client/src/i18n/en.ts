@@ -285,6 +285,8 @@ export const en: Messages = {
   noNotifications: 'Nothing new',
   noNotificationsHint: 'Mentions, messages, mail and reminders show up here.',
   notifMessage: (author: string, where: string) => `${author} in ${where}`,
+  notifEncrypted: (author: string, where: string) => `${author} encrypted ${where}`,
+  notifEncryptedBody: 'The new messages are end-to-end encrypted.',
   quietPause: 'Pause notifications',
   quietChoose: 'For…',
   quietFor: (minutes: number) =>
@@ -640,6 +642,37 @@ export const en: Messages = {
   timuLoadingRoom: 'Loading conversation…',
   timuOpenFailed: 'Unable to open this conversation.',
   timuFirst: 'Write the first message.',
+  timuEncryptedBy: (name) =>
+    `${name} turned on end-to-end encryption. The messages that follow can be read by this conversation's members alone, not even by Amana.`,
+  timuEncryptedByYou:
+    'You turned on end-to-end encryption. The messages that follow can be read by this conversation’s members alone, not even by Amana.',
+  timuUnreadable: 'Encrypted message, which this browser cannot read for now. Verify this browser in My devices.',
+  timuUntrustedDevice: 'Sent from a device its author has not verified.',
+  timuEncryptedMessage: 'Encrypted message',
+  timuEncryptedConversation: 'End-to-end encrypted conversation',
+  timuEncrypt: 'Encrypt this conversation',
+  timuEncryptExplained:
+    'The messages and files sent from now on can be read by its members’ verified devices alone, not even by Amana. Those before stay as they are. This cannot be undone.',
+  timuEncryptConfirm: 'Encrypt',
+  timuEncryptedNeedsIdentity:
+    'This conversation is end-to-end encrypted. Create your account’s encryption identity to read the new messages and answer them.',
+  timuEncryptedNeedsVerification:
+    'This conversation is end-to-end encrypted. Verify this browser to read the new messages and answer them.',
+  timuOpenDevices: 'Open My devices',
+  timuCheckingMembers: 'Checking the members…',
+  timuAllCanRead: 'Every member will read the new messages.',
+  timuReadinessUnknown: 'Who will read the new messages cannot be checked for now.',
+  timuCannotRead: 'These members will not read the new messages for now:',
+  timuNoIdentity: (name) => `${name} has no encryption identity yet.`,
+  timuNoVerifiedDevice: (name) => `${name} has no verified device.`,
+  timuEncryptFailed: 'The conversation could not be encrypted.',
+  timuEncryptAtCreation: 'End-to-end encrypted',
+  timuEncryptAtCreationHint:
+    'Its messages and files can be read by its members’ verified devices alone, not even by Amana. For good.',
+  timuIdentityChanged: (names) =>
+    `The encryption identity of ${names} changed. If you did not expect it, check with them before accepting: someone may be posing as them.`,
+  timuAcceptIdentity: 'Accept and send',
+  timuNotEncryptedFor: (names) => `${names} cannot read this message: their account has no encryption identity yet.`,
   timuWrite: 'Write a message…',
   timuHistory: 'Conversation history',
   timuTooLong: 'The message exceeds the 16 KiB limit.',

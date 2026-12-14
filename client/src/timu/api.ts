@@ -1,3 +1,5 @@
+import { sealedTimu } from './sealed';
+
 export type Visibility = 'public' | 'private';
 export type Posting = 'everyone' | 'managers';
 /** How the person hears a conversation: every message, mentions and replies, or nothing. */
@@ -45,6 +47,11 @@ export interface Conversation {
   notify?: Notify | null;
   /** Whether the person muted it (their conversations only). */
   muted?: boolean;
+  /** Encrypted end to end: what was said since, its members' devices alone read. */
+  encrypted?: boolean;
+  /** Who encrypted it, and when: the apps say so where it happened. */
+  encrypted_by?: string | null;
+  encrypted_at_ms?: number | null;
 }
 
 /** What a channel's managers change of it; anything left out stays as it is. */
@@ -86,7 +93,17 @@ export interface QuotedMessage {
   excerpt: string;
   /** The quoted message was deleted since. */
   deleted?: boolean;
+  /** Encrypted: its excerpt is read from it, as it was sent then. */
+  encrypted?: unknown;
+  created_at_ms?: number;
 }
+
+/** A message of an encrypted conversation as this browser reads it. */
+export type Sealing =
+  /** Decrypted, from a device its author's identity signed or not. */
+  | { trusted: boolean }
+  /** Its key not given to this browser, yet or ever. */
+  | { unreadable: true };
 
 export interface ChatMessage {
   quote?: QuotedMessage;
@@ -107,6 +124,24 @@ export interface ChatMessage {
   reactions?: Reaction[];
   /** The files it carries, in the order they were sent. */
   attachments?: Attachment[];
+  /** Of an encrypted conversation: the message as its sender's device encrypted it (Megolm). */
+  encrypted?: unknown;
+  /** Of an encrypted conversation, once read here: whether its text could be read, and from whom. */
+  sealing?: Sealing;
+}
+
+/** A message as it is sent to an encrypted conversation: encrypted, and its franking tag. */
+export interface SealedMessage {
+  encrypted: unknown;
+  franking_tag: string;
+}
+
+/** Who the person is to Timu, and what it offers them. */
+export interface TimuMe {
+  id: string;
+  admin: boolean;
+  /** Conversations may be encrypted end to end. */
+  encryption: boolean;
 }
 
 /** A file sent to a conversation. */
@@ -118,7 +153,7 @@ export interface Attachment {
 }
 
 /** The largest file Timu takes, in bytes. */
-const MAX_ATTACHMENT_SIZE = 25_000_000;
+export const MAX_ATTACHMENT_SIZE = 25_000_000;
 /** The most files one message carries. */
 export const MAX_ATTACHMENTS = 10;
 
@@ -144,16 +179,18 @@ interface Unread {
 /** What a message brought the person: a mention of them, or a message in a direct conversation. */
 export interface TimuNotification {
   id: string;
-  kind: 'mention' | 'reply' | 'direct' | 'message';
+  kind: 'mention' | 'reply' | 'direct' | 'message' | 'encrypted';
   conversation_id: string;
   conversation_kind: 'direct' | 'channel';
   name: string | null;
-  message_id: string;
+  /** None for one of the conversation itself: that it was encrypted. */
+  message_id: string | null;
   /** Of a reply: the message its thread answers, where to open it. */
   thread_id: string | null;
   author_subject: string;
-  /** The start of the message. */
+  /** The start of the message; empty when it is encrypted. */
   body: string;
+  encrypted?: boolean;
   created_at_ms: number;
   read: boolean;
 }
@@ -183,6 +220,13 @@ export interface Admission {
 }
 
 export interface TimuApi {
+  me(): Promise<TimuMe>;
+  /** A member encrypts a private conversation end to end, for good. */
+  encryptConversation(id: string): Promise<Conversation>;
+  /** Accepts a person's new encryption identity: their devices are given the keys again. */
+  acceptIdentity(subject: string): Promise<void>;
+  /** Whether these people read what is encrypted for them: an identity and a device it signed, or why not. */
+  readiness(members: string[]): Promise<Record<string, 'ready' | 'no-identity' | 'no-verified-device'>>;
   typing(id: string, active: boolean, parent_id?: string): Promise<void>;
   search(q: string, before?: string, signal?: AbortSignal): Promise<SearchHit[]>;
   incomingCalls(): Promise<IncomingCall[]>;
@@ -203,6 +247,8 @@ export interface TimuApi {
     members: string[],
     description?: string,
     posting?: Posting,
+    /** A private channel encrypted end to end from its first message. */
+    encrypted?: boolean,
   ): Promise<Conversation>;
   manageChannel(id: string, changes: ChannelChanges): Promise<Conversation>;
   leaveChannel(id: string): Promise<void>;
@@ -227,7 +273,7 @@ export interface TimuApi {
   /** Deletes a channel and all that was said in it: the organization's administrators only. */
   deleteChannel(id: string): Promise<void>;
   /** The conversation of exactly these people (and the person): opened again if it exists. */
-  openDirect(members: string[]): Promise<Conversation>;
+  openDirect(members: string[], encrypted?: boolean): Promise<Conversation>;
   history(id: string, before?: string): Promise<ChatMessage[]>;
   /** `mentions`: the members the text names with @, who are notified; `attachments`: files sent with `upload`. */
   send(
@@ -239,9 +285,11 @@ export interface TimuApi {
     replyToId?: string,
     /** Names everyone in the channel, or those around; and the directory's groups it names, by id. */
     named?: { broadcast?: 'channel' | 'here'; groups?: string[] },
+    /** In an encrypted conversation, the message encrypted, in place of `body`. */
+    sealed?: SealedMessage,
   ): Promise<ChatMessage>;
   /** Sends a file to the conversation, for a message to carry; an `UploadError` when it is not taken. */
-  upload(id: string, file: File): Promise<Attachment>;
+  upload(id: string, file: File, encrypted?: boolean): Promise<Attachment>;
   /** A file of the conversation's messages. */
   download(id: string, attachmentId: string): Promise<Blob>;
   /** A thread: the message, then its replies, oldest first. */
@@ -250,8 +298,8 @@ export interface TimuApi {
   readThread(id: string, root: string): Promise<void>;
   /** Puts an emoji on a message, or takes the person's off. */
   react(id: string, messageId: string, emoji: string, active: boolean): Promise<void>;
-  /** Its author changes a message's text. */
-  editMessage(id: string, messageId: string, body: string): Promise<ChatMessage>;
+  /** Its author changes a message's text; encrypted, in an encrypted conversation. */
+  editMessage(id: string, messageId: string, body: string, sealed?: SealedMessage): Promise<ChatMessage>;
   /** Its author deletes a message, or an administrator in a channel. */
   deleteMessage(id: string, messageId: string): Promise<void>;
   /** Everything up to this message is read. */
@@ -375,7 +423,13 @@ function eventStream(
   };
 }
 
+/** Timu, its encrypted conversations read and written as any other (sealed.ts). */
 export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Promise<Response>): TimuApi {
+  return sealedTimu(plainTimuApi(authFetch));
+}
+
+/** Timu as the server answers: encrypted messages as they are kept. */
+function plainTimuApi(authFetch: (url: string, init?: RequestInit) => Promise<Response>): TimuApi {
   const listeners = new Set<(event: TimuEvent) => void>();
   let close: (() => void) | undefined;
   async function request<T>(path: string, data?: object, method = 'POST'): Promise<T> {
@@ -412,6 +466,11 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
   const cursor = (before?: string) => (before ? `?before=${encodeURIComponent(before)}` : '');
   const messages = (id: string) => `/${encodeURIComponent(id)}/messages`;
   return {
+    me: () => fetchJson('/timu/me'),
+    encryptConversation: (id) => request(`/${encodeURIComponent(id)}/encryption`, {}),
+    // The keys are the device's: the encryption layer answers it (sealed.ts).
+    acceptIdentity: async () => {},
+    readiness: async () => ({}),
     typing: (id, active, parent_id) => request(`/${encodeURIComponent(id)}/typing`, { active, parent_id }),
     search: (q, before, signal) =>
       fetchJson(`/timu/search?${new URLSearchParams(before ? { q, before } : { q })}`, signal),
@@ -430,8 +489,16 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     administered: (before) => fetchJson(`/timu/admin/channels${cursor(before)}`),
     conversation: (id) => request(`/${encodeURIComponent(id)}`),
     joinChannel: (id) => request(`/${encodeURIComponent(id)}/join`, {}),
-    createChannel: (name, visibility, members, description = '', posting = 'everyone') =>
-      request('', { kind: 'channel', name, description, visibility, posting, members }),
+    createChannel: (name, visibility, members, description = '', posting = 'everyone', encrypted = false) =>
+      request('', {
+        kind: 'channel',
+        name,
+        description,
+        visibility,
+        posting,
+        members,
+        ...(encrypted && { encrypted }),
+      }),
     manageChannel: (id, changes) => request(`/${encodeURIComponent(id)}`, changes, 'PATCH'),
     leaveChannel: (id) => request(`/${encodeURIComponent(id)}/leave`, {}),
     setPreferences: (id, preferences) => request(`/${encodeURIComponent(id)}/preferences`, preferences, 'PATCH'),
@@ -471,11 +538,12 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
       }
     },
     deleteChannel: (id) => request(`/${encodeURIComponent(id)}`, {}, 'DELETE'),
-    openDirect: (members) => request('', { kind: 'direct', members }),
+    openDirect: (members, encrypted = false) =>
+      request('', { kind: 'direct', members, ...(encrypted && { encrypted }) }),
     history: (id, before) => request(messages(id) + cursor(before)),
-    send: (id, body, mentions = [], parentId, attachments = [], replyToId, named = {}) =>
+    send: (id, body, mentions = [], parentId, attachments = [], replyToId, named = {}, sealed) =>
       request(messages(id), {
-        body,
+        ...(sealed ?? { body }),
         mentions,
         attachments,
         reply_to_id: replyToId,
@@ -483,12 +551,12 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
         ...(named.broadcast && { broadcast: named.broadcast }),
         ...(named.groups?.length && { groups: named.groups }),
       }),
-    upload: async (id, file) => {
+    upload: async (id, file, encrypted = false) => {
       if (file.size > MAX_ATTACHMENT_SIZE) {
         throw new UploadError('tooBig');
       }
       const response = await authFetch(
-        `/timu/conversations/${encodeURIComponent(id)}/attachments?name=${encodeURIComponent(file.name)}`,
+        `/timu/conversations/${encodeURIComponent(id)}/attachments?name=${encodeURIComponent(file.name)}${encrypted ? '&encrypted=true' : ''}`,
         {
           method: 'POST',
           headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -519,8 +587,8 @@ export function createTimuApi(authFetch: (url: string, init?: RequestInit) => Pr
     replies: (id, root, from) =>
       request(`${messages(id)}/${encodeURIComponent(root)}/replies${from ? `?from=${encodeURIComponent(from)}` : ''}`),
     readThread: (id, root) => request(`${messages(id)}/${encodeURIComponent(root)}/read`, {}),
-    editMessage: (id, messageId, body) =>
-      request(`${messages(id)}/${encodeURIComponent(messageId)}`, { body }, 'PATCH'),
+    editMessage: (id, messageId, body, sealed) =>
+      request(`${messages(id)}/${encodeURIComponent(messageId)}`, sealed ?? { body }, 'PATCH'),
     deleteMessage: (id, messageId) => request(`${messages(id)}/${encodeURIComponent(messageId)}`, {}, 'DELETE'),
     react: (id, messageId, emoji, active) =>
       request(`${messages(id)}/${encodeURIComponent(messageId)}/reactions`, { emoji, active }),

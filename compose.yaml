@@ -207,6 +207,8 @@ services:
       TIMU_S3_ACCESS_KEY: amana-dev
       TIMU_S3_SECRET_KEY: amana-dev-rustfs
       TIMU_CLAMD: clamav:3310
+      # Conversations may be encrypted end to end here: every app of the stack reads them.
+      TIMU_ENCRYPTION: "on"
     ports:
       - "127.0.0.1:8591:8591"
     depends_on:

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { api, signedIn, token } from '../stack/stack';
+import { makeIdentity, thisDevice } from './identity';
 import { expect, test } from './test';
 
 test('mail and calendar manage the same account devices when Timu is offline', async ({ mailbox, page }) => {
@@ -58,20 +59,6 @@ test('mail and calendar manage the same account devices when Timu is offline', a
   await navigation.getByRole('link', { name: 'Mail', exact: true }).click();
   await expect(mailbox.list).toBeVisible();
 });
-
-/** This browser's device ID once registered with its keys, and its account's crypto user ID. */
-async function thisDevice(page: Page, username: string) {
-  await expect
-    // Registered once the crypto SDK has loaded and the keys are published: a while, on a busy stack.
-    .poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('amana.device.v2.'))), {
-      timeout: 30_000,
-    })
-    .toBe(true);
-  const marker = await page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith('amana.device.v2.')));
-  const id = (marker as string).split('.').at(-1) as string;
-  const { body } = await api(username, '/api/me/crypto');
-  return { id, user: (body as { user_id: string }).user_id };
-}
 
 /** A one-time key of the device, claimed as any colleague would: whether it was its fallback key. */
 async function claim(username: string, user: string, id: string): Promise<'one-time' | 'fallback' | null> {
@@ -270,20 +257,6 @@ test('a recovery key chosen already is the only one that finishes the identity, 
   });
   expect((body as { master_keys?: Record<string, unknown> }).master_keys?.[user]).toBeUndefined();
 });
-
-/** Makes the account's identity from this browser's devices page: its recovery key. */
-async function makeIdentity(page: Page): Promise<string> {
-  await page.goto('/account/devices');
-  const panel = page.getByRole('region', { name: 'Chiffrement de bout en bout' });
-  await panel.getByRole('button', { name: 'Créer l’identité de chiffrement' }).click();
-  const recoveryKey = (await panel.getByTestId('recovery-key').textContent()) as string;
-  await panel.getByLabel('J’ai conservé ma clé de récupération en lieu sûr').check();
-  await panel.getByRole('button', { name: 'Terminer' }).click();
-  await expect(panel.getByText('L’identité de chiffrement de votre compte est en place.')).toBeVisible({
-    timeout: 30_000,
-  });
-  return recoveryKey;
-}
 
 /** The account's master key and the devices its self-signing key signed, as the server has them. */
 async function published(username: string, user: string) {
