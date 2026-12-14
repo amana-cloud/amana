@@ -64,6 +64,60 @@ pub fn encode(samples: &[f32]) -> Result<Vec<u8>, opus::Error> {
     Ok(writer.into_inner())
 }
 
+/// An Ogg Opus file, as voice messages are: its sound, mono at 48 kHz.
+pub fn decode(file: &[u8]) -> Result<Vec<f32>, String> {
+    use ogg::reading::PacketReader;
+    use opus::Decoder;
+
+    let mut reader = PacketReader::new(std::io::Cursor::new(file));
+    let head = reader.read_packet().map_err(|error| error.to_string())?.ok_or("no Opus head")?;
+    let head = head.data;
+    if !head.starts_with(b"OpusHead") || head.len() < 19 {
+        return Err("not an Ogg Opus file".into());
+    }
+    let channels = usize::from(head[9].clamp(1, 2));
+    let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]]));
+    // The comment header, which says nothing the sound needs.
+    reader.read_packet().map_err(|error| error.to_string())?.ok_or("no Opus tags")?;
+
+    let mut decoder = Decoder::new(RATE, if channels == 2 { Channels::Stereo } else { Channels::Mono })
+        .map_err(|error| error.to_string())?;
+    // 120 ms, the longest packet Opus makes.
+    let mut frame = vec![0.0; 5760 * channels];
+    let mut sound = Vec::new();
+    let mut end = None;
+    while let Some(packet) = reader.read_packet().map_err(|error| error.to_string())? {
+        let decoded = decoder.decode_float(&packet.data, &mut frame, false).map_err(|error| error.to_string())?;
+        sound.extend(
+            frame[..decoded * channels].chunks(channels).map(|both| both.iter().sum::<f32>() / channels as f32),
+        );
+        if packet.last_in_stream() {
+            end = Some(packet.absgp_page() as usize);
+        }
+    }
+    // The encoder's delay comes first; the last position says where the sound ends.
+    let length = end.map_or(sound.len(), |end| end.min(sound.len()));
+    Ok(sound.get(pre_skip.min(length)..length).unwrap_or_default().to_vec())
+}
+
+/// Mono samples at `from` samples a second, at `to`: linearly, enough for speech.
+pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || samples.is_empty() || from == 0 || to == 0 {
+        return samples.to_vec();
+    }
+    let length = (samples.len() as u64 * u64::from(to) / u64::from(from)) as usize;
+    let step = f64::from(from) / f64::from(to);
+    (0..length)
+        .map(|index| {
+            let position = index as f64 * step;
+            let before = position.floor() as usize;
+            let after = (before + 1).min(samples.len() - 1);
+            let weight = (position - before as f64) as f32;
+            samples[before.min(samples.len() - 1)] * (1.0 - weight) + samples[after] * weight
+        })
+        .collect()
+}
+
 /// Writes to a `Vec`, which does not fail.
 fn write(writer: &mut PacketWriter<'_, Vec<u8>>, packet: Vec<u8>, end: PacketWriteEndInfo, position: u64) {
     writer.write_packet(packet, SERIAL, end, position).expect("writing to memory");
@@ -98,7 +152,24 @@ mod tests {
     use ogg::reading::PacketReader;
     use opus::{Channels, Decoder};
 
-    use super::{RATE, encode, to_mono_48k};
+    use super::{RATE, decode, encode, resample, to_mono_48k};
+
+    #[test]
+    fn decodes_what_it_encodes() {
+        let sound = tone(1.5);
+        let decoded = decode(&encode(&sound).unwrap()).unwrap();
+        assert_eq!(decoded.len(), sound.len(), "as long, the encoder's delay dropped");
+        // Lossy, but the same tone: as loud, give or take.
+        let loudness = |samples: &[f32]| (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+        assert!((loudness(&decoded) - loudness(&sound)).abs() < 0.05, "{} {}", loudness(&decoded), loudness(&sound));
+        assert!(decode(b"not a voice message").is_err());
+    }
+
+    #[test]
+    fn resamples_to_the_speaker_s_rate() {
+        assert_eq!(resample(&[0.0; 480], 48_000, 44_100).len(), 441);
+        assert_eq!(resample(&[0.5; 10], 48_000, 48_000), [0.5; 10]);
+    }
 
     /// One second of a 440 Hz tone at 48 kHz.
     fn tone(seconds: f32) -> Vec<f32> {

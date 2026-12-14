@@ -842,6 +842,33 @@ body {
   font-size: var(--text-caption-size);
 }
 
+/* A voice message, played with a click. */
+.voice-player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  padding: var(--base-size-8) var(--base-size-12);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.voice-player .icon {
+  width: var(--base-size-20);
+  height: var(--base-size-20);
+  flex-shrink: 0;
+}
+
+.voice-player[data-state="playing"] {
+  border-color: var(--fgColor-accent);
+  background: var(--bgColor-accent-muted);
+}
+
 /* A file of a message opens with a click. */
 button.file-card {
   font: inherit;

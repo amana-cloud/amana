@@ -17,6 +17,7 @@ mod microphone;
 mod new_conversation;
 mod presence;
 mod sign_in;
+mod speaker;
 mod thread;
 mod timu;
 
@@ -33,6 +34,7 @@ use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
 pub use microphone::{Microphone, SystemMicrophone};
 use sign_in::SignIn;
+pub use speaker::{Speaker, SystemSpeaker};
 use timu::TimuView;
 
 /// How the app opens.
@@ -69,6 +71,11 @@ pub fn root() -> Element {
     use_hook(|| {
         let opener = try_consume_context::<Arc<dyn Opener>>().unwrap_or_else(|| Arc::new(SystemOpener));
         provide_context(opener)
+    });
+    // And play voice messages on the speaker in the context, the system's by default.
+    use_hook(|| {
+        let speaker = try_consume_context::<Arc<dyn Speaker>>().unwrap_or_else(|| Arc::new(SystemSpeaker));
+        provide_context(speaker)
     });
     // And record with the microphone in the context, the system's by default.
     use_hook(|| {
@@ -319,6 +326,7 @@ mod tests {
     use super::chat::UploadFailure;
     use super::files::{Opener, Picker};
     use super::microphone::{Microphone, Recording};
+    use super::speaker::{Playing, Speaker};
 
     use super::account::{Account, Failure, Found, Signed};
     use super::chat::{Chat, ChatFailure, Opened};
@@ -741,6 +749,8 @@ mod tests {
             self.asked.lock().unwrap().push(format!("download {conversation} {attachment}"));
             match attachment {
                 "broken" => Err(ChatFailure::Unavailable),
+                // A fifth of a second of a tone, as the desktop records it.
+                "voice1" => Ok(amana_desktop::core::voice::encode(&[0.25; 9600]).unwrap()),
                 "img1" => {
                     use base64::Engine;
                     let png = SHIPIT.split_once(',').unwrap().1;
@@ -800,6 +810,37 @@ mod tests {
         }
     }
 
+    /// A speaker that plays nothing: what it was given, and whether the
+    /// sound is over, as told.
+    #[derive(Default)]
+    struct FakeSpeaker {
+        played: Mutex<Vec<usize>>,
+        over: Arc<Mutex<bool>>,
+        stopped: Arc<Mutex<u32>>,
+    }
+
+    struct FakePlaying {
+        over: Arc<Mutex<bool>>,
+        stopped: Arc<Mutex<u32>>,
+    }
+
+    impl Speaker for FakeSpeaker {
+        fn play(&self, samples: Vec<f32>) -> Result<Box<dyn Playing>, ()> {
+            self.played.lock().unwrap().push(samples.len());
+            Ok(Box::new(FakePlaying { over: self.over.clone(), stopped: self.stopped.clone() }))
+        }
+    }
+
+    impl Playing for FakePlaying {
+        fn done(&self) -> bool {
+            *self.over.lock().unwrap()
+        }
+
+        fn stop(self: Box<Self>) {
+            *self.stopped.lock().unwrap() += 1;
+        }
+    }
+
     /// A file picker that gives the files it was told to.
     #[derive(Default)]
     struct FakePicker(Mutex<Vec<PathBuf>>);
@@ -833,6 +874,7 @@ mod tests {
         picker: Arc<FakePicker>,
         microphone: Arc<FakeMicrophone>,
         opener: Arc<FakeOpener>,
+        speaker: Arc<FakeSpeaker>,
     }
 
     impl Default for Fake {
@@ -851,6 +893,7 @@ mod tests {
                 picker: Arc::default(),
                 microphone: Arc::default(),
                 opener: Arc::default(),
+                speaker: Arc::default(),
             }
         }
     }
@@ -922,13 +965,16 @@ mod tests {
         let microphone: Arc<dyn Microphone> = fake.microphone.clone();
         // Nor the person's downloads.
         let opener: Arc<dyn Opener> = fake.opener.clone();
+        // Nor its speaker.
+        let speaker: Arc<dyn Speaker> = fake.speaker.clone();
         let start = Start { lang, ..Start::default() };
         let vdom = VirtualDom::new(root)
             .with_root_context(start)
             .with_root_context(account)
             .with_root_context(picker)
             .with_root_context(microphone)
-            .with_root_context(opener);
+            .with_root_context(opener)
+            .with_root_context(speaker);
         let mut app = Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only());
         assert!(app.wait_until(|app| !app.exists(".starting")), "the app is still opening");
         app
@@ -2193,5 +2239,41 @@ mod tests {
         assert!(fake.opener.opened.lock().unwrap().is_empty());
         app.click(r#"[data-file="img1"]"#).unwrap();
         assert!(app.wait_until(|_| fake.opener.opened.lock().unwrap().len() == 1), "an image opens too");
+    }
+
+    #[test]
+    fn plays_a_voice_message_and_stops_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut sent = said("m61", "u2", NOON + 3 * DAY, "");
+        let file = |id: &str| Attachment {
+            id: id.into(),
+            name: "Message vocal.ogg".into(),
+            content_type: "audio/ogg".into(),
+            size: 100,
+        };
+        sent.attachments = vec![file("voice1"), file("broken")];
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), sent));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let player = r#"[data-voice="voice1"]"#;
+        assert!(app.wait_until(|app| app.exists(player)));
+        assert_eq!(app.attr(player, "aria-label").unwrap().as_deref(), Some("Écouter le message vocal"));
+        app.click(player).unwrap();
+        assert!(app.wait_until(|app| app.attr(player, "data-state").unwrap().as_deref() == Some("playing")), "playing");
+        assert_eq!(*fake.speaker.played.lock().unwrap(), [9600], "the sound as recorded");
+        assert_eq!(app.attr(player, "aria-label").unwrap().as_deref(), Some("Arrêter la lecture"));
+        app.click(player).unwrap();
+        assert_eq!(app.attr(player, "data-state").unwrap().as_deref(), Some("idle"));
+        assert_eq!(*fake.speaker.stopped.lock().unwrap(), 1, "stopped");
+
+        // Played to its end: ready to play again.
+        app.click(player).unwrap();
+        assert!(app.wait_until(|app| app.attr(player, "data-state").unwrap().as_deref() == Some("playing")));
+        *fake.speaker.over.lock().unwrap() = true;
+        assert!(app.wait_until(|app| app.attr(player, "data-state").unwrap().as_deref() == Some("idle")), "over");
+
+        // One that does not come is a card, to open with another app.
+        app.click(r#"[data-voice="broken"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"button.file-card[data-file="broken"]"#)));
     }
 }
