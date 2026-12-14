@@ -964,8 +964,14 @@ fn sign_in(
 ) -> Result<amana_sessions::routes::Auth> {
     use amana_sessions::{provider::Provider, seal::Sealer, service::Sessions};
     let sealer = Sealer::from_base64(&config.session_key).map_err(|error| error.to_string())?;
-    let provider =
-        Provider::new(&config.issuer, &config.realm_url, &config.client_id, &config.client_secret, &config.public_url);
+    let provider = Provider::new(
+        &config.issuer,
+        &config.realm_url,
+        &config.client_id,
+        &config.client_secret,
+        &config.public_url,
+        config.mail,
+    );
     // ID tokens are issued to the client this service signs in as.
     let id_tokens = Verifier::new(config.jwks_url.clone(), config.issuer.clone(), config.client_id.clone());
     let sessions = Arc::new(Sessions::new(db, sealer, provider, id_tokens));
@@ -2052,6 +2058,7 @@ mod tests {
             issuer: ISSUER.into(),
             jwks_url: String::new(),
             trusted_proxies: vec![],
+            mail: true,
             passwords: Arc::default(),
         };
         let passwords = sessions.passwords.clone();
@@ -2102,6 +2109,7 @@ mod tests {
                 issuer: ISSUER.into(),
                 jwks_url: String::new(),
                 trusted_proxies: vec![],
+                mail: true,
                 passwords: Arc::default(),
             };
             Self::serving(None, Some(sessions))

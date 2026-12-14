@@ -203,7 +203,7 @@ pub struct Bench {
 
 pub async fn bench(expires_in: u64) -> Bench {
     let (url, provided) = fake_provider(expires_in);
-    let provider = Provider::new(ISSUER, &url, "amana", "s3cret", "https://amana.example.org");
+    let provider = Provider::new(ISSUER, &url, "amana", "s3cret", "https://amana.example.org", true);
     let id_tokens = SIGNER.verifier(ISSUER, "amana");
     let db = database().await;
     let sessions = Sessions::new(db.clone(), Sealer::from_base64(KEY).unwrap(), provider, id_tokens);

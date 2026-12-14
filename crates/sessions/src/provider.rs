@@ -8,11 +8,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
-/// What the apps need: who signs in, a session that outlives the provider's own, and the mail
-/// server's scopes, without which it refuses the token (mail, sending and filters; calendars;
-/// contacts).
-pub const SCOPE: &str = "openid profile email offline_access urn:ietf:params:oauth:scope:mail \
-                         urn:ietf:params:oauth:scope:calendars urn:ietf:params:oauth:scope:contacts";
+/// What the apps need: who signs in, and a session that outlives the provider's own.
+pub const SCOPE: &str = "openid profile email offline_access";
+
+/// The mail server's scopes, without which it refuses the token (mail, sending and filters;
+/// calendars; contacts): asked for only where there is a mail server, as the provider has them only
+/// there.
+pub const MAIL_SCOPE: &str =
+    "urn:ietf:params:oauth:scope:mail urn:ietf:params:oauth:scope:calendars urn:ietf:params:oauth:scope:contacts";
 
 pub struct Provider {
     /// The issuer, as the browser reaches it and the tokens name it.
@@ -25,6 +28,8 @@ pub struct Provider {
     callback: String,
     /// Where it sends the browser after signing out.
     signed_out: String,
+    /// The scopes asked for: `SCOPE`, and `MAIL_SCOPE` with a mail server.
+    scope: String,
     agent: Agent,
 }
 
@@ -113,9 +118,18 @@ struct Answer {
 impl Provider {
     /// `realm_url` is `{provider}/realms/{realm}` as this service reaches it; `public_url` is
     /// Amana's address as the browser opens it.
-    pub fn new(issuer: &str, realm_url: &str, client_id: &str, client_secret: &str, public_url: &str) -> Self {
+    /// `mail`: the instance has a mail server, whose scopes the tokens carry.
+    pub fn new(
+        issuer: &str,
+        realm_url: &str,
+        client_id: &str,
+        client_secret: &str,
+        public_url: &str,
+        mail: bool,
+    ) -> Self {
         let public_url = public_url.trim_end_matches('/');
         Self {
+            scope: if mail { format!("{SCOPE} {MAIL_SCOPE}") } else { SCOPE.to_owned() },
             issuer: issuer.trim_end_matches('/').to_owned(),
             internal: realm_url.trim_end_matches('/').to_owned(),
             client_id: client_id.to_owned(),
@@ -146,7 +160,7 @@ impl Provider {
             .append_pair("response_type", "code")
             .append_pair("client_id", &self.client_id)
             .append_pair("redirect_uri", &self.callback)
-            .append_pair("scope", SCOPE)
+            .append_pair("scope", &self.scope)
             .append_pair("state", state)
             .append_pair("nonce", nonce)
             .append_pair("code_challenge", challenge)
@@ -190,7 +204,7 @@ impl Provider {
             ("grant_type", "password"),
             ("username", username),
             ("password", password),
-            ("scope", SCOPE),
+            ("scope", &self.scope),
         ])?;
         Ok(tokens(answer, None, now))
     }
@@ -291,6 +305,7 @@ mod tests {
             "amana",
             "s3cret",
             "https://amana.example.org/",
+            true,
         )
     }
 
@@ -352,6 +367,26 @@ mod tests {
             String::from_utf8(form).unwrap()
         });
         (url, served)
+    }
+
+    #[test]
+    fn asks_for_the_mail_server_s_scopes_only_where_there_is_one() {
+        // The provider has them only with a mail server: asked for without one, it refuses the
+        // sign-in (invalid_scope).
+        let body = r#"{"access_token":"a","refresh_token":"r","expires_in":300,"token_type":"Bearer"}"#;
+        for mail in [true, false] {
+            let (url, served) = token_endpoint("200 OK", body);
+            let issuer = "http://issuerd.localhost:8592/realms/amana";
+            let provider = Provider::new(issuer, &url, "amana", "s3cret", "https://amana.example.org/", mail);
+            provider.password("camille", "pw", 1000).unwrap();
+            let form = served.join().unwrap();
+            let asked = form.split('&').find_map(|pair| pair.strip_prefix("scope=")).unwrap();
+            assert!(asked.starts_with("openid+profile+email+offline_access"), "{asked}");
+            assert_eq!(asked.contains("scope%3Amail"), mail, "{asked}");
+            let browser = url::Url::parse(&provider.authorize_url("st", "ch", "no")).unwrap();
+            let query: std::collections::HashMap<_, _> = browser.query_pairs().into_owned().collect();
+            assert_eq!(query["scope"].contains("scope:mail"), mail);
+        }
     }
 
     #[test]

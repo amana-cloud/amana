@@ -64,6 +64,8 @@ pub struct SessionsConfig {
     pub issuer: String,
     pub jwks_url: String,
     pub trusted_proxies: Vec<IpAddr>,
+    /// The instance has a mail server: the tokens carry its scopes, which the provider has only then.
+    pub mail: bool,
     /// Whether the provider takes passwords from that client, as the setup last read it: the
     /// installed apps are offered to sign in with theirs only then. Shared by the setup and the API.
     pub passwords: Arc<AtomicBool>,
@@ -149,7 +151,12 @@ fn webhook() -> Result<Option<WebhookConfig>> {
 }
 
 /// `PUBLIC_URL`, `OIDC_LOGIN_CLIENT_ID`, `OIDC_LOGIN_CLIENT_SECRET` and `SESSION_KEY`: all or none.
-fn sessions(provider: &ProviderConfig, oidc: &OidcConfig, api: Option<&ApiConfig>) -> Result<Option<SessionsConfig>> {
+fn sessions(
+    provider: &ProviderConfig,
+    oidc: &OidcConfig,
+    api: Option<&ApiConfig>,
+    mail: bool,
+) -> Result<Option<SessionsConfig>> {
     const NAMES: [&str; 4] = ["PUBLIC_URL", "OIDC_LOGIN_CLIENT_ID", "OIDC_LOGIN_CLIENT_SECRET", "SESSION_KEY"];
     let values = NAMES.map(optional);
     if values.iter().all(Option::is_none) {
@@ -174,6 +181,7 @@ fn sessions(provider: &ProviderConfig, oidc: &OidcConfig, api: Option<&ApiConfig
         issuer: oidc.issuer.clone(),
         jwks_url: oidc.jwks_url.clone(),
         trusted_proxies: api.trusted_proxies.clone(),
+        mail,
         passwords: Arc::default(),
     }))
 }
@@ -198,8 +206,8 @@ pub fn load() -> Result<Config> {
         Some(listen) => Some(ApiConfig { listen, trusted_proxies: addresses("API_TRUSTED_PROXIES")? }),
         None => None,
     };
-    let sessions = sessions(&provider, &oidc, api.as_ref())?;
     let stalwart = stalwart()?;
+    let sessions = sessions(&provider, &oidc, api.as_ref(), stalwart.is_some())?;
     let milter = optional("MILTER").as_deref().map(parse_milter).transpose()?;
     if milter.is_some() && stalwart.is_none() {
         return Err(
