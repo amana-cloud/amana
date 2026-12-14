@@ -11,6 +11,16 @@ pub trait Secrets: Send + Sync {
     fn get(&self, origin: &str) -> Option<String>;
     fn set(&self, origin: &str, secret: &str);
     fn forget(&self, origin: &str);
+    /// What is kept under `key`, none when nothing is, or why the store could not be read: what
+    /// would be lost for nothing kept is not given up for a store that is locked.
+    fn read(&self, key: &str) -> std::result::Result<Option<String>, String> {
+        Ok(self.get(key))
+    }
+    /// Keeps `value` under `key`, or says why it could not.
+    fn write(&self, key: &str, value: &str) -> std::result::Result<(), String> {
+        self.set(key, value);
+        Ok(())
+    }
 }
 
 /// The system's store: Keychain, Credential Manager or Secret Service.
@@ -35,6 +45,19 @@ impl Secrets for Keyring {
         if let Ok(entry) = keyring::Entry::new(SERVICE, origin) {
             let _ = entry.delete_credential();
         }
+    }
+
+    fn read(&self, key: &str) -> std::result::Result<Option<String>, String> {
+        let entry = keyring::Entry::new(SERVICE, key).map_err(|error| error.to_string())?;
+        match entry.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn write(&self, key: &str, value: &str) -> std::result::Result<(), String> {
+        keyring::Entry::new(SERVICE, key).and_then(|entry| entry.set_password(value)).map_err(|error| error.to_string())
     }
 }
 

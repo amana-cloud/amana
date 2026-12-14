@@ -31,6 +31,17 @@ in to several Amana instances, listed in the rail. The servers, and the one
 shown last, are kept in the app's folder of the system's configuration folder:
 `~/.config/amana` on Linux, `Amana` on macOS and Windows.
 
+Signed in, the app registers this computer as a device of the person's
+account, as the web app registers a browser, and keeps it in step with the
+server: what end-to-end encryption needs. Its keys, made by the Matrix crypto
+SDK, are kept in SQLite under `devices/` in the app's folder, encrypted with a
+passphrase the secret store keeps beside the device's secret, and kept by
+one process of the app at a time. A device the person forgets from another
+one stays forgotten when the app opens again, and starts again, with new
+keys, at their next sign-in; one whose keys are lost starts again at once,
+the one it replaces forgotten at the server. Signing out stops it, the
+server reached or not.
+
 The app speaks English and French, as the web and mobile apps: the system's
 language chooses, English otherwise. Every text it shows is in
 `src/app/i18n.rs`, in both.

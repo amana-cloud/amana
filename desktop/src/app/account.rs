@@ -4,12 +4,17 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use amana_desktop::core::auth::{BrowserPages, BrowserSignInFailed, PasswordRefused};
+use amana_desktop::core::device::{Device, Enrolled, Place};
 use amana_desktop::core::http::Error;
+use amana_desktop::core::http::Server;
 use amana_desktop::core::instance::{self, Instance};
+use amana_desktop::core::server::config_dir;
 use amana_desktop::core::server::{LastServer, Servers};
 use amana_desktop::core::session::{Keyring, Session};
+use amana_desktop::core::timu::Timu;
 
 use super::chat::{self, Chat};
 use super::i18n::{Lang, Texts};
@@ -83,12 +88,24 @@ pub struct Signed {
     pub chat: Arc<dyn Chat>,
     /// Its changes, heard once for whoever listens.
     pub changes: Hub,
+    /// Whether this computer's device runs for it already.
+    device: Arc<AtomicBool>,
+    /// Set once the person signs out: the device stops, whether or not the
+    /// server heard of it.
+    out: Arc<AtomicBool>,
 }
 
 impl Signed {
     #[cfg(test)]
     pub fn without_session(origin: &str, chat: Arc<dyn Chat>) -> Self {
-        Self { origin: origin.to_owned(), session: None, changes: Hub::new(chat.clone()), chat }
+        Self {
+            origin: origin.to_owned(),
+            session: None,
+            changes: Hub::new(chat.clone()),
+            chat,
+            device: Arc::default(),
+            out: Arc::default(),
+        }
     }
 
     /// Keeps the session for the next launch.
@@ -98,8 +115,24 @@ impl Signed {
         }
     }
 
+    /// Registers this computer as a device of the account, and keeps it in
+    /// step with the server, on a thread of its own, once for the session:
+    /// what end-to-end encryption needs. Until the device is forgotten or
+    /// the session is over.
+    /// `signed_in`: the person signed in now, rather than the app opening
+    /// on a session kept; a device forgotten meanwhile starts again only then.
+    fn keep_device(&self, signed_in: bool) {
+        let Some(session) = self.session.clone() else { return };
+        if self.device.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let out = self.out.clone();
+        std::thread::spawn(move || run_device(&session, signed_in, &out));
+    }
+
     /// Ends the session, here and at the server. Blocks.
     pub fn sign_out(&self) {
+        self.out.store(true, Ordering::SeqCst);
         if let Some(session) = &self.session {
             session.sign_out();
         }
@@ -193,7 +226,9 @@ impl Account for Live {
                         last.set(opened);
                     }
                 }
-                self.signed(session)
+                let signed = self.signed(session);
+                signed.keep_device(false);
+                signed
             })),
             Err(Error::Network(_)) => Err(Failure::Unreachable),
             // Anything else the person settles by signing in again.
@@ -209,6 +244,7 @@ impl Account for Live {
 
     fn accept(&self, signed: &Signed) {
         signed.keep();
+        signed.keep_device(true);
         if let Some(servers) = &self.servers {
             servers.add(&signed.origin);
         }
@@ -270,8 +306,62 @@ impl Live {
             session: Some(session),
             changes: Hub::new(chat.clone()),
             chat,
+            device: Arc::default(),
+            out: Arc::default(),
         }
     }
+}
+
+/// How this computer's devices pages show it, the first time: the app and the system.
+fn device_name() -> String {
+    let system = match std::env::consts::OS {
+        "linux" => "Linux",
+        "macos" => "macOS",
+        "windows" => "Windows",
+        other => other,
+    };
+    format!("Amana · {system}")
+}
+
+/// Registers this computer's device for the session's account, then keeps it in step until it
+/// is forgotten or the session is over. Tried again a while after a failure to reach the server.
+fn run_device(session: &Session, signed_in: bool, out: &AtomicBool) {
+    let Some(config) = config_dir() else { return };
+    let origin = session.instance().origin.clone();
+    let server = Server::new(&origin);
+    // Signed out here, the session is over for the device too, offline or not.
+    let token = || {
+        if out.load(Ordering::SeqCst) {
+            return Err(Error::Unauthorized);
+        }
+        session.call(|token| Ok(token.to_owned()))
+    };
+    let mut failures: u32 = 0;
+    let device = loop {
+        let enrolled = token().and_then(|token| {
+            let subject = Timu::new(server.clone()).me(&token)?;
+            let place = Place::new(config.clone(), &origin, &subject);
+            Device::enroll(server.clone(), place, &Keyring, &token, &device_name(), signed_in)
+        });
+        match enrolled {
+            Ok(Enrolled::Device(device)) => break device,
+            Ok(Enrolled::Forgotten) => {
+                log::info!("this computer's device was forgotten: it stays so until the person signs in again");
+                return;
+            }
+            Ok(Enrolled::KeptElsewhere) => return,
+            Err(Error::Unauthorized) => return,
+            Err(error) => {
+                log::warn!("this computer's device could not be registered: {error}");
+                failures += 1;
+                std::thread::sleep(
+                    std::time::Duration::from_secs(60).min(std::time::Duration::from_secs(2u64.pow(failures.min(6)))),
+                );
+            }
+        }
+    };
+    let stopped = device.sync(&token, &|| {});
+    log::info!("this computer's device stopped: {stopped:?}");
 }
 
 /// The server at `origin`, if it signs people in from the app.

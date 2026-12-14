@@ -181,6 +181,39 @@ impl Server {
         check(response.status().as_u16()).map(|_| ())
     }
 
+    /// A call as this computer's device: `device` its ID and secret, which
+    /// the server asks for on top of the session to act as it; `body` sent
+    /// as JSON, already written. The answer's bytes, unread: the crypto
+    /// SDK reads them. `wait` is how long the server may hold it, as the
+    /// device's sync does.
+    pub fn as_device(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        device: Option<(&str, &str)>,
+        body: Option<&[u8]>,
+        wait: Duration,
+    ) -> Result<Vec<u8>> {
+        let mut request = ureq::http::Request::builder()
+            .method(method)
+            .uri(self.url(path))
+            .header("Authorization", format!("Bearer {token}"));
+        if let Some((id, secret)) = device {
+            request = request.header("x-amana-device", format!("{id} {secret}"));
+        }
+        if body.is_some() {
+            request = request.header("Content-Type", "application/json");
+        }
+        let request =
+            request.body(body.unwrap_or_default().to_vec()).map_err(|error| Error::Network(error.to_string()))?;
+        let request =
+            self.agent.configure_request(request).timeout_global(Some(wait + Duration::from_secs(30))).build();
+        let mut response = self.agent.run(request).map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16())?;
+        response.body_mut().read_to_vec().map_err(|error| Error::Network(error.to_string()))
+    }
+
     /// A long-lived answer to read as it comes, as the event stream is.
     pub fn stream(&self, path: &str, token: &str) -> Result<impl std::io::Read + use<>> {
         let response = self

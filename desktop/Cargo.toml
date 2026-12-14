@@ -65,6 +65,16 @@ png = "0.18"
 # libopus is built from source with CMake.
 ogg = "0.9"
 opus = "0.4"
+# End-to-end encryption, as the web client has it in WebAssembly: this
+# computer's device and its keys (Olm, Megolm, cross-signing), kept in
+# SQLite in the app's folder, built in: no system SQLite to install. The
+# crate is asynchronous: it runs on a runtime of its own, on the device's
+# thread.
+matrix-sdk-crypto = "0.20"
+matrix-sdk-sqlite = { version = "0.20", default-features = false, features = ["crypto-store", "bundled"] }
+# Matrix's types, as the crypto SDK asks for them and answers with.
+ruma = { version = "0.18", features = ["client-api-c"] }
+tokio = { version = "1", features = ["rt"] }
 # The system's notifications: D-Bus on Linux, through the zbus the secret
 # store already uses.
 notify-rust = "4"
