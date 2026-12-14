@@ -88,7 +88,7 @@ pub struct Recent {
 
 impl Recent {
     pub fn in_config_dir() -> Self {
-        Self { path: dirs::config_dir().map(|dir| dir.join("Amana").join("recent-emoji")) }
+        Self { path: super::server::config_dir().map(|dir| dir.join("recent-emoji")) }
     }
 
     pub fn at(path: PathBuf) -> Self {
