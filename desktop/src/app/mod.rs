@@ -9,6 +9,7 @@ mod composer;
 mod dialog;
 mod emoji_picker;
 mod files;
+mod hearing;
 pub mod i18n;
 mod icons;
 mod instance_badge;
@@ -326,8 +327,8 @@ mod tests {
 
     use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, FoundIn, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, Posting,
-        Presence, PublicChannel, Quote, Reaction, SearchHit, Status, Unread, Visibility,
+        Attachment, Conversation, FoundIn, Group, Kind, Message, NewChannel, NewMessage, Notify, Page, People, Person,
+        Posting, Presence, PublicChannel, Quote, Reaction, SearchHit, Status, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -403,6 +404,8 @@ mod tests {
         status: Mutex<Option<Status>>,
         away: Mutex<bool>,
         seen: Mutex<u32>,
+        /// How she hears each conversation she set: its level, muted or not.
+        hearing: Mutex<Vec<(String, Notify, bool)>>,
     }
 
     impl FakeChat {
@@ -451,6 +454,12 @@ mod tests {
             }
             let left = self.left.lock().unwrap();
             all.retain(|conversation| !left.contains(&conversation.id));
+            for (id, level, muted) in self.hearing.lock().unwrap().iter() {
+                if let Some(conversation) = all.iter_mut().find(|c| c.id == *id) {
+                    conversation.notify = (*level != conversation.own_level()).then_some(*level);
+                    conversation.muted = *muted;
+                }
+            }
             all
         }
     }
@@ -682,6 +691,12 @@ mod tests {
         fn set_away(&self, away: bool) -> Result<(), ChatFailure> {
             self.asked.lock().unwrap().push(format!("away {away}"));
             *self.away.lock().unwrap() = away;
+            Ok(())
+        }
+
+        fn set_preferences(&self, conversation: &Conversation, level: Notify, muted: bool) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("preferences {} {level:?} {muted}", conversation.id));
+            self.hearing.lock().unwrap().push((conversation.id.clone(), level, muted));
             Ok(())
         }
 
@@ -2142,6 +2157,37 @@ mod tests {
         assert!(fake.chat.asked().contains(&"leave a1".to_owned()));
         assert!(!app.exists(r#"[data-conversation="a1"]"#), "no longer listed");
         assert_eq!(app.text(".content-title").unwrap(), "Timu");
+    }
+
+    #[test]
+    fn sets_how_the_person_hears_a_conversation() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="hearing"]"#).unwrap();
+        assert_eq!(app.text(".hearing .dialog-header h2").unwrap(), "Notifications de produit");
+        assert_eq!(
+            app.attr(r#"[data-level="Mentions"]"#, "aria-checked").unwrap().as_deref(),
+            Some("true"),
+            "a channel's own level"
+        );
+        assert_eq!(app.text(r#"[data-level="Mentions"] .choice-default"#).unwrap(), "· par défaut");
+        app.click(r#"[data-level="None"]"#).unwrap();
+        app.click(r#"[data-action="mute"]"#).unwrap();
+        app.click(r#"[data-action="save-hearing"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")), "closed once saved");
+        assert!(fake.chat.asked().contains(&"preferences a1 None true".to_owned()));
+        assert!(app.exists(r#"[data-conversation="a1"].muted .muted-mark"#), "steps back in the list");
+        assert!(!app.exists(r#"[data-conversation="b2"] .muted-mark"#));
+
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(FIELD)));
+        app.click(r#"[data-action="hearing"]"#).unwrap();
+        assert_eq!(
+            app.attr(r#"[data-level="All"]"#, "aria-checked").unwrap().as_deref(),
+            Some("true"),
+            "a direct one's own level"
+        );
+        assert_eq!(app.attr(r#"[data-action="mute"]"#, "aria-checked").unwrap().as_deref(), Some("false"));
     }
 
     #[test]
