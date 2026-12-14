@@ -360,15 +360,28 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
 /// this machine, as in development.
 fn public_root(public_url: &str) -> Result<String, String> {
     let url = url::Url::parse(public_url).map_err(|_| format!("PUBLIC_URL is not a URL: {public_url}"))?;
-    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
-        return Err("PUBLIC_URL must be https (plain http only for 127.0.0.1 or localhost)".into());
+    if url.scheme() != "https" && !(url.scheme() == "http" && this_machine(&url)) {
+        return Err("PUBLIC_URL must be https (plain http only for an address of this machine)".into());
     }
     if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() {
         return Err("PUBLIC_URL must be a plain address, without query, fragment or user".into());
     }
     let root = url.as_str();
     Ok(if root.ends_with('/') { root.to_owned() } else { format!("{root}/") })
+}
+
+/// Whether the address never leaves this machine: a loopback address, or `localhost` and the names
+/// under it, which are reserved for it (RFC 6761) and which browsers treat as secure.
+fn this_machine(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        None => false,
+    }
 }
 
 /// The person's address: the peer, or what trusted proxies say it is.
@@ -604,7 +617,15 @@ mod tests {
         assert_eq!(public_root("https://example.org/amana"), Ok("https://example.org/amana/".into()));
         assert_eq!(public_root("http://127.0.0.1:5317"), Ok("http://127.0.0.1:5317/".into()));
         assert_eq!(public_root("http://localhost:5317/"), Ok("http://localhost:5317/".into()));
+        // Any address of this machine, as several local instances have.
+        assert_eq!(public_root("http://deux.localhost:5327"), Ok("http://deux.localhost:5327/".into()));
+        assert_eq!(public_root("http://127.0.0.2:5317"), Ok("http://127.0.0.2:5317/".into()));
+        assert_eq!(public_root("http://[::1]:5317"), Ok("http://[::1]:5317/".into()));
         assert!(public_root("http://amana.example.org").is_err());
+        // Only names under localhost: not one that merely ends with its letters.
+        assert!(public_root("http://evillocalhost").is_err());
+        assert!(public_root("http://localhost.example.org").is_err());
+        assert!(public_root("http://128.0.0.1").is_err());
         assert!(public_root("https://amana.example.org/?x=1").is_err());
         assert!(public_root("not a url").is_err());
     }
