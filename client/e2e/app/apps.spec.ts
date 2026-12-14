@@ -181,6 +181,32 @@ test('the app switcher offers the administration to an admin', async ({ page }) 
   await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toBeVisible();
 });
 
+test('a reload on the administration covers the mail while the console arrives', async ({ page }) => {
+  const moi = new Mailbox(page, { username: 'moi', email: 'moi@amana.test', name: 'Moi' });
+  await moi.open();
+  // The console's code held back, as on a slow network, until the frame has been looked at.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/src/admin/AdminConsole.tsx*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/admin/users');
+  const frame = page.getByRole('status', { name: 'Administration' });
+  await expect(frame).toBeVisible();
+  // What shows in the middle of the page is the frame, not the mail rendered beneath it.
+  const covered = await page.evaluate(() => {
+    const shown = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    return Boolean(shown?.closest('[role="status"][aria-busy="true"]'));
+  });
+  expect(covered).toBe(true);
+  release();
+  await expect(page.getByRole('heading', { level: 2, name: 'Utilisateurs' })).toBeVisible();
+  await expect(frame).toHaveCount(0);
+});
+
 test('without mail, the administration manages people and groups, nothing of mailboxes', async ({ page }) => {
   const moi = new Mailbox(page, { username: 'moi', email: 'moi@amana.test', name: 'Moi' });
   await moi.open();
