@@ -26,7 +26,7 @@ use super::files::Picker;
 use super::hearing::Hearing;
 use super::i18n::{Lang, Texts};
 use super::icons::{Icon, Svg};
-use super::live::{self, Change};
+use super::live::{Change, Hub};
 use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
 use super::new_conversation::{BrowseChannels, ChannelDetails, CreateChannel, NewDirect, Starting};
@@ -69,7 +69,7 @@ struct Outgoing {
 }
 
 #[component]
-pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
+pub fn TimuView(chat: Shared, changes: Hub, on_session_over: EventHandler<()>) -> Element {
     let chat: Arc<_> = chat.0;
     let t = use_context::<Lang>().texts();
     let mut opened = use_signal(|| Load::<Opened>::Loading);
@@ -451,9 +451,9 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         Change::SessionOver => on_session_over.call(()),
     });
     use_hook({
-        let chat = chat.clone();
+        let changes = changes.clone();
         move || {
-            let mut changes = live::listen(chat);
+            let mut changes = changes.listen();
             spawn(async move {
                 while let Ok(change) = changes.recv().await {
                     on_change.call(change);

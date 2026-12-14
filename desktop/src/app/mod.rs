@@ -230,7 +230,7 @@ pub fn root() -> Element {
                                     Avatar { name: instance_name(&instance.origin), seed: instance.origin.clone(), size: 32 }
                                     // The instance shown counts its unread in its own list.
                                     if instance.origin != signed.origin {
-                                        InstanceBadge { chat: chat::Shared(instance.chat.clone()) }
+                                        InstanceBadge { chat: chat::Shared(instance.chat.clone()), changes: instance.changes.clone() }
                                     }
                                 }
                             }
@@ -265,6 +265,7 @@ pub fn root() -> Element {
                     TimuView {
                         key: "{signed.origin}",
                         chat: chat::Shared(signed.chat.clone()),
+                        changes: signed.changes.clone(),
                         on_session_over: {
                             let origin = signed.origin.clone();
                             move |()| leave.call((origin.clone(), Some(Failure::SessionOver)))
@@ -315,7 +316,7 @@ fn lang_tag(lang: Lang) -> &'static str {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use amana_desktop::ui::fonts;
     use amana_desktop::ui::headless::Headless;
@@ -1201,6 +1202,31 @@ mod tests {
         assert!(app.exists(".sign-in"));
         // Gone through all the same, it is not kept.
         assert!(fake.accepted().is_empty());
+    }
+
+    #[test]
+    fn hears_an_instance_once_for_all_its_listeners() {
+        let chat = Arc::new(FakeChat::default());
+        let hub = super::live::Hub::new(chat.clone());
+        let next = |changes: &mut futures_channel::mpsc::UnboundedReceiver<super::live::Change>| {
+            let start = Instant::now();
+            loop {
+                match changes.try_recv() {
+                    // What the fake tells while nothing happens.
+                    Ok(super::live::Change::Event(Event::Typing { .. })) => {}
+                    Ok(change) => return change,
+                    Err(_) if start.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(5)),
+                    Err(_) => panic!("nothing heard"),
+                }
+            }
+        };
+        let mut screen = hub.listen();
+        assert_eq!(next(&mut screen), super::live::Change::Event(Event::Resync), "the stream opened");
+        let mut badge = hub.listen();
+        assert_eq!(next(&mut badge), super::live::Change::Event(Event::Resync), "told nothing before");
+        chat.tell(Event::Read { conversation: None });
+        assert_eq!(next(&mut screen), super::live::Change::Event(Event::Read { conversation: None }));
+        assert_eq!(next(&mut badge), super::live::Change::Event(Event::Read { conversation: None }));
     }
 
     /// Signed in, Timu's conversations listed.

@@ -1,9 +1,9 @@
-//! Timu's changes, kept coming while the screen is open: the event stream,
+//! Timu's changes, kept coming while something listens: the event stream,
 //! opened again whenever it ends, and a slower reading again of what it
-//! might have missed. Both run on threads of their own; the screen awaits
-//! what they find.
+//! might have missed. Both run on threads of their own, once for an
+//! instance however many listen; each listener awaits what they find.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use amana_desktop::core::events::Event;
@@ -29,36 +29,110 @@ const FALLBACK: Duration = Duration::from_secs(60);
 /// The longest wait before opening the stream again after failures.
 const MOST_DELAY: Duration = Duration::from_secs(60);
 
-/// Starts hearing Timu's changes. The threads stop once the receiver is
-/// dropped, at their next change or tick.
-pub fn listen(chat: Arc<dyn Chat>) -> UnboundedReceiver<Change> {
-    let (sender, receiver) = unbounded();
-    let stream = sender.clone();
-    std::thread::spawn(move || keep_listening(chat.as_ref(), &stream));
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(FALLBACK);
-            if sender.unbounded_send(Change::Fallback).is_err() {
-                return;
-            }
+/// An instance's changes, heard once and told to each of its listeners:
+/// its screen, its badge in the rail, its notifications.
+#[derive(Clone)]
+pub struct Hub {
+    chat: Arc<dyn Chat>,
+    listeners: Arc<Mutex<Listeners>>,
+}
+
+#[derive(Default)]
+struct Listeners {
+    senders: Vec<UnboundedSender<Change>>,
+    /// Which hearing runs, if one does: threads of an earlier one stop.
+    running: Option<u64>,
+    runs: u64,
+}
+
+impl Hub {
+    pub fn new(chat: Arc<dyn Chat>) -> Self {
+        Self { chat, listeners: Arc::default() }
+    }
+
+    /// Starts hearing the instance's changes, if nothing does yet. A
+    /// listener coming once the stream is open hears a `Resync` first:
+    /// what changed before was never told to it. The threads stop once
+    /// every receiver is dropped, at their next change or tick.
+    pub fn listen(&self) -> UnboundedReceiver<Change> {
+        let (sender, receiver) = unbounded();
+        let mut listeners = self.listeners.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if listeners.running.is_some() {
+            let _ = sender.unbounded_send(Change::Event(Event::Resync));
+            listeners.senders.push(sender);
+            return receiver;
         }
-    });
-    receiver
+        listeners.senders.push(sender);
+        listeners.runs += 1;
+        let run = listeners.runs;
+        listeners.running = Some(run);
+        drop(listeners);
+        let (chat, stream, ticks) = (self.chat.clone(), self.listeners.clone(), self.listeners.clone());
+        std::thread::spawn(move || {
+            keep_listening(chat.as_ref(), &|change| tell(&stream, run, change), &|| heard(&stream, run));
+        });
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(FALLBACK);
+                if !tell(&ticks, run, Change::Fallback) {
+                    return;
+                }
+            }
+        });
+        receiver
+    }
+}
+
+impl PartialEq for Hub {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.listeners, &other.listeners)
+    }
+}
+
+/// Tells `change` to the listeners of `run`; false once that hearing is
+/// over: no one listens any more, or the session is over.
+fn tell(listeners: &Mutex<Listeners>, run: u64, change: Change) -> bool {
+    let mut listeners = listeners.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if listeners.running != Some(run) {
+        return false;
+    }
+    let over = change == Change::SessionOver;
+    listeners.senders.retain(|sender| sender.unbounded_send(change.clone()).is_ok());
+    if over || listeners.senders.is_empty() {
+        listeners.running = None;
+        return false;
+    }
+    true
+}
+
+/// Whether someone still listens to `run`.
+fn heard(listeners: &Mutex<Listeners>, run: u64) -> bool {
+    let mut listeners = listeners.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    listeners.senders.retain(|sender| !sender.is_closed());
+    if listeners.senders.is_empty() && listeners.running == Some(run) {
+        listeners.running = None;
+    }
+    listeners.running == Some(run)
 }
 
 /// Opens the stream again each time it ends: at once when the server ended
-/// it, later after each failure in a row.
-fn keep_listening(chat: &dyn Chat, sender: &UnboundedSender<Change>) {
+/// it, later after each failure in a row; while someone listens.
+fn keep_listening(chat: &dyn Chat, tell: &dyn Fn(Change) -> bool, heard: &dyn Fn() -> bool) {
     let mut failures = 0;
-    while !sender.is_closed() {
+    while heard() {
         let mut heard = false;
+        let mut listened = true;
         let ended = chat.listen(&mut |event| {
             heard = true;
-            sender.unbounded_send(Change::Event(event)).is_ok()
+            listened = tell(Change::Event(event));
+            listened
         });
+        if !listened {
+            return;
+        }
         match ended {
             Err(ChatFailure::SessionOver) => {
-                let _ = sender.unbounded_send(Change::SessionOver);
+                tell(Change::SessionOver);
                 return;
             }
             // Open, even for a while: the next try comes at once.

@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 use super::account::off_thread;
 use super::chat::{ChatFailure, Shared};
 use super::i18n::Lang;
-use super::live::{self, Change};
+use super::live::{Change, Hub};
 
 /// What waits: the conversations with unread messages, the mentions among them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub fn waiting(conversations: &[Conversation], unread: &[Unread]) -> Waiting {
 /// Over an instance's badge in the rail: its mentions, or a dot for unread
 /// messages; nothing when nothing waits.
 #[component]
-pub fn InstanceBadge(chat: Shared) -> Element {
+pub fn InstanceBadge(chat: Shared, changes: Hub) -> Element {
     let t = use_context::<Lang>().texts();
     let mut now = use_signal(Waiting::default);
     let read = use_callback({
@@ -48,9 +48,9 @@ pub fn InstanceBadge(chat: Shared) -> Element {
         }
     });
     use_hook({
-        let chat = chat.0.clone();
+        let changes = changes.clone();
         move || {
-            let mut changes = live::listen(chat);
+            let mut changes = changes.listen();
             spawn(async move {
                 while let Ok(change) = changes.recv().await {
                     match change {

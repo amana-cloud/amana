@@ -13,6 +13,7 @@ use amana_desktop::core::session::{Keyring, Session};
 
 use super::chat::{self, Chat};
 use super::i18n::{Lang, Texts};
+use super::live::Hub;
 
 /// Why the person is not signed in, as the sign-in screen tells them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,12 +81,14 @@ pub struct Signed {
     session: Option<Arc<Session>>,
     /// Timu, with this session.
     pub chat: Arc<dyn Chat>,
+    /// Its changes, heard once for whoever listens.
+    pub changes: Hub,
 }
 
 impl Signed {
     #[cfg(test)]
     pub fn without_session(origin: &str, chat: Arc<dyn Chat>) -> Self {
-        Self { origin: origin.to_owned(), session: None, chat }
+        Self { origin: origin.to_owned(), session: None, changes: Hub::new(chat.clone()), chat }
     }
 
     /// Keeps the session for the next launch.
@@ -261,8 +264,13 @@ impl Account for Live {
 impl Live {
     fn signed(&self, session: Session) -> Signed {
         let session = Arc::new(session);
-        let chat = Arc::new(chat::Live::new(session.clone()));
-        Signed { origin: session.instance().origin.clone(), session: Some(session), chat }
+        let chat: Arc<dyn Chat> = Arc::new(chat::Live::new(session.clone()));
+        Signed {
+            origin: session.instance().origin.clone(),
+            session: Some(session),
+            changes: Hub::new(chat.clone()),
+            chat,
+        }
     }
 }
 
