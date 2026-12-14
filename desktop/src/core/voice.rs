@@ -46,8 +46,10 @@ pub fn encode(samples: &[f32]) -> Result<Vec<u8>, opus::Error> {
     write(&mut writer, head(pre_skip), page, 0);
     write(&mut writer, tags(), page, 0);
 
-    // The last frame padded with silence; the last position says where the sound ends.
-    let frames = samples.len().div_ceil(FRAME).max(1);
+    // Enough frames for the sound to come out past the encoder's delay, the
+    // last padded with silence; each position counts the samples decoded so
+    // far, delay included, and the last says where the sound ends.
+    let frames = (samples.len() + usize::from(pre_skip)).div_ceil(FRAME).max(1);
     let mut packet = vec![0; 4000];
     for index in 0..frames {
         let start = index * FRAME;
@@ -55,7 +57,7 @@ pub fn encode(samples: &[f32]) -> Result<Vec<u8>, opus::Error> {
         frame.resize(FRAME, 0.0);
         let length = encoder.encode_float(&frame, &mut packet)?;
         let last = index + 1 == frames;
-        let position = u64::from(pre_skip) + if last { samples.len() } else { start + FRAME } as u64;
+        let position = if last { u64::from(pre_skip) + samples.len() as u64 } else { (start + FRAME) as u64 };
         let end = if last { PacketWriteEndInfo::EndStream } else { PacketWriteEndInfo::NormalPacket };
         write(&mut writer, packet[..length].to_vec(), end, position);
     }
@@ -141,6 +143,22 @@ mod tests {
         // 51 packets of 20 ms, the last ending where the sound does.
         assert_eq!(decoded, 51 * 960);
         assert_eq!(last, Some((u64::from(pre_skip) + samples.len() as u64, true)));
+    }
+
+    #[test]
+    fn keeps_the_end_of_a_recording_that_ends_on_a_frame() {
+        // 1.5 s: 75 frames exactly, the encoder's delay past them.
+        let samples = tone(1.5);
+        let mut reader = PacketReader::new(Cursor::new(encode(&samples).unwrap()));
+        let head = reader.read_packet_expected().unwrap();
+        let pre_skip = usize::from(u16::from_le_bytes([head.data[10], head.data[11]]));
+        reader.read_packet_expected().unwrap();
+        let mut decoder = Decoder::new(RATE, Channels::Mono).unwrap();
+        let mut decoded = 0;
+        while let Some(packet) = reader.read_packet().unwrap() {
+            decoded += decoder.decode_float(&packet.data, &mut vec![0.0; 5760], false).unwrap();
+        }
+        assert!(decoded >= pre_skip + samples.len(), "{decoded} samples for {} and {pre_skip}", samples.len());
     }
 
     #[test]
