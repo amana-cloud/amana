@@ -14,6 +14,7 @@ mod live;
 mod markup;
 mod microphone;
 mod new_conversation;
+mod presence;
 mod sign_in;
 mod thread;
 mod timu;
@@ -306,7 +307,7 @@ mod tests {
     use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
         Attachment, Conversation, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, Posting,
-        PublicChannel, Quote, Reaction, Unread, Visibility,
+        Presence, PublicChannel, Quote, Reaction, Status, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -377,6 +378,10 @@ mod tests {
         announcements: Mutex<bool>,
         /// The channels she left.
         left: Mutex<Vec<String>>,
+        /// Her status, whether she appears away, and how often she was said to be around.
+        status: Mutex<Option<Status>>,
+        away: Mutex<bool>,
+        seen: Mutex<u32>,
     }
 
     impl FakeChat {
@@ -614,6 +619,34 @@ mod tests {
         }
 
         /// Two: support, and compta, which fails to be joined.
+        /// Hugo around and on holiday, Inès away, Camille as she says.
+        fn presence(&self) -> Result<Vec<Presence>, ChatFailure> {
+            let holiday = Status { emoji: "🌴".into(), text: "En congé".into(), until_ms: None };
+            let away = *self.away.lock().unwrap();
+            Ok(vec![
+                Presence { subject: "u1".into(), active: !away, status: self.status.lock().unwrap().clone(), away },
+                Presence { subject: "u2".into(), active: true, status: Some(holiday), away: false },
+                Presence { subject: "u3".into(), active: false, status: None, away: false },
+            ])
+        }
+
+        fn seen(&self) -> Result<(), ChatFailure> {
+            *self.seen.lock().unwrap() += 1;
+            Ok(())
+        }
+
+        fn set_status(&self, status: Option<&Status>) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("status {status:?}"));
+            *self.status.lock().unwrap() = status.cloned();
+            Ok(())
+        }
+
+        fn set_away(&self, away: bool) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("away {away}"));
+            *self.away.lock().unwrap() = away;
+            Ok(())
+        }
+
         fn leave_channel(&self, channel: &str) -> Result<(), ChatFailure> {
             self.asked.lock().unwrap().push(format!("leave {channel}"));
             self.left.lock().unwrap().push(channel.into());
@@ -1114,7 +1147,8 @@ mod tests {
         assert_eq!(app.text(".first-title").unwrap(), "Hugo Bernard");
         assert_eq!(app.text(".first-note").unwrap(), "Écrivez le premier message.");
         assert_eq!(app.text(".content-title").unwrap(), "Hugo Bernard");
-        assert_eq!(app.text(".content-subtitle").unwrap(), "@hugo");
+        // His username, then his status.
+        assert!(app.text(".content-subtitle").unwrap().starts_with("@hugo"));
     }
 
     /// Signed in, the channel open on its newest messages.
@@ -2029,5 +2063,54 @@ mod tests {
         *fake.chat.admin.lock().unwrap() = true;
         let app = in_channel(&fake);
         assert!(app.exists(FIELD) && !app.exists(".closed"));
+    }
+
+    #[test]
+    fn shows_who_is_around_and_their_status() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        let dot = |id: &str| format!(r#"[data-conversation="{id}"] .presence-dot"#);
+        assert!(app.wait_until(|app| app.exists(&dot("b2"))), "read");
+        assert!(fake.chat.seen.lock().unwrap().to_owned() >= 1, "the person is said to be around");
+        assert_eq!(app.attr(&dot("b2"), "data-presence").unwrap().as_deref(), Some("active"));
+        assert_eq!(app.attr(&dot("b2"), "aria-label").unwrap().as_deref(), Some("Actif"));
+        assert_eq!(app.text(r#"[data-conversation="b2"] .status-emoji"#).unwrap(), "🌴");
+        assert_eq!(
+            app.attr(r#"[data-conversation="b2"] .status-emoji"#, "title").unwrap().as_deref(),
+            Some("En congé")
+        );
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".content-subtitle .status-words")));
+        assert_eq!(app.text(".content-subtitle .status-words").unwrap(), "En congé");
+        assert_eq!(app.text(".me-status").unwrap(), "Définir un statut");
+    }
+
+    #[test]
+    fn sets_the_person_s_status_and_appears_away() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="status"]"#).unwrap();
+        app.click(r#"[data-preset="En réunion"]"#).unwrap();
+        assert_eq!(app.attr(r#"[data-field="status-text"]"#, "value").unwrap().as_deref(), Some("En réunion"));
+        app.click(r#"[data-clear-after="Never"]"#).unwrap();
+        app.click(r#"[data-action="appear-away"]"#).unwrap();
+        app.click(r#"[data-action="save-status"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".status-dialog")), "closed once saved");
+        assert!(
+            fake.chat.asked().contains(
+                &r#"status Some(Status { emoji: "🗓\u{fe0f}", text: "En réunion", until_ms: None })"#.to_owned()
+            )
+        );
+        assert!(fake.chat.asked().contains(&"away true".to_owned()));
+        assert!(app.wait_until(|app| app.text(".me-status").unwrap() == "🗓️ En réunion"), "shown under her name");
+        assert!(
+            app.wait_until(|app| app.attr(".me .presence-dot", "data-presence").unwrap().as_deref() == Some("away"))
+        );
+
+        // Cleared.
+        app.click(r#"[data-action="status"]"#).unwrap();
+        app.click(r#"[data-action="clear-status"]"#).unwrap();
+        assert!(app.wait_until(|app| app.text(".me-status").unwrap() == "Définir un statut"));
+        assert!(fake.chat.asked().contains(&"status None".to_owned()));
     }
 }

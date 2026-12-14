@@ -167,6 +167,31 @@ pub struct Unread {
     pub mentions: u32,
 }
 
+/// What someone says they are up to: an emoji, words, until a time or not.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Status {
+    pub emoji: String,
+    pub text: String,
+    /// When it is cleared, in Unix milliseconds; never when none.
+    pub until_ms: Option<i64>,
+}
+
+/// The most characters a status's words hold.
+pub const MAX_STATUS: usize = 100;
+
+/// Whether someone is around, and their status.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Presence {
+    pub subject: String,
+    /// Using an app of Amana lately, and not choosing to appear away.
+    pub active: bool,
+    #[serde(default)]
+    pub status: Option<Status>,
+    /// They chose to appear away: told to them alone.
+    #[serde(default)]
+    pub away: bool,
+}
+
 /// A public channel the person can join.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct PublicChannel {
@@ -644,6 +669,29 @@ impl Timu {
         self.server.patch(&path, token, &Edit { body })
     }
 
+    /// Who is around among the person's colleagues, themselves included.
+    pub fn presence(&self, token: &str) -> Result<Vec<Presence>> {
+        self.server.get("/timu/presence", Some(token))
+    }
+
+    /// The person is using the app: active for the next minutes.
+    pub fn seen(&self, token: &str) -> Result<()> {
+        self.server.post_empty("/timu/presence", token, &serde_json::json!({}))
+    }
+
+    /// Sets the person's status, or clears it with none.
+    pub fn set_status(&self, token: &str, status: Option<&Status>) -> Result<()> {
+        match status {
+            Some(status) => self.server.put_empty("/timu/me/status", token, status),
+            None => self.server.delete("/timu/me/status", token),
+        }
+    }
+
+    /// The person appears away whatever their apps say, or no longer.
+    pub fn set_away(&self, token: &str, away: bool) -> Result<()> {
+        self.server.put_empty("/timu/me/away", token, &serde_json::json!({ "away": away }))
+    }
+
     /// Leaves a channel.
     pub fn leave(&self, token: &str, channel: &str) -> Result<()> {
         self.server.post_empty(
@@ -923,6 +971,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!((listed.posting, listed.description.as_str()), (super::Posting::Managers, "Les nouvelles"));
+    }
+
+    #[test]
+    fn reads_who_is_around_and_their_status() {
+        let json = r#"[{"subject": "u2", "active": true, "status": {"emoji": "🌴", "text": "En congé", "until_ms": null}},
+                       {"subject": "u1", "active": false, "away": true}]"#;
+        let presence: Vec<super::Presence> = serde_json::from_str(json).unwrap();
+        assert_eq!(presence[0].status.as_ref().map(|status| status.text.as_str()), Some("En congé"));
+        assert!(presence[1].away && !presence[1].active && presence[1].status.is_none());
+        let status = super::Status { emoji: "🏠".into(), text: "En télétravail".into(), until_ms: Some(1) };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            serde_json::json!({"emoji": "🏠", "text": "En télétravail", "until_ms": 1})
+        );
     }
 
     #[test]

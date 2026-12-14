@@ -9,8 +9,8 @@ use amana_desktop::core::events::{self, Event};
 use amana_desktop::core::http::{Error, Server};
 use amana_desktop::core::session::Session;
 use amana_desktop::core::timu::{
-    Attachment, Conversation, MAX_FILE_SIZE, Message, NewChannel, NewMessage, Page, People, PublicChannel, Settings,
-    Timu, Unread,
+    Attachment, Conversation, MAX_FILE_SIZE, Message, NewChannel, NewMessage, Page, People, Presence, PublicChannel,
+    Settings, Status, Timu, Unread,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -77,6 +77,14 @@ pub trait Chat: Send + Sync + 'static {
     fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
     /// Puts an emoji on a message for the person, or takes theirs off.
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure>;
+    /// Who is around, and their status.
+    fn presence(&self) -> Result<Vec<Presence>, ChatFailure>;
+    /// The person is using the app.
+    fn seen(&self) -> Result<(), ChatFailure>;
+    /// Sets the person's status, or clears it with none.
+    fn set_status(&self, status: Option<&Status>) -> Result<(), ChatFailure>;
+    /// The person appears away whatever their apps say, or no longer.
+    fn set_away(&self, away: bool) -> Result<(), ChatFailure>;
     /// Leaves a channel.
     fn leave_channel(&self, channel: &str) -> Result<(), ChatFailure>;
     /// Tells the conversation's members that the person is typing, or no longer.
@@ -186,6 +194,22 @@ impl Chat for Live {
 
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure> {
         self.session.call(|token| self.timu.react(token, conversation, message, emoji, active)).map_err(failed)
+    }
+
+    fn presence(&self) -> Result<Vec<Presence>, ChatFailure> {
+        self.session.call(|token| self.timu.presence(token)).map_err(failed)
+    }
+
+    fn seen(&self) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.seen(token)).map_err(failed)
+    }
+
+    fn set_status(&self, status: Option<&Status>) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.set_status(token, status)).map_err(failed)
+    }
+
+    fn set_away(&self, away: bool) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.set_away(token, away)).map_err(failed)
     }
 
     fn leave_channel(&self, channel: &str) -> Result<(), ChatFailure> {

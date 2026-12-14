@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use amana_desktop::core::events::Event;
 use amana_desktop::core::timu::{
-    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility,
+    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Presence, Unread, Visibility,
 };
 use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
@@ -27,6 +27,7 @@ use super::live::{self, Change};
 use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
 use super::new_conversation::{BrowseChannels, ChannelDetails, CreateChannel, NewDirect, Starting};
+use super::presence::{PresenceMap, StatusChange, StatusDialog, StatusEmoji, WithPresence};
 use super::thread::{Changes, Deleting, Editing, Messages};
 
 /// Something read from Timu, on its way or there.
@@ -154,6 +155,64 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // Who is around, read every minute, and when the person last touched the
+    // app: they are said to be around while they use it.
+    let mut presence = use_signal(HashMap::<String, Presence>::new);
+    use_context_provider(|| PresenceMap(presence));
+    let mut touched = use_signal(Instant::now);
+    let refresh_presence = use_callback({
+        let chat = chat.clone();
+        move |say_seen: bool| {
+            let chat = chat.clone();
+            spawn(async move {
+                let reading = chat.clone();
+                let read = off_thread(move || {
+                    if say_seen {
+                        let _ = reading.seen();
+                    }
+                    reading.presence()
+                })
+                .await;
+                match read {
+                    Ok(all) => presence.set(all.into_iter().map(|it| (it.subject.clone(), it)).collect()),
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {}
+                }
+            });
+        }
+    });
+    // The person's status, being set.
+    let mut status_open = use_signal(|| false);
+    let mut status_busy = use_signal(|| false);
+    let mut status_failed = use_signal(|| false);
+    let save_status = use_callback({
+        let chat = chat.clone();
+        move |change: StatusChange| {
+            status_busy.set(true);
+            status_failed.set(false);
+            let chat = chat.clone();
+            spawn(async move {
+                let saved = off_thread(move || {
+                    chat.set_status(change.status.as_ref())?;
+                    if let Some(away) = change.away {
+                        chat.set_away(away)?;
+                    }
+                    Ok::<(), ChatFailure>(())
+                })
+                .await;
+                status_busy.set(false);
+                match saved {
+                    Ok(()) => {
+                        status_open.set(false);
+                        refresh_presence.call(false);
+                    }
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => status_failed.set(true),
+                }
+            });
+        }
+    });
+
     let open = use_callback({
         let chat = chat.clone();
         move |()| {
@@ -165,6 +224,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         opened.set(Load::Ready(it));
                         refresh_unread.call(());
                         refresh_emoji.call(());
+                        refresh_presence.call(true);
                     }
                     Err(ChatFailure::SessionOver) => on_session_over.call(()),
                     Err(ChatFailure::Unavailable) => opened.set(Load::Failed),
@@ -374,6 +434,8 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             refresh_list.call(());
             refresh_unread.call(());
             refresh_emoji.call(());
+            // Around while touched in the last five minutes, as the web client says.
+            refresh_presence.call(touched.peek().elapsed() < IDLE);
         }
         Change::SessionOver => on_session_over.call(()),
     });
@@ -836,7 +898,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         ready.as_ref().and_then(|it| selected().and_then(|id| it.conversations.iter().find(|c| c.id == id).cloned()));
 
     rsx! {
-        aside { class: "sidebar",
+        aside {
+            class: "sidebar",
+            onmousedown: move |_| touched.set(Instant::now()),
+            onkeydown: move |_| touched.set(Instant::now()),
             // Timu's own mark, as in the web client: a landscape at sunrise.
             header { class: "cover",
                 div { class: "landscape", "aria-hidden": "true",
@@ -861,6 +926,24 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         }
                     },
                     Load::Ready(it) => rsx! {
+                        // The person, and their status: a click sets it.
+                        button {
+                            class: "me",
+                            "data-action": "status",
+                            onclick: move |_| {
+                                status_failed.set(false);
+                                status_open.set(true);
+                            },
+                            WithPresence { subject: it.me.clone(),
+                                Avatar { name: it.people.name(&it.me).to_owned(), seed: it.people.username(&it.me).to_owned(), size: 28 }
+                            }
+                            span { class: "me-text",
+                                strong { {it.people.name(&it.me).to_owned()} }
+                                small { class: "me-status",
+                                    {my_status(t, presence().get(&it.me))}
+                                }
+                            }
+                        }
                         if it.conversations.is_empty() {
                             p { class: "sidebar-note", {t.no_conversations} }
                         }
@@ -912,14 +995,23 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
         }
-        main { class: "content",
+        main {
+            class: "content",
+            onmousedown: move |_| touched.set(Instant::now()),
+            onkeydown: move |_| touched.set(Instant::now()),
             header { class: "content-header",
                 match (&ready, &current) {
                     (Some(it), Some(conversation)) => rsx! {
                         Badge { conversation: conversation.clone(), me: it.me.clone(), people: it.people.clone(), size: 32 }
                         div { class: "content-heading",
                             h1 { class: "content-title", {conversation.title(&it.me, &it.people)} }
-                            p { class: "content-subtitle", {subtitle(t, conversation, &it.me, &it.people)} }
+                            p { class: "content-subtitle",
+                                {subtitle(t, conversation, &it.me, &it.people)}
+                                if conversation.kind == Kind::Direct && !conversation.is_group() {
+                                    " "
+                                    StatusEmoji { subject: conversation.peer(&it.me).to_owned(), words: true }
+                                }
+                            }
                         }
                         if conversation.kind == Kind::Channel {
                             button {
@@ -1076,6 +1168,15 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
         }
+        if let (true, Some(it)) = (status_open(), &ready) {
+            StatusDialog {
+                current: presence().get(&it.me).cloned(),
+                failed: status_failed(),
+                busy: status_busy(),
+                on_save: move |change| save_status.call(change),
+                on_close: move |()| status_open.set(false),
+            }
+        }
         if let (true, Some(it), Some(channel)) = (details(), &ready, &current) {
             ChannelDetails {
                 chat: Shared(chat.clone()),
@@ -1125,6 +1226,17 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 },
             }
         }
+    }
+}
+
+/// Without a key or a click for this long, the person is no longer said to be around.
+const IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// What the person's row says under their name: their status, or how to set one.
+fn my_status(t: &Texts, presence: Option<&Presence>) -> String {
+    match presence.and_then(|it| it.status.as_ref()) {
+        Some(status) => format!("{} {}", status.emoji, status.text).trim().to_owned(),
+        None => t.set_status.to_owned(),
     }
 }
 
@@ -1249,9 +1361,14 @@ fn ConversationRow(
             } else if conversation.is_group() {
                 Group { conversation: conversation.clone(), size: 22 }
             } else {
-                Avatar { name: people.name(conversation.peer(&me)).to_owned(), seed: people.username(conversation.peer(&me)).to_owned(), size: 22 }
+                WithPresence { subject: conversation.peer(&me).to_owned(),
+                    Avatar { name: people.name(conversation.peer(&me)).to_owned(), seed: people.username(conversation.peer(&me)).to_owned(), size: 22 }
+                }
             }
             span { class: "conversation-name", {title} }
+            if conversation.name.is_none() && !conversation.is_group() {
+                StatusEmoji { subject: conversation.peer(&me).to_owned(), words: false }
+            }
             if let Some(counts) = &unread {
                 // Mentions first: they are what the person is waited for.
                 if counts.mentions > 0 {
