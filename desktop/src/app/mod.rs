@@ -8,6 +8,7 @@ mod chat;
 mod composer;
 mod dialog;
 mod emoji_picker;
+mod encryption;
 mod files;
 mod hearing;
 mod herald;
@@ -111,6 +112,8 @@ pub fn root() -> Element {
     let mut opening = use_signal(|| None::<Opening>);
     // The sign-in screen: with no server signed in to, or to add one.
     let mut signing = use_signal(|| None::<Signing>);
+    // The account's encryption identity, shown over the window.
+    let mut encrypting = use_signal(|| false);
 
     use_hook({
         let account = account.clone();
@@ -275,6 +278,16 @@ pub fn root() -> Element {
                                 },
                             }
                         }
+                        if signed.identity.is_some() {
+                            button {
+                                class: "rail-button",
+                                "data-action": "encryption",
+                                title: t.identity_heading,
+                                "aria-label": t.identity_heading,
+                                onclick: move |_| encrypting.set(true),
+                                Svg { icon: Icon::LockKeyhole }
+                            }
+                        }
                         {theme_button}
                         button {
                             class: "rail-button",
@@ -291,6 +304,14 @@ pub fn root() -> Element {
                                 }
                             },
                             Svg { icon: Icon::LogOut }
+                        }
+                    }
+                    if let Some(identity) = signed.identity.clone().filter(|_| encrypting()) {
+                        // Keyed by the account: another one shown, nothing typed for this one stays.
+                        encryption::EncryptionDialog {
+                            key: "{signed.origin}",
+                            identity,
+                            on_close: move |()| encrypting.set(false),
                         }
                     }
                     TimuView {

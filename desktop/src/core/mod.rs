@@ -7,6 +7,7 @@ pub mod device;
 pub mod emoji;
 pub mod events;
 pub mod http;
+pub mod identity;
 pub mod instance;
 pub mod markup;
 pub mod notifications;

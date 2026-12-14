@@ -179,6 +179,8 @@ The desktop app registers the computer as a device the same way, through the sam
 its secret in the system's secret store. Its SDK store is in SQLite, encrypted with a passphrase
 the secret store keeps beside the secret: there, unlike in a browser profile, the passphrase lives
 apart from what it protects.
+Its encryption identity is made, taken up with the recovery key or reset with the password as on
+the web, in the same secret storage format: either app reads what the other kept.
 
 The SDK's store is not encrypted with a passphrase: a passphrase would have to be kept in the
 same browser profile, where it protects nothing a script running on the origin cannot reach.
