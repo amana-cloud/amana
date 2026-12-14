@@ -11,6 +11,7 @@ pub mod identity;
 pub mod instance;
 pub mod markup;
 pub mod notifications;
+pub mod sealing;
 pub mod server;
 pub mod session;
 pub mod timu;
