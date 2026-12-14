@@ -12,3 +12,6 @@ playwright-report
 # Web app configuration: local copies of client/.env.example
 client/.env.development
 client/.env*.local
+
+# Local instances beside the stack (script/instance.sh)
+/.instances
