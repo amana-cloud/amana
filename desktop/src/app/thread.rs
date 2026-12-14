@@ -7,6 +7,7 @@ use amana_desktop::core::timu::{AROUND, Conversation, EVERYONE, Message, Part, P
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use dioxus::prelude::*;
 
+use super::attachments::MessageFiles;
 use super::avatar::Avatar;
 use super::composer::Quoted;
 use super::dialog::Dialog;
@@ -17,6 +18,10 @@ use super::markup::{Body, EmojiText};
 
 /// How long after a person's message the next one they send stays in its group.
 const GROUP_MS: i64 = 5 * 60_000;
+
+/// The list of messages, as mounted: what scrolls to the message a search opened.
+#[derive(Clone, Copy)]
+pub struct ThreadScroller(pub Signal<Option<std::rc::Rc<MountedData>>>);
 
 /// A message being changed in place: its text as written, and how saving it goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +147,8 @@ pub fn Messages(
     /// The message offered the quick reactions, and the one offered every emoji.
     picking: Option<String>,
     reacting: Option<String>,
+    /// The message a search opened, brought into view and marked.
+    target: Option<String>,
     changes: Changes,
     on_reply: EventHandler<Quoted>,
 ) -> Element {
@@ -164,6 +171,7 @@ pub fn Messages(
                     editing: editing.clone().filter(|it| it.id == message.id),
                     deleting: deleting.clone().filter(|it| it.id == message.id),
                     picking: picking.as_deref() == Some(message.id.as_str()),
+                    targeted: target.as_deref() == Some(message.id.as_str()),
                     changes,
                     on_reply,
                 }
@@ -203,12 +211,47 @@ fn MessageRow(
     deleting: Option<Deleting>,
     /// Offered the quick reactions.
     picking: bool,
+    /// The message a search opened.
+    targeted: bool,
     changes: Changes,
     on_reply: EventHandler<Quoted>,
 ) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
     let own = message.author_subject == me;
+    // Brought into view once found by a search.
+    let mut mounted = use_signal(|| None::<std::rc::Rc<MountedData>>);
+    let scroller = try_use_context::<ThreadScroller>();
+    use_effect(use_reactive!(|targeted| {
+        let (true, Some(row), Some(ThreadScroller(list))) = (targeted, mounted(), scroller) else { return };
+        let Some(list) = list() else { return };
+        spawn(async move {
+            // Blitz scrolls the window alone into view: the list of messages scrolls itself, the
+            // message a third down from its top.
+            // Measured once laid out: just mounted, it has no size yet.
+            let mut at = None;
+            for _ in 0..20 {
+                match row.get_client_rect().await {
+                    Ok(rect) if rect.size.height > 0.0 => {
+                        at = Some(rect);
+                        break;
+                    }
+                    Ok(_) => {
+                        super::account::off_thread(|| std::thread::sleep(std::time::Duration::from_millis(25))).await
+                    }
+                    Err(_) => return,
+                }
+            }
+            let (Some(at), Ok(view), Ok(scrolled)) = (at, list.get_client_rect().await, list.get_scroll_offset().await)
+            else {
+                return;
+            };
+            let y = scrolled.y + at.origin.y - view.origin.y - view.size.height / 3.0;
+            // The list is anchored at its bottom: above it, offsets are negative. Blitz keeps them in range.
+            let _ =
+                list.scroll(dioxus::html::geometry::PixelsVector2D::new(scrolled.x, y), ScrollBehavior::Instant).await;
+        });
+    }));
     let mine = |emoji: &str| message.reactions.iter().any(|it| it.emoji == emoji && it.subjects.contains(&me));
     let edited = message.edited_at_ms.filter(|_| !message.deleted).map(|ms| {
         let when = sent(ms, &zone).format(t.date_time_format).to_string();
@@ -226,8 +269,13 @@ fn MessageRow(
         });
     rsx! {
         li {
-            class: if row.grouped { "message-row" } else { "message-row first-of-group" },
+            class: match (row.grouped, targeted) {
+                (_, true) => "message-row first-of-group search-match",
+                (true, false) => "message-row",
+                (false, false) => "message-row first-of-group",
+            },
             "data-message": "{message.id}",
+            onmounted: move |event| mounted.set(Some(event.data())),
             if let Some(day) = row.day {
                 div { class: "day",
                     span { class: "day-label", {day_label(t, day, today)} }
@@ -386,19 +434,8 @@ fn MessageRow(
                             }
                         }
                     }
-                    // Named only for now: opening them comes later.
                     if !message.attachments.is_empty() {
-                        ul { class: "message-files", "aria-label": t.attachments,
-                            for file in message.attachments.iter() {
-                                li { key: "{file.id}", class: "file-card",
-                                    Svg { icon: Icon::FileText }
-                                    span { class: "file-text",
-                                        span { class: "file-name", {file.name.clone()} }
-                                        span { class: "file-detail", {(t.file_size)(file.size)} }
-                                    }
-                                }
-                            }
-                        }
+                        MessageFiles { conversation: conversation.id.clone(), files: message.attachments.clone() }
                     }
                     if !message.reactions.is_empty() {
                         div { class: "reactions",

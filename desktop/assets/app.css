@@ -80,6 +80,40 @@ body {
   border-radius: var(--borderRadius-medium);
 }
 
+/* What waits on an instance not shown, over its badge's corner. */
+.rail-instance {
+  position: relative;
+}
+
+.instance-badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid var(--sidebar-bgColor);
+  border-radius: var(--borderRadius-full);
+  /* Red, as mentions are in Slack's rail: the rail's green would hide it. */
+  background: var(--borderColor-danger-emphasis);
+  color: var(--fgColor-onEmphasis);
+  font-size: 11px;
+  font-weight: var(--base-text-weight-semibold);
+  line-height: 14px;
+  text-align: center;
+}
+
+.instance-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--sidebar-bgColor);
+  border-radius: 50%;
+  background: var(--sidebar-fgColor-active);
+}
+
 .rail-instance[aria-current="true"] {
   border-color: var(--sidebar-fgColor-active);
 }
@@ -429,6 +463,11 @@ body {
   /* In line with the messages' avatars. */
   padding: 0 var(--base-size-12) 0 calc(var(--base-size-20) + 10px);
   border-bottom: 1px solid var(--borderColor-default);
+  /* Over the messages scrolled under it: Blitz finds what is clicked among
+     them too, clipped as they are. */
+  position: relative;
+  z-index: 1;
+  background: var(--bgColor-default);
 }
 
 .content-heading {
@@ -835,6 +874,70 @@ body {
 .file-detail {
   display: block;
   font-size: var(--text-caption-size);
+}
+
+/* A voice message, played with a click. */
+.voice-player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  padding: var(--base-size-8) var(--base-size-12);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.voice-player .icon {
+  width: var(--base-size-20);
+  height: var(--base-size-20);
+  flex-shrink: 0;
+}
+
+.voice-player[data-state="playing"] {
+  border-color: var(--fgColor-accent);
+  background: var(--bgColor-accent-muted);
+}
+
+/* A file of a message opens with a click. */
+button.file-card {
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.file-card:hover {
+  border-color: var(--borderColor-emphasis);
+}
+
+.file-detail.failed {
+  color: var(--fgColor-danger);
+}
+
+.file-image {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-muted);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.file-image img {
+  display: block;
+  max-width: 360px;
+  max-height: 240px;
+}
+
+.file-placeholder {
+  display: block;
+  width: 240px;
+  height: 160px;
 }
 
 /* Reactions: one pill per emoji, the person's own in the accent colour. */
@@ -1459,6 +1562,285 @@ body {
 .restore-draft:disabled {
   color: var(--fgColor-disabled);
   cursor: default;
+}
+
+/* Who is around: a dot over an avatar's corner, green while they are. */
+.with-presence {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.presence-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bgColor-default);
+  border-radius: 50%;
+  background: var(--bgColor-default);
+  box-shadow: inset 0 0 0 1.5px var(--fgColor-muted);
+}
+
+.presence-dot.active {
+  background: #2f9e62;
+  box-shadow: none;
+}
+
+.status-emoji {
+  flex-shrink: 0;
+  margin-left: var(--base-size-6);
+}
+
+.status-glyph {
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+
+.status-words {
+  margin-left: var(--base-size-4);
+  color: var(--fgColor-muted);
+}
+
+/* Searching Timu: the button under the person, and the dialog's results. */
+.search-open {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  width: 100%;
+  height: 32px;
+  margin-bottom: var(--base-size-8);
+  padding: 0 var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-open .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.search-heading {
+  margin: var(--base-size-8) 0 0;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.search-result {
+  cursor: pointer;
+}
+
+.snippet {
+  color: var(--fgColor-default);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.snippet mark {
+  border-radius: 2px;
+  background: var(--bgColor-attention-muted);
+  color: inherit;
+}
+
+/* The message a search opened. */
+.search-match .message {
+  background: var(--bgColor-attention-muted);
+}
+
+/* The person, at the top of the sidebar: a click sets their status. */
+.me {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  width: 100%;
+  margin-bottom: var(--base-size-8);
+  padding: var(--base-size-6) var(--base-size-8);
+  border: none;
+  border-radius: var(--borderRadius-medium);
+  background: transparent;
+  color: var(--fgColor-default);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.me:hover {
+  background: var(--control-transparent-bgColor-hover);
+}
+
+.me-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.me-text strong {
+  font-size: 14px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.me-status {
+  overflow: hidden;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The status dialog. */
+.status-fields {
+  display: flex;
+  gap: var(--base-size-8);
+}
+
+.status-emoji-field,
+.status-text-field {
+  height: 38px;
+  padding: 0 var(--base-size-12);
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 14px;
+}
+
+.status-emoji-field {
+  width: 56px;
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  font-size: 18px;
+  text-align: center;
+}
+
+.status-text-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.status-preset {
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.status-preset-emoji {
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+
+.clear-after {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-6);
+}
+
+.chip-choice {
+  padding: var(--base-size-4) var(--base-size-12);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.chip-choice[aria-checked="true"] {
+  border-color: var(--fgColor-accent);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+}
+
+/* A switch, on when its mark is filled. */
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-12);
+  margin-top: var(--base-size-8);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fgColor-default);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toggle-mark {
+  flex-shrink: 0;
+  width: 32px;
+  height: 18px;
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-muted);
+  box-shadow: inset 0 0 0 1px var(--borderColor-emphasis);
+}
+
+.toggle[aria-checked="true"] .toggle-mark {
+  background: var(--button-primary-bgColor-rest);
+  box-shadow: none;
+}
+
+.toggle small {
+  color: var(--fgColor-muted);
+  font-size: 13px;
+}
+
+/* In place of the field, why the person cannot write here. */
+.closed {
+  flex-shrink: 0;
+  margin: 0 var(--base-size-16) var(--base-size-16);
+  padding: var(--base-size-12) var(--base-size-16);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.header-action {
+  margin-left: auto;
+}
+
+.channel-description {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: 14px;
+  white-space: pre-line;
+}
+
+.field-label .count {
+  color: var(--fgColor-muted);
+  font-weight: normal;
+}
+
+.badge {
+  padding: 2px var(--base-size-8);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+  font-size: 12px;
+}
+
+.members .dialog-row-text {
+  font-size: 14px;
+}
+
+/* Who is typing, over the field: a line kept even empty, so that nothing
+   moves when someone starts. */
+.typing {
+  flex-shrink: 0;
+  height: 18px;
+  margin: 0;
+  padding: 0 var(--base-size-16);
+  overflow: hidden;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 /* Writing to the conversation, under its thread. */

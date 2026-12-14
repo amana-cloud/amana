@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use super::http::{Error, Result, Server};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    #[default]
     Direct,
     Channel,
 }
@@ -25,7 +26,7 @@ pub enum Visibility {
     Private,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Conversation {
     pub id: String,
     pub kind: Kind,
@@ -38,6 +39,35 @@ pub struct Conversation {
     /// The person hears nothing of it: only what names them counts as unread.
     #[serde(default)]
     pub muted: bool,
+    /// What a channel is for.
+    #[serde(default)]
+    pub description: String,
+    /// Read only: an archived channel takes no message.
+    #[serde(default)]
+    pub archived: bool,
+    /// Those who manage a channel, among its members.
+    #[serde(default)]
+    pub managers: Vec<String>,
+    #[serde(default)]
+    pub posting: Posting,
+}
+
+/// Who writes in a channel: every member, or its managers alone, the others
+/// answering in threads.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Posting {
+    #[default]
+    Everyone,
+    Managers,
+}
+
+/// Why the person cannot write in a conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closed {
+    Archived,
+    /// Its managers alone post in it.
+    Announcements,
 }
 
 impl Conversation {
@@ -52,6 +82,16 @@ impl Conversation {
                 if others.is_empty() { people.name(me).to_owned() } else { others.join(", ") }
             }
         }
+    }
+
+    /// Why `me` cannot write in it, if they cannot; `admin` administers the
+    /// organization, and manages every channel.
+    pub fn closed(&self, me: &str, admin: bool) -> Option<Closed> {
+        if self.archived {
+            return Some(Closed::Archived);
+        }
+        let manages = admin || self.managers.iter().any(|manager| manager == me);
+        (self.posting == Posting::Managers && !manages).then_some(Closed::Announcements)
     }
 
     /// A direct conversation of more than two.
@@ -126,6 +166,56 @@ pub struct Unread {
     pub unread: u32,
     pub mentions: u32,
 }
+
+/// What someone says they are up to: an emoji, words, until a time or not.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Status {
+    pub emoji: String,
+    pub text: String,
+    /// When it is cleared, in Unix milliseconds; never when none.
+    pub until_ms: Option<i64>,
+}
+
+/// The most characters a status's words hold.
+pub const MAX_STATUS: usize = 100;
+
+/// Whether someone is around, and their status.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Presence {
+    pub subject: String,
+    /// Using an app of Amana lately, and not choosing to appear away.
+    pub active: bool,
+    #[serde(default)]
+    pub status: Option<Status>,
+    /// They chose to appear away: told to them alone.
+    #[serde(default)]
+    pub away: bool,
+}
+
+/// A message whose text holds what the person searched.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SearchHit {
+    pub id: String,
+    /// Of a reply: the message its thread answers.
+    pub parent_id: Option<String>,
+    pub author_subject: String,
+    pub created_at_ms: i64,
+    /// Its text around what was found.
+    pub snippet: String,
+    pub conversation: Option<FoundIn>,
+}
+
+/// The conversation of a search hit, as the search tells it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct FoundIn {
+    pub id: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// The most characters a search takes.
+pub const MAX_SEARCH: usize = 200;
 
 /// A public channel the person can join.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -604,6 +694,55 @@ impl Timu {
         self.server.patch(&path, token, &Edit { body })
     }
 
+    /// The newest messages of the person's conversations whose text holds
+    /// `query`, case ignored: 25 at most.
+    pub fn search(&self, token: &str, query: &str) -> Result<Vec<SearchHit>> {
+        let query: String = url::form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
+        self.server.get(&format!("/timu/search?q={query}"), Some(token))
+    }
+
+    /// Who is around among the person's colleagues, themselves included.
+    pub fn presence(&self, token: &str) -> Result<Vec<Presence>> {
+        self.server.get("/timu/presence", Some(token))
+    }
+
+    /// The person is using the app: active for the next minutes.
+    pub fn seen(&self, token: &str) -> Result<()> {
+        self.server.post_empty("/timu/presence", token, &serde_json::json!({}))
+    }
+
+    /// Sets the person's status, or clears it with none.
+    pub fn set_status(&self, token: &str, status: Option<&Status>) -> Result<()> {
+        match status {
+            Some(status) => self.server.put_empty("/timu/me/status", token, status),
+            None => self.server.delete("/timu/me/status", token),
+        }
+    }
+
+    /// The person appears away whatever their apps say, or no longer.
+    pub fn set_away(&self, token: &str, away: bool) -> Result<()> {
+        self.server.put_empty("/timu/me/away", token, &serde_json::json!({ "away": away }))
+    }
+
+    /// Leaves a channel.
+    pub fn leave(&self, token: &str, channel: &str) -> Result<()> {
+        self.server.post_empty(
+            &format!("/timu/conversations/{}/leave", segment(channel)?),
+            token,
+            &serde_json::json!({}),
+        )
+    }
+
+    /// Tells the conversation's members that the person is typing, or no longer.
+    pub fn typing(&self, token: &str, conversation: &str, active: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Typing {
+            active: bool,
+        }
+        let path = format!("/timu/conversations/{}/typing", segment(conversation)?);
+        self.server.post_empty(&path, token, &Typing { active })
+    }
+
     /// Puts `emoji` on a message for the person, or takes theirs off.
     pub fn react(&self, token: &str, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<()> {
         #[derive(Serialize)]
@@ -636,6 +775,12 @@ impl Timu {
         let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
         let path = format!("/timu/conversations/{}/attachments?name={name}", segment(conversation)?);
         self.server.post_bytes(&path, token, content_type, bytes)
+    }
+
+    /// A file of the conversation, as it was sent.
+    pub fn download(&self, token: &str, conversation: &str, attachment: &str) -> Result<Vec<u8>> {
+        let path = format!("/timu/conversations/{}/attachments/{}", segment(conversation)?, segment(attachment)?);
+        self.server.get_bytes(&path, token, MAX_FILE_SIZE).map(|(_, bytes)| bytes)
     }
 
     /// Everything up to `message` is read.
@@ -742,7 +887,7 @@ mod tests {
             name: name.map(Into::into),
             visibility: Visibility::Private,
             members: members.iter().map(|&member| member.into()).collect(),
-            muted: false,
+            ..Default::default()
         }
     }
 
@@ -845,6 +990,49 @@ mod tests {
             super::NewMessage { groups: vec!["g1".into()], broadcast: Some("here".into()), ..Default::default() };
         let sent = serde_json::to_value(&to_all).unwrap();
         assert_eq!((&sent["groups"], &sent["broadcast"]), (&serde_json::json!(["g1"]), &serde_json::json!("here")));
+    }
+
+    #[test]
+    fn closes_an_archived_channel_and_an_announcement_one_to_its_members() {
+        let mut channel = conversation(Kind::Channel, Some("annonces"), &["u1", "u2"]);
+        assert_eq!(channel.closed("u1", false), None);
+        channel.posting = super::Posting::Managers;
+        channel.managers = vec!["u2".into()];
+        assert_eq!(channel.closed("u1", false), Some(super::Closed::Announcements));
+        assert_eq!(channel.closed("u2", false), None, "its manager posts");
+        assert_eq!(channel.closed("u1", true), None, "an administrator manages it");
+        channel.archived = true;
+        assert_eq!(channel.closed("u2", true), Some(super::Closed::Archived));
+        let listed: super::Conversation = serde_json::from_str(
+            r#"{"id": "c1", "kind": "channel", "name": "annonces", "members": ["u1"], "description": "Les nouvelles",
+                "archived": false, "managers": ["u1"], "posting": "managers"}"#,
+        )
+        .unwrap();
+        assert_eq!((listed.posting, listed.description.as_str()), (super::Posting::Managers, "Les nouvelles"));
+    }
+
+    #[test]
+    fn reads_who_is_around_and_their_status() {
+        let json = r#"[{"subject": "u2", "active": true, "status": {"emoji": "🌴", "text": "En congé", "until_ms": null}},
+                       {"subject": "u1", "active": false, "away": true}]"#;
+        let presence: Vec<super::Presence> = serde_json::from_str(json).unwrap();
+        assert_eq!(presence[0].status.as_ref().map(|status| status.text.as_str()), Some("En congé"));
+        assert!(presence[1].away && !presence[1].active && presence[1].status.is_none());
+        let status = super::Status { emoji: "🏠".into(), text: "En télétravail".into(), until_ms: Some(1) };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            serde_json::json!({"emoji": "🏠", "text": "En télétravail", "until_ms": 1})
+        );
+    }
+
+    #[test]
+    fn reads_what_a_search_found() {
+        let json = r#"[{"id": "m1", "parent_id": null, "author_subject": "u2", "created_at_ms": 1,
+                        "snippet": "le devis signé", "conversation": {"id": "c1", "name": "produit",
+                        "owner_subject": "u2", "visibility": "public", "members": ["u1", "u2"]}}]"#;
+        let hits: Vec<super::SearchHit> = serde_json::from_str(json).unwrap();
+        assert_eq!(hits[0].snippet, "le devis signé");
+        assert_eq!(hits[0].conversation.as_ref().map(|c| c.id.as_str()), Some("c1"));
     }
 
     #[test]

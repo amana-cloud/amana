@@ -492,3 +492,89 @@ fn Colleagues(
         }
     }
 }
+
+/// A channel as its members see it: what it is for, who is in it and who
+/// manages it, and the way out of it.
+#[component]
+pub fn ChannelDetails(
+    chat: Shared,
+    channel: Conversation,
+    people: People,
+    on_left: EventHandler<String>,
+    on_close: EventHandler<()>,
+    on_session_over: EventHandler<()>,
+) -> Element {
+    let t = use_context::<Lang>().texts();
+    let mut leaving = use_signal(|| false);
+    let mut failed = use_signal(|| false);
+    let leave = {
+        let chat = chat.0.clone();
+        let id = channel.id.clone();
+        move |_| {
+            leaving.set(true);
+            failed.set(false);
+            let (chat, id) = (chat.clone(), id.clone());
+            spawn(async move {
+                let asked = id.clone();
+                match off_thread(move || chat.leave_channel(&asked)).await {
+                    Ok(()) => on_left.call(id),
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {
+                        leaving.set(false);
+                        failed.set(true);
+                    }
+                }
+            });
+        }
+    };
+    let mut members = channel.members.clone();
+    members.sort_by_key(|member| fold(people.name(member)));
+    rsx! {
+        Dialog { title: t.channel_details, class: "channel-details", on_close,
+            div { class: "dialog-body",
+                div { class: "dialog-row",
+                    span { class: "dialog-row-mark",
+                        Svg { icon: if channel.visibility == Visibility::Public { Icon::Hash } else { Icon::LockKeyhole } }
+                    }
+                    span { class: "dialog-row-text",
+                        strong { {channel.name.clone().unwrap_or_default()} }
+                        small { {(t.member_count)(channel.members.len())} }
+                    }
+                }
+                if channel.archived {
+                    p { class: "dialog-note", role: "status", {t.archived} }
+                }
+                if !channel.description.is_empty() {
+                    h3 { class: "field-label", {t.description} }
+                    p { class: "channel-description", {channel.description.clone()} }
+                }
+                h3 { class: "field-label", "{t.members} " span { class: "count", "{channel.members.len()}" } }
+                ul { class: "dialog-list members",
+                    for member in members {
+                        li { key: "{member}", class: "dialog-row", "data-member": "{member}",
+                            Avatar { name: people.name(&member).to_owned(), seed: people.username(&member).to_owned(), size: 28 }
+                            span { class: "dialog-row-text", {people.name(&member).to_owned()} }
+                            if channel.managers.contains(&member) {
+                                span { class: "badge", {t.manager} }
+                            }
+                        }
+                    }
+                }
+                if failed() {
+                    p { class: "dialog-error", role: "alert", {t.channel_failed} }
+                }
+            }
+            footer { class: "dialog-footer",
+                span { class: "grow" }
+                button {
+                    class: "small-button",
+                    "data-action": "leave",
+                    disabled: leaving(),
+                    onclick: leave,
+                    Svg { icon: Icon::LogOut }
+                    {t.leave_channel}
+                }
+            }
+        }
+    }
+}

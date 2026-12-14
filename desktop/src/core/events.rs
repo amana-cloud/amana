@@ -18,8 +18,9 @@ pub enum Event {
     /// The person read something on another device: a conversation, or
     /// their notifications.
     Read { conversation: Option<String> },
-    /// Someone started or stopped typing.
-    Typing { conversation: String, typer: String, active: bool },
+    /// Someone started or stopped typing, in the conversation or in the
+    /// thread of `parent`.
+    Typing { conversation: String, typer: String, active: bool, parent: Option<String> },
     /// Some events may have been missed: read everything again.
     Resync,
 }
@@ -49,7 +50,12 @@ impl Event {
             "conversation" => Self::Conversation { conversation: conversation? },
             "call" => Self::Call { conversation: conversation? },
             "read" => Self::Read { conversation },
-            "typing" => Self::Typing { conversation: conversation?, typer: data.typer?, active: data.active? },
+            "typing" => Self::Typing {
+                conversation: conversation?,
+                typer: data.typer?,
+                active: data.active?,
+                parent: data.parent_id,
+            },
             _ => return None,
         })
     }
@@ -129,7 +135,7 @@ mod tests {
                 Event::Conversation { conversation: id("c2") },
                 Event::Call { conversation: id("c2") },
                 Event::Read { conversation: None },
-                Event::Typing { conversation: id("c1"), typer: id("u2"), active: true },
+                Event::Typing { conversation: id("c1"), typer: id("u2"), active: true, parent: None },
                 Event::Resync,
             ]
         );

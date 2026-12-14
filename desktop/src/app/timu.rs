@@ -7,13 +7,17 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use amana_desktop::core::events::Event;
-use amana_desktop::core::timu::{Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility};
+use amana_desktop::core::timu::{
+    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Presence, SearchHit, Unread, Visibility,
+};
 use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
 
 use super::account::off_thread;
+use super::attachments::{Images, SessionOver};
 use super::avatar::{Avatar, Badge, Group, channel_icon};
 use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
 use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voice, sendable};
@@ -23,8 +27,10 @@ use super::icons::{Icon, Svg};
 use super::live::{self, Change};
 use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
-use super::new_conversation::{BrowseChannels, CreateChannel, NewDirect, Starting};
-use super::thread::{Changes, Deleting, Editing, Messages};
+use super::new_conversation::{BrowseChannels, ChannelDetails, CreateChannel, NewDirect, Starting};
+use super::presence::{PresenceMap, StatusChange, StatusDialog, StatusEmoji, WithPresence};
+use super::search::SearchDialog;
+use super::thread::{Changes, Deleting, Editing, Messages, ThreadScroller};
 
 /// Something read from Timu, on its way or there.
 #[derive(Clone, PartialEq)]
@@ -117,6 +123,13 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // The list of messages, to scroll to the message a search opened.
+    let mut scroller = use_signal(|| None::<Rc<MountedData>>);
+    use_context_provider(|| ThreadScroller(scroller));
+    // What the files of the messages below are read with, and their images read so far.
+    use_context_provider(|| Shared(chat.clone()));
+    use_context_provider(|| Images(Signal::new(HashMap::new())));
+    use_context_provider(|| SessionOver(on_session_over));
     // The organization's own emojis, each with its image once read, for
     // everything shown below.
     let mut emoji_images = use_signal(HashMap::<String, String>::new);
@@ -151,6 +164,64 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // Who is around, read every minute, and when the person last touched the
+    // app: they are said to be around while they use it.
+    let mut presence = use_signal(HashMap::<String, Presence>::new);
+    use_context_provider(|| PresenceMap(presence));
+    let mut touched = use_signal(Instant::now);
+    let refresh_presence = use_callback({
+        let chat = chat.clone();
+        move |say_seen: bool| {
+            let chat = chat.clone();
+            spawn(async move {
+                let reading = chat.clone();
+                let read = off_thread(move || {
+                    if say_seen {
+                        let _ = reading.seen();
+                    }
+                    reading.presence()
+                })
+                .await;
+                match read {
+                    Ok(all) => presence.set(all.into_iter().map(|it| (it.subject.clone(), it)).collect()),
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {}
+                }
+            });
+        }
+    });
+    // The person's status, being set.
+    let mut status_open = use_signal(|| false);
+    let mut status_busy = use_signal(|| false);
+    let mut status_failed = use_signal(|| false);
+    let save_status = use_callback({
+        let chat = chat.clone();
+        move |change: StatusChange| {
+            status_busy.set(true);
+            status_failed.set(false);
+            let chat = chat.clone();
+            spawn(async move {
+                let saved = off_thread(move || {
+                    chat.set_status(change.status.as_ref())?;
+                    if let Some(away) = change.away {
+                        chat.set_away(away)?;
+                    }
+                    Ok::<(), ChatFailure>(())
+                })
+                .await;
+                status_busy.set(false);
+                match saved {
+                    Ok(()) => {
+                        status_open.set(false);
+                        refresh_presence.call(false);
+                    }
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => status_failed.set(true),
+                }
+            });
+        }
+    });
+
     let open = use_callback({
         let chat = chat.clone();
         move |()| {
@@ -162,6 +233,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         opened.set(Load::Ready(it));
                         refresh_unread.call(());
                         refresh_emoji.call(());
+                        refresh_presence.call(true);
                     }
                     Err(ChatFailure::SessionOver) => on_session_over.call(()),
                     Err(ChatFailure::Unavailable) => opened.set(Load::Failed),
@@ -266,6 +338,74 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // Who is typing in each conversation, each with the mark of their latest
+    // signal: one not renewed within six seconds is no longer shown.
+    let mut typers = use_signal(HashMap::<String, HashMap<String, u64>>::new);
+    let mut marks = use_signal(|| 0_u64);
+    let heard_typing = use_callback(move |(conversation, typer, active): (String, String, bool)| {
+        if !active {
+            // Written only when it changes: what is shown is drawn again on each write.
+            if typers.peek().get(&conversation).is_some_and(|those| those.contains_key(&typer))
+                && let Some(those) = typers.write().get_mut(&conversation)
+            {
+                those.remove(&typer);
+            }
+            return;
+        }
+        let mark = marks() + 1;
+        marks.set(mark);
+        typers.write().entry(conversation.clone()).or_default().insert(typer.clone(), mark);
+        spawn(async move {
+            off_thread(|| std::thread::sleep(TYPING_SHOWN)).await;
+            if typers.peek().get(&conversation).is_some_and(|those| those.get(&typer) == Some(&mark))
+                && let Some(those) = typers.write().get_mut(&conversation)
+            {
+                those.remove(&typer);
+            }
+        });
+    });
+
+    // The person typing: told at most every 2.5 seconds, and no longer once
+    // they stop for 3.5 seconds, send, empty the field or leave.
+    let mut told_typing = use_signal(HashMap::<String, (Instant, u64)>::new);
+    let stop_typing = use_callback({
+        let chat = chat.clone();
+        move |conversation: String| {
+            if told_typing.write().remove(&conversation).is_none() {
+                return;
+            }
+            let chat = chat.clone();
+            spawn(async move {
+                let _ = off_thread(move || chat.typing(&conversation, false)).await;
+            });
+        }
+    });
+    let typing = use_callback({
+        let chat = chat.clone();
+        move |(conversation, text): (String, String)| {
+            if text.trim().is_empty() {
+                return stop_typing.call(conversation);
+            }
+            let mark = marks() + 1;
+            marks.set(mark);
+            let renew = told_typing.peek().get(&conversation).is_none_or(|(at, _)| at.elapsed() >= TYPING_RENEWED);
+            let at = if renew { Instant::now() } else { told_typing.peek()[&conversation].0 };
+            told_typing.write().insert(conversation.clone(), (at, mark));
+            if renew {
+                let (chat, asked) = (chat.clone(), conversation.clone());
+                spawn(async move {
+                    let _ = off_thread(move || chat.typing(&asked, true)).await;
+                });
+            }
+            spawn(async move {
+                off_thread(|| std::thread::sleep(TYPING_IDLE)).await;
+                if told_typing.peek().get(&conversation).is_some_and(|(_, latest)| *latest == mark) {
+                    stop_typing.call(conversation);
+                }
+            });
+        }
+    });
+
     // What changed in Timu makes stale what shows it: read again.
     let on_change = use_callback(move |change: Change| match change {
         Change::Event(Event::Message { conversation, .. }) => {
@@ -288,11 +428,23 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 refresh_thread.call(conversation);
             }
         }
+        // In the conversation, not in a thread, and someone else.
+        Change::Event(Event::Typing { conversation, typer, active, parent: None }) => {
+            let me = match &*opened.peek() {
+                Load::Ready(it) => it.me.clone(),
+                _ => return,
+            };
+            if typer != me {
+                heard_typing.call((conversation, typer, active));
+            }
+        }
         Change::Event(Event::Call { .. } | Event::Typing { .. }) => {}
         Change::Fallback => {
             refresh_list.call(());
             refresh_unread.call(());
             refresh_emoji.call(());
+            // Around while touched in the last five minutes, as the web client says.
+            refresh_presence.call(touched.peek().elapsed() < IDLE);
         }
         Change::SessionOver => on_session_over.call(()),
     });
@@ -433,6 +585,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
 
     // Sends what is written in the conversation, with its quote and the files Timu took.
     let send_now = use_callback(move |conversation: String| {
+        stop_typing.call(conversation.clone());
         let Load::Ready(it) = opened() else { return };
         let Some(open) = it.conversations.iter().find(|c| c.id == conversation).cloned() else {
             return;
@@ -719,10 +872,21 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }),
     };
 
-    // The dialog starting a conversation, if one is open.
+    // The search dialog, and the message a search opened, to show: its
+    // conversation, and how many older pages were read to find it.
+    let mut searching = use_signal(|| false);
+    let mut target = use_signal(|| None::<(String, String)>);
+    let mut target_pages = use_signal(|| 0_u32);
+    // The dialog starting a conversation, if one is open, and the open
+    // channel's details.
     let mut starting = use_signal(|| None::<Starting>);
+    let mut details = use_signal(|| false);
 
     let choose = use_callback(move |conversation: String| {
+        if target.peek().as_ref().is_some_and(|(open, _)| *open != conversation) {
+            target.set(None);
+        }
+        details.set(false);
         editing.set(None);
         deleting.set(None);
         picking.set(None);
@@ -743,6 +907,46 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         choose.call(conversation.id);
     });
 
+    // A message a search found, not among those shown: older ones read until it is, twenty pages at most.
+    use_effect(move || {
+        let Some((conversation, message)) = target() else { return };
+        let Load::Ready(shown) = thread() else { return };
+        if shown.conversation != conversation || shown.messages.iter().any(|it| it.id == message) {
+            return;
+        }
+        let pages = *target_pages.peek();
+        if shown.older && !shown.loading_older && !shown.older_failed && pages < 20 {
+            target_pages.set(pages + 1);
+            read.call((conversation, true));
+        }
+    });
+
+    // Writes to a colleague found by the search: their conversation, opened or found again.
+    let write_to = use_callback({
+        let chat = chat.clone();
+        move |subject: String| {
+            searching.set(false);
+            let chat = chat.clone();
+            spawn(async move {
+                match off_thread(move || chat.open_direct(&[subject])).await {
+                    Ok(conversation) => started.call(conversation),
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {}
+                }
+            });
+        }
+    });
+
+    // Opens where a message the search found is: its thread's first message for a reply.
+    let open_hit = use_callback(move |hit: SearchHit| {
+        searching.set(false);
+        let Some(found_in) = hit.conversation else { return };
+        let message = hit.parent_id.unwrap_or(hit.id);
+        target_pages.set(0);
+        target.set(Some((found_in.id.clone(), message)));
+        choose.call(found_in.id);
+    });
+
     let ready = match opened() {
         Load::Ready(it) => Some(it),
         _ => None,
@@ -751,7 +955,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         ready.as_ref().and_then(|it| selected().and_then(|id| it.conversations.iter().find(|c| c.id == id).cloned()));
 
     rsx! {
-        aside { class: "sidebar",
+        aside {
+            class: "sidebar",
+            onmousedown: move |_| touched.set(Instant::now()),
+            onkeydown: move |_| touched.set(Instant::now()),
             // Timu's own mark, as in the web client: a landscape at sunrise.
             header { class: "cover",
                 div { class: "landscape", "aria-hidden": "true",
@@ -776,6 +983,31 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         }
                     },
                     Load::Ready(it) => rsx! {
+                        // The person, and their status: a click sets it.
+                        button {
+                            class: "me",
+                            "data-action": "status",
+                            onclick: move |_| {
+                                status_failed.set(false);
+                                status_open.set(true);
+                            },
+                            WithPresence { subject: it.me.clone(),
+                                Avatar { name: it.people.name(&it.me).to_owned(), seed: it.people.username(&it.me).to_owned(), size: 28 }
+                            }
+                            span { class: "me-text",
+                                strong { {it.people.name(&it.me).to_owned()} }
+                                small { class: "me-status",
+                                    {my_status(t, presence().get(&it.me))}
+                                }
+                            }
+                        }
+                        button {
+                            class: "search-open",
+                            "data-action": "search",
+                            onclick: move |_| searching.set(true),
+                            Svg { icon: Icon::Search }
+                            span { {t.search_hint} }
+                        }
                         if it.conversations.is_empty() {
                             p { class: "sidebar-note", {t.no_conversations} }
                         }
@@ -827,14 +1059,33 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
         }
-        main { class: "content",
+        main {
+            class: "content",
+            onmousedown: move |_| touched.set(Instant::now()),
+            onkeydown: move |_| touched.set(Instant::now()),
             header { class: "content-header",
                 match (&ready, &current) {
                     (Some(it), Some(conversation)) => rsx! {
                         Badge { conversation: conversation.clone(), me: it.me.clone(), people: it.people.clone(), size: 32 }
                         div { class: "content-heading",
                             h1 { class: "content-title", {conversation.title(&it.me, &it.people)} }
-                            p { class: "content-subtitle", {subtitle(t, conversation, &it.me, &it.people)} }
+                            p { class: "content-subtitle",
+                                {subtitle(t, conversation, &it.me, &it.people)}
+                                if conversation.kind == Kind::Direct && !conversation.is_group() {
+                                    " "
+                                    StatusEmoji { subject: conversation.peer(&it.me).to_owned(), words: true }
+                                }
+                            }
+                        }
+                        if conversation.kind == Kind::Channel {
+                            button {
+                                class: "icon-action header-action",
+                                "data-action": "channel-details",
+                                title: t.channel_details,
+                                "aria-label": t.channel_details,
+                                onclick: move |_| details.set(true),
+                                Svg { icon: Icon::Settings }
+                            }
                         }
                     },
                     _ => rsx! {
@@ -843,7 +1094,9 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
             // Anchored at the bottom, as a chat is read: its newest messages show first.
-            div { class: if selected().is_some() && matches!(thread(), Load::Ready(_)) { "content-body thread" } else { "content-body" },
+            div {
+                class: if selected().is_some() && matches!(thread(), Load::Ready(_)) { "content-body thread" } else { "content-body" },
+                onmounted: move |event| scroller.set(Some(event.data())),
                 div { class: "thread-inner",
                 match (selected(), thread(), &ready, &current) {
                     (None, _, _, _) | (_, _, None, _) | (_, _, _, None) => rsx! {
@@ -894,6 +1147,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             deleting: deleting(),
                             picking: picking(),
                             reacting: reacting(),
+                            target: target().filter(|(id, _)| *id == shown.conversation).map(|(_, message)| message),
                             changes,
                             on_reply: {
                                 let conversation = shown.conversation.clone();
@@ -913,13 +1167,26 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
             if let (Some(it), Some(conversation)) = (&ready, &current) {
+                p { class: "typing", role: "status",
+                    {typing_line(t, typers().get(&conversation.id), &it.people)}
+                }
+            }
+            if let Some(closed) = ready.as_ref().zip(current.as_ref()).and_then(|(it, c)| c.closed(&it.me, it.admin)) {
+                p { class: "closed", role: "status",
+                    match closed {
+                        Closed::Archived => t.archived,
+                        Closed::Announcements => t.announcements,
+                    }
+                }
+            } else if let (Some(it), Some(conversation)) = (&ready, &current) {
                 Composer {
                     key: "{conversation.id}",
                     draft: drafts().get(&conversation.id).cloned().unwrap_or_default(),
                     placeholder: placeholder(t, conversation, &it.me, &it.people),
                     on_input: {
                         let id = conversation.id.clone();
-                        move |text| {
+                        move |text: String| {
+                            typing.call((id.clone(), text.clone()));
                             drafts.write().insert(id.clone(), text);
                         }
                     },
@@ -968,6 +1235,43 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
         }
+        if let (true, Some(it)) = (searching(), &ready) {
+            SearchDialog {
+                chat: Shared(chat.clone()),
+                me: it.me.clone(),
+                people: it.people.clone(),
+                conversations: it.conversations.clone(),
+                on_person: move |subject| write_to.call(subject),
+                on_hit: move |hit| open_hit.call(hit),
+                on_close: move |()| searching.set(false),
+                on_session_over,
+            }
+        }
+        if let (true, Some(it)) = (status_open(), &ready) {
+            StatusDialog {
+                current: presence().get(&it.me).cloned(),
+                failed: status_failed(),
+                busy: status_busy(),
+                on_save: move |change| save_status.call(change),
+                on_close: move |()| status_open.set(false),
+            }
+        }
+        if let (true, Some(it), Some(channel)) = (details(), &ready, &current) {
+            ChannelDetails {
+                chat: Shared(chat.clone()),
+                channel: channel.clone(),
+                people: it.people.clone(),
+                on_left: move |id: String| {
+                    details.set(false);
+                    selected.set(None);
+                    if let Load::Ready(it) = &mut *opened.write() {
+                        it.conversations.retain(|c| c.id != id);
+                    }
+                },
+                on_close: move |()| details.set(false),
+                on_session_over,
+            }
+        }
         if let (Some(start), Some(it)) = (starting(), &ready) {
             match start {
                 Starting::Browse => rsx! {
@@ -1002,6 +1306,33 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             }
         }
     }
+}
+
+/// Without a key or a click for this long, the person is no longer said to be around.
+const IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// What the person's row says under their name: their status, or how to set one.
+fn my_status(t: &Texts, presence: Option<&Presence>) -> String {
+    match presence.and_then(|it| it.status.as_ref()) {
+        Some(status) => format!("{} {}", status.emoji, status.text).trim().to_owned(),
+        None => t.set_status.to_owned(),
+    }
+}
+
+/// How long someone shows as typing after their latest signal.
+const TYPING_SHOWN: Duration = Duration::from_secs(6);
+/// How often the person tells they are still typing.
+const TYPING_RENEWED: Duration = Duration::from_millis(2500);
+/// How long without a key before they are no longer typing.
+const TYPING_IDLE: Duration = Duration::from_millis(3500);
+
+/// Who is typing, by name, and that they are; nothing when nobody is.
+fn typing_line(t: &Texts, typers: Option<&HashMap<String, u64>>, people: &People) -> String {
+    let Some(typers) = typers.filter(|typers| !typers.is_empty()) else { return String::new() };
+    let mut names: Vec<&str> = typers.keys().map(|subject| people.name(subject)).collect();
+    names.sort_unstable();
+    let doing = if names.len() == 1 { t.typing_one } else { t.typing_many };
+    format!("{} {doing}", names.join(", "))
 }
 
 /// The person's messages on their way to Timu, under the thread; one that did
@@ -1109,9 +1440,14 @@ fn ConversationRow(
             } else if conversation.is_group() {
                 Group { conversation: conversation.clone(), size: 22 }
             } else {
-                Avatar { name: people.name(conversation.peer(&me)).to_owned(), seed: people.username(conversation.peer(&me)).to_owned(), size: 22 }
+                WithPresence { subject: conversation.peer(&me).to_owned(),
+                    Avatar { name: people.name(conversation.peer(&me)).to_owned(), seed: people.username(conversation.peer(&me)).to_owned(), size: 22 }
+                }
             }
             span { class: "conversation-name", {title} }
+            if conversation.name.is_none() && !conversation.is_group() {
+                StatusEmoji { subject: conversation.peer(&me).to_owned(), words: false }
+            }
             if let Some(counts) = &unread {
                 // Mentions first: they are what the person is waited for.
                 if counts.mentions > 0 {
@@ -1242,7 +1578,7 @@ mod tests {
             name: Some("produit".into()),
             visibility: Visibility::Public,
             members: vec![],
-            muted: false,
+            ..Default::default()
         };
         let counts = |unread, mentions| vec![Unread { conversation_id: "c1".into(), unread, mentions }];
         assert_eq!(shown_unread(&counts(3, 0), &conversation, None).map(|u| u.unread), Some(3));

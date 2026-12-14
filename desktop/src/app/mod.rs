@@ -2,6 +2,7 @@
 //! chat, for now the only app.
 
 mod account;
+mod attachments;
 mod avatar;
 mod chat;
 mod composer;
@@ -10,11 +11,15 @@ mod emoji_picker;
 mod files;
 pub mod i18n;
 mod icons;
+mod instance_badge;
 mod live;
 mod markup;
 mod microphone;
 mod new_conversation;
+mod presence;
+mod search;
 mod sign_in;
+mod speaker;
 mod thread;
 mod timu;
 
@@ -26,11 +31,13 @@ use dioxus::prelude::*;
 pub use account::{Account, Live, Offline};
 use account::{Failure, Signed, off_thread};
 use avatar::Avatar;
-pub use files::{Picker, SystemPicker};
+pub use files::{Opener, Picker, SystemOpener, SystemPicker};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
+use instance_badge::InstanceBadge;
 pub use microphone::{Microphone, SystemMicrophone};
 use sign_in::SignIn;
+pub use speaker::{Speaker, SystemSpeaker};
 use timu::TimuView;
 
 /// How the app opens.
@@ -62,6 +69,16 @@ pub fn root() -> Element {
     use_hook(|| {
         let picker = try_consume_context::<Arc<dyn Picker>>().unwrap_or_else(|| Arc::new(SystemPicker));
         provide_context(picker)
+    });
+    // And keep and open the files received with the opener in the context, the system's by default.
+    use_hook(|| {
+        let opener = try_consume_context::<Arc<dyn Opener>>().unwrap_or_else(|| Arc::new(SystemOpener));
+        provide_context(opener)
+    });
+    // And play voice messages on the speaker in the context, the system's by default.
+    use_hook(|| {
+        let speaker = try_consume_context::<Arc<dyn Speaker>>().unwrap_or_else(|| Arc::new(SystemSpeaker));
+        provide_context(speaker)
     });
     // And record with the microphone in the context, the system's by default.
     use_hook(|| {
@@ -210,6 +227,10 @@ pub fn root() -> Element {
                                         move |_| go_to.call(origin.clone())
                                     },
                                     Avatar { name: instance_name(&instance.origin), seed: instance.origin.clone(), size: 32 }
+                                    // The instance shown counts its unread in its own list.
+                                    if instance.origin != signed.origin {
+                                        InstanceBadge { chat: chat::Shared(instance.chat.clone()) }
+                                    }
                                 }
                             }
                             button {
@@ -305,13 +326,14 @@ mod tests {
 
     use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, PublicChannel,
-        Quote, Reaction, Unread, Visibility,
+        Attachment, Conversation, FoundIn, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, Posting,
+        Presence, PublicChannel, Quote, Reaction, SearchHit, Status, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
-    use super::files::Picker;
+    use super::files::{Opener, Picker};
     use super::microphone::{Microphone, Recording};
+    use super::speaker::{Playing, Speaker};
 
     use super::account::{Account, Failure, Found, Signed};
     use super::chat::{Chat, ChatFailure, Opened};
@@ -370,6 +392,17 @@ mod tests {
         reacted: Mutex<Vec<(String, String)>>,
         /// The conversations she joined, created or opened since.
         started: Mutex<Vec<Conversation>>,
+        /// Her signals that she is typing, or no longer.
+        typed: Mutex<Vec<String>>,
+        /// #produit is archived, or an announcement channel that Hugo manages.
+        archived: Mutex<bool>,
+        announcements: Mutex<bool>,
+        /// The channels she left.
+        left: Mutex<Vec<String>>,
+        /// Her status, whether she appears away, and how often she was said to be around.
+        status: Mutex<Option<Status>>,
+        away: Mutex<bool>,
+        seen: Mutex<u32>,
     }
 
     impl FakeChat {
@@ -399,7 +432,7 @@ mod tests {
                 name: name.map(Into::into),
                 visibility: if name.is_some() { Visibility::Public } else { Visibility::Private },
                 members: members.iter().map(|&member| member.into()).collect(),
-                muted: false,
+                ..Default::default()
             };
             let mut all = vec![
                 conversation("a1", Kind::Channel, Some("produit"), &["u1", "u2"]),
@@ -410,6 +443,14 @@ mod tests {
                 all.push(conversation("d4", Kind::Channel, Some("design"), &["u1", "u3"]));
             }
             all.extend(self.started.lock().unwrap().iter().cloned());
+            all[0].description = "Le produit, ses versions et ses clients".into();
+            all[0].managers = vec!["u2".into()];
+            all[0].archived = *self.archived.lock().unwrap();
+            if *self.announcements.lock().unwrap() {
+                all[0].posting = Posting::Managers;
+            }
+            let left = self.left.lock().unwrap();
+            all.retain(|conversation| !left.contains(&conversation.id));
             all
         }
     }
@@ -459,7 +500,7 @@ mod tests {
         /// typing that is not shown, as the server pings a quiet stream, so
         /// that the stream ends once the screen is gone.
         fn listen(&self, on_event: &mut dyn FnMut(Event) -> bool) -> Result<(), ChatFailure> {
-            let quiet = || Event::Typing { conversation: "a1".into(), typer: "u2".into(), active: false };
+            let quiet = || Event::Typing { conversation: "z9".into(), typer: "u2".into(), active: false, parent: None };
             let mut next = Event::Resync;
             while on_event(next) {
                 let told = self.events.lock().unwrap().pop_front();
@@ -599,6 +640,62 @@ mod tests {
         }
 
         /// Two: support, and compta, which fails to be joined.
+        /// In #produit, the messages whose number starts with what is searched, newest first.
+        fn search(&self, query: &str) -> Result<Vec<SearchHit>, ChatFailure> {
+            let query = query.to_lowercase();
+            Ok((1..=60)
+                .rev()
+                .filter(|n| format!("message {n}").starts_with(&query))
+                .map(|n| SearchHit {
+                    id: format!("m{n}"),
+                    parent_id: None,
+                    author_subject: if n % 2 == 0 { "u1".into() } else { "u2".into() },
+                    created_at_ms: NOON + n * MINUTE,
+                    snippet: format!("Message {n}"),
+                    conversation: Some(FoundIn { id: "a1".into(), name: Some("produit".into()), members: vec![] }),
+                })
+                .collect())
+        }
+
+        /// Hugo around and on holiday, Inès away, Camille as she says.
+        fn presence(&self) -> Result<Vec<Presence>, ChatFailure> {
+            let holiday = Status { emoji: "🌴".into(), text: "En congé".into(), until_ms: None };
+            let away = *self.away.lock().unwrap();
+            Ok(vec![
+                Presence { subject: "u1".into(), active: !away, status: self.status.lock().unwrap().clone(), away },
+                Presence { subject: "u2".into(), active: true, status: Some(holiday), away: false },
+                Presence { subject: "u3".into(), active: false, status: None, away: false },
+            ])
+        }
+
+        fn seen(&self) -> Result<(), ChatFailure> {
+            *self.seen.lock().unwrap() += 1;
+            Ok(())
+        }
+
+        fn set_status(&self, status: Option<&Status>) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("status {status:?}"));
+            *self.status.lock().unwrap() = status.cloned();
+            Ok(())
+        }
+
+        fn set_away(&self, away: bool) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("away {away}"));
+            *self.away.lock().unwrap() = away;
+            Ok(())
+        }
+
+        fn leave_channel(&self, channel: &str) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("leave {channel}"));
+            self.left.lock().unwrap().push(channel.into());
+            Ok(())
+        }
+
+        fn typing(&self, conversation: &str, active: bool) -> Result<(), ChatFailure> {
+            self.typed.lock().unwrap().push(format!("{conversation} {active}"));
+            Ok(())
+        }
+
         fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure> {
             let channel = |id: &str, name: &str, description: &str| PublicChannel {
                 id: id.into(),
@@ -619,7 +716,7 @@ mod tests {
                 name: Some("support".into()),
                 visibility: Visibility::Public,
                 members: vec!["u1".into(), "u3".into()],
-                muted: false,
+                ..Default::default()
             };
             self.started.lock().unwrap().push(joined.clone());
             Ok(joined)
@@ -636,7 +733,7 @@ mod tests {
                 name: Some(name.trim().into()),
                 visibility: *visibility,
                 members: all,
-                muted: false,
+                ..Default::default()
             };
             self.started.lock().unwrap().push(created.clone());
             Ok(created)
@@ -656,7 +753,7 @@ mod tests {
                 name: None,
                 visibility: Visibility::Private,
                 members: all,
-                muted: false,
+                ..Default::default()
             };
             self.started.lock().unwrap().push(opened.clone());
             Ok(opened)
@@ -669,6 +766,22 @@ mod tests {
             }
             self.deleted.lock().unwrap().push(message.into());
             Ok(())
+        }
+
+        /// `broken` does not come; an image is :shipit:'s, any other file a few bytes.
+        fn download(&self, conversation: &str, attachment: &str) -> Result<Vec<u8>, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("download {conversation} {attachment}"));
+            match attachment {
+                "broken" => Err(ChatFailure::Unavailable),
+                // A fifth of a second of a tone, as the desktop records it.
+                "voice1" => Ok(amana_desktop::core::voice::encode(&[0.25; 9600]).unwrap()),
+                "img1" => {
+                    use base64::Engine;
+                    let png = SHIPIT.split_once(',').unwrap().1;
+                    Ok(base64::engine::general_purpose::STANDARD.decode(png).unwrap())
+                }
+                _ => Ok(b"%PDF".to_vec()),
+            }
         }
 
         /// Takes any file but `gros.bin`, too big, and `virus.exe`, infected.
@@ -703,6 +816,55 @@ mod tests {
         }
     }
 
+    /// The downloads folder and the system's apps, as told: the files kept, and those opened.
+    #[derive(Default)]
+    struct FakeOpener {
+        kept: Mutex<Vec<(String, usize)>>,
+        opened: Mutex<Vec<PathBuf>>,
+    }
+
+    impl Opener for FakeOpener {
+        fn keep(&self, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+            self.kept.lock().unwrap().push((name.to_owned(), bytes.len()));
+            Ok(PathBuf::from("/downloads").join(name))
+        }
+
+        fn open(&self, path: &Path) {
+            self.opened.lock().unwrap().push(path.to_owned());
+        }
+    }
+
+    /// A speaker that plays nothing: what it was given, and whether the
+    /// sound is over, as told.
+    #[derive(Default)]
+    struct FakeSpeaker {
+        played: Mutex<Vec<usize>>,
+        over: Arc<Mutex<bool>>,
+        stopped: Arc<Mutex<u32>>,
+    }
+
+    struct FakePlaying {
+        over: Arc<Mutex<bool>>,
+        stopped: Arc<Mutex<u32>>,
+    }
+
+    impl Speaker for FakeSpeaker {
+        fn play(&self, samples: Vec<f32>) -> Result<Box<dyn Playing>, ()> {
+            self.played.lock().unwrap().push(samples.len());
+            Ok(Box::new(FakePlaying { over: self.over.clone(), stopped: self.stopped.clone() }))
+        }
+    }
+
+    impl Playing for FakePlaying {
+        fn done(&self) -> bool {
+            *self.over.lock().unwrap()
+        }
+
+        fn stop(self: Box<Self>) {
+            *self.stopped.lock().unwrap() += 1;
+        }
+    }
+
     /// A file picker that gives the files it was told to.
     #[derive(Default)]
     struct FakePicker(Mutex<Vec<PathBuf>>);
@@ -733,8 +895,12 @@ mod tests {
         /// The sign-ins the screen took, to keep.
         accepted: Mutex<Vec<String>>,
         chat: Arc<FakeChat>,
+        /// The Timu of the other servers, apart from the first's.
+        elsewhere: Arc<FakeChat>,
         picker: Arc<FakePicker>,
         microphone: Arc<FakeMicrophone>,
+        opener: Arc<FakeOpener>,
+        speaker: Arc<FakeSpeaker>,
     }
 
     impl Default for Fake {
@@ -750,8 +916,11 @@ mod tests {
                 asked: Mutex::default(),
                 accepted: Mutex::default(),
                 chat: Arc::default(),
+                elsewhere: Arc::default(),
                 picker: Arc::default(),
                 microphone: Arc::default(),
+                opener: Arc::default(),
+                speaker: Arc::default(),
             }
         }
     }
@@ -779,7 +948,8 @@ mod tests {
 
         fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure> {
             let kept = self.servers().iter().any(|it| it == origin);
-            Ok(kept.then(|| Signed::without_session(origin, self.chat.clone())))
+            let chat = if origin == KEPT { self.chat.clone() } else { self.elsewhere.clone() };
+            Ok(kept.then(|| Signed::without_session(origin, chat)))
         }
 
         fn activate(&self, origin: &str) {
@@ -821,12 +991,18 @@ mod tests {
         let picker: Arc<dyn Picker> = fake.picker.clone();
         // Never the system's microphone in a test.
         let microphone: Arc<dyn Microphone> = fake.microphone.clone();
+        // Nor the person's downloads.
+        let opener: Arc<dyn Opener> = fake.opener.clone();
+        // Nor its speaker.
+        let speaker: Arc<dyn Speaker> = fake.speaker.clone();
         let start = Start { lang, ..Start::default() };
         let vdom = VirtualDom::new(root)
             .with_root_context(start)
             .with_root_context(account)
             .with_root_context(picker)
-            .with_root_context(microphone);
+            .with_root_context(microphone)
+            .with_root_context(opener)
+            .with_root_context(speaker);
         let mut app = Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only());
         assert!(app.wait_until(|app| !app.exists(".starting")), "the app is still opening");
         app
@@ -1088,7 +1264,8 @@ mod tests {
         assert_eq!(app.text(".first-title").unwrap(), "Hugo Bernard");
         assert_eq!(app.text(".first-note").unwrap(), "Écrivez le premier message.");
         assert_eq!(app.text(".content-title").unwrap(), "Hugo Bernard");
-        assert_eq!(app.text(".content-subtitle").unwrap(), "@hugo");
+        // His username, then his status.
+        assert!(app.text(".content-subtitle").unwrap().starts_with("@hugo"));
     }
 
     /// Signed in, the channel open on its newest messages.
@@ -1903,11 +2080,290 @@ mod tests {
     fn asks_to_sign_in_again_to_a_server_whose_session_is_over() {
         let fake =
             Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
-        *fake.chat.open.lock().unwrap() = Some(ChatFailure::SessionOver);
+        *fake.elsewhere.open.lock().unwrap() = Some(ChatFailure::SessionOver);
         let mut app = open_with(&fake);
         assert!(app.wait_until(|app| app.exists(".sign-in")), "asked to sign in again");
         assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some(OTHER));
         assert_eq!(app.text(".sign-in-error").unwrap(), "Votre session a pris fin. Reconnectez-vous.");
         assert!(app.exists(r#"[data-action="back"]"#), "the other server is still there");
+    }
+
+    #[test]
+    fn shows_who_is_typing_in_the_conversation_open() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let typing = |typer: &str, active: bool, parent: Option<&str>| Event::Typing {
+            conversation: "a1".into(),
+            typer: typer.into(),
+            active,
+            parent: parent.map(Into::into),
+        };
+        fake.chat.tell(typing("u2", true, None));
+        assert!(app.wait_until(|app| app.text(".typing").unwrap() == "Hugo Bernard est en train d’écrire…"));
+        fake.chat.tell(typing("u3", true, None));
+        assert!(
+            app.wait_until(|app| app.text(".typing").unwrap() == "Hugo Bernard, Inès Morel sont en train d’écrire…")
+        );
+        fake.chat.tell(typing("u2", false, None));
+        fake.chat.tell(typing("u3", false, None));
+        assert!(app.wait_until(|app| app.text(".typing").unwrap().is_empty()), "stopped");
+        // In a thread, or the person themselves: not shown here.
+        fake.chat.tell(typing("u2", true, Some("m11")));
+        fake.chat.tell(typing("u1", true, None));
+        fake.chat.tell(Event::Conversation { conversation: "a1".into() });
+        assert!(app.wait_until(|_| fake.chat.events.lock().unwrap().is_empty()));
+        assert!(app.text(".typing").unwrap().is_empty());
+    }
+
+    #[test]
+    fn tells_while_the_person_types_until_they_send() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "Je reg").unwrap();
+        app.type_text("arde");
+        let typed = || fake.chat.typed.lock().unwrap().clone();
+        assert!(app.wait_until(|_| typed() == ["a1 true"]), "once, not at every key");
+        app.press_enter();
+        assert!(app.wait_until(|_| typed() == ["a1 true", "a1 false"]), "no longer once sent");
+    }
+
+    #[test]
+    fn shows_a_channel_s_details_and_leaves_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="channel-details"]"#).unwrap();
+        assert_eq!(app.text(".channel-details .dialog-header h2").unwrap(), "Détails du canal");
+        assert_eq!(app.text(".channel-description").unwrap(), "Le produit, ses versions et ses clients");
+        assert_eq!(app.count(".channel-details [data-member]"), 2);
+        assert_eq!(app.text(r#"[data-member="u2"] .badge"#).unwrap(), "Gestionnaire");
+        assert!(!app.exists(r#"[data-member="u1"] .badge"#));
+        app.click(r#"[data-action="leave"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")), "closed once left");
+        assert!(fake.chat.asked().contains(&"leave a1".to_owned()));
+        assert!(!app.exists(r#"[data-conversation="a1"]"#), "no longer listed");
+        assert_eq!(app.text(".content-title").unwrap(), "Timu");
+    }
+
+    #[test]
+    fn offers_no_details_for_a_direct_conversation() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(FIELD)));
+        assert!(!app.exists(r#"[data-action="channel-details"]"#));
+    }
+
+    #[test]
+    fn says_why_the_person_cannot_write_in_a_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.announcements.lock().unwrap() = true;
+        let mut app = in_channel(&fake);
+        assert!(!app.exists(FIELD), "no field");
+        assert_eq!(
+            app.text(".closed").unwrap(),
+            "Seuls les gestionnaires publient ici. Répondez à une annonce dans son fil."
+        );
+
+        *fake.chat.announcements.lock().unwrap() = false;
+        *fake.chat.archived.lock().unwrap() = true;
+        fake.chat.tell(Event::Conversation { conversation: "a1".into() });
+        assert!(
+            app.wait_until(|app| app.text(".closed").ok().as_deref()
+                == Some("Ce canal est archivé : on peut le lire, plus y écrire."))
+        );
+    }
+
+    #[test]
+    fn lets_an_administrator_post_in_an_announcement_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.announcements.lock().unwrap() = true;
+        *fake.chat.admin.lock().unwrap() = true;
+        let app = in_channel(&fake);
+        assert!(app.exists(FIELD) && !app.exists(".closed"));
+    }
+
+    #[test]
+    fn shows_who_is_around_and_their_status() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        let dot = |id: &str| format!(r#"[data-conversation="{id}"] .presence-dot"#);
+        assert!(app.wait_until(|app| app.exists(&dot("b2"))), "read");
+        assert!(fake.chat.seen.lock().unwrap().to_owned() >= 1, "the person is said to be around");
+        assert_eq!(app.attr(&dot("b2"), "data-presence").unwrap().as_deref(), Some("active"));
+        assert_eq!(app.attr(&dot("b2"), "aria-label").unwrap().as_deref(), Some("Actif"));
+        assert_eq!(app.text(r#"[data-conversation="b2"] .status-emoji"#).unwrap(), "🌴");
+        assert_eq!(
+            app.attr(r#"[data-conversation="b2"] .status-emoji"#, "title").unwrap().as_deref(),
+            Some("En congé")
+        );
+        app.click(r#"[data-conversation="b2"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".content-subtitle .status-words")));
+        assert_eq!(app.text(".content-subtitle .status-words").unwrap(), "En congé");
+        assert_eq!(app.text(".me-status").unwrap(), "Définir un statut");
+    }
+
+    #[test]
+    fn sets_the_person_s_status_and_appears_away() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="status"]"#).unwrap();
+        app.click(r#"[data-preset="En réunion"]"#).unwrap();
+        assert_eq!(app.attr(r#"[data-field="status-text"]"#, "value").unwrap().as_deref(), Some("En réunion"));
+        app.click(r#"[data-clear-after="Never"]"#).unwrap();
+        app.click(r#"[data-action="appear-away"]"#).unwrap();
+        app.click(r#"[data-action="save-status"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".status-dialog")), "closed once saved");
+        assert!(
+            fake.chat.asked().contains(
+                &r#"status Some(Status { emoji: "🗓\u{fe0f}", text: "En réunion", until_ms: None })"#.to_owned()
+            )
+        );
+        assert!(fake.chat.asked().contains(&"away true".to_owned()));
+        assert!(app.wait_until(|app| app.text(".me-status").unwrap() == "🗓️ En réunion"), "shown under her name");
+        assert!(
+            app.wait_until(|app| app.attr(".me .presence-dot", "data-presence").unwrap().as_deref() == Some("away"))
+        );
+
+        // Cleared.
+        app.click(r#"[data-action="status"]"#).unwrap();
+        app.click(r#"[data-action="clear-status"]"#).unwrap();
+        assert!(app.wait_until(|app| app.text(".me-status").unwrap() == "Définir un statut"));
+        assert!(fake.chat.asked().contains(&"status None".to_owned()));
+    }
+
+    #[test]
+    fn opens_a_file_of_a_message() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let card = r#"[data-message="m60"] [data-file="f1"]"#;
+        assert_eq!(app.attr(card, "aria-label").unwrap().as_deref(), Some("Ouvrir devis.pdf"));
+        app.click(card).unwrap();
+        assert!(app.wait_until(|_| !fake.opener.opened.lock().unwrap().is_empty()), "opened");
+        assert_eq!(*fake.opener.kept.lock().unwrap(), [("devis.pdf".to_owned(), 4)]);
+        assert_eq!(*fake.opener.opened.lock().unwrap(), [PathBuf::from("/downloads/devis.pdf")]);
+        assert!(fake.chat.asked().contains(&"download a1 f1".to_owned()));
+    }
+
+    #[test]
+    fn shows_an_image_in_its_message_and_says_when_a_file_does_not_come() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut sent = said("m61", "u2", NOON + 3 * DAY, "");
+        let file = |id: &str, name: &str, content_type: &str| Attachment {
+            id: id.into(),
+            name: name.into(),
+            content_type: content_type.into(),
+            size: 100,
+        };
+        sent.attachments = vec![file("img1", "capture.png", "image/png"), file("broken", "notes.txt", "text/plain")];
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), sent));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let image = r#"[data-file="img1"] img"#;
+        assert!(app.wait_until(|app| app.exists(image)), "shown");
+        assert_eq!(app.attr(image, "src").unwrap().as_deref(), Some(SHIPIT));
+        app.click(r#"[data-file="broken"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-file="broken"] .file-detail.failed"#)));
+        assert_eq!(app.text(r#"[data-file="broken"] .file-detail"#).unwrap(), "notes.txt n’a pas pu être ouvert.");
+        assert!(fake.opener.opened.lock().unwrap().is_empty());
+        app.click(r#"[data-file="img1"]"#).unwrap();
+        assert!(app.wait_until(|_| fake.opener.opened.lock().unwrap().len() == 1), "an image opens too");
+    }
+
+    #[test]
+    fn plays_a_voice_message_and_stops_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut sent = said("m61", "u2", NOON + 3 * DAY, "");
+        let file = |id: &str| Attachment {
+            id: id.into(),
+            name: "Message vocal.ogg".into(),
+            content_type: "audio/ogg".into(),
+            size: 100,
+        };
+        sent.attachments = vec![file("voice1"), file("broken")];
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), sent));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let player = r#"[data-voice="voice1"]"#;
+        assert!(app.wait_until(|app| app.exists(player)));
+        assert_eq!(app.attr(player, "aria-label").unwrap().as_deref(), Some("Écouter le message vocal"));
+        app.click(player).unwrap();
+        assert!(app.wait_until(|app| app.attr(player, "data-state").unwrap().as_deref() == Some("playing")), "playing");
+        assert_eq!(*fake.speaker.played.lock().unwrap(), [9600], "the sound as recorded");
+        assert_eq!(app.attr(player, "aria-label").unwrap().as_deref(), Some("Arrêter la lecture"));
+        app.click(player).unwrap();
+        assert_eq!(app.attr(player, "data-state").unwrap().as_deref(), Some("idle"));
+        assert_eq!(*fake.speaker.stopped.lock().unwrap(), 1, "stopped");
+
+        // Played to its end: ready to play again.
+        app.click(player).unwrap();
+        assert!(app.wait_until(|app| app.attr(player, "data-state").unwrap().as_deref() == Some("playing")));
+        *fake.speaker.over.lock().unwrap() = true;
+        assert!(app.wait_until(|app| app.attr(player, "data-state").unwrap().as_deref() == Some("idle")), "over");
+
+        // One that does not come is a card, to open with another app.
+        app.click(r#"[data-voice="broken"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"button.file-card[data-file="broken"]"#)));
+    }
+
+    #[test]
+    fn finds_a_colleague_and_writes_to_them() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="search"]"#).unwrap();
+        app.type_into(r#"[data-field="search"]"#, "@hug").unwrap();
+        assert_eq!(app.count("[data-person]"), 1);
+        app.press_enter();
+        assert!(app.wait_until(|app| !app.exists(".search-dialog")), "closed");
+        assert!(app.wait_until(
+            |app| app.attr(r#"[data-conversation="b2"]"#, "aria-current").unwrap().as_deref() == Some("page")
+        ));
+    }
+
+    #[test]
+    fn opens_a_message_found_among_older_ones() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="search"]"#).unwrap();
+        app.type_into(r#"[data-field="search"]"#, "Message 5").unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-hit="m5"]"#)), "found");
+        // 59 to 50, then 5: newest first.
+        assert_eq!(app.count("[data-hit]"), 11);
+        assert_eq!(app.text(r#"[data-hit="m5"] .snippet mark"#).unwrap(), "Message 5");
+        app.click(r#"[data-hit="m5"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m5"].search-match"#)), "read from the older ones");
+        assert!(fake.chat.asked().contains(&"messages a1 m11".to_owned()));
+        assert_eq!(app.count(".search-match"), 1);
+        // Brought into view in the list of messages, between the header and the field, which do not scroll.
+        let in_view = |app: &Headless| {
+            let (_, header_y, _, header_height) = app.rect(".content-header").unwrap();
+            let (_, field_y, _, _) = app.rect(".compose").unwrap();
+            let (_, y, _, height) = app.rect(r#"[data-message="m5"]"#).unwrap();
+            y >= header_y + header_height && y + height <= field_y
+        };
+        assert!(app.wait_until(in_view), "in view");
+        // Another conversation chosen: no longer marked.
+        app.click(r#"[data-conversation="c3"]"#).unwrap();
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        assert!(!app.exists(".search-match"));
+    }
+
+    #[test]
+    fn counts_what_waits_on_the_instance_not_shown() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(KEPT.into()), ..Fake::default() });
+        *fake.elsewhere.unread.lock().unwrap() = vec![Unread { conversation_id: "c3".into(), unread: 2, mentions: 1 }];
+        let mut app = open_with(&fake);
+        let badge = format!("[data-instance=\"{OTHER}\"] .instance-badge");
+        assert!(app.wait_until(|app| app.exists(&badge)), "counted in the background");
+        assert_eq!(app.text(&badge).unwrap(), "1");
+        assert_eq!(app.attr(&badge, "aria-label").unwrap().as_deref(), Some("1 mention non lue"));
+        assert!(!app.exists(&format!("[data-instance=\"{KEPT}\"] .instance-badge")), "not on the one shown");
+
+        // Only unread messages, no mention: a dot.
+        *fake.elsewhere.unread.lock().unwrap() = vec![Unread { conversation_id: "b2".into(), unread: 1, mentions: 0 }];
+        fake.elsewhere.tell(Event::Read { conversation: None });
+        let dot = format!("[data-instance=\"{OTHER}\"] .instance-dot");
+        assert!(app.wait_until(|app| app.exists(&dot)));
     }
 }
