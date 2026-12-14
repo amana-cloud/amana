@@ -842,6 +842,43 @@ body {
   font-size: var(--text-caption-size);
 }
 
+/* A file of a message opens with a click. */
+button.file-card {
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.file-card:hover {
+  border-color: var(--borderColor-emphasis);
+}
+
+.file-detail.failed {
+  color: var(--fgColor-danger);
+}
+
+.file-image {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-muted);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.file-image img {
+  display: block;
+  max-width: 360px;
+  max-height: 240px;
+}
+
+.file-placeholder {
+  display: block;
+  width: 240px;
+  height: 160px;
+}
+
 /* Reactions: one pill per emoji, the person's own in the accent colour. */
 .reactions {
   display: flex;

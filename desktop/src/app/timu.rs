@@ -17,6 +17,7 @@ use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
 
 use super::account::off_thread;
+use super::attachments::{Images, SessionOver};
 use super::avatar::{Avatar, Badge, Group, channel_icon};
 use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
 use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voice, sendable};
@@ -121,6 +122,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // What the files of the messages below are read with, and their images read so far.
+    use_context_provider(|| Shared(chat.clone()));
+    use_context_provider(|| Images(Signal::new(HashMap::new())));
+    use_context_provider(|| SessionOver(on_session_over));
     // The organization's own emojis, each with its image once read, for
     // everything shown below.
     let mut emoji_images = use_signal(HashMap::<String, String>::new);

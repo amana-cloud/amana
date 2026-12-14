@@ -745,6 +745,12 @@ impl Timu {
         self.server.post_bytes(&path, token, content_type, bytes)
     }
 
+    /// A file of the conversation, as it was sent.
+    pub fn download(&self, token: &str, conversation: &str, attachment: &str) -> Result<Vec<u8>> {
+        let path = format!("/timu/conversations/{}/attachments/{}", segment(conversation)?, segment(attachment)?);
+        self.server.get_bytes(&path, token, MAX_FILE_SIZE).map(|(_, bytes)| bytes)
+    }
+
     /// Everything up to `message` is read.
     pub fn mark_read(&self, token: &str, conversation: &str, message: &str) -> Result<()> {
         let path = format!("/timu/conversations/{}/read", segment(conversation)?);

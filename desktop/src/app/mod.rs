@@ -2,6 +2,7 @@
 //! chat, for now the only app.
 
 mod account;
+mod attachments;
 mod avatar;
 mod chat;
 mod composer;
@@ -27,7 +28,7 @@ use dioxus::prelude::*;
 pub use account::{Account, Live, Offline};
 use account::{Failure, Signed, off_thread};
 use avatar::Avatar;
-pub use files::{Picker, SystemPicker};
+pub use files::{Opener, Picker, SystemOpener, SystemPicker};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
 pub use microphone::{Microphone, SystemMicrophone};
@@ -63,6 +64,11 @@ pub fn root() -> Element {
     use_hook(|| {
         let picker = try_consume_context::<Arc<dyn Picker>>().unwrap_or_else(|| Arc::new(SystemPicker));
         provide_context(picker)
+    });
+    // And keep and open the files received with the opener in the context, the system's by default.
+    use_hook(|| {
+        let opener = try_consume_context::<Arc<dyn Opener>>().unwrap_or_else(|| Arc::new(SystemOpener));
+        provide_context(opener)
     });
     // And record with the microphone in the context, the system's by default.
     use_hook(|| {
@@ -311,7 +317,7 @@ mod tests {
     };
 
     use super::chat::UploadFailure;
-    use super::files::Picker;
+    use super::files::{Opener, Picker};
     use super::microphone::{Microphone, Recording};
 
     use super::account::{Account, Failure, Found, Signed};
@@ -730,6 +736,20 @@ mod tests {
             Ok(())
         }
 
+        /// `broken` does not come; an image is :shipit:'s, any other file a few bytes.
+        fn download(&self, conversation: &str, attachment: &str) -> Result<Vec<u8>, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("download {conversation} {attachment}"));
+            match attachment {
+                "broken" => Err(ChatFailure::Unavailable),
+                "img1" => {
+                    use base64::Engine;
+                    let png = SHIPIT.split_once(',').unwrap().1;
+                    Ok(base64::engine::general_purpose::STANDARD.decode(png).unwrap())
+                }
+                _ => Ok(b"%PDF".to_vec()),
+            }
+        }
+
         /// Takes any file but `gros.bin`, too big, and `virus.exe`, infected.
         fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure> {
             let name = super::chat::file_name(path);
@@ -759,6 +779,24 @@ mod tests {
     impl Recording for FakeRecording {
         fn stop(self: Box<Self>) -> Vec<f32> {
             (0..48_000).map(|n| (n as f32 / 20.0).sin() * 0.3).collect()
+        }
+    }
+
+    /// The downloads folder and the system's apps, as told: the files kept, and those opened.
+    #[derive(Default)]
+    struct FakeOpener {
+        kept: Mutex<Vec<(String, usize)>>,
+        opened: Mutex<Vec<PathBuf>>,
+    }
+
+    impl Opener for FakeOpener {
+        fn keep(&self, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+            self.kept.lock().unwrap().push((name.to_owned(), bytes.len()));
+            Ok(PathBuf::from("/downloads").join(name))
+        }
+
+        fn open(&self, path: &Path) {
+            self.opened.lock().unwrap().push(path.to_owned());
         }
     }
 
@@ -794,6 +832,7 @@ mod tests {
         chat: Arc<FakeChat>,
         picker: Arc<FakePicker>,
         microphone: Arc<FakeMicrophone>,
+        opener: Arc<FakeOpener>,
     }
 
     impl Default for Fake {
@@ -811,6 +850,7 @@ mod tests {
                 chat: Arc::default(),
                 picker: Arc::default(),
                 microphone: Arc::default(),
+                opener: Arc::default(),
             }
         }
     }
@@ -880,12 +920,15 @@ mod tests {
         let picker: Arc<dyn Picker> = fake.picker.clone();
         // Never the system's microphone in a test.
         let microphone: Arc<dyn Microphone> = fake.microphone.clone();
+        // Nor the person's downloads.
+        let opener: Arc<dyn Opener> = fake.opener.clone();
         let start = Start { lang, ..Start::default() };
         let vdom = VirtualDom::new(root)
             .with_root_context(start)
             .with_root_context(account)
             .with_root_context(picker)
-            .with_root_context(microphone);
+            .with_root_context(microphone)
+            .with_root_context(opener);
         let mut app = Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only());
         assert!(app.wait_until(|app| !app.exists(".starting")), "the app is still opening");
         app
@@ -2112,5 +2155,43 @@ mod tests {
         app.click(r#"[data-action="clear-status"]"#).unwrap();
         assert!(app.wait_until(|app| app.text(".me-status").unwrap() == "Définir un statut"));
         assert!(fake.chat.asked().contains(&"status None".to_owned()));
+    }
+
+    #[test]
+    fn opens_a_file_of_a_message() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let card = r#"[data-message="m60"] [data-file="f1"]"#;
+        assert_eq!(app.attr(card, "aria-label").unwrap().as_deref(), Some("Ouvrir devis.pdf"));
+        app.click(card).unwrap();
+        assert!(app.wait_until(|_| !fake.opener.opened.lock().unwrap().is_empty()), "opened");
+        assert_eq!(*fake.opener.kept.lock().unwrap(), [("devis.pdf".to_owned(), 4)]);
+        assert_eq!(*fake.opener.opened.lock().unwrap(), [PathBuf::from("/downloads/devis.pdf")]);
+        assert!(fake.chat.asked().contains(&"download a1 f1".to_owned()));
+    }
+
+    #[test]
+    fn shows_an_image_in_its_message_and_says_when_a_file_does_not_come() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut sent = said("m61", "u2", NOON + 3 * DAY, "");
+        let file = |id: &str, name: &str, content_type: &str| Attachment {
+            id: id.into(),
+            name: name.into(),
+            content_type: content_type.into(),
+            size: 100,
+        };
+        sent.attachments = vec![file("img1", "capture.png", "image/png"), file("broken", "notes.txt", "text/plain")];
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), sent));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let image = r#"[data-file="img1"] img"#;
+        assert!(app.wait_until(|app| app.exists(image)), "shown");
+        assert_eq!(app.attr(image, "src").unwrap().as_deref(), Some(SHIPIT));
+        app.click(r#"[data-file="broken"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-file="broken"] .file-detail.failed"#)));
+        assert_eq!(app.text(r#"[data-file="broken"] .file-detail"#).unwrap(), "notes.txt n’a pas pu être ouvert.");
+        assert!(fake.opener.opened.lock().unwrap().is_empty());
+        app.click(r#"[data-file="img1"]"#).unwrap();
+        assert!(app.wait_until(|_| fake.opener.opened.lock().unwrap().len() == 1), "an image opens too");
     }
 }

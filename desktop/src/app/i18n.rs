@@ -283,6 +283,9 @@ pub struct Texts {
     pub file_too_big: fn(&str) -> String,
     pub file_infected: fn(&str) -> String,
     pub file_failed: fn(&str) -> String,
+    /// A file received: opened, or not.
+    pub open_file: fn(&str) -> String,
+    pub file_open_failed: fn(&str) -> String,
     pub too_many_files: &'static str,
     pub drop_files: &'static str,
     /// Voice messages: the file's name, the recorder's actions and states.
@@ -475,6 +478,8 @@ static EN: Texts = Texts {
     file_too_big: |name| format!("{name} is over 25 MB."),
     file_infected: |name| format!("{name} was refused by the antivirus."),
     file_failed: |name| format!("{name} could not be sent."),
+    open_file: |name| format!("Open {name}"),
+    file_open_failed: |name| format!("{name} could not be opened."),
     too_many_files: "At most 10 files per message.",
     drop_files: "Drop the files to attach them",
     voice_name: "Voice message",
@@ -660,6 +665,8 @@ static FR: Texts = Texts {
     file_too_big: |name| format!("{name} dépasse 25 Mo."),
     file_infected: |name| format!("{name} a été refusé par l’antivirus."),
     file_failed: |name| format!("{name} n’a pas pu être envoyé."),
+    open_file: |name| format!("Ouvrir {name}"),
+    file_open_failed: |name| format!("{name} n’a pas pu être ouvert."),
     too_many_files: "Dix fichiers au plus par message.",
     drop_files: "Déposez les fichiers pour les joindre",
     voice_name: "Message vocal",

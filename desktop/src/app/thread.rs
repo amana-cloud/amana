@@ -7,6 +7,7 @@ use amana_desktop::core::timu::{AROUND, Conversation, EVERYONE, Message, Part, P
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use dioxus::prelude::*;
 
+use super::attachments::MessageFiles;
 use super::avatar::Avatar;
 use super::composer::Quoted;
 use super::dialog::Dialog;
@@ -386,19 +387,8 @@ fn MessageRow(
                             }
                         }
                     }
-                    // Named only for now: opening them comes later.
                     if !message.attachments.is_empty() {
-                        ul { class: "message-files", "aria-label": t.attachments,
-                            for file in message.attachments.iter() {
-                                li { key: "{file.id}", class: "file-card",
-                                    Svg { icon: Icon::FileText }
-                                    span { class: "file-text",
-                                        span { class: "file-name", {file.name.clone()} }
-                                        span { class: "file-detail", {(t.file_size)(file.size)} }
-                                    }
-                                }
-                            }
-                        }
+                        MessageFiles { conversation: conversation.id.clone(), files: message.attachments.clone() }
                     }
                     if !message.reactions.is_empty() {
                         div { class: "reactions",

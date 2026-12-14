@@ -97,6 +97,8 @@ pub trait Chat: Send + Sync + 'static {
     fn create_channel(&self, channel: &NewChannel) -> Result<Conversation, ChatFailure>;
     /// Opens a private conversation with `members`, or the one they already share.
     fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure>;
+    /// A file of the conversation, as it was sent.
+    fn download(&self, conversation: &str, attachment: &str) -> Result<Vec<u8>, ChatFailure>;
     /// Sends the file at `path` to the conversation, for a message to carry.
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure>;
 }
@@ -234,6 +236,10 @@ impl Chat for Live {
 
     fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure> {
         self.session.call(|token| self.timu.open_direct(token, members)).map_err(failed)
+    }
+
+    fn download(&self, conversation: &str, attachment: &str) -> Result<Vec<u8>, ChatFailure> {
+        self.session.call(|token| self.timu.download(token, conversation, attachment)).map_err(failed)
     }
 
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure> {
