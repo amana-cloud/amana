@@ -42,6 +42,14 @@ keys, at their next sign-in; one whose keys are lost starts again at once,
 the one it replaces forgotten at the server. Signing out stops it, the
 server reached or not.
 
+The lock of the rail opens the account's encryption identity, as the web app's
+devices page does: made from this computer the first time, its recovery key
+shown once and said kept before anything is made; this computer verified with
+that key, its identity's private keys read back from the account and taken up
+only if they are those the server publishes; or a new identity made with the
+person's password when the key is lost. The secrets are kept as Matrix's
+secret storage has them, which the web app reads and writes the same way.
+
 The app speaks English and French, as the web and mobile apps: the system's
 language chooses, English otherwise. Every text it shows is in
 `src/app/i18n.rs`, in both.
