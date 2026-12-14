@@ -17,6 +17,7 @@ use amana_desktop::core::session::{Keyring, Session};
 use amana_desktop::core::timu::Timu;
 
 use super::chat::{self, Chat};
+use super::encryption::{self, Slot};
 use super::i18n::{Lang, Texts};
 use super::live::Hub;
 
@@ -93,6 +94,10 @@ pub struct Signed {
     /// Set once the person signs out: the device stops, whether or not the
     /// server heard of it.
     out: Arc<AtomicBool>,
+    /// This computer's device, once registered.
+    slot: Slot,
+    /// The account's encryption identity, through that device; none in tests.
+    pub identity: Option<encryption::Shared>,
 }
 
 impl Signed {
@@ -105,6 +110,8 @@ impl Signed {
             chat,
             device: Arc::default(),
             out: Arc::default(),
+            slot: Slot::default(),
+            identity: None,
         }
     }
 
@@ -126,8 +133,8 @@ impl Signed {
         if self.device.swap(true, Ordering::SeqCst) {
             return;
         }
-        let out = self.out.clone();
-        std::thread::spawn(move || run_device(&session, signed_in, &out));
+        let (out, slot) = (self.out.clone(), self.slot.clone());
+        std::thread::spawn(move || run_device(&session, signed_in, &out, &slot));
     }
 
     /// Ends the session, here and at the server. Blocks.
@@ -301,6 +308,8 @@ impl Live {
     fn signed(&self, session: Session) -> Signed {
         let session = Arc::new(session);
         let chat: Arc<dyn Chat> = Arc::new(chat::Live::new(session.clone()));
+        let slot = Slot::default();
+        let identity = encryption::Shared(Arc::new(encryption::Live::new(session.clone(), slot.clone())));
         Signed {
             origin: session.instance().origin.clone(),
             session: Some(session),
@@ -308,6 +317,8 @@ impl Live {
             chat,
             device: Arc::default(),
             out: Arc::default(),
+            slot,
+            identity: Some(identity),
         }
     }
 }
@@ -325,7 +336,7 @@ fn device_name() -> String {
 
 /// Registers this computer's device for the session's account, then keeps it in step until it
 /// is forgotten or the session is over. Tried again a while after a failure to reach the server.
-fn run_device(session: &Session, signed_in: bool, out: &AtomicBool) {
+fn run_device(session: &Session, signed_in: bool, out: &AtomicBool, slot: &Slot) {
     let Some(config) = config_dir() else { return };
     let origin = session.instance().origin.clone();
     let server = Server::new(&origin);
@@ -360,7 +371,11 @@ fn run_device(session: &Session, signed_in: bool, out: &AtomicBool) {
             }
         }
     };
+    // Reachable by the app's identity from now on, as long as it runs.
+    let device = Arc::new(*device);
+    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(device.clone());
     let stopped = device.sync(&token, &|| {});
+    slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     log::info!("this computer's device stopped: {stopped:?}");
 }
 
