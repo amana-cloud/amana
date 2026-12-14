@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use amana_desktop::core::events::Event;
 use amana_desktop::core::timu::{
-    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Presence, SearchHit, Unread, Visibility,
+    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Notify, Page, People, Presence, SearchHit, Unread,
+    Visibility,
 };
 use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
@@ -22,6 +23,7 @@ use super::avatar::{Avatar, Badge, Group, channel_icon};
 use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
 use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voice, sendable};
 use super::files::Picker;
+use super::hearing::Hearing;
 use super::i18n::{Lang, Texts};
 use super::icons::{Icon, Svg};
 use super::live::{self, Change};
@@ -878,15 +880,17 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let mut target = use_signal(|| None::<(String, String)>);
     let mut target_pages = use_signal(|| 0_u32);
     // The dialog starting a conversation, if one is open, and the open
-    // channel's details.
+    // channel's details, and how the person hears the open conversation.
     let mut starting = use_signal(|| None::<Starting>);
     let mut details = use_signal(|| false);
+    let mut hearing = use_signal(|| false);
 
     let choose = use_callback(move |conversation: String| {
         if target.peek().as_ref().is_some_and(|(open, _)| *open != conversation) {
             target.set(None);
         }
         details.set(false);
+        hearing.set(false);
         editing.set(None);
         deleting.set(None);
         picking.set(None);
@@ -1077,6 +1081,14 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                                 }
                             }
                         }
+                        button {
+                            class: "icon-action header-action",
+                            "data-action": "hearing",
+                            title: t.notify_preferences,
+                            "aria-label": t.notify_preferences,
+                            onclick: move |_| hearing.set(true),
+                            Svg { icon: if conversation.muted || conversation.level() == Notify::None { Icon::BellOff } else { Icon::Bell } }
+                        }
                         if conversation.kind == Kind::Channel {
                             button {
                                 class: "icon-action header-action",
@@ -1256,6 +1268,23 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 on_close: move |()| status_open.set(false),
             }
         }
+        if let (true, Some(it), Some(conversation)) = (hearing(), &ready, &current) {
+            Hearing {
+                chat: Shared(chat.clone()),
+                conversation: conversation.clone(),
+                title: conversation.title(&it.me, &it.people),
+                on_saved: move |heard: Conversation| {
+                    hearing.set(false);
+                    if let Load::Ready(it) = &mut *opened.write()
+                        && let Some(kept) = it.conversations.iter_mut().find(|c| c.id == heard.id)
+                    {
+                        *kept = heard;
+                    }
+                },
+                on_close: move |()| hearing.set(false),
+                on_session_over,
+            }
+        }
         if let (true, Some(it), Some(channel)) = (details(), &ready, &current) {
             ChannelDetails {
                 chat: Shared(chat.clone()),
@@ -1431,7 +1460,12 @@ fn ConversationRow(
     let id = conversation.id.clone();
     rsx! {
         button {
-            class: if unread.is_some() { "conversation has-unread" } else { "conversation" },
+            class: match (unread.is_some(), conversation.muted) {
+                (true, true) => "conversation has-unread muted",
+                (true, false) => "conversation has-unread",
+                (false, true) => "conversation muted",
+                (false, false) => "conversation",
+            },
             "data-conversation": "{conversation.id}",
             "aria-current": if current { "page" } else { "false" },
             onclick: move |_| on_choose.call(id.clone()),
@@ -1447,6 +1481,9 @@ fn ConversationRow(
             span { class: "conversation-name", {title} }
             if conversation.name.is_none() && !conversation.is_group() {
                 StatusEmoji { subject: conversation.peer(&me).to_owned(), words: false }
+            }
+            if conversation.muted {
+                span { class: "muted-mark", title: t.muted, "aria-label": t.muted, Svg { icon: Icon::BellOff } }
             }
             if let Some(counts) = &unread {
                 // Mentions first: they are what the person is waited for.
