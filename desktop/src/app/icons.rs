@@ -12,7 +12,6 @@ pub enum Icon {
     LockKeyhole,
     LogOut,
     MessageSquareText,
-    MessagesSquare,
     Mic,
     Moon,
     Paperclip,
@@ -90,10 +89,6 @@ pub fn Svg(icon: Icon) -> Element {
                     path { d: "m16 17 5-5-5-5" }
                     path { d: "M21 12H9" }
                     path { d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" }
-                },
-                Icon::MessagesSquare => rsx! {
-                    path { d: "M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" }
-                    path { d: "M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" }
                 },
                 Icon::Moon => rsx! {
                     path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }

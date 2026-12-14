@@ -42,9 +42,87 @@ impl LastServer {
     }
 }
 
+/// The servers the person signed in to, in the order they added them, kept
+/// between launches as the last one is: their sessions are in the system's
+/// secret store, by server.
+#[derive(Clone, Debug)]
+pub struct Servers {
+    path: PathBuf,
+}
+
+impl Servers {
+    pub fn in_config_dir() -> Option<Self> {
+        Some(Self::at(dirs::config_dir()?.join("Amana").join("servers")))
+    }
+
+    pub fn at(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    pub fn all(&self) -> Vec<String> {
+        let kept = fs::read_to_string(&self.path).unwrap_or_default();
+        let mut all: Vec<String> = Vec::new();
+        for origin in kept.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if !all.iter().any(|it| it == origin) {
+                all.push(origin.to_owned());
+            }
+        }
+        all
+    }
+
+    /// Adds `origin` after the others, once.
+    pub fn add(&self, origin: &str) {
+        let mut all = self.all();
+        if !all.iter().any(|it| it == origin) {
+            all.push(origin.to_owned());
+            self.write(&all);
+        }
+    }
+
+    pub fn remove(&self, origin: &str) {
+        let mut all = self.all();
+        all.retain(|it| it != origin);
+        self.write(&all);
+    }
+
+    /// Puts `now` where `before` was: the server moved to its public address.
+    pub fn replace(&self, before: &str, now: &str) {
+        let all: Vec<String> =
+            self.all().into_iter().map(|it| if it == before { now.to_owned() } else { it }).collect();
+        self.write(&all);
+    }
+
+    fn write(&self, all: &[String]) {
+        let text: String = all.iter().map(|origin| format!("{origin}\n")).collect();
+        let written = self.path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&self.path, text));
+        if let Err(error) = written {
+            log::warn!("could not keep the servers in {}: {error}", self.path.display());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::LastServer;
+    use super::{LastServer, Servers};
+
+    #[test]
+    fn keeps_the_servers_in_the_order_they_were_added() {
+        let folder = std::env::temp_dir().join(format!("amana-servers-{}", std::process::id()));
+        let servers = Servers::at(folder.join("nested").join("servers"));
+        assert!(servers.all().is_empty());
+        servers.add("https://a.example.org");
+        servers.add("https://b.example.org");
+        servers.add("https://a.example.org");
+        assert_eq!(servers.all(), ["https://a.example.org", "https://b.example.org"]);
+        servers.replace("https://a.example.org", "https://amana.example.org");
+        assert_eq!(
+            Servers::at(folder.join("nested").join("servers")).all(),
+            ["https://amana.example.org", "https://b.example.org"]
+        );
+        servers.remove("https://amana.example.org");
+        assert_eq!(servers.all(), ["https://b.example.org"]);
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn keeps_the_server_between_launches() {
