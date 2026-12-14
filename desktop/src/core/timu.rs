@@ -17,7 +17,7 @@ pub enum Kind {
 
 /// Who may find a channel and join it: anyone in the organization, or the
 /// people added alone. A direct conversation is private.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Visibility {
     Public,
@@ -35,6 +35,9 @@ pub struct Conversation {
     pub visibility: Visibility,
     /// The members' subjects, the person included.
     pub members: Vec<String>,
+    /// The person hears nothing of it: only what names them counts as unread.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 impl Conversation {
@@ -84,6 +87,9 @@ pub struct Quote {
     pub author_subject: String,
     /// The start of its text; empty when it carried files alone.
     pub excerpt: String,
+    /// It was deleted since.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -106,6 +112,12 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// When its author last changed its text, if they did, in Unix milliseconds.
+    #[serde(default)]
+    pub edited_at_ms: Option<i64>,
+    /// Deleted: shown as such, emptied, while its thread has replies.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -114,6 +126,53 @@ pub struct Unread {
     pub unread: u32,
     pub mentions: u32,
 }
+
+/// A public channel the person can join.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct PublicChannel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// A channel to create, its creator its manager.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewChannel {
+    pub name: String,
+    pub description: String,
+    pub visibility: Visibility,
+    /// The colleagues added with the person.
+    pub members: Vec<String>,
+}
+
+/// The most bytes a channel's name holds, as Timu takes it.
+pub const MAX_CHANNEL_NAME: usize = 255;
+/// The most characters a channel's description holds.
+pub const MAX_DESCRIPTION: usize = 1000;
+
+impl NewChannel {
+    /// Whether Timu takes it: a name, neither too long, and a description
+    /// not too long.
+    pub fn valid(&self) -> bool {
+        let name = self.name.trim();
+        !name.is_empty() && name.len() <= MAX_CHANNEL_NAME && self.description.trim().chars().count() <= MAX_DESCRIPTION
+    }
+}
+
+/// One of the organization's own emojis, written `:name:`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CustomEmoji {
+    pub name: String,
+    /// Who added it.
+    pub uploader_subject: String,
+}
+
+/// The largest image Timu takes for an emoji, in bytes.
+pub const MAX_EMOJI_SIZE: u64 = 128 * 1024;
+
+/// The image types Timu takes for an emoji.
+pub const EMOJI_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// Someone of the organization, as the directory lists them.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -135,42 +194,130 @@ struct Directory {
     people: Vec<Listed>,
 }
 
-/// The organization's people, by subject.
+/// One of the directory's groups, with its enabled members.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// What the directory says of the person, as Timu's screens need it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct Settings {
+    /// They administer the organization: in a channel, they delete anyone's message.
+    #[serde(default)]
+    pub admin: bool,
+    /// The directory's groups, each with its enabled members; none from an
+    /// older sync service.
+    #[serde(default)]
+    pub groups: Vec<Group>,
+}
+
+/// What a message names with `@channel`: everyone in the channel.
+pub const EVERYONE: &str = "broadcast:channel";
+/// What a message names with `@here`: those of the channel around.
+pub const AROUND: &str = "broadcast:here";
+/// How a message names a group of the directory: `group:` and its id.
+const GROUP: &str = "group:";
+
+/// The organization's people, by subject, and its groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct People(HashMap<String, Person>);
+pub struct People {
+    people: HashMap<String, Person>,
+    groups: Vec<Group>,
+}
 
 impl FromIterator<(String, Person)> for People {
     /// People from their subjects.
     fn from_iter<T: IntoIterator<Item = (String, Person)>>(people: T) -> Self {
-        Self(people.into_iter().collect())
+        Self { people: people.into_iter().collect(), groups: vec![] }
     }
 }
 
+/// What a message names beyond people, as Timu takes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beyond {
+    /// The directory's groups it names, by id.
+    pub groups: Vec<String>,
+    /// `channel` for everyone, `here` for those around.
+    pub broadcast: Option<String>,
+}
+
 impl People {
+    pub fn with_groups(self, groups: Vec<Group>) -> Self {
+        Self { groups, ..self }
+    }
+
     /// The person's name; someone the directory does not know is "?".
     pub fn name<'a>(&'a self, subject: &str) -> &'a str {
-        self.0.get(subject).map_or("?", |person| person.name.as_str())
+        self.people.get(subject).map_or("?", |person| person.name.as_str())
     }
 
     /// The name a message mentions them by after an @, unique in the
     /// directory: their address before the domain. Their subject for someone
     /// the directory does not know.
     pub fn username<'a>(&'a self, subject: &'a str) -> &'a str {
-        self.0.get(subject).map_or(subject, |person| person.email.split('@').next().unwrap_or_default())
+        self.people.get(subject).map_or(subject, |person| person.email.split('@').next().unwrap_or_default())
     }
 
-    /// Whom `username` names, case ignored.
-    fn named(&self, username: &str) -> Option<&str> {
+    /// Everyone in the directory but `me`, by name: those a conversation can
+    /// bring together.
+    pub fn colleagues(&self, me: &str) -> Vec<(String, Person)> {
+        let mut all: Vec<(String, Person)> = self
+            .people
+            .iter()
+            .filter(|(subject, _)| *subject != me)
+            .map(|(subject, person)| (subject.clone(), person.clone()))
+            .collect();
+        all.sort_by_key(|(_, person)| fold(&person.name));
+        all
+    }
+
+    /// A group's name, by its id.
+    pub fn group_name(&self, id: &str) -> Option<&str> {
+        self.groups.iter().find(|group| group.id == id).map(|group| group.name.as_str())
+    }
+
+    /// The groups a channel's messages can name: those with a member in it.
+    /// A direct conversation names none.
+    pub fn groups_in<'a>(&'a self, conversation: &'a Conversation) -> impl Iterator<Item = &'a Group> {
+        self.groups.iter().filter(move |group| {
+            conversation.kind == Kind::Channel
+                && group.members.iter().any(|member| conversation.members.contains(member))
+        })
+    }
+
+    /// Whom or what `username` names in `conversation`, case ignored: a
+    /// person by their subject; in a channel, everyone, those around, or a
+    /// group of the directory with a member in it.
+    fn named(&self, username: &str, conversation: &Conversation) -> Option<String> {
         let username = username.to_lowercase();
-        self.0.iter().find(|(subject, _)| self.username(subject).to_lowercase() == username).map(|(id, _)| id.as_str())
+        if let Some((subject, _)) =
+            self.people.iter().find(|(subject, _)| self.username(subject).to_lowercase() == username)
+        {
+            return Some(subject.clone());
+        }
+        if conversation.kind != Kind::Channel {
+            return None;
+        }
+        match username.as_str() {
+            "channel" => Some(EVERYONE.to_owned()),
+            "here" => Some(AROUND.to_owned()),
+            _ => self
+                .groups_in(conversation)
+                .find(|group| group.name.to_lowercase() == username)
+                .map(|group| format!("{GROUP}{}", group.id)),
+        }
     }
 
-    /// The people `body` mentions among `members`, each once, in order.
-    pub fn mentioned(&self, body: &str, members: &[String]) -> Vec<String> {
+    /// The members of `conversation` that `body` mentions, each once, in order.
+    pub fn mentioned(&self, body: &str, conversation: &Conversation) -> Vec<String> {
         let mut found: Vec<String> = Vec::new();
-        for part in self.split_mentions(body) {
+        for part in self.split_mentions(body, conversation) {
             if let Part::Mention { subject, .. } = part
-                && members.contains(&subject)
+                && conversation.members.contains(&subject)
                 && !found.contains(&subject)
             {
                 found.push(subject);
@@ -179,17 +326,38 @@ impl People {
         found
     }
 
-    /// A message's text cut at the people it mentions, as `@username`.
-    pub fn split_mentions<'a>(&self, body: &'a str) -> Vec<Part<'a>> {
+    /// What `body` names in `conversation` beyond people: groups, and
+    /// everyone or those around, everyone first.
+    pub fn named_beyond(&self, body: &str, conversation: &Conversation) -> Beyond {
+        let mut beyond = Beyond::default();
+        for part in self.split_mentions(body, conversation) {
+            let Part::Mention { subject, .. } = part else { continue };
+            if let Some(group) = subject.strip_prefix(GROUP) {
+                if !beyond.groups.iter().any(|id| id == group) {
+                    beyond.groups.push(group.to_owned());
+                }
+            } else if subject == EVERYONE {
+                beyond.broadcast = Some("channel".into());
+            } else if subject == AROUND && beyond.broadcast.is_none() {
+                beyond.broadcast = Some("here".into());
+            }
+        }
+        beyond
+    }
+
+    /// A message's text in `conversation`, cut at whom and what it mentions
+    /// as `@username`: people by their subject, and `EVERYONE`, `AROUND` or
+    /// `group:` and an id.
+    pub fn split_mentions<'a>(&self, body: &'a str, conversation: &Conversation) -> Vec<Part<'a>> {
         let mut parts = Vec::new();
         let mut last = 0;
         for (start, username) in mentions(body) {
-            let Some(subject) = self.named(username) else { continue };
+            let Some(subject) = self.named(username, conversation) else { continue };
             if start > last {
                 parts.push(Part::Text(&body[last..start]));
             }
             let end = start + 1 + username.len();
-            parts.push(Part::Mention { subject: subject.to_owned(), text: &body[start..end] });
+            parts.push(Part::Mention { subject, text: &body[start..end] });
             last = end;
         }
         if last < body.len() {
@@ -265,6 +433,12 @@ pub struct NewMessage {
     pub reply_to_id: Option<String>,
     /// The files it carries, sent to the conversation beforehand.
     pub attachments: Vec<String>,
+    /// The directory's groups it names, by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    /// `channel` when it names everyone in the channel, `here` those around.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<String>,
 }
 
 /// The most bytes a message's text holds, as Timu takes it.
@@ -310,7 +484,13 @@ impl Timu {
 
     pub fn people(&self, token: &str) -> Result<People> {
         let directory: Directory = self.server.get("/api/directory", Some(token))?;
-        Ok(People(directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect()))
+        Ok(directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect())
+    }
+
+    /// What the directory says of the person: whether they administer the
+    /// organization, and its groups.
+    pub fn settings(&self, token: &str) -> Result<Settings> {
+        self.server.get("/api/me", Some(token))
     }
 
     /// All the person's conversations, page after page.
@@ -358,6 +538,90 @@ impl Timu {
         self.server.post(&path, token, message)
     }
 
+    /// The public channels the person can join, page after page.
+    pub fn public_channels(&self, token: &str) -> Result<Vec<PublicChannel>> {
+        let mut all: Vec<PublicChannel> = Vec::new();
+        let mut before: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let path = match &before {
+                Some(id) => format!("/timu/conversations/public?before={}", segment(id)?),
+                None => "/timu/conversations/public".to_owned(),
+            };
+            let page: Vec<PublicChannel> = self.server.get(&path, Some(token))?;
+            let full = page.len() >= PAGE;
+            let last = page.last().map(|channel| channel.id.clone());
+            all.extend(page);
+            if !full || last.is_none() || last == before {
+                break;
+            }
+            before = last;
+        }
+        Ok(all)
+    }
+
+    /// Joins a public channel; the channel, the person in it.
+    pub fn join(&self, token: &str, channel: &str) -> Result<Conversation> {
+        self.server.post(&format!("/timu/conversations/{}/join", segment(channel)?), token, &serde_json::json!({}))
+    }
+
+    /// Creates a channel, the person its manager.
+    pub fn create_channel(&self, token: &str, channel: &NewChannel) -> Result<Conversation> {
+        #[derive(Serialize)]
+        struct Creating<'a> {
+            kind: &'static str,
+            name: &'a str,
+            description: &'a str,
+            visibility: Visibility,
+            members: &'a [String],
+        }
+        let body = Creating {
+            kind: "channel",
+            name: channel.name.trim(),
+            description: channel.description.trim(),
+            visibility: channel.visibility,
+            members: &channel.members,
+        };
+        self.server.post("/timu/conversations", token, &body)
+    }
+
+    /// Opens a private conversation with `members`, or the one they already share.
+    pub fn open_direct(&self, token: &str, members: &[String]) -> Result<Conversation> {
+        #[derive(Serialize)]
+        struct Opening<'a> {
+            kind: &'static str,
+            members: &'a [String],
+        }
+        self.server.post("/timu/conversations", token, &Opening { kind: "direct", members })
+    }
+
+    /// Changes the text of the person's message; the message as Timu keeps it now.
+    pub fn edit(&self, token: &str, conversation: &str, message: &str, body: &str) -> Result<Message> {
+        #[derive(Serialize)]
+        struct Edit<'a> {
+            body: &'a str,
+        }
+        let path = format!("/timu/conversations/{}/messages/{}", segment(conversation)?, segment(message)?);
+        self.server.patch(&path, token, &Edit { body })
+    }
+
+    /// Puts `emoji` on a message for the person, or takes theirs off.
+    pub fn react(&self, token: &str, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Reacting<'a> {
+            emoji: &'a str,
+            active: bool,
+        }
+        let path = format!("/timu/conversations/{}/messages/{}/reactions", segment(conversation)?, segment(message)?);
+        self.server.post_empty(&path, token, &Reacting { emoji, active })
+    }
+
+    /// Deletes a message: the person's own, or anyone's in a channel for an
+    /// administrator.
+    pub fn delete(&self, token: &str, conversation: &str, message: &str) -> Result<()> {
+        let path = format!("/timu/conversations/{}/messages/{}", segment(conversation)?, segment(message)?);
+        self.server.delete(&path, token)
+    }
+
     /// Sends a file to the conversation, for a message to carry: `name` as
     /// the person's computer has it, `bytes` of `content_type`. Timu answers
     /// 413 for a file too large, 422 for one its antivirus refuses.
@@ -383,6 +647,24 @@ impl Timu {
     /// The conversations with unread messages.
     pub fn unread(&self, token: &str) -> Result<Vec<Unread>> {
         self.server.get("/timu/unread", Some(token))
+    }
+
+    /// The organization's own emojis, by name.
+    pub fn custom_emoji(&self, token: &str) -> Result<Vec<CustomEmoji>> {
+        self.server.get("/timu/emoji", Some(token))
+    }
+
+    /// An emoji's image: its type and its bytes, one of the types Timu takes.
+    pub fn emoji_image(&self, token: &str, name: &str) -> Result<(String, Vec<u8>)> {
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_+-".contains(c)) {
+            return Err(Error::Decode(format!("not an emoji's name: {name:?}")));
+        }
+        let (content_type, bytes) = self.server.get_bytes(&format!("/timu/emoji/{name}"), token, MAX_EMOJI_SIZE)?;
+        let content_type = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        if !EMOJI_TYPES.contains(&content_type.as_str()) {
+            return Err(Error::Decode(format!("not an emoji's image: {content_type}")));
+        }
+        Ok((content_type, bytes))
     }
 
     /// The person's changes as they happen; see [`super::events::read`].
@@ -460,6 +742,7 @@ mod tests {
             name: name.map(Into::into),
             visibility: Visibility::Private,
             members: members.iter().map(|&member| member.into()).collect(),
+            muted: false,
         }
     }
 
@@ -471,20 +754,65 @@ mod tests {
         let people: People = directory.people.into_iter().map(|listed| (listed.id, listed.person)).collect();
         assert_eq!((people.name("u1"), people.username("u1")), ("Camille Laurent", "camille"));
         assert_eq!((people.name("u9"), people.username("u9")), ("?", "u9"));
+        let settings =
+            r#"{"id": "u1", "admin": true, "groups": [{"id": "g1", "name": "direction", "members": ["u1", "u2"]}]}"#;
+        let settings: super::Settings = serde_json::from_str(settings).unwrap();
+        assert!(settings.admin);
+        assert_eq!(settings.groups[0].members, ["u1", "u2"]);
+        let older: super::Settings = serde_json::from_str(r#"{"id": "u1"}"#).unwrap();
+        assert_eq!(older, super::Settings::default());
     }
 
     #[test]
     fn finds_the_people_a_message_mentions() {
         let people = people();
+        let direct = conversation(Kind::Direct, None, &["u1", "u2"]);
+        let split = |body| people.split_mentions(body, &direct);
         let text = |s| Part::Text(s);
         let mention = |subject: &str, s| Part::Mention { subject: subject.into(), text: s };
         assert_eq!(
-            people.split_mentions("@Hugo tu as vu ? (@camille.) mail@moi, @nobody"),
+            split("@Hugo tu as vu ? (@camille.) mail@moi, @nobody"),
             [mention("u2", "@Hugo"), text(" tu as vu ? ("), mention("u1", "@camille"), text(".) mail@moi, @nobody"),]
         );
-        assert_eq!(people.split_mentions("«@moi»"), [text("«"), mention("u3", "@moi"), text("»")]);
-        assert_eq!(people.split_mentions("Sans personne."), [text("Sans personne.")]);
-        assert_eq!(people.split_mentions(""), []);
+        assert_eq!(split("«@moi»"), [text("«"), mention("u3", "@moi"), text("»")]);
+        assert_eq!(split("Sans personne."), [text("Sans personne.")]);
+        assert_eq!(split(""), []);
+        assert_eq!(split("@channel @here"), [text("@channel @here")], "a direct conversation has no channel");
+    }
+
+    fn groups() -> Vec<super::Group> {
+        let group = |id: &str, name: &str, members: &[&str]| super::Group {
+            id: id.into(),
+            name: name.into(),
+            members: members.iter().map(|&member| member.into()).collect(),
+        };
+        vec![group("g1", "direction", &["u1", "u9"]), group("g2", "compta", &["u8"])]
+    }
+
+    #[test]
+    fn names_everyone_those_around_and_the_groups_of_a_channel() {
+        let people = people().with_groups(groups());
+        let channel = conversation(Kind::Channel, Some("produit"), &["u1", "u2"]);
+        let mention = |subject: &str, s| Part::Mention { subject: subject.into(), text: s };
+        assert_eq!(
+            people.split_mentions("@channel @Here @direction @compta", &channel),
+            [
+                mention(super::EVERYONE, "@channel"),
+                Part::Text(" "),
+                mention(super::AROUND, "@Here"),
+                Part::Text(" "),
+                mention("group:g1", "@direction"),
+                Part::Text(" @compta"),
+            ],
+            "a group without a member in the channel is not named"
+        );
+        let beyond = people.named_beyond("@here @direction @channel @direction", &channel);
+        assert_eq!((beyond.groups, beyond.broadcast.as_deref()), (vec!["g1".to_owned()], Some("channel")));
+        assert_eq!(people.named_beyond("@here", &channel).broadcast.as_deref(), Some("here"));
+        assert_eq!(people.named_beyond("Rien.", &channel), super::Beyond::default());
+        assert_eq!(people.groups_in(&channel).map(|group| group.name.as_str()).collect::<Vec<_>>(), ["direction"]);
+        let direct = conversation(Kind::Direct, None, &["u1", "u2"]);
+        assert_eq!(people.groups_in(&direct).count(), 0);
     }
 
     #[test]
@@ -513,13 +841,38 @@ mod tests {
         );
         let reply = super::NewMessage { reply_to_id: Some("m1".into()), ..message };
         assert_eq!(serde_json::to_value(&reply).unwrap()["reply_to_id"], "m1");
+        let to_all =
+            super::NewMessage { groups: vec!["g1".into()], broadcast: Some("here".into()), ..Default::default() };
+        let sent = serde_json::to_value(&to_all).unwrap();
+        assert_eq!((&sent["groups"], &sent["broadcast"]), (&serde_json::json!(["g1"]), &serde_json::json!("here")));
+    }
+
+    #[test]
+    fn checks_a_channel_before_creating_it() {
+        let named = |name: &str, description: &str| super::NewChannel {
+            name: name.into(),
+            description: description.into(),
+            ..Default::default()
+        };
+        assert!(named("projet-site", "").valid());
+        assert!(!named("   ", "").valid(), "a name");
+        assert!(!named(&"a".repeat(256), "").valid(), "too long");
+        assert!(named(&"é".repeat(127), "").valid(), "255 bytes at most");
+        assert!(!named("site", &"x".repeat(1001)).valid());
+        assert_eq!(serde_json::to_value(Visibility::Public).unwrap(), "public");
+    }
+
+    #[test]
+    fn lists_the_colleagues_by_name_without_the_person() {
+        let names: Vec<String> = people().colleagues("u3").into_iter().map(|(_, person)| person.name).collect();
+        assert_eq!(names, ["Camille Laurent", "Hugo Bernard"]);
     }
 
     #[test]
     fn notifies_the_members_a_message_mentions_once() {
-        let members = ["u1".to_owned(), "u2".to_owned()];
-        assert_eq!(people().mentioned("@hugo @moi @Hugo et @camille", &members), ["u2", "u1"]);
-        assert!(people().mentioned("Personne ici.", &members).is_empty());
+        let direct = conversation(Kind::Direct, None, &["u1", "u2"]);
+        assert_eq!(people().mentioned("@hugo @moi @Hugo et @camille", &direct), ["u2", "u1"]);
+        assert!(people().mentioned("Personne ici.", &direct).is_empty());
     }
 
     #[test]

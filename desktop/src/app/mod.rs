@@ -1,13 +1,19 @@
-//! The app: signing in, then Timu, the chat, for now the only one.
+//! The app: signing in to one Amana instance or several, then Timu, the
+//! chat, for now the only app.
 
 mod account;
 mod avatar;
 mod chat;
 mod composer;
+mod dialog;
+mod emoji_picker;
 mod files;
 pub mod i18n;
 mod icons;
+mod live;
+mod markup;
 mod microphone;
+mod new_conversation;
 mod sign_in;
 mod thread;
 mod timu;
@@ -19,6 +25,7 @@ use dioxus::prelude::*;
 
 pub use account::{Account, Live, Offline};
 use account::{Failure, Signed, off_thread};
+use avatar::Avatar;
 pub use files::{Picker, SystemPicker};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
@@ -33,13 +40,11 @@ pub struct Start {
     pub lang: Lang,
 }
 
-/// What the app shows.
-#[derive(Clone)]
-enum Screen {
-    /// Renewing the session kept from an earlier launch.
-    Starting,
-    SignIn(Option<Failure>),
-    Signed(Signed),
+/// The sign-in screen, when it shows: why, and the address it starts with.
+#[derive(Clone, PartialEq)]
+struct Signing {
+    failure: Option<Failure>,
+    server: String,
 }
 
 /// The root component; it opens as the `Start` in its context says, on the
@@ -65,17 +70,81 @@ pub fn root() -> Element {
     });
     let mut theme = use_signal(|| start.theme);
     let css = use_hook(theme::stylesheet);
-    let mut screen = use_signal(|| Screen::Starting);
+    // Renewing the sessions kept from an earlier launch.
+    let mut starting = use_signal(|| true);
+    // The servers the person is signed in to, in the order they added them,
+    // and the one shown.
+    let mut instances = use_signal(Vec::<Signed>::new);
+    let mut active = use_signal(|| None::<String>);
+    // The sign-in screen: with no server signed in to, or to add one.
+    let mut signing = use_signal(|| None::<Signing>);
 
-    use_hook(move || {
-        spawn(async move {
-            let resumed = off_thread(move || account.resume()).await;
-            screen.set(match resumed {
-                Ok(Some(signed)) => Screen::Signed(signed),
-                Ok(None) => Screen::SignIn(None),
-                Err(failure) => Screen::SignIn(Some(failure)),
+    use_hook({
+        let account = account.clone();
+        move || {
+            spawn(async move {
+                let resuming = account.clone();
+                let (resumed, last) = off_thread(move || {
+                    let last = resuming.last_server();
+                    // Each server on a thread of its own: one slow to answer holds none of the others.
+                    let threads: Vec<_> = resuming
+                        .servers()
+                        .into_iter()
+                        .map(|origin| {
+                            let account = resuming.clone();
+                            std::thread::spawn(move || account.resume(&origin))
+                        })
+                        .collect();
+                    let resumed: Vec<_> = threads.into_iter().filter_map(|thread| thread.join().ok()).collect();
+                    (resumed, last)
+                })
+                .await;
+                let failure = resumed.iter().find_map(|it| it.as_ref().err().copied());
+                let signed: Vec<Signed> = resumed.into_iter().filter_map(|it| it.ok().flatten()).collect();
+                let shown = last
+                    .filter(|origin| signed.iter().any(|it| it.origin == *origin))
+                    .or_else(|| signed.first().map(|it| it.origin.clone()));
+                if signed.is_empty() {
+                    signing.set(Some(Signing { failure, server: account.last_server().unwrap_or_default() }));
+                }
+                instances.set(signed);
+                active.set(shown);
+                starting.set(false);
             });
-        })
+        }
+    });
+
+    // Shows the server at `origin`, the app opening there next time.
+    let go_to = use_callback({
+        let account = account.clone();
+        move |origin: String| {
+            active.set(Some(origin.clone()));
+            let account = account.clone();
+            std::thread::spawn(move || account.activate(&origin));
+        }
+    });
+
+    // Takes a server out of the rail: the next one shows, or the sign-in screen.
+    let leave = use_callback({
+        let account = account.clone();
+        move |(origin, why): (String, Option<Failure>)| {
+            instances.write().retain(|it| it.origin != origin);
+            let account = account.clone();
+            let forgotten = origin.clone();
+            std::thread::spawn(move || account.forget(&forgotten));
+            let next = instances().first().map(|it| it.origin.clone());
+            match (why, next) {
+                // Its session is over: signing in again to it, the others still there.
+                (Some(failure), _) => {
+                    signing.set(Some(Signing { failure: Some(failure), server: origin }));
+                    if let Some(next) = instances().first().map(|it| it.origin.clone()) {
+                        active.set(Some(next));
+                    }
+                }
+                (None, Some(next)) => go_to.call(next),
+                (None, None) => signing.set(Some(Signing { failure: None, server: String::new() })),
+            }
+        }
     });
 
     let theme_button = rsx! {
@@ -89,29 +158,68 @@ pub fn root() -> Element {
         }
     };
 
+    if starting() {
+        return rsx! {
+            style { {css} }
+            div { class: "app starting", "data-theme": theme().name(), lang: lang_tag(lang), "aria-busy": "true",
+                p { class: "starting-text", {t.starting} }
+            }
+        };
+    }
+
+    let shown = active().and_then(|origin| instances().into_iter().find(|it| it.origin == origin));
     rsx! {
         style { {css} }
-        match screen() {
-            Screen::Starting => rsx! {
-                div { class: "app starting", "data-theme": theme().name(), lang: lang_tag(lang), "aria-busy": "true",
-                    p { class: "starting-text", {t.starting} }
-                }
-            },
-            Screen::SignIn(failure) => rsx! {
+        match (signing(), shown) {
+            (Some(Signing { failure, server }), shown) => rsx! {
                 div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang),
-                    SignIn { failure, on_signed: move |signed| screen.set(Screen::Signed(signed)) }
+                    SignIn {
+                        key: "{server}",
+                        failure,
+                        server,
+                        on_signed: move |signed: Signed| {
+                            let origin = signed.origin.clone();
+                            let mut all = instances.write();
+                            match all.iter_mut().find(|it| it.origin == origin) {
+                                Some(kept) => *kept = signed,
+                                None => all.push(signed),
+                            }
+                            drop(all);
+                            signing.set(None);
+                            active.set(Some(origin));
+                        },
+                        // Back to the servers signed in to, if there are some.
+                        on_cancel: shown.is_some().then(|| EventHandler::new(move |()| signing.set(None))),
+                    }
                 }
             },
-            Screen::Signed(signed) => rsx! {
+            (None, Some(signed)) => rsx! {
                 div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang),
                     nav { class: "rail", "aria-label": t.applications,
-                        button {
-                            class: "rail-button",
-                            "data-app": "timu",
-                            title: t.timu,
-                            "aria-label": t.timu,
-                            "aria-current": "page",
-                            Svg { icon: Icon::MessagesSquare }
+                        div { class: "rail-instances", role: "group", "aria-label": t.instances,
+                            for instance in instances() {
+                                button {
+                                    key: "{instance.origin}",
+                                    class: "rail-instance",
+                                    "data-instance": "{instance.origin}",
+                                    title: host(&instance.origin),
+                                    "aria-label": host(&instance.origin),
+                                    "aria-current": if instance.origin == signed.origin { "true" } else { "false" },
+                                    onclick: {
+                                        let origin = instance.origin.clone();
+                                        move |_| go_to.call(origin.clone())
+                                    },
+                                    Avatar { name: instance_name(&instance.origin), seed: instance.origin.clone(), size: 32 }
+                                }
+                            }
+                            button {
+                                class: "rail-button",
+                                "data-action": "add-instance",
+                                title: t.add_instance,
+                                "aria-label": t.add_instance,
+                                onclick: move |_| signing.set(Some(Signing { failure: None, server: String::new() })),
+                                Svg { icon: Icon::Plus }
+                            }
                         }
                         div { class: "rail-spacer" }
                         {theme_button}
@@ -120,11 +228,14 @@ pub fn root() -> Element {
                             "data-action": "sign-out",
                             title: "{t.sign_out_of} {host(&signed.origin)}",
                             "aria-label": t.sign_out,
-                            onclick: move |_| {
-                                // Off the interface's thread: the secret store and the server may be slow.
+                            onclick: {
                                 let signed = signed.clone();
-                                std::thread::spawn(move || signed.sign_out());
-                                screen.set(Screen::SignIn(None));
+                                move |_| {
+                                    // Off the interface's thread: the secret store and the server may be slow.
+                                    let leaving = signed.clone();
+                                    std::thread::spawn(move || leaving.sign_out());
+                                    leave.call((signed.origin.clone(), None));
+                                }
                             },
                             Svg { icon: Icon::LogOut }
                         }
@@ -132,12 +243,30 @@ pub fn root() -> Element {
                     TimuView {
                         key: "{signed.origin}",
                         chat: chat::Shared(signed.chat.clone()),
-                        on_session_over: move |()| screen.set(Screen::SignIn(Some(Failure::SessionOver))),
+                        on_session_over: {
+                            let origin = signed.origin.clone();
+                            move |()| leave.call((origin.clone(), Some(Failure::SessionOver)))
+                        },
                     }
                 }
             },
+            // Not reached: without a server shown, the sign-in screen is.
+            (None, None) => rsx! {
+                div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang) }
+            },
         }
     }
+}
+
+/// What a server is called in the rail: the first part of its name, or its
+/// address for one without a name.
+fn instance_name(origin: &str) -> String {
+    let host = host(origin);
+    let name = host.split(':').next().unwrap_or(host);
+    if name.parse::<std::net::IpAddr>().is_ok() || !name.contains('.') {
+        return name.to_owned();
+    }
+    name.split('.').next().unwrap_or(name).to_owned()
 }
 
 /// The server's name, as the person would type it.
@@ -172,8 +301,12 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
+    use std::collections::VecDeque;
+
+    use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Kind, Message, NewMessage, Page, Person, Quote, Reaction, Visibility,
+        Attachment, Conversation, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, PublicChannel,
+        Quote, Reaction, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -201,8 +334,13 @@ mod tests {
             quote: None,
             reactions: vec![],
             attachments: vec![],
+            edited_at_ms: None,
+            deleted: false,
         }
     }
+
+    /// A red square of 4 by 4, in PNG.
+    const SHIPIT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg==";
 
     /// A Timu without a server: Camille, a public channel with Hugo of 60 messages, a direct
     /// conversation with him, empty, and a group with Hugo and Inès.
@@ -214,11 +352,65 @@ mod tests {
         /// How sending fails, if it does.
         send: Mutex<Option<ChatFailure>>,
         asked: Mutex<Vec<String>>,
+        /// What is unread, as Timu counts it.
+        unread: Mutex<Vec<Unread>>,
+        /// The conversations marked read, and up to which message.
+        marked: Mutex<Vec<String>>,
+        /// Messages others sent since, by conversation.
+        arrived: Mutex<Vec<(String, Message)>>,
+        /// A channel the person was added to since.
+        joined: Mutex<bool>,
+        /// The changes still to tell the screen.
+        events: Mutex<VecDeque<Event>>,
+        /// The person administers the organization.
+        admin: Mutex<bool>,
+        /// The messages deleted since.
+        deleted: Mutex<Vec<String>>,
+        /// The emojis Camille put on messages since: the message, the emoji.
+        reacted: Mutex<Vec<(String, String)>>,
+        /// The conversations she joined, created or opened since.
+        started: Mutex<Vec<Conversation>>,
     }
 
     impl FakeChat {
         fn asked(&self) -> Vec<String> {
             self.asked.lock().unwrap().clone()
+        }
+
+        fn marked(&self) -> Vec<String> {
+            self.marked.lock().unwrap().clone()
+        }
+
+        /// Tells the screen of a change.
+        fn tell(&self, event: Event) {
+            self.events.lock().unwrap().push_back(event);
+        }
+
+        /// Hugo writes in the conversation, and Timu tells it.
+        fn hugo_writes(&self, conversation: &str, id: &str, body: &str) {
+            self.arrived.lock().unwrap().push((conversation.into(), said(id, "u2", NOON + 3 * DAY, body)));
+            self.tell(Event::Message { conversation: conversation.into(), message: id.into(), parent: None });
+        }
+
+        fn conversations(&self) -> Vec<Conversation> {
+            let conversation = |id: &str, kind, name: Option<&str>, members: &[&str]| Conversation {
+                id: id.into(),
+                kind,
+                name: name.map(Into::into),
+                visibility: if name.is_some() { Visibility::Public } else { Visibility::Private },
+                members: members.iter().map(|&member| member.into()).collect(),
+                muted: false,
+            };
+            let mut all = vec![
+                conversation("a1", Kind::Channel, Some("produit"), &["u1", "u2"]),
+                conversation("b2", Kind::Direct, None, &["u1", "u2"]),
+                conversation("c3", Kind::Direct, None, &["u1", "u2", "u3"]),
+            ];
+            if *self.joined.lock().unwrap() {
+                all.push(conversation("d4", Kind::Channel, Some("design"), &["u1", "u3"]));
+            }
+            all.extend(self.started.lock().unwrap().iter().cloned());
+            all
         }
     }
 
@@ -228,13 +420,6 @@ mod tests {
             if let Some(failure) = *self.open.lock().unwrap() {
                 return Err(failure);
             }
-            let conversation = |id: &str, kind, name: Option<&str>, members: &[&str]| Conversation {
-                id: id.into(),
-                kind,
-                name: name.map(Into::into),
-                visibility: if name.is_some() { Visibility::Public } else { Visibility::Private },
-                members: members.iter().map(|&member| member.into()).collect(),
-            };
             Ok(Opened {
                 me: "u1".into(),
                 people: [
@@ -246,72 +431,139 @@ mod tests {
                     (id.to_owned(), Person { name: name.into(), email: format!("{username}@amana.test") })
                 })
                 .into_iter()
-                .collect(),
-                conversations: vec![
-                    conversation("a1", Kind::Channel, Some("produit"), &["u1", "u2"]),
-                    conversation("b2", Kind::Direct, None, &["u1", "u2"]),
-                    conversation("c3", Kind::Direct, None, &["u1", "u2", "u3"]),
-                ],
+                .collect::<People>()
+                .with_groups(vec![
+                    Group { id: "g1".into(), name: "direction".into(), members: vec!["u2".into(), "u9".into()] },
+                    Group { id: "g2".into(), name: "compta".into(), members: vec!["u8".into()] },
+                ]),
+                conversations: FakeChat::conversations(self),
+                admin: *self.admin.lock().unwrap(),
             })
+        }
+
+        fn conversations(&self) -> Result<Vec<Conversation>, ChatFailure> {
+            Ok(FakeChat::conversations(self))
+        }
+
+        fn unread(&self) -> Result<Vec<Unread>, ChatFailure> {
+            Ok(self.unread.lock().unwrap().clone())
+        }
+
+        fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
+            self.marked.lock().unwrap().push(format!("{conversation} {message}"));
+            self.unread.lock().unwrap().retain(|counts| counts.conversation_id != conversation);
+            Ok(())
+        }
+
+        /// Tells the changes as they are told to it; while there are none, a
+        /// typing that is not shown, as the server pings a quiet stream, so
+        /// that the stream ends once the screen is gone.
+        fn listen(&self, on_event: &mut dyn FnMut(Event) -> bool) -> Result<(), ChatFailure> {
+            let quiet = || Event::Typing { conversation: "a1".into(), typer: "u2".into(), active: false };
+            let mut next = Event::Resync;
+            while on_event(next) {
+                let told = self.events.lock().unwrap().pop_front();
+                next = told.unwrap_or_else(|| {
+                    std::thread::sleep(Duration::from_millis(20));
+                    quiet()
+                });
+            }
+            Ok(())
+        }
+
+        /// One: :shipit:, a red square.
+        fn custom_emoji(&self) -> Result<Vec<String>, ChatFailure> {
+            Ok(vec!["shipit".into()])
+        }
+
+        fn emoji_image(&self, name: &str) -> Result<String, ChatFailure> {
+            assert_eq!(name, "shipit");
+            Ok(SHIPIT.into())
         }
 
         fn messages(&self, conversation: &str, before: Option<&str>) -> Result<Page, ChatFailure> {
             self.asked.lock().unwrap().push(format!("messages {conversation} {}", before.unwrap_or("-")));
-            if conversation == "c3" {
-                // Hugo twice in a row, Inès naming Camille, then the next day a reply with its
-                // reactions and its thread.
-                let mut next_day = said("m4", "u2", NOON + DAY, "Je l’ai relancé ce matin.");
-                next_day.quote =
-                    Some(Quote { id: "m3".into(), author_subject: "u3".into(), excerpt: "Et le devis ?".into() });
-                next_day.reactions = vec![Reaction { emoji: "👀".into(), subjects: vec!["u1".into(), "u3".into()] }];
-                next_day.reply_count = 2;
-                return Ok(Page {
-                    messages: vec![
-                        said("m1", "u2", NOON, "On fait le point ?"),
-                        said("m2", "u2", NOON + 2 * MINUTE, "Avant midi si possible."),
-                        said("m3", "u3", NOON + 3 * MINUTE, "@camille et le devis ?"),
-                        next_day,
-                    ],
-                    older: false,
-                });
+            let mut page = (|| -> Result<Page, ChatFailure> {
+                if conversation == "c3" {
+                    // Hugo twice in a row, Inès naming Camille, then the next day a reply with its
+                    // reactions and its thread.
+                    let mut next_day = said("m4", "u2", NOON + DAY, "Je l’ai relancé ce matin.");
+                    next_day.quote = Some(Quote {
+                        id: "m3".into(),
+                        author_subject: "u3".into(),
+                        excerpt: "Et le devis ?".into(),
+                        deleted: false,
+                    });
+                    next_day.reactions =
+                        vec![Reaction { emoji: "👀".into(), subjects: vec!["u1".into(), "u3".into()] }];
+                    next_day.reply_count = 2;
+                    return Ok(Page {
+                        messages: vec![
+                            said("m1", "u2", NOON, "On fait le point ?"),
+                            said("m2", "u2", NOON + 2 * MINUTE, "Avant midi si possible."),
+                            said("m3", "u3", NOON + 3 * MINUTE, "@camille et le devis ?"),
+                            next_day,
+                        ],
+                        older: false,
+                    });
+                }
+                if conversation != "a1" {
+                    return Ok(Page::default());
+                }
+                if before.is_some()
+                    && let Some(failure) = *self.older.lock().unwrap()
+                {
+                    return Err(failure);
+                }
+                // The newest is a file sent without a word.
+                let message = |n: i64| Message {
+                    attachments: if n == 60 {
+                        vec![Attachment {
+                            id: "f1".into(),
+                            name: "devis.pdf".into(),
+                            content_type: "application/pdf".into(),
+                            size: 2048,
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    ..said(
+                        &format!("m{n}"),
+                        if n % 2 == 0 { "u1" } else { "u2" },
+                        NOON + n * MINUTE,
+                        &if n == 60 { String::new() } else { format!("Message {n}") },
+                    )
+                };
+                Ok(match before {
+                    None => Page { messages: (11..=60).map(message).collect(), older: true },
+                    Some(_) => Page { messages: (1..=10).map(message).collect(), older: false },
+                })
+            })()?;
+            let deleted = self.deleted.lock().unwrap();
+            page.messages.retain(|message| !deleted.contains(&message.id));
+            for (id, emoji) in self.reacted.lock().unwrap().iter() {
+                if let Some(message) = page.messages.iter_mut().find(|message| message.id == *id) {
+                    match message.reactions.iter_mut().find(|reaction| reaction.emoji == *emoji) {
+                        Some(reaction) => reaction.subjects.push("u1".into()),
+                        None => message.reactions.push(Reaction { emoji: emoji.clone(), subjects: vec!["u1".into()] }),
+                    }
+                }
             }
-            if conversation != "a1" {
-                return Ok(Page::default());
+            // What others sent since comes last, in the newest page.
+            if before.is_none() {
+                let arrived = self.arrived.lock().unwrap();
+                page.messages.extend(arrived.iter().filter(|(id, _)| id == conversation).map(|(_, m)| m.clone()));
             }
-            if before.is_some()
-                && let Some(failure) = *self.older.lock().unwrap()
-            {
-                return Err(failure);
-            }
-            // The newest is a file sent without a word.
-            let message = |n: i64| Message {
-                attachments: if n == 60 {
-                    vec![Attachment {
-                        id: "f1".into(),
-                        name: "devis.pdf".into(),
-                        content_type: "application/pdf".into(),
-                        size: 2048,
-                    }]
-                } else {
-                    vec![]
-                },
-                ..said(
-                    &format!("m{n}"),
-                    if n % 2 == 0 { "u1" } else { "u2" },
-                    NOON + n * MINUTE,
-                    &if n == 60 { String::new() } else { format!("Message {n}") },
-                )
-            };
-            Ok(match before {
-                None => Page { messages: (11..=60).map(message).collect(), older: true },
-                Some(_) => Page { messages: (1..=10).map(message).collect(), older: false },
-            })
+            Ok(page)
         }
 
         fn send(&self, conversation: &str, message: &NewMessage) -> Result<Message, ChatFailure> {
             let mut asked = self.asked.lock().unwrap();
-            let NewMessage { body, mentions, reply_to_id, .. } = message;
+            let NewMessage { body, mentions, reply_to_id, groups, broadcast, .. } = message;
             asked.push(format!("send {conversation} {body:?} {mentions:?} {reply_to_id:?}"));
+            if !groups.is_empty() || broadcast.is_some() {
+                asked.push(format!("naming {groups:?} {broadcast:?}"));
+            }
             if let Some(failure) = *self.send.lock().unwrap() {
                 return Err(failure);
             }
@@ -322,6 +574,101 @@ mod tests {
                 .map(|id| Attachment { id: id.clone(), name: id.clone(), content_type: "text/plain".into(), size: 1 })
                 .collect();
             Ok(sent)
+        }
+
+        /// Changes the text, as Timu does, at the time of the next message.
+        fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("edit {conversation} {message} {body:?}"));
+            if let Some(failure) = *self.send.lock().unwrap() {
+                return Err(failure);
+            }
+            let n: i64 = message.trim_start_matches('m').parse().unwrap_or_default();
+            let mut changed = said(message, "u1", NOON + n * MINUTE, body);
+            changed.edited_at_ms = Some(NOON + 3 * DAY);
+            Ok(changed)
+        }
+
+        fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("react {conversation} {message} {emoji} {active}"));
+            let mut reacted = self.reacted.lock().unwrap();
+            reacted.retain(|(id, it)| !(id == message && it == emoji));
+            if active {
+                reacted.push((message.into(), emoji.into()));
+            }
+            Ok(())
+        }
+
+        /// Two: support, and compta, which fails to be joined.
+        fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure> {
+            let channel = |id: &str, name: &str, description: &str| PublicChannel {
+                id: id.into(),
+                name: name.into(),
+                description: description.into(),
+            };
+            Ok(vec![channel("e5", "support", "Les demandes des clients"), channel("f6", "compta", "")])
+        }
+
+        fn join_channel(&self, channel: &str) -> Result<Conversation, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("join {channel}"));
+            if channel == "f6" {
+                return Err(ChatFailure::Unavailable);
+            }
+            let joined = Conversation {
+                id: channel.into(),
+                kind: Kind::Channel,
+                name: Some("support".into()),
+                visibility: Visibility::Public,
+                members: vec!["u1".into(), "u3".into()],
+                muted: false,
+            };
+            self.started.lock().unwrap().push(joined.clone());
+            Ok(joined)
+        }
+
+        fn create_channel(&self, channel: &NewChannel) -> Result<Conversation, ChatFailure> {
+            let NewChannel { name, description, visibility, members } = channel;
+            self.asked.lock().unwrap().push(format!("create {name:?} {description:?} {visibility:?} {members:?}"));
+            let mut all = vec!["u1".to_owned()];
+            all.extend(members.iter().cloned());
+            let created = Conversation {
+                id: "n7".into(),
+                kind: Kind::Channel,
+                name: Some(name.trim().into()),
+                visibility: *visibility,
+                members: all,
+                muted: false,
+            };
+            self.started.lock().unwrap().push(created.clone());
+            Ok(created)
+        }
+
+        /// The one Camille shares with Hugo alone is found again.
+        fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("direct {members:?}"));
+            if members == ["u2"] {
+                return Ok(FakeChat::conversations(self).into_iter().find(|c| c.id == "b2").unwrap());
+            }
+            let mut all = vec!["u1".to_owned()];
+            all.extend(members.iter().cloned());
+            let opened = Conversation {
+                id: "g8".into(),
+                kind: Kind::Direct,
+                name: None,
+                visibility: Visibility::Private,
+                members: all,
+                muted: false,
+            };
+            self.started.lock().unwrap().push(opened.clone());
+            Ok(opened)
+        }
+
+        fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
+            self.asked.lock().unwrap().push(format!("delete {conversation} {message}"));
+            if let Some(failure) = *self.send.lock().unwrap() {
+                return Err(failure);
+            }
+            self.deleted.lock().unwrap().push(message.into());
+            Ok(())
         }
 
         /// Takes any file but `gros.bin`, too big, and `virus.exe`, infected.
@@ -367,10 +714,15 @@ mod tests {
     }
     use super::{Start, root};
 
+    /// The server whose session the fake account kept.
+    const KEPT: &str = "https://kept.example.org";
+
     /// An account without a server, answering as told.
     struct Fake {
         last: Option<String>,
         kept: bool,
+        /// Other servers whose sessions were kept, after the first.
+        others: Vec<String>,
         /// What the server says it takes: passwords, or the browser only.
         found: Result<bool, Failure>,
         sign_in: Result<(), Failure>,
@@ -390,6 +742,7 @@ mod tests {
             Self {
                 last: None,
                 kept: false,
+                others: vec![],
                 found: Ok(true),
                 sign_in: Ok(()),
                 password: Ok(()),
@@ -418,8 +771,23 @@ mod tests {
             self.last.clone()
         }
 
-        fn resume(&self) -> Result<Option<Signed>, Failure> {
-            Ok(self.kept.then(|| Signed::without_session("https://kept.example.org", self.chat.clone())))
+        fn servers(&self) -> Vec<String> {
+            let mut all: Vec<String> = self.kept.then(|| KEPT.to_owned()).into_iter().collect();
+            all.extend(self.others.iter().cloned());
+            all
+        }
+
+        fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure> {
+            let kept = self.servers().iter().any(|it| it == origin);
+            Ok(kept.then(|| Signed::without_session(origin, self.chat.clone())))
+        }
+
+        fn activate(&self, origin: &str) {
+            self.asked.lock().unwrap().push(format!("activate {origin}"));
+        }
+
+        fn forget(&self, origin: &str) {
+            self.asked.lock().unwrap().push(format!("forget {origin}"));
         }
 
         fn discover(&self, origin: &str) -> Result<Found, Failure> {
@@ -647,7 +1015,7 @@ mod tests {
     /// Signed in, Timu's conversations listed.
     fn on_timu(fake: &Arc<Fake>) -> Headless {
         let mut app = open_with(fake);
-        assert!(app.wait_until(|app| app.count(".conversation") == 3), "the conversations are listed");
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3), "the conversations are listed");
         app
     }
 
@@ -1057,7 +1425,7 @@ mod tests {
         assert_eq!(app.text(".sidebar-note").unwrap(), "Timu ne répond pas. Réessayez.");
         *fake.chat.open.lock().unwrap() = None;
         app.click(r#"[data-action="retry"]"#).unwrap();
-        assert!(app.wait_until(|app| app.count(".conversation") == 3));
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3));
     }
 
     #[test]
@@ -1070,9 +1438,9 @@ mod tests {
     #[test]
     fn opens_on_timu() {
         let app = open();
-        assert_eq!(app.count(".rail [data-app]"), 1);
-        assert_eq!(app.attr(r#"[data-app="timu"]"#, "aria-current").unwrap().as_deref(), Some("page"));
-        assert_eq!(app.attr(r#"[data-app="timu"]"#, "aria-label").unwrap().as_deref(), Some("Timu"));
+        // The rail holds the instances, not the apps: Timu is the only one.
+        assert_eq!(app.count(".rail [data-app]"), 0);
+        assert_eq!(app.count(".rail-instance"), 1);
         assert_eq!(app.text(".content-title").unwrap(), "Timu");
     }
 
@@ -1098,5 +1466,448 @@ mod tests {
         // The content fills the rest, as in the web client.
         assert_eq!((content_x, content_y), (56.0 + 248.0, 0.0));
         assert_eq!((content_width, content_height), (1200.0 - content_x, 800.0));
+    }
+
+    #[test]
+    fn shows_a_message_as_it_comes_in_the_conversation_open_and_reads_it() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        fake.chat.hugo_writes("a1", "m61", "Tu es là ?");
+        assert!(app.wait_until(|app| app.count(".message") == 51), "the message joins the thread");
+        assert_eq!(app.text(".message-row:last-child .message-body").unwrap(), "Tu es là ?");
+        assert!(
+            app.wait_until(|_| fake.chat.marked().last().map(String::as_str) == Some("a1 m61")),
+            "read as it shows: {:?}",
+            fake.chat.marked()
+        );
+    }
+
+    #[test]
+    fn counts_what_is_unread_beside_each_conversation_until_it_is_opened() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.unread.lock().unwrap() = vec![
+            Unread { conversation_id: "a1".into(), unread: 4, mentions: 0 },
+            Unread { conversation_id: "c3".into(), unread: 2, mentions: 1 },
+        ];
+        let mut app = on_timu(&fake);
+        let badge = |id: &str| format!(r#"[data-conversation="{id}"] .unread"#);
+        assert!(app.wait_until(|app| app.exists(&badge("a1"))), "counted");
+        assert_eq!(app.text(&badge("a1")).unwrap(), "4");
+        assert_eq!(app.attr(&badge("a1"), "aria-label").unwrap().as_deref(), Some("4 messages non lus"));
+        // Mentions first.
+        assert_eq!(app.text(&badge("c3")).unwrap(), "@1");
+        assert_eq!(app.attr(&badge("c3"), "aria-label").unwrap().as_deref(), Some("1 mention non lue"));
+        assert!(app.exists(r#"[data-conversation="c3"] .unread-mention"#));
+        assert!(!app.exists(&badge("b2")), "nothing unread there");
+
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(&badge("a1"))), "read once open");
+        assert!(app.wait_until(|_| fake.chat.marked() == ["a1 m60"]), "up to its latest message");
+        assert_eq!(app.text(&badge("c3")).unwrap(), "@1", "the others stay unread");
+
+        // Hugo writes in another conversation: counted there.
+        fake.chat.unread.lock().unwrap().push(Unread { conversation_id: "b2".into(), unread: 1, mentions: 0 });
+        fake.chat.hugo_writes("b2", "n1", "Coucou");
+        assert!(app.wait_until(|app| app.text(&badge("b2")).ok().as_deref() == Some("1")), "counted as it comes");
+    }
+
+    #[test]
+    fn lists_a_conversation_the_person_is_added_to() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        *fake.chat.joined.lock().unwrap() = true;
+        fake.chat.tell(Event::Conversation { conversation: "d4".into() });
+        assert!(app.wait_until(|app| app.exists(r#"[data-conversation="d4"]"#)), "listed as it comes");
+        assert_eq!(app.text(r#"[data-conversation="d4"] .conversation-name"#).unwrap(), "design");
+    }
+
+    #[test]
+    fn draws_a_message_s_formatting_and_the_people_it_names() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let body = "**Relis _vite_** le `devis`, @camille :\n- https://amana.cloud/devis.\n- ~~vendredi~~\n> cité";
+        fake.chat.hugo_writes("a1", "m61", body);
+        let last = r#"[data-message="m61"] .message-body"#;
+        assert!(app.wait_until(|app| app.exists(last)), "the message comes");
+        assert_eq!(app.text(&format!("{last} strong")).unwrap(), "Relis vite");
+        assert_eq!(app.text(&format!("{last} strong em")).unwrap(), "vite");
+        assert_eq!(app.text(&format!("{last} .code")).unwrap(), "devis");
+        assert_eq!(app.text(&format!("{last} .mention-me")).unwrap(), "@camille");
+        assert_eq!(app.count(&format!("{last} ul li")), 2);
+        assert_eq!(app.text(&format!("{last} .link")).unwrap(), "https://amana.cloud/devis");
+        assert_eq!(app.attr(&format!("{last} .link"), "href").unwrap().as_deref(), Some("https://amana.cloud/devis"));
+        assert_eq!(app.text(&format!("{last} s")).unwrap(), "vendredi");
+        assert_eq!(app.text(&format!("{last} .blockquote")).unwrap(), "cité");
+        assert!(!app.text(last).unwrap().contains("**"), "no mark is shown");
+    }
+
+    #[test]
+    fn shows_the_organization_s_emojis_in_messages_and_reactions() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut reacted = said("m61", "u2", NOON + 3 * DAY, "On livre :shipit: ou :inconnu: ?");
+        reacted.reactions = vec![Reaction { emoji: ":shipit:".into(), subjects: vec!["u1".into()] }];
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), reacted));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let message = r#"[data-message="m61"]"#;
+        assert!(app.wait_until(|app| app.exists(&format!("{message} .message-body .custom-emoji"))), "drawn");
+        let image = format!("{message} .message-body .custom-emoji");
+        assert_eq!(app.attr(&image, "alt").unwrap().as_deref(), Some(":shipit:"));
+        assert_eq!(app.attr(&image, "src").unwrap().as_deref(), Some(SHIPIT));
+        assert_eq!(app.count(&format!("{message} .message-body .custom-emoji")), 1, "an unknown name stays text");
+        assert!(app.text(&format!("{message} .message-body")).unwrap().contains(":inconnu:"));
+        assert!(app.exists(&format!("{message} .reaction .custom-emoji")), "as a reaction too");
+    }
+
+    #[test]
+    fn names_everyone_those_around_and_a_group_in_a_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "@").unwrap();
+        // Hugo, then everyone, those around, and the group with a member here.
+        assert_eq!(app.count(".mention-option"), 4);
+        assert!(app.exists(r#"[data-username="channel"]"#) && app.exists(r#"[data-username="here"]"#));
+        assert!(app.exists(r#"[data-username="direction"]"#) && !app.exists(r#"[data-username="compta"]"#));
+        assert!(app.text(r#"[data-username="direction"]"#).unwrap().contains("Groupe direction"));
+        app.type_text("dir");
+        app.press_enter();
+        app.type_text("et @chan");
+        app.press_enter();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("@direction et @channel "));
+        app.press_enter();
+        assert!(app.wait_until(|app| app.count(".message") == 51), "sent");
+        assert_eq!(fake.chat.asked().last().map(String::as_str), Some(r#"naming ["g1"] Some("channel")"#));
+    }
+
+    #[test]
+    fn shows_a_message_to_everyone_as_one_for_the_person() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        fake.chat.hugo_writes("a1", "m61", "@here et @direction : on livre");
+        let message = r#"[data-message="m61"]"#;
+        assert!(app.wait_until(|app| app.exists(message)), "the message comes");
+        assert!(app.exists(&format!("{message} .message.for-me")), "for the person too");
+        assert_eq!(app.count(&format!("{message} .mention")), 2);
+        assert_eq!(app.attr(&format!("{message} .mention"), "title").unwrap().as_deref(), Some("Les membres présents"));
+        assert_eq!(
+            app.attr(&format!("{message} .mention:last-child"), "title").unwrap().as_deref(),
+            Some("Groupe direction")
+        );
+    }
+
+    #[test]
+    fn changes_the_person_s_message_in_place() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        // Camille's messages are even, Hugo's odd: only hers can be changed.
+        assert!(!app.exists(r#"[data-message="m59"] [data-action="edit"]"#));
+        assert!(!app.exists(r#"[data-message="m59"] [data-action="delete"]"#), "nor deleted, not being admin");
+        app.click(r#"[data-message="m58"] [data-action="edit"]"#).unwrap();
+        let field = r#"[data-message="m58"] [data-field="edit"]"#;
+        assert_eq!(app.attr(field, "value").unwrap().as_deref(), Some("Message 58"));
+        app.type_into(field, " corrigé").unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| !app.exists(field)), "saved, the field goes");
+        assert!(fake.chat.asked().contains(&r#"edit a1 m58 "Message 58 corrigé""#.to_owned()));
+        assert_eq!(app.text(r#"[data-message="m58"] .message-body"#).unwrap(), "Message 58 corrigé");
+        assert_eq!(app.text(r#"[data-message="m58"] .edited"#).unwrap(), "(modifié)");
+
+        // Escape stops without saving.
+        app.click(r#"[data-message="m56"] [data-action="edit"]"#).unwrap();
+        app.type_into(r#"[data-field="edit"]"#, " non").unwrap();
+        app.press_escape();
+        assert!(!app.exists(r#"[data-field="edit"]"#));
+        assert_eq!(app.text(r#"[data-message="m56"] .message-body"#).unwrap(), "Message 56");
+        assert!(fake.chat.asked().iter().all(|asked| !asked.starts_with("edit a1 m56")));
+    }
+
+    #[test]
+    fn says_when_a_change_was_not_saved() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        *fake.chat.send.lock().unwrap() = Some(ChatFailure::Unavailable);
+        app.click(r#"[data-message="m58"] [data-action="edit"]"#).unwrap();
+        app.type_into(r#"[data-field="edit"]"#, "!").unwrap();
+        app.click(r#"[data-action="save-edit"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".edit-failed")), "told");
+        assert_eq!(app.text(".edit-failed").unwrap(), "Le message n’a pas pu être modifié.");
+        assert_eq!(app.attr(r#"[data-field="edit"]"#, "value").unwrap().as_deref(), Some("Message 58!"), "kept");
+    }
+
+    #[test]
+    fn deletes_a_message_once_confirmed() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-message="m58"] [data-action="delete"]"#).unwrap();
+        assert_eq!(app.text(".confirm .grow").unwrap(), "Supprimer ce message ? Il disparaît pour tout le monde.");
+        app.click(r#"[data-action="cancel-delete"]"#).unwrap();
+        assert!(!app.exists(".confirm"));
+        app.click(r#"[data-message="m58"] [data-action="delete"]"#).unwrap();
+        app.click(r#"[data-action="confirm-delete"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(r#"[data-message="m58"]"#)), "gone");
+        assert!(fake.chat.asked().contains(&"delete a1 m58".to_owned()));
+        assert_eq!(app.count(".message"), 49);
+    }
+
+    #[test]
+    fn lets_an_administrator_delete_anyone_s_message_in_a_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        *fake.chat.admin.lock().unwrap() = true;
+        let mut app = in_channel(&fake);
+        assert!(app.exists(r#"[data-message="m59"] [data-action="delete"]"#));
+        assert!(!app.exists(r#"[data-message="m59"] [data-action="edit"]"#), "changed by Hugo alone");
+        app.click(r#"[data-conversation="c3"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 4));
+        assert!(!app.exists(r#"[data-message="m1"] [data-action="delete"]"#), "not in a direct conversation");
+    }
+
+    #[test]
+    fn shows_a_deleted_message_kept_for_its_thread() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let mut gone = said("m61", "u2", NOON + 3 * DAY, "");
+        gone.deleted = true;
+        gone.reply_count = 1;
+        fake.chat.arrived.lock().unwrap().push(("a1".into(), gone));
+        fake.chat.tell(Event::Message { conversation: "a1".into(), message: "m61".into(), parent: None });
+        let message = r#"[data-message="m61"]"#;
+        assert!(app.wait_until(|app| app.exists(message)));
+        assert_eq!(app.text(&format!("{message} .message-body")).unwrap(), "Ce message a été supprimé.");
+        assert!(!app.exists(&format!("{message} [data-action=\"reply\"]")), "nothing to do with it");
+    }
+
+    #[test]
+    fn finds_any_emoji_by_its_name_in_the_app_s_language() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        // Every group, the organization's own first.
+        assert!(app.count(".emoji-picker section") >= 10);
+        assert_eq!(app.text(".emoji-picker section h4").unwrap(), "Emojis de l’organisation");
+        assert!(app.exists(r#".emoji-picker [data-emoji=":shipit:"] .custom-emoji"#));
+        app.type_into(r#"[data-field="emoji-search"]"#, "fusée").unwrap();
+        assert!(app.exists(r#"[data-emoji="🚀"]"#));
+        assert_eq!(app.attr(r#"[data-emoji="🚀"]"#, "aria-label").unwrap().as_deref(), Some("fusée"));
+        assert!(!app.exists(r#"[data-emoji="😀"]"#), "only what it finds");
+        app.click(r#"[data-emoji="🚀"]"#).unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("🚀"));
+
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        app.type_into(r#"[data-field="emoji-search"]"#, "zzzz").unwrap();
+        assert_eq!(app.text(".emoji-none").unwrap(), "Aucun résultat pour « zzzz »");
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        app.click(r#"[data-action="emoji"]"#).unwrap();
+        app.click(r#"[data-emoji=":shipit:"]"#).unwrap();
+        assert_eq!(app.attr(FIELD, "value").unwrap().as_deref(), Some("🚀:shipit:"));
+    }
+
+    #[test]
+    fn reacts_to_a_message_and_takes_the_reaction_back() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let message = r#"[data-message="m59"]"#;
+        app.click(&format!("{message} [data-action=\"react\"]")).unwrap();
+        assert_eq!(app.count(&format!("{message} .quick-reaction")), 8);
+        assert_eq!(
+            app.attr(&format!("{message} [data-react=\"🎉\"]"), "aria-label").unwrap().as_deref(),
+            Some("Réagir avec 🎉")
+        );
+        app.click(&format!("{message} [data-react=\"🎉\"]")).unwrap();
+        assert!(!app.exists(".quick-reaction"), "closed once chosen");
+        assert!(app.wait_until(|app| app.exists(&format!("{message} .reaction[data-mine=\"true\"]"))), "shown");
+        assert!(fake.chat.asked().contains(&"react a1 m59 🎉 true".to_owned()));
+        assert_eq!(app.attr(&format!("{message} .reaction"), "aria-label").unwrap().as_deref(), Some("vous\u{a0}: 🎉"));
+
+        // The person's own reaction, pressed again, is taken back.
+        app.click(&format!("{message} .reaction[data-mine=\"true\"]")).unwrap();
+        assert!(app.wait_until(|app| !app.exists(&format!("{message} .reaction[data-mine=\"true\"]"))), "gone");
+        assert!(fake.chat.asked().contains(&"react a1 m59 🎉 false".to_owned()));
+    }
+
+    #[test]
+    fn reacts_with_any_emoji() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let message = r#"[data-message="m59"]"#;
+        app.click(&format!("{message} [data-action=\"react\"]")).unwrap();
+        app.click(&format!("{message} [data-action=\"more-emoji\"]")).unwrap();
+        assert!(app.exists(".reaction-picker .emoji-picker"));
+        app.type_into(r#"[data-field="emoji-search"]"#, "fusée").unwrap();
+        app.click(r#".reaction-picker [data-emoji="🚀"]"#).unwrap();
+        assert!(!app.exists(".reaction-picker"), "closed once chosen");
+        assert!(app.wait_until(|app| app.exists(&format!("{message} .reaction"))), "shown");
+        assert!(fake.chat.asked().contains(&"react a1 m59 🚀 true".to_owned()));
+
+        // A click beside the dialog closes it, nothing chosen.
+        app.click(&format!("{message} [data-action=\"add-reaction\"]")).unwrap();
+        assert!(app.exists(".reaction-picker"));
+        app.click(".reaction-picker .dialog-header h2").unwrap();
+        assert!(app.exists(".reaction-picker"), "a click in it keeps it open");
+        let reacted = fake.chat.asked().len();
+        app.click_at(5.0, 5.0);
+        assert!(!app.exists(".reaction-picker"));
+        assert_eq!(fake.chat.asked().len(), reacted, "nothing chosen");
+    }
+
+    #[test]
+    fn offers_to_start_a_conversation_from_the_sidebar() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let app = on_timu(&fake);
+        assert_eq!(
+            app.attr(r#"[data-action="create-channel"]"#, "aria-label").unwrap().as_deref(),
+            Some("Créer un canal")
+        );
+        assert_eq!(
+            app.attr(r#"[data-action="new-direct"]"#, "aria-label").unwrap().as_deref(),
+            Some("Nouvelle discussion")
+        );
+        assert_eq!(app.text(r#"[data-action="browse-channels"]"#).unwrap(), "Parcourir les canaux");
+    }
+
+    #[test]
+    fn joins_a_public_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="browse-channels"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#".browse-channels [data-join="e5"]"#)), "listed");
+        assert_eq!(app.count(".browse-channels .dialog-row"), 2);
+        app.type_into(r#"[data-field="channel-search"]"#, "SUPP").unwrap();
+        assert_eq!(app.count(".browse-channels .dialog-row"), 1, "found by name, case ignored");
+        app.click(r#"[data-join="e5"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")), "closed once joined");
+        assert!(fake.chat.asked().contains(&"join e5".to_owned()));
+        assert_eq!(app.attr(r#"[data-conversation="e5"]"#, "aria-current").unwrap().as_deref(), Some("page"), "opened");
+        assert_eq!(app.text(".content-title").unwrap(), "support");
+    }
+
+    #[test]
+    fn says_when_a_channel_could_not_be_joined() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="browse-channels"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-join="f6"]"#)));
+        app.click(r#"[data-join="f6"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".dialog-error")));
+        assert!(app.exists(".browse-channels"), "still open");
+        app.click(r#"[data-action="close-dialog"]"#).unwrap();
+        assert!(!app.exists(".dialog"));
+    }
+
+    #[test]
+    fn creates_a_channel_with_colleagues() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="create-channel"]"#).unwrap();
+        assert!(app.attr(r#"[data-action="create"]"#, "disabled").unwrap().is_some(), "a name first");
+        assert_eq!(app.attr(r#"[data-visibility="private"]"#, "aria-checked").unwrap().as_deref(), Some("true"));
+        app.type_into(r#"[data-field="channel-name"]"#, "projet-site").unwrap();
+        app.type_into(r#"[data-field="channel-description"]"#, "Le nouveau site").unwrap();
+        app.click(r#"[data-visibility="public"]"#).unwrap();
+        app.type_into(r#"[data-field="member-search"]"#, "ines").unwrap();
+        assert_eq!(app.count(".colleague"), 1, "found without the accent");
+        app.click(r#"[data-colleague="u3"]"#).unwrap();
+        assert!(app.exists(r#"[data-chosen="u3"]"#));
+        app.click(r#"[data-action="create"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")), "closed once created");
+        assert!(fake.chat.asked().contains(&r#"create "projet-site" "Le nouveau site" Public ["u3"]"#.to_owned()));
+        assert_eq!(app.attr(r#"[data-conversation="n7"]"#, "aria-current").unwrap().as_deref(), Some("page"));
+    }
+
+    #[test]
+    fn opens_a_conversation_with_one_colleague_or_several() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="new-direct"]"#).unwrap();
+        // Everyone but the person.
+        assert_eq!(app.count(".colleague"), 2);
+        assert!(!app.exists(r#"[data-colleague="u1"]"#));
+        assert!(app.attr(r#"[data-action="open-direct"]"#, "disabled").unwrap().is_some());
+        // Enter takes the first found.
+        app.type_into(r#"[data-field="recipient-search"]"#, "hug").unwrap();
+        app.press_enter();
+        assert!(app.exists(r#"[data-chosen="u2"]"#));
+        assert_eq!(app.text(r#"[data-action="open-direct"]"#).unwrap(), "Ouvrir la discussion");
+        app.click(r#"[data-colleague="u3"]"#).unwrap();
+        assert_eq!(app.text(r#"[data-action="open-direct"]"#).unwrap(), "Créer la discussion de groupe");
+        app.click(r#"[data-remove="u3"]"#).unwrap();
+        assert!(!app.exists(r#"[data-chosen="u3"]"#));
+        // Enter in the empty field opens: the conversation with Hugo, found again.
+        app.click(r#"[data-field="recipient-search"]"#).unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| !app.exists(".dialog")));
+        assert!(fake.chat.asked().contains(&r#"direct ["u2"]"#.to_owned()));
+        assert_eq!(app.attr(r#"[data-conversation="b2"]"#, "aria-current").unwrap().as_deref(), Some("page"));
+        assert_eq!(app.count("[data-conversation]"), 3, "not listed twice");
+    }
+
+    const OTHER: &str = "https://autre.example.org";
+
+    #[test]
+    fn opens_on_every_kept_server_the_last_one_shown() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.count(".rail-instance") == 2), "both in the rail");
+        let current = |app: &Headless, origin: &str| {
+            app.attr(&format!("[data-instance=\"{origin}\"]"), "aria-current").unwrap().as_deref() == Some("true")
+        };
+        assert!(current(&app, OTHER) && !current(&app, KEPT), "the last one shown");
+        assert_eq!(
+            app.attr(&format!("[data-instance=\"{OTHER}\"]"), "title").unwrap().as_deref(),
+            Some("autre.example.org")
+        );
+        assert_eq!(app.text(&format!("[data-instance=\"{OTHER}\"] .avatar")).unwrap(), "AU");
+        app.click(&format!("[data-instance=\"{KEPT}\"]")).unwrap();
+        assert!(current(&app, KEPT) && !current(&app, OTHER));
+        assert!(app.wait_until(|_| fake.asked().contains(&format!("activate {KEPT}"))), "opened there next time");
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3), "its Timu shown");
+    }
+
+    #[test]
+    fn adds_a_server_or_goes_back() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="add-instance"]"#).unwrap();
+        assert_eq!(app.text(".sign-in-title").unwrap(), "Ajouter une instance Amana");
+        assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some(""), "a new one");
+        app.click(r#"[data-action="back"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3), "back on Timu");
+
+        app.click(r#"[data-action="add-instance"]"#).unwrap();
+        find(&mut app, "autre.example.org");
+        fill(&mut app);
+        app.click(r#"[data-action="sign-in"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".rail-instance") == 2), "added to the rail");
+        assert_eq!(fake.accepted(), [OTHER]);
+        assert_eq!(
+            app.attr(&format!("[data-instance=\"{OTHER}\"]"), "aria-current").unwrap().as_deref(),
+            Some("true"),
+            "and shown"
+        );
+    }
+
+    #[test]
+    fn signs_out_of_the_server_shown_alone() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.count(".rail-instance") == 2));
+        app.click(r#"[data-action="sign-out"]"#).unwrap();
+        assert_eq!(app.count(".rail-instance"), 1, "the other stays");
+        assert!(!app.exists(".sign-in"));
+        assert_eq!(app.attr(&format!("[data-instance=\"{KEPT}\"]"), "aria-current").unwrap().as_deref(), Some("true"));
+        assert!(app.wait_until(|_| fake.asked().contains(&format!("forget {OTHER}"))), "no longer kept");
+    }
+
+    #[test]
+    fn asks_to_sign_in_again_to_a_server_whose_session_is_over() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
+        *fake.chat.open.lock().unwrap() = Some(ChatFailure::SessionOver);
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.exists(".sign-in")), "asked to sign in again");
+        assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some(OTHER));
+        assert_eq!(app.text(".sign-in-error").unwrap(), "Votre session a pris fin. Reconnectez-vous.");
+        assert!(app.exists(r#"[data-action="back"]"#), "the other server is still there");
     }
 }

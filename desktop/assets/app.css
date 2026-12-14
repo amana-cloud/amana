@@ -54,6 +54,41 @@ body {
   flex: 1;
 }
 
+/* The Amana servers the app is signed in to, the one shown outlined, and
+   the button to add one. */
+.rail-instances {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--base-size-6);
+}
+
+.rail-instance {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--base-size-40);
+  height: var(--base-size-40);
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--borderRadius-large);
+  background: transparent;
+  cursor: pointer;
+}
+
+.rail-instance .avatar {
+  border-radius: var(--borderRadius-medium);
+}
+
+.rail-instance[aria-current="true"] {
+  border-color: var(--sidebar-fgColor-active);
+}
+
+.rail-instance:hover {
+  background: var(--sidebar-bgColor-hover);
+}
+
+
 .rail-button {
   display: flex;
   align-items: center;
@@ -267,6 +302,33 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A conversation with unread messages, and how many: its mentions first. */
+.conversation.has-unread {
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.unread {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+  font-size: 11px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.unread-mention {
+  background: var(--bgColor-accent-emphasis);
+  color: var(--fgColor-onEmphasis);
 }
 
 .sidebar-note {
@@ -550,6 +612,152 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Its formatting, as the web client draws it. */
+.message-body > p {
+  margin: 0;
+}
+
+.message-body > * + * {
+  margin-top: 4px;
+}
+
+.list {
+  margin: 0;
+  padding-inline-start: 22px;
+  list-style: disc;
+}
+
+.list-ordered {
+  list-style: decimal;
+}
+
+.blockquote {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--borderColor-emphasis);
+  color: var(--fgColor-muted);
+}
+
+.code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bgColor-muted);
+  font-family: ui-monospace, "DejaVu Sans Mono", Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.code-block {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bgColor-muted);
+  overflow-x: auto;
+  font-family: ui-monospace, "DejaVu Sans Mono", Menlo, monospace;
+  font-size: 13px;
+  white-space: pre;
+}
+
+.link {
+  color: var(--fgColor-accent);
+  text-decoration: underline;
+}
+
+/* A message changed by its author, one deleted, and the changing in place. */
+.edited {
+  margin-left: var(--base-size-4);
+  color: var(--fgColor-muted);
+  font-size: 12px;
+}
+
+.message-body.deleted {
+  color: var(--fgColor-muted);
+  font-style: italic;
+}
+
+.editing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--base-size-4);
+}
+
+.edit-input {
+  padding: 8px 10px;
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: 8px;
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.editing-actions,
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--fgColor-muted);
+  font-size: 13px;
+}
+
+.confirm {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bgColor-muted);
+  color: var(--fgColor-default);
+}
+
+.grow {
+  flex: 1;
+}
+
+.edit-failed {
+  margin: 0;
+  color: var(--fgColor-danger);
+  font-size: 13px;
+}
+
+.small-button {
+  padding: var(--base-size-4) var(--base-size-8);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.small-button.primary {
+  border-color: transparent;
+  background: var(--button-primary-bgColor-rest);
+  color: var(--button-primary-fgColor-rest);
+}
+
+.small-button.danger {
+  border-color: transparent;
+  background: var(--borderColor-danger-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
+.small-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* One of the organization's own emojis, as large as the text around it. */
+.custom-emoji {
+  display: inline-block;
+  width: 1.3em;
+  height: 1.3em;
+  vertical-align: -0.3em;
+  object-fit: contain;
+}
+
 .mention {
   padding: 0 var(--base-size-2);
   border-radius: 4px;
@@ -655,6 +863,445 @@ body {
   background: var(--bgColor-accent-muted);
   color: var(--fgColor-accent);
   font-weight: var(--base-text-weight-semibold);
+}
+
+.reaction {
+  font: inherit;
+  font-size: var(--text-body-size-small);
+  cursor: pointer;
+}
+
+.reaction:hover {
+  border-color: var(--borderColor-emphasis);
+}
+
+/* Reacting with another emoji: shown on hover, as on the web. */
+.reaction-add {
+  opacity: 0;
+}
+
+.reaction-add .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.message:hover .reaction-add {
+  opacity: 1;
+}
+
+/* A dialog over the window, as on the web: a click beside it closes it. */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay-backdrop-bgColor);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: 520px;
+  max-height: 85%;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-default);
+  box-shadow: var(--shadow-floating-large);
+  color: var(--fgColor-default);
+}
+
+.dialog.reaction-picker {
+  width: auto;
+  padding-bottom: var(--base-size-16);
+}
+
+.dialog.reaction-picker .emoji-picker {
+  padding: 0 var(--base-size-16);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--base-size-12) var(--base-size-16) var(--base-size-8);
+}
+
+.dialog-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--base-size-8);
+  min-height: 0;
+  padding: var(--base-size-4) var(--base-size-16) var(--base-size-12);
+  overflow-y: auto;
+}
+
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  padding: var(--base-size-12) var(--base-size-16);
+  border-top: 1px solid var(--borderColor-default);
+  color: var(--fgColor-muted);
+  font-size: 13px;
+}
+
+.dialog-footer .small-button {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-4);
+}
+
+.dialog-footer .icon,
+.dialog-search .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.dialog-note {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: 14px;
+}
+
+.dialog-error {
+  margin: 0;
+  color: var(--fgColor-danger);
+  font-size: 14px;
+}
+
+.link-button {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fgColor-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dialog-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--base-size-4);
+  padding: var(--base-size-24) var(--base-size-16);
+  text-align: center;
+}
+
+.dialog-empty p {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: 14px;
+}
+
+.dialog-empty-mark,
+.dialog-row-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-accent-muted);
+  color: var(--fgColor-accent);
+}
+
+.dialog-empty-mark {
+  width: 44px;
+  height: 44px;
+  margin-bottom: var(--base-size-8);
+}
+
+.dialog-row-mark .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.dialog-search {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  height: 36px;
+  padding: 0 var(--base-size-12);
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-medium);
+  color: var(--fgColor-muted);
+}
+
+.dialog-search input,
+.recipients-search,
+.field-with-mark input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 14px;
+}
+
+.dialog-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dialog-row {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-12);
+  width: 100%;
+  padding: var(--base-size-8);
+  border: none;
+  border-radius: var(--borderRadius-medium);
+  background: transparent;
+  color: var(--fgColor-default);
+  font: inherit;
+  text-align: left;
+}
+
+.dialog-row:hover {
+  background: var(--control-transparent-bgColor-hover);
+}
+
+.colleague {
+  cursor: pointer;
+}
+
+.dialog-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dialog-row-text small {
+  color: var(--fgColor-muted);
+  font-size: 12px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-full);
+  color: var(--fgColor-muted);
+}
+
+.check .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.colleague[aria-pressed="true"] .check {
+  border-color: transparent;
+  background: var(--button-primary-bgColor-rest);
+  color: var(--button-primary-fgColor-rest);
+}
+
+.field-label {
+  margin: var(--base-size-8) 0 0;
+  font-size: 14px;
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.field-with-mark {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  height: 38px;
+  padding: 0 var(--base-size-12);
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-medium);
+  color: var(--fgColor-muted);
+}
+
+.field-with-mark .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.field-input {
+  padding: var(--base-size-8) var(--base-size-12);
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 14px;
+  resize: none;
+}
+
+.field-hint {
+  margin: 0;
+  color: var(--fgColor-muted);
+  font-size: 13px;
+}
+
+.field-hint.invalid {
+  color: var(--fgColor-danger);
+}
+
+.choices {
+  display: flex;
+  gap: var(--base-size-8);
+}
+
+.choice {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--base-size-4);
+  padding: var(--base-size-12);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.choice[aria-checked="true"] {
+  border-color: var(--fgColor-accent);
+  background: var(--bgColor-accent-muted);
+}
+
+.choice-title {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+}
+
+.choice-title .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--fgColor-muted);
+}
+
+.choice-hint {
+  color: var(--fgColor-muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.recipients {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--base-size-6);
+  min-height: 38px;
+  padding: var(--base-size-4) var(--base-size-12);
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-medium);
+}
+
+.recipients-to {
+  color: var(--fgColor-muted);
+  font-size: 14px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--base-size-4);
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-6);
+  height: 26px;
+  padding: 0 var(--base-size-4) 0 var(--base-size-4);
+  border-radius: var(--borderRadius-full);
+  background: var(--bgColor-accent-muted);
+  font-size: 13px;
+}
+
+.chip-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--borderRadius-full);
+  background: transparent;
+  color: var(--fgColor-muted);
+  cursor: pointer;
+}
+
+.chip-remove .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* A section of the sidebar, with what starts a conversation in it. */
+.section-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-action {
+  width: 22px;
+  height: 22px;
+  margin-right: var(--base-size-4);
+}
+
+.section-action .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.conversation.quiet {
+  color: var(--fgColor-muted);
+  font-size: 13px;
+}
+
+/* The emoji of a reaction, in the system's colour emojis. */
+.reaction > span:first-child {
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+
+/* The quick reactions, offered in the message's actions. */
+.message-actions.picking {
+  opacity: 1;
+}
+
+.quick-reaction {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  font-size: 17px;
+  cursor: pointer;
+}
+
+.quick-reaction:hover {
+  background: var(--control-transparent-bgColor-hover);
+}
+
+.quick-reaction[aria-pressed="true"] {
+  background: var(--bgColor-accent-muted);
 }
 
 /* A message's thread: how many replies, and when the last came. */
@@ -947,6 +1594,57 @@ body {
   box-shadow: var(--shadow-floating-large);
 }
 
+/* Every emoji, searched, by group, as on the web. */
+.emoji-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 352px;
+}
+
+.emoji-search {
+  padding: var(--base-size-6) var(--base-size-12);
+  border: 1px solid var(--borderColor-emphasis);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: inherit;
+  font-size: 14px;
+}
+
+.emoji-scroll {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.emoji-scroll h4 {
+  margin: 6px 2px 2px;
+  color: var(--fgColor-muted);
+  font-size: 12px;
+  font-weight: var(--base-text-weight-semibold);
+  text-transform: capitalize;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+}
+
+.emoji-grid .emoji-choice {
+  height: 36px;
+  border-radius: 6px;
+  /* The system's colour emojis, not a text font's black and white ones. */
+  font-family: "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  font-size: 22px;
+}
+
+.emoji-none {
+  margin: 0;
+  padding: var(--base-size-8);
+  color: var(--fgColor-muted);
+  font-size: 14px;
+}
+
 .emoji-choice {
   padding: 5px;
   border: none;
@@ -1051,6 +1749,31 @@ body {
 }
 
 .labelled-action:hover {
+  background: var(--control-transparent-bgColor-hover);
+  color: var(--fgColor-default);
+}
+
+/* An action named by its icon alone: editing, deleting. */
+.icon-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--borderRadius-small);
+  background: transparent;
+  color: var(--fgColor-muted);
+  cursor: pointer;
+}
+
+.icon-action .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.icon-action:hover {
   background: var(--control-transparent-bgColor-hover);
   color: var(--fgColor-default);
 }

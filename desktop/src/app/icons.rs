@@ -4,20 +4,27 @@ use dioxus::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    Check,
+    Compass,
     FileText,
+    Globe,
     Hash,
     LockKeyhole,
     LogOut,
     MessageSquareText,
-    MessagesSquare,
     Mic,
     Moon,
     Paperclip,
+    Pencil,
+    Plus,
     Reply,
+    Search,
     Send,
     Smile,
+    SmilePlus,
     Square,
     Sun,
+    Trash,
     X,
 }
 
@@ -39,6 +46,22 @@ pub fn Svg(icon: Icon) -> Element {
             stroke_linejoin: "round",
             "aria-hidden": "true",
             match icon {
+                Icon::Check => rsx! {
+                    path { d: "M20 6 9 17l-5-5" }
+                },
+                Icon::Compass => rsx! {
+                    path { d: "m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z" }
+                    circle { cx: "12", cy: "12", r: "10" }
+                },
+                Icon::Globe => rsx! {
+                    circle { cx: "12", cy: "12", r: "10" }
+                    path { d: "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" }
+                    path { d: "M2 12h20" }
+                },
+                Icon::Search => rsx! {
+                    circle { cx: "11", cy: "11", r: "8" }
+                    path { d: "m21 21-4.3-4.3" }
+                },
                 Icon::FileText => rsx! {
                     path { d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" }
                     path { d: "M14 2v4a2 2 0 0 0 2 2h4" }
@@ -67,10 +90,6 @@ pub fn Svg(icon: Icon) -> Element {
                     path { d: "M21 12H9" }
                     path { d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" }
                 },
-                Icon::MessagesSquare => rsx! {
-                    path { d: "M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" }
-                    path { d: "M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" }
-                },
                 Icon::Moon => rsx! {
                     path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }
                 },
@@ -79,11 +98,27 @@ pub fn Svg(icon: Icon) -> Element {
                     path { d: "M19 10v2a7 7 0 0 1-14 0v-2" }
                     rect { x: "9", y: "2", width: "6", height: "13", rx: "3" }
                 },
+                Icon::SmilePlus => rsx! {
+                    path { d: "M22 11v1a10 10 0 1 1-9-10" }
+                    path { d: "M8 14s1.5 2 4 2 4-2 4-2" }
+                    line { x1: "9", x2: "9.01", y1: "9", y2: "9" }
+                    line { x1: "15", x2: "15.01", y1: "9", y2: "9" }
+                    path { d: "M16 5h6" }
+                    path { d: "M19 2v6" }
+                },
                 Icon::Square => rsx! {
                     rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
                 },
                 Icon::Paperclip => rsx! {
                     path { d: "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551" }
+                },
+                Icon::Pencil => rsx! {
+                    path { d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" }
+                    path { d: "m15 5 4 4" }
+                },
+                Icon::Plus => rsx! {
+                    path { d: "M5 12h14" }
+                    path { d: "M12 5v14" }
                 },
                 Icon::Reply => rsx! {
                     polyline { points: "9 17 4 12 9 7" }
@@ -94,6 +129,13 @@ pub fn Svg(icon: Icon) -> Element {
                     path { d: "M8 14s1.5 2 4 2 4-2 4-2" }
                     line { x1: "9", x2: "9.01", y1: "9", y2: "9" }
                     line { x1: "15", x2: "15.01", y1: "9", y2: "9" }
+                },
+                Icon::Trash => rsx! {
+                    path { d: "M3 6h18" }
+                    path { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" }
+                    path { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }
+                    line { x1: "10", x2: "10", y1: "11", y2: "17" }
+                    line { x1: "14", x2: "14", y1: "11", y2: "17" }
                 },
                 Icon::X => rsx! {
                     path { d: "M18 6 6 18" }

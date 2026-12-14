@@ -16,10 +16,30 @@ use blitz_traits::events::{
     BlitzDataTransfer, BlitzDragEvent, BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState,
     MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
 };
+use blitz_traits::net::{NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use dioxus::prelude::VirtualDom;
 use dioxus_native_dom::DioxusDocument;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
+
+/// Images given as `data:` addresses, read as the window reads them with
+/// Dioxus Native's `data-uri`; nothing else is fetched.
+struct DataUris;
+
+impl NetProvider for DataUris {
+    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+        use base64::Engine;
+        let url = request.url.as_str().to_owned();
+        let decoded = url
+            .strip_prefix("data:")
+            .and_then(|rest| rest.split_once(";base64,"))
+            .and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok());
+        match decoded {
+            Some(bytes) => handler.bytes(url, bytes.into()),
+            None => handler.error(url, "not a data: address in base64".into()),
+        }
+    }
+}
 
 pub struct Headless {
     doc: DioxusDocument,
@@ -38,6 +58,7 @@ impl Headless {
             DocumentConfig {
                 viewport: Some(Viewport::new(width, height, scale, ColorScheme::Light)),
                 font_ctx: Some(fonts),
+                net_provider: Some(Arc::new(DataUris)),
                 ..Default::default()
             },
         );
@@ -103,12 +124,17 @@ impl Headless {
     /// drawn there.
     pub fn click(&mut self, selector: &str) -> Result<()> {
         let (x, y, width, height) = self.rect(selector)?;
-        let (x, y) = ((x + width / 2.0) as f32, (y + height / 2.0) as f32);
+        self.click_at((x + width / 2.0) as f32, (y + height / 2.0) as f32);
+        Ok(())
+    }
+
+    /// Presses and releases the main mouse button at `x`, `y` in the window,
+    /// on whatever is drawn there.
+    pub fn click_at(&mut self, x: f32, y: f32) {
         for (pressed, event) in [(true, UiEvent::PointerDown as fn(_) -> _), (false, UiEvent::PointerUp)] {
             self.doc.handle_ui_event(event(pointer(x, y, pressed)));
         }
         self.settle();
-        Ok(())
     }
 
     /// Drags the files at `paths` from another app over the element's middle,
@@ -155,11 +181,20 @@ impl Headless {
         self.press_enter_with(Modifiers::SHIFT);
     }
 
+    /// Presses and releases Escape in the focused element.
+    pub fn press_escape(&mut self) {
+        self.press(NamedKey::Escape, Code::Escape, Modifiers::empty());
+    }
+
     fn press_enter_with(&mut self, modifiers: Modifiers) {
+        self.press(NamedKey::Enter, Code::Enter, modifiers);
+    }
+
+    fn press(&mut self, key: NamedKey, code: Code, modifiers: Modifiers) {
         for state in [KeyState::Pressed, KeyState::Released] {
             let event = BlitzKeyEvent {
-                key: Key::Named(NamedKey::Enter),
-                code: Code::Enter,
+                key: Key::Named(key),
+                code,
                 modifiers,
                 location: Location::Standard,
                 is_auto_repeating: false,

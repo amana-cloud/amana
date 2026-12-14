@@ -2,17 +2,58 @@
 //! line for each new day, and the messages one person sends within five
 //! minutes of each other grouped under their name and avatar.
 
-use amana_desktop::core::timu::{Message, Part, People};
+use amana_desktop::core::markup::plain;
+use amana_desktop::core::timu::{AROUND, Conversation, EVERYONE, Message, Part, People};
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone};
 use dioxus::prelude::*;
 
 use super::avatar::Avatar;
 use super::composer::Quoted;
+use super::dialog::Dialog;
+use super::emoji_picker::EmojiPicker;
 use super::i18n::{Date, Lang, Texts};
 use super::icons::{Icon, Svg};
+use super::markup::{Body, EmojiText};
 
 /// How long after a person's message the next one they send stays in its group.
 const GROUP_MS: i64 = 5 * 60_000;
+
+/// A message being changed in place: its text as written, and how saving it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Editing {
+    pub id: String,
+    pub text: String,
+    pub saving: bool,
+    pub failed: bool,
+}
+
+/// A message whose deletion the person is asked to confirm, and how it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deleting {
+    pub id: String,
+    pub busy: bool,
+    pub failed: bool,
+}
+
+/// What the person does to the messages shown, beyond answering them.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Changes {
+    /// Starts changing a message, or writes on (its id and text); stops with none.
+    pub edit: EventHandler<Option<(String, String)>>,
+    pub save: EventHandler<()>,
+    /// Asks to delete a message; takes it back with none.
+    pub ask_delete: EventHandler<Option<String>>,
+    pub delete: EventHandler<String>,
+    /// Puts an emoji on a message for the person (true), or takes theirs off.
+    pub react: EventHandler<(String, String, bool)>,
+    /// Offers the quick reactions on a message, or no longer with none.
+    pub pick: EventHandler<Option<String>>,
+    /// Opens every emoji to react to a message with, or closes them with none.
+    pub more: EventHandler<Option<String>>,
+}
+
+/// The reactions offered at once, as on the web.
+const QUICK: [&str; 8] = ["👍", "❤️", "😂", "🎉", "👀", "🙏", "✅", "🔥"];
 
 /// Where a message stands among those around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +130,21 @@ fn quoted(message: &Message, author: &str) -> Quoted {
 
 /// The messages of a conversation, oldest first; each can be answered.
 #[component]
-pub fn Messages(messages: Vec<Message>, me: String, people: People, on_reply: EventHandler<Quoted>) -> Element {
+pub fn Messages(
+    messages: Vec<Message>,
+    conversation: Conversation,
+    me: String,
+    people: People,
+    /// The person may delete anyone's message here.
+    moderate: bool,
+    editing: Option<Editing>,
+    deleting: Option<Deleting>,
+    /// The message offered the quick reactions, and the one offered every emoji.
+    picking: Option<String>,
+    reacting: Option<String>,
+    changes: Changes,
+    on_reply: EventHandler<Quoted>,
+) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
     let today = chrono::Utc::now().with_timezone(&zone).date_naive();
@@ -102,10 +157,32 @@ pub fn Messages(messages: Vec<Message>, me: String, people: People, on_reply: Ev
                     message: message.clone(),
                     row,
                     today,
+                    conversation: conversation.clone(),
                     me: me.clone(),
                     people: people.clone(),
+                    moderate,
+                    editing: editing.clone().filter(|it| it.id == message.id),
+                    deleting: deleting.clone().filter(|it| it.id == message.id),
+                    picking: picking.as_deref() == Some(message.id.as_str()),
+                    changes,
                     on_reply,
                 }
+            }
+        }
+        if let Some(message) = reacting.and_then(|id| messages.iter().find(|message| message.id == id)) {
+            Dialog { title: t.react, class: "reaction-picker", on_close: move |()| changes.more.call(None),
+                    EmojiPicker {
+                        on_pick: {
+                            let id = message.id.clone();
+                            let reactions = message.reactions.clone();
+                            let me = me.clone();
+                            move |emoji: String| {
+                                let had = reactions.iter().any(|it| it.emoji == emoji && it.subjects.contains(&me));
+                                changes.react.call((id.clone(), emoji, !had));
+                                changes.more.call(None);
+                            }
+                        },
+                    }
             }
         }
     }
@@ -116,19 +193,37 @@ fn MessageRow(
     message: Message,
     row: Row,
     today: NaiveDate,
+    conversation: Conversation,
     me: String,
     people: People,
+    moderate: bool,
+    /// This message, being changed.
+    editing: Option<Editing>,
+    /// This message, its deletion asked.
+    deleting: Option<Deleting>,
+    /// Offered the quick reactions.
+    picking: bool,
+    changes: Changes,
     on_reply: EventHandler<Quoted>,
 ) -> Element {
     let t = use_context::<Lang>().texts();
     let zone = Local;
+    let own = message.author_subject == me;
+    let mine = |emoji: &str| message.reactions.iter().any(|it| it.emoji == emoji && it.subjects.contains(&me));
+    let edited = message.edited_at_ms.filter(|_| !message.deleted).map(|ms| {
+        let when = sent(ms, &zone).format(t.date_time_format).to_string();
+        (t.edited_at)(&when)
+    });
     let when = sent(message.created_at_ms, &zone);
     let clock = when.format(t.time_format).to_string();
     let full = when.format(t.date_time_format).to_string();
     let author = people.name(&message.author_subject).to_owned();
-    let parts = people.split_mentions(&message.body);
+    // Named, or everyone with them, by someone else.
+    let parts = people.split_mentions(&message.body, &conversation);
     let for_me = message.author_subject != me
-        && parts.iter().any(|part| matches!(part, Part::Mention { subject, .. } if *subject == me));
+        && parts.iter().any(|part| {
+            matches!(part, Part::Mention { subject, .. } if *subject == me || subject == EVERYONE || subject == AROUND)
+        });
     rsx! {
         li {
             class: if row.grouped { "message-row" } else { "message-row first-of-group" },
@@ -139,8 +234,80 @@ fn MessageRow(
                 }
             }
             div { class: if for_me { "message for-me" } else { "message" },
-                // Shown on hover, as on the web.
-                div { class: "message-actions", role: "toolbar", "aria-label": t.message_actions,
+                // Shown on hover, as on the web; none on a deleted message.
+                div {
+                    class: if picking { "message-actions picking" } else { "message-actions" },
+                    role: "toolbar",
+                    "aria-label": t.message_actions,
+                    hidden: message.deleted,
+                    if picking && !message.deleted {
+                        for emoji in QUICK {
+                            button {
+                                key: "{emoji}",
+                                class: "quick-reaction",
+                                "data-react": emoji,
+                                "aria-label": (t.react_with)(emoji),
+                                "aria-pressed": if mine(emoji) { "true" } else { "false" },
+                                onclick: {
+                                    let (id, active) = (message.id.clone(), !mine(emoji));
+                                    move |_| changes.react.call((id.clone(), emoji.to_owned(), active))
+                                },
+                                {emoji}
+                            }
+                        }
+                        button {
+                            class: "icon-action",
+                            "data-action": "more-emoji",
+                            title: t.more_emoji,
+                            "aria-label": t.more_emoji,
+                            onclick: {
+                                let id = message.id.clone();
+                                move |_| changes.more.call(Some(id.clone()))
+                            },
+                            Svg { icon: Icon::Plus }
+                        }
+                    }
+                    if !message.deleted {
+                        button {
+                            class: "icon-action",
+                            "data-action": "react",
+                            title: t.react,
+                            "aria-label": t.react,
+                            "aria-expanded": if picking { "true" } else { "false" },
+                            onclick: {
+                                let id = message.id.clone();
+                                move |_| changes.pick.call(if picking { None } else { Some(id.clone()) })
+                            },
+                            Svg { icon: Icon::SmilePlus }
+                        }
+                    }
+                    if own && !message.deleted {
+                        button {
+                            class: "icon-action",
+                            "data-action": "edit",
+                            title: t.edit,
+                            "aria-label": t.edit,
+                            onclick: {
+                                let (id, body) = (message.id.clone(), message.body.clone());
+                                move |_| changes.edit.call(Some((id.clone(), body.clone())))
+                            },
+                            Svg { icon: Icon::Pencil }
+                        }
+                    }
+                    if (own || moderate) && !message.deleted {
+                        button {
+                            class: "icon-action",
+                            "data-action": "delete",
+                            title: t.delete,
+                            "aria-label": t.delete,
+                            onclick: {
+                                let id = message.id.clone();
+                                move |_| changes.ask_delete.call(Some(id.clone()))
+                            },
+                            Svg { icon: Icon::Trash }
+                        }
+                    }
+                    if !message.deleted {
                     button {
                         class: "labelled-action",
                         "data-action": "reply",
@@ -152,6 +319,7 @@ fn MessageRow(
                         },
                         Svg { icon: Icon::Reply }
                         span { {t.reply} }
+                    }
                     }
                 }
                 div { class: "gutter",
@@ -166,29 +334,55 @@ fn MessageRow(
                         div { class: "message-meta",
                             strong { class: "message-author", {author.clone()} }
                             span { class: "message-time", title: "{full}", {clock} }
-                        }
-                    }
-                    if let Some(quote) = &message.quote {
-                        blockquote { class: "quote",
-                            strong { {(t.in_reply_to)(people.name(&quote.author_subject))} }
-                            span { class: "quote-excerpt",
-                                if quote.excerpt.is_empty() { {t.attachments} } else { {quote.excerpt.clone()} }
+                            if let Some(when) = &edited {
+                                span { class: "edited", title: "{when}", {t.edited} }
                             }
                         }
                     }
-                    if !message.body.is_empty() {
-                        p { class: "message-body",
-                            for part in parts.iter() {
-                                match part {
-                                    Part::Text(text) => rsx! { "{text}" },
-                                    Part::Mention { subject, text } => rsx! {
-                                        span {
-                                            class: if *subject == me { "mention mention-me" } else { "mention" },
-                                            title: people.name(subject).to_owned(),
-                                            "{text}"
-                                        }
-                                    },
+                    if let Some(quote) = message.quote.as_ref().filter(|_| !message.deleted) {
+                        blockquote { class: "quote",
+                            strong { {(t.in_reply_to)(people.name(&quote.author_subject))} }
+                            span { class: "quote-excerpt",
+                                if quote.deleted {
+                                    em { {t.deleted_quote} }
+                                } else if quote.excerpt.is_empty() {
+                                    {t.attachments}
+                                } else {
+                                    {plain(&quote.excerpt)}
                                 }
+                            }
+                        }
+                    }
+                    if message.deleted {
+                        p { class: "message-body deleted", {t.deleted} }
+                    } else if let Some(editing) = editing {
+                        Editor { editing, changes }
+                    } else if !message.body.is_empty() {
+                        Body { body: message.body.clone(), conversation: conversation.clone(), me: me.clone(), people: people.clone() }
+                        if let Some(when) = edited.as_ref().filter(|_| row.grouped) {
+                            span { class: "edited", title: "{when}", {t.edited} }
+                        }
+                    }
+                    if let Some(deleting) = deleting {
+                        div { class: "confirm", role: "alert",
+                            span { class: "grow",
+                                if deleting.failed { {t.delete_failed} } else { {t.delete_message} }
+                            }
+                            button {
+                                class: "small-button",
+                                "data-action": "cancel-delete",
+                                onclick: move |_| changes.ask_delete.call(None),
+                                {t.cancel}
+                            }
+                            button {
+                                class: "small-button danger",
+                                "data-action": "confirm-delete",
+                                disabled: deleting.busy,
+                                onclick: {
+                                    let id = deleting.id.clone();
+                                    move |_| changes.delete.call(id.clone())
+                                },
+                                {t.delete}
                             }
                         }
                     }
@@ -216,18 +410,35 @@ fn MessageRow(
                                         .map(|subject| if *subject == me { t.you } else { people.name(subject) })
                                         .collect();
                                     let said = (t.reacted_by)(&names, &reaction.emoji);
+                                    let is_mine = reaction.subjects.contains(&me);
                                     rsx! {
-                                        span {
+                                        button {
                                             key: "{reaction.emoji}",
                                             class: "reaction",
-                                            "data-mine": reaction.subjects.contains(&me),
+                                            "data-mine": is_mine,
+                                            "aria-pressed": if is_mine { "true" } else { "false" },
                                             title: "{said}",
                                             "aria-label": "{said}",
-                                            span { "aria-hidden": "true", {reaction.emoji.clone()} }
+                                            onclick: {
+                                                let (id, emoji) = (message.id.clone(), reaction.emoji.clone());
+                                                move |_| changes.react.call((id.clone(), emoji.clone(), !is_mine))
+                                            },
+                                            span { "aria-hidden": "true", EmojiText { emoji: reaction.emoji.clone() } }
                                             span { "aria-hidden": "true", {reaction.subjects.len().to_string()} }
                                         }
                                     }
                                 }
+                            }
+                            button {
+                                class: "reaction reaction-add",
+                                "data-action": "add-reaction",
+                                title: t.react,
+                                "aria-label": t.react,
+                                onclick: {
+                                    let id = message.id.clone();
+                                    move |_| changes.more.call(Some(id.clone()))
+                                },
+                                Svg { icon: Icon::SmilePlus }
                             }
                         }
                     }
@@ -242,6 +453,72 @@ fn MessageRow(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A message's text, changed in place: Enter saves, Shift + Enter goes to a
+/// new line, Escape stops.
+#[component]
+fn Editor(editing: Editing, changes: Changes) -> Element {
+    let t = use_context::<Lang>().texts();
+    let Editing { id, text, saving, failed } = editing;
+    let lines = text.lines().count().clamp(2, 8);
+    // A textarea starts with its content, as in HTML: Blitz reads `value` on
+    // changes only. The text as it was when editing started, kept as is.
+    let initial = use_hook(|| text.clone());
+    rsx! {
+        div { class: "editing",
+            textarea {
+                class: "edit-input",
+                "data-field": "edit",
+                "aria-label": t.edit,
+                rows: "{lines}",
+                value: "{text}",
+                oninput: {
+                    let id = id.clone();
+                    move |event: FormEvent| changes.edit.call(Some((id.clone(), event.value())))
+                },
+                onkeydown: move |event: KeyboardEvent| match event.key() {
+                    Key::Named(NamedKey::Escape) => {
+                        event.prevent_default();
+                        changes.edit.call(None);
+                    }
+                    Key::Named(NamedKey::Enter)
+                        if !event.modifiers().contains(Modifiers::SHIFT) && !event.is_composing() =>
+                    {
+                        event.prevent_default();
+                        changes.save.call(());
+                    }
+                    _ => {}
+                },
+                {initial}
+            }
+            div { class: "editing-actions",
+                span { class: "grow", {t.edit_hint} }
+                button {
+                    class: "small-button",
+                    "data-action": "cancel-edit",
+                    onclick: move |event| {
+                        event.prevent_default();
+                        changes.edit.call(None)
+                    },
+                    {t.cancel}
+                }
+                button {
+                    class: "small-button primary",
+                    "data-action": "save-edit",
+                    disabled: saving,
+                    onclick: move |event| {
+                        event.prevent_default();
+                        changes.save.call(())
+                    },
+                    {t.save}
+                }
+            }
+            if failed {
+                p { class: "edit-failed", role: "alert", {t.edit_failed} }
             }
         }
     }
@@ -270,6 +547,8 @@ mod tests {
             quote: None,
             reactions: vec![],
             attachments: vec![],
+            edited_at_ms: None,
+            deleted: false,
         }
     }
 

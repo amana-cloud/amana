@@ -23,6 +23,9 @@ dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features
     "accessibility",
     "apple-font-embolden",
     "complex-scripts",
+    # Images given as data: addresses alone, as the organization's emojis
+    # are, read by the app with the session: nothing is fetched.
+    "data-uri",
     "html",
     "svg",
     "system-fonts",

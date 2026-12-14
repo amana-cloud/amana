@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::{HeaderName, HeaderValue};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use futures_util::stream::{self, Stream};
+use futures_util::stream::{self, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use sqlx::PgExecutor;
 use sqlx::postgres::{PgListener, PgPool};
@@ -268,9 +268,15 @@ fn deliver_to(hub: &Hub, event: Event, mut recipients: Vec<String>) {
 /// over. Each is named by its kind, its data the identifiers of what changed. A `resync` tells the
 /// web app to read everything again; so should opening a new stream after one ended.
 pub(crate) async fn stream(person: Person, State(state): State<App>) -> Response {
-    let mut response = Sse::new(events_of(state.events.0.subscribe(), person.id, Instant::now() + LIFETIME))
-        .keep_alive(KeepAlive::new().interval(PING))
-        .into_response();
+    respond(events_of(state.events.0.subscribe(), person.id, Instant::now() + LIFETIME))
+}
+
+/// The response that streams `events`, opened at once: the server writes its head with the first
+/// bytes of its body, so a comment comes first. Otherwise the client would wait for the first event
+/// or ping, 20 seconds on a quiet stream, to know that it is listening.
+fn respond(events: impl Stream<Item = Result<SseEvent, Infallible>> + Send + 'static) -> Response {
+    let opened = stream::once(async { Ok(SseEvent::default().comment("open")) });
+    let mut response = Sse::new(opened.chain(events)).keep_alive(KeepAlive::new().interval(PING)).into_response();
     // Proxies that hold a response back until it is complete would hold every event back.
     response.headers_mut().insert(HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
     response
@@ -348,6 +354,15 @@ mod tests {
         // Two events for Léa, then the stream ends on its own.
         let told: Vec<_> = tokio::time::timeout(Duration::from_secs(2), stream.collect::<Vec<_>>()).await.unwrap();
         assert_eq!(told.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_stream_answers_at_once_however_quiet() {
+        let hub = Hub::new();
+        let response = respond(events_of(hub.0.subscribe(), "lea".into(), Instant::now() + Duration::from_secs(60)));
+        let mut body = response.into_body().into_data_stream();
+        let first = tokio::time::timeout(Duration::from_secs(1), body.next()).await.expect("bytes at once");
+        assert_eq!(&first.unwrap().unwrap()[..], b": open\n\n");
     }
 
     #[tokio::test]

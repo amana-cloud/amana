@@ -110,6 +110,44 @@ impl Server {
         read(response)
     }
 
+    /// A file the server keeps, an image for instance: its type, as the
+    /// server says it, and its bytes, at most `limit` of them.
+    pub fn get_bytes(&self, path: &str, token: &str, limit: u64) -> Result<(String, Vec<u8>)> {
+        let mut response = self
+            .agent
+            .get(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16())?;
+        let content_type =
+            response.headers().get("content-type").and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(limit)
+            .read_to_vec()
+            .map_err(|error| Error::Network(error.to_string()))?;
+        Ok((content_type, bytes))
+    }
+
+    pub fn patch<B: Serialize, T: DeserializeOwned>(&self, path: &str, token: &str, body: &B) -> Result<T> {
+        let response =
+            self.agent.patch(self.url(path)).header("Authorization", format!("Bearer {token}")).send_json(body);
+        read(response)
+    }
+
+    /// Deletes what is at `path`; the answer has no body to read.
+    pub fn delete(&self, path: &str, token: &str) -> Result<()> {
+        let response = self
+            .agent
+            .delete(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16()).map(|_| ())
+    }
+
     /// A call whose answer has no body to read.
     pub fn post_empty<B: Serialize>(&self, path: &str, token: &str, body: &B) -> Result<()> {
         let response = self
@@ -129,8 +167,11 @@ impl Server {
             .header("Authorization", format!("Bearer {token}"))
             .header("Accept", "text/event-stream")
             .config()
-            // The stream ends on its own after a while; nothing to time out.
+            // The stream ends on its own after a while: no limit on the whole of it.
             .timeout_global(None)
+            // But the server writes at least every 20 seconds: silent for two of
+            // those, the stream is taken as dead, as the web client takes it.
+            .timeout_per_read(Some(Duration::from_secs(45)))
             .build()
             .call()
             .map_err(|error| Error::Network(error.to_string()))?;
