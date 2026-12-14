@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useState } from 'react';
+import { Suspense, useCallback, useState } from 'react';
+import { AdminConsole, AdminConsoleLoading } from './admin/lazy';
 import { useAdminRoute } from './admin/route';
 import { useApp } from './apps';
 import { navigate } from './location';
@@ -8,9 +9,6 @@ import { OtherApps, type TimuFocus } from './OtherApps';
 import { useSettings } from './settings';
 import { chatPath } from './timu/route';
 import type { Contact } from './types';
-
-/** Only admins download it, when they open it. */
-const AdminConsole = lazy(() => import('./admin/AdminConsole'));
 
 /** No mail, so nothing of it in the notification center. */
 const NO_MAIL: Notice[] = [];
@@ -69,7 +67,7 @@ export default function Workspace({ source, me, onSignOut }: Props) {
         onWrite={() => {}}
       />
       {adminRoute && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<AdminConsoleLoading />}>
           <AdminConsole
             admin={source.admin}
             me={me}

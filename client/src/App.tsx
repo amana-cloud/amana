@@ -1,8 +1,11 @@
 import { Pencil, Tag } from 'lucide-react';
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ContactDialog } from './addressbook/ContactDialog';
 import { cardFor, suggestable } from './addressbook/cards';
 import { addressBookChanged, useAddressBook } from './addressbook/useAddressBook';
+import { AdminConsole, AdminConsoleLoading } from './admin/lazy';
+import { useAdminRoute } from './admin/route';
+import { useApp } from './apps';
 import { calendarChanged } from './calendar/Reminders';
 import { deviceZone, savedZone } from './calendar/zone';
 import { CATEGORIES, type Category, categoryOf } from './categories';
@@ -43,6 +46,7 @@ import { useMailKeys } from './mail/useMailKeys';
 import { useNewMailNotifications } from './mail/useNewMailNotifications';
 import { useCountBaselines, useUnreadCounts } from './mail/useUnreadCounts';
 import { mailCommands } from './mailCommands';
+import { NotificationProvider } from './notifications/Notifications';
 import { OtherApps, type TimuFocus } from './OtherApps';
 import { draftOfFailed, forwardDraft, replyDraft, resumedDraft, storedEmail } from './replies';
 import { cleanHtml } from './richText';
@@ -72,13 +76,6 @@ import type {
   View,
 } from './types';
 import { useComposer } from './useComposer';
-
-/** Only admins download it, when they open it. */
-const AdminConsole = lazy(() => import('./admin/AdminConsole'));
-
-import { useAdminRoute } from './admin/route';
-import { useApp } from './apps';
-import { NotificationProvider } from './notifications/Notifications';
 
 interface ToastState {
   id: number;
@@ -1139,7 +1136,7 @@ export default function App({ source, initial, onOpenAccount, initialDraft, onSi
             <CommandPalette commands={commands()} onSearch={searchFromPalette} onClose={closeDialog} />
           )}
           {adminRoute && (
-            <Suspense fallback={null}>
+            <Suspense fallback={<AdminConsoleLoading />}>
               <AdminConsole
                 admin={source.admin}
                 me={me}
