@@ -5,6 +5,21 @@
 use std::fs;
 use std::path::PathBuf;
 
+/// The app's folder in the system's configuration folder: `amana` on Linux,
+/// as its folders are named there, `Amana` on macOS and Windows, as theirs
+/// are. None when the system has no such folder.
+pub fn config_dir() -> Option<PathBuf> {
+    let name = if cfg!(target_os = "linux") { "amana" } else { "Amana" };
+    Some(dirs::config_dir()?.join(name))
+}
+
+#[cfg(test)]
+#[test]
+fn names_the_app_s_folder_as_the_system_does() {
+    let name = config_dir().and_then(|dir| dir.file_name().map(|name| name.to_string_lossy().into_owned()));
+    assert_eq!(name.as_deref(), Some(if cfg!(target_os = "linux") { "amana" } else { "Amana" }));
+}
+
 /// Where the last server is kept.
 #[derive(Clone, Debug)]
 pub struct LastServer {
@@ -12,10 +27,9 @@ pub struct LastServer {
 }
 
 impl LastServer {
-    /// In the system's configuration folder, under Amana's; none when the
-    /// system has no such folder.
+    /// In the app's configuration folder; none when the system has none.
     pub fn in_config_dir() -> Option<Self> {
-        Some(Self::at(dirs::config_dir()?.join("Amana").join("server")))
+        Some(Self::at(config_dir()?.join("server")))
     }
 
     pub fn at(path: PathBuf) -> Self {
@@ -52,7 +66,7 @@ pub struct Servers {
 
 impl Servers {
     pub fn in_config_dir() -> Option<Self> {
-        Some(Self::at(dirs::config_dir()?.join("Amana").join("servers")))
+        Some(Self::at(config_dir()?.join("servers")))
     }
 
     pub fn at(path: PathBuf) -> Self {

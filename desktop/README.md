@@ -26,8 +26,10 @@ through the server's sync service (`/api/auth`, see `docs/security.md`): with
 the username and password typed in the app where the server takes them, or
 on the provider's page in the system's browser, back on a loopback port. It
 keeps the session token the service gives in the system's secret store
-(Keychain, Credential Manager or Secret Service), and the server it signed in
-to in the system's configuration folder.
+(Keychain, Credential Manager or Secret Service), by server: the person signs
+in to several Amana instances, listed in the rail. The servers, and the one
+shown last, are kept in the app's folder of the system's configuration folder:
+`~/.config/amana` on Linux, `Amana` on macOS and Windows.
 
 The app speaks English and French, as the web and mobile apps: the system's
 language chooses, English otherwise. Every text it shows is in
