@@ -50,6 +50,20 @@ pub struct Conversation {
     pub managers: Vec<String>,
     #[serde(default)]
     pub posting: Posting,
+    /// What the person hears of it, when they chose; its own level otherwise.
+    #[serde(default)]
+    pub notify: Option<Notify>,
+}
+
+/// What the person hears of a conversation.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Notify {
+    /// Every message.
+    All,
+    /// Mentions, and replies where they wrote.
+    Mentions,
+    None,
 }
 
 /// Who writes in a channel: every member, or its managers alone, the others
@@ -92,6 +106,17 @@ impl Conversation {
         }
         let manages = admin || self.managers.iter().any(|manager| manager == me);
         (self.posting == Posting::Managers && !manages).then_some(Closed::Announcements)
+    }
+
+    /// What the person hears of it unless they choose: every message of a
+    /// direct conversation, the mentions of a channel.
+    pub fn own_level(&self) -> Notify {
+        if self.kind == Kind::Channel { Notify::Mentions } else { Notify::All }
+    }
+
+    /// What the person hears of it.
+    pub fn level(&self) -> Notify {
+        self.notify.unwrap_or_else(|| self.own_level())
     }
 
     /// A direct conversation of more than two.
@@ -724,6 +749,22 @@ impl Timu {
         self.server.put_empty("/timu/me/away", token, &serde_json::json!({ "away": away }))
     }
 
+    /// How the person hears the conversation: `level`, its own one told as
+    /// "default", and muted or not.
+    pub fn set_preferences(&self, token: &str, conversation: &Conversation, level: Notify, muted: bool) -> Result<()> {
+        let notify = if level == conversation.own_level() {
+            "default"
+        } else {
+            match level {
+                Notify::All => "all",
+                Notify::Mentions => "mentions",
+                Notify::None => "none",
+            }
+        };
+        let path = format!("/timu/conversations/{}/preferences", segment(&conversation.id)?);
+        self.server.patch_empty(&path, token, &serde_json::json!({ "notify": notify, "muted": muted }))
+    }
+
     /// Leaves a channel.
     pub fn leave(&self, token: &str, channel: &str) -> Result<()> {
         self.server.post_empty(
@@ -1033,6 +1074,20 @@ mod tests {
         let hits: Vec<super::SearchHit> = serde_json::from_str(json).unwrap();
         assert_eq!(hits[0].snippet, "le devis signé");
         assert_eq!(hits[0].conversation.as_ref().map(|c| c.id.as_str()), Some("c1"));
+    }
+
+    #[test]
+    fn hears_a_direct_conversation_wholly_and_a_channel_by_its_mentions_unless_told() {
+        let mut channel = conversation(Kind::Channel, Some("produit"), &[]);
+        assert_eq!(channel.level(), super::Notify::Mentions);
+        channel.notify = Some(super::Notify::None);
+        assert_eq!(channel.level(), super::Notify::None);
+        assert_eq!(conversation(Kind::Direct, None, &[]).level(), super::Notify::All);
+        let listed: super::Conversation = serde_json::from_str(
+            r#"{"id": "c1", "kind": "direct", "members": [], "notify": "mentions", "muted": true}"#,
+        )
+        .unwrap();
+        assert_eq!((listed.notify, listed.muted), (Some(super::Notify::Mentions), true));
     }
 
     #[test]

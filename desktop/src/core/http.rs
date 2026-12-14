@@ -137,6 +137,17 @@ impl Server {
         read(response)
     }
 
+    /// Changes what is at `path` with `body`; the answer has no body to read.
+    pub fn patch_empty<B: Serialize>(&self, path: &str, token: &str, body: &B) -> Result<()> {
+        let response = self
+            .agent
+            .patch(self.url(path))
+            .header("Authorization", format!("Bearer {token}"))
+            .send_json(body)
+            .map_err(|error| Error::Network(error.to_string()))?;
+        check(response.status().as_u16()).map(|_| ())
+    }
+
     /// Puts `body` at `path`; the answer has no body to read.
     pub fn put_empty<B: Serialize>(&self, path: &str, token: &str, body: &B) -> Result<()> {
         let response = self
