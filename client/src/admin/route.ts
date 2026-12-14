@@ -9,8 +9,9 @@ import { back, navigate, usePathname } from '../location';
  *   /admin/users/new          /admin/groups/new
  *   /admin/users/{id}         /admin/groups/{id}        /admin/domains/{id}
  *   /admin/domains            /admin/domains/new
+ *   /admin/settings
  */
-export type AdminSection = 'users' | 'groups' | 'domains';
+export type AdminSection = 'users' | 'groups' | 'domains' | 'settings';
 
 export type AdminDialog =
   | { kind: 'user'; id: string }
@@ -35,12 +36,13 @@ function parseAdminPath(path: string): AdminRoute | null {
   if (parts[0] !== 'admin') {
     return null;
   }
-  const section: AdminSection = parts[1] === 'groups' || parts[1] === 'domains' ? parts[1] : 'users';
+  const named = ['groups', 'domains', 'settings'] as const;
+  const section: AdminSection = named.find((it) => it === parts[1]) ?? 'users';
   const target = parts[2] ? decodeURIComponent(parts[2]) : null;
-  if (!target) {
+  if (!target || section === 'settings') {
     return { section, dialog: null };
   }
-  const kind = ({ users: 'user', groups: 'group', domains: 'domain' } as const)[section];
+  const kind = ({ users: 'user', groups: 'group', domains: 'domain' } as const)[section as 'users'];
   if (target === 'new') {
     return { section, dialog: { kind: `create-${kind}` } };
   }

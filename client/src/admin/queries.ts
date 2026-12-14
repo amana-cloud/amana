@@ -11,6 +11,7 @@ import { type AdminApi, AdminError, ForbiddenError } from '../mail/source';
 const ADMIN = ['admin'] as const;
 const DIRECTORY = [...ADMIN, 'directory'] as const;
 const DOMAINS = [...ADMIN, 'domains'] as const;
+const SETTINGS = [...ADMIN, 'settings'] as const;
 
 export function createAdminQueryClient(): QueryClient {
   return new QueryClient({
@@ -31,6 +32,11 @@ export function useDirectory(admin: AdminApi) {
 /** The mail domains and the records each needs. */
 export function useDomains(admin: AdminApi, enabled = true) {
   return useQuery({ queryKey: DOMAINS, queryFn: () => admin.domains(), enabled });
+}
+
+/** The instance's settings, as kept. */
+export function useSettings(admin: AdminApi) {
+  return useQuery({ queryKey: SETTINGS, queryFn: () => admin.settings() });
 }
 
 /** Whether a domain's records are published; asked again on demand, the DNS changing slowly. */

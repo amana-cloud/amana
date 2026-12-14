@@ -67,6 +67,9 @@ When the service signs people in itself, it adds `signIn: { version: 1, path: "/
 and `publicUrl`, Amana's address as `PUBLIC_URL` gives it. The desktop and mobile apps, given
 another address of the service such as its own port behind the proxy, go there instead, when it
 answers and gives the same address; the web app is already served there.
+With Amana's database, it gives the instance's settings too, as an administrator set them in the
+administration (`PUT /api/admin/settings`): its name, in `name`, which the apps show in place of
+the address, and its logo, in `logoUrl`, an HTTPS address.
 It also names the apps the instance offers, in `modules`: `mail`, `calendar` and `contacts` with
 the mail server, `timu` with `TIMU_URL`. An instance with Timu alone answers `"modules": ["timu"]`.
 

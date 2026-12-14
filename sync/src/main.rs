@@ -21,6 +21,7 @@ mod departure;
 mod dns;
 mod event;
 mod gate;
+mod instance;
 mod outbound;
 mod plan;
 mod recurrence;

@@ -5,6 +5,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Settings,
   UserRound,
   UsersRound,
 } from 'lucide-react';
@@ -49,6 +50,7 @@ export function AdminNavigation({ me, section, counts, onNavigate, onClose, mail
     ...(mail
       ? [{ label: t.adminMail, entries: [{ id: 'domains' as const, label: t.adminDomains, icon: Globe }] }]
       : []),
+    { label: t.adminInstance, entries: [{ id: 'settings', label: t.adminSettings, icon: Settings }] },
   ];
 
   const closeSearch = useCallback(() => {

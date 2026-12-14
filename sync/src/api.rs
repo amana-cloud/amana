@@ -4,9 +4,10 @@
 //! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
-//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn?, publicUrl?, modules }, no token needed
+//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn?, publicUrl?, modules, name?, logoUrl? }, no token needed
 //!   …      /api/auth/…                               signing in through this service, when offered (crates/sessions):
 //!                                                    every route below then also takes a session
+//!   PUT    /api/admin/settings                       the instance's settings { name, logoUrl }, empty or null for none
 //!   GET    /api/admin/directory                      the organization's people and groups
 //!   POST   /api/admin/users                          adds a person { username, firstName?, lastName?, password }
 //!   PATCH  /api/admin/users/{id}                     { enabled }
@@ -941,6 +942,12 @@ async fn ready(
             });
             check
         });
+        // The instance's settings, given in the administration and told to every app.
+        let named = Router::new()
+            .route("/api/instance", axum::routing::get(instance_named))
+            .route("/api/admin/settings", axum::routing::put(change_settings))
+            .with_state(Named { shared: shared.clone(), db: db.clone() });
+        app = app.merge(named);
         let crypto = amana_devices::Crypto { server_name, enabled, check_password };
         let devices = amana_devices::router(db, Some(crypto))
             .route_layer(axum::middleware::from_fn_with_state(shared, device_owner));
@@ -999,6 +1006,63 @@ struct Shared {
     calendar: Option<crate::calendar::Calendar>,
     /// Whether the instance has mail: the calendar, remote images and unsubscribing go with it.
     mail: bool,
+}
+
+/// The routes of the instance's settings: the API, and the database they are kept in.
+#[derive(Clone)]
+struct Named {
+    shared: Shared,
+    db: amana_database::PgPool,
+}
+
+/// `/api/instance`, as the API describes it, with the settings given in the administration.
+/// Settings that cannot be read are left out: the apps fall back on the address.
+async fn instance_named(State(named): State<Named>) -> Response {
+    let mut api = named.shared.api.clone().lock_owned().await;
+    let described =
+        tokio::task::spawn_blocking(move || api.handle(&Method::GET, "/api/instance", None, b"", now()).resolve())
+            .await;
+    let Ok((200, instance)) = described else {
+        return response(described.unwrap_or_else(|_| (500, json!({ "error": "the request could not be answered" }))));
+    };
+    let settings = crate::instance::read(&named.db).await.unwrap_or_else(|error| {
+        eprintln!("api: the instance's settings: {error}");
+        crate::instance::Settings::default()
+    });
+    response((200, crate::instance::described(instance, settings)))
+}
+
+/// Changes the instance's settings, for its administrators: all of them, `{ name, logoUrl }`, one
+/// empty or null taking it away; the settings as kept in return.
+async fn change_settings(State(named): State<Named>, request: Request) -> Response {
+    let authorization = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let gate = named.shared.gate.clone();
+    let claims = tokio::task::spawn_blocking(move || gate.signed_in(authorization.as_deref(), now())).await;
+    match claims {
+        Ok(Ok(claims)) if claims.roles.iter().any(|role| role == ADMIN_ROLE) => {}
+        Ok(Ok(_)) => return response((403, json!({ "error": format!("the {ADMIN_ROLE} role is required") }))),
+        Ok(Err(denied)) => return response(denied),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+    let body = match Limited::new(request.into_body(), MAX_BODY).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return response((413, json!({ "error": "the request body is too large" }))),
+    };
+    let given: crate::instance::Settings = match parse(&body) {
+        Ok(given) => given,
+        Err(refused) => return response(refused),
+    };
+    let settings = match crate::instance::checked(given) {
+        Ok(settings) => settings,
+        Err(error) => return response(invalid(error)),
+    };
+    match crate::instance::write(&named.db, &settings).await {
+        Ok(()) => response((200, json!(settings))),
+        Err(error) => {
+            eprintln!("api: the instance's settings: {error}");
+            response((503, json!({ "error": "the settings could not be kept for now" })))
+        }
+    }
 }
 
 async fn device_owner(State(shared): State<Shared>, mut request: Request, next: axum::middleware::Next) -> Response {
@@ -2183,6 +2247,48 @@ mod tests {
         assert_eq!(served.agent.get(start).call().unwrap().status(), 400);
         let (status, _, instance) = read(served.agent.get(served.url("/api/instance")).call().unwrap());
         assert_eq!((status, &instance["signIn"]["path"]), (200, &json!("/api/auth")));
+    }
+
+    #[test]
+    #[ignore = "requires AMANA_DATABASE_URL, a disposable database"]
+    fn administrators_name_the_instance_and_every_app_reads_it() {
+        let served = Served::start();
+        let instance = || read(served.agent.get(served.url("/api/instance")).call().unwrap());
+        let change = |token: &str, body: Value| {
+            let request = served.agent.put(served.url("/api/admin/settings")).header("Authorization", token);
+            read(request.send_json(body).unwrap())
+        };
+        let admin = served.token(&["amana-admin"]);
+        let logo = "https://alpacode.io/logo.svg";
+        // Each run starts without them.
+        assert_eq!(change(&admin, json!({ "name": null, "logoUrl": null })).0, 200);
+        let (status, _, unnamed) = instance();
+        assert_eq!((status, unnamed.get("name"), unnamed.get("logoUrl")), (200, None, None));
+        assert!(unnamed["issuer"].is_string(), "the rest as before");
+
+        let (status, _, kept) = change(&admin, json!({ "name": "  Alpacode  ", "logoUrl": logo }));
+        assert_eq!((status, kept), (200, json!({ "name": "Alpacode", "logoUrl": logo })));
+        let named = instance().2;
+        assert_eq!((&named["name"], &named["logoUrl"]), (&json!("Alpacode"), &json!(logo)), "read by every app");
+        assert_eq!(change(&admin, json!({ "name": "Mairie", "logoUrl": logo })).0, 200);
+        assert_eq!(instance().2["name"], "Mairie", "changed in place");
+
+        // Administrators alone, a name that shows, and a logo over HTTPS.
+        assert_eq!(change(&served.token(&[]), json!({ "name": "Pirate" })).0, 403);
+        let anonymous = served.agent.put(served.url("/api/admin/settings")).send_json(json!({ "name": "Pirate" }));
+        assert_eq!(read(anonymous.unwrap()).0, 401);
+        assert_eq!(change(&admin, json!({ "name": "a".repeat(65) })).0, 422);
+        assert_eq!(change(&admin, json!({ "name": "Alpa\ncode" })).0, 422);
+        assert_eq!(change(&admin, json!({ "name": "Mairie", "logoUrl": "http://alpacode.io/logo.svg" })).0, 422);
+        assert_eq!(instance().2["name"], "Mairie", "nothing refused was kept");
+
+        // Empty, they go: the apps fall back on the address.
+        assert_eq!(
+            change(&admin, json!({ "name": "", "logoUrl": "" })),
+            (200, "application/json|no-store|".into(), json!({ "name": null, "logoUrl": null }))
+        );
+        let none = instance().2;
+        assert_eq!((none.get("name"), none.get("logoUrl")), (None, None));
     }
 
     #[test]

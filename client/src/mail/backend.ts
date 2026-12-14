@@ -89,6 +89,11 @@ export function adminApi(backend: Backend): AdminApi {
       void (await backend('PUT', `users/${encodeURIComponent(id)}/delegates`, { delegates })),
     createGroup: async (name) => void (await backend('POST', 'groups', { name })),
     deleteGroup: async (id) => void (await backend('DELETE', `groups/${encodeURIComponent(id)}`)),
+    settings: async () => {
+      const instance = (await (await backend('GET', '/instance')).json()) as { name?: string; logoUrl?: string };
+      return { name: instance.name ?? null, logoUrl: instance.logoUrl ?? null };
+    },
+    saveSettings: async (settings) => (await backend('PUT', 'settings', settings)).json(),
   };
 }
 
