@@ -275,7 +275,10 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
     let mut marks = use_signal(|| 0_u64);
     let heard_typing = use_callback(move |(conversation, typer, active): (String, String, bool)| {
         if !active {
-            if let Some(those) = typers.write().get_mut(&conversation) {
+            // Written only when it changes: what is shown is drawn again on each write.
+            if typers.peek().get(&conversation).is_some_and(|those| those.contains_key(&typer))
+                && let Some(those) = typers.write().get_mut(&conversation)
+            {
                 those.remove(&typer);
             }
             return;
@@ -285,9 +288,8 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         typers.write().entry(conversation.clone()).or_default().insert(typer.clone(), mark);
         spawn(async move {
             off_thread(|| std::thread::sleep(TYPING_SHOWN)).await;
-            let mut all = typers.write();
-            if let Some(those) = all.get_mut(&conversation)
-                && those.get(&typer) == Some(&mark)
+            if typers.peek().get(&conversation).is_some_and(|those| those.get(&typer) == Some(&mark))
+                && let Some(those) = typers.write().get_mut(&conversation)
             {
                 those.remove(&typer);
             }
