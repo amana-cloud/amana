@@ -1,4 +1,19 @@
-import { DeviceId, DeviceLists, initAsync, OlmMachine, RequestType, UserId } from '@matrix-org/matrix-sdk-crypto-wasm';
+import {
+  CollectStrategy,
+  DecryptionSettings,
+  DeviceId,
+  DeviceLists,
+  EncryptionAlgorithm,
+  EncryptionSettings,
+  initAsync,
+  OlmMachine,
+  RequestType,
+  RoomId,
+  RoomSettings,
+  ShieldColor,
+  TrustRequirement,
+  UserId,
+} from '@matrix-org/matrix-sdk-crypto-wasm';
 import { deviceStoreName } from './deviceStore';
 
 /** The answer of the server to a key upload, as the SDK reads it. */
@@ -20,6 +35,27 @@ export interface DeviceCalls {
   claim(body: unknown): Promise<unknown>;
   send(type: string, txn: string, body: unknown): Promise<unknown>;
   signatures(body: unknown): Promise<unknown>;
+}
+
+/** An encrypted conversation's event, as a device sent it and the server keeps it. */
+export interface RoomEvent {
+  /** The event's ID: the message's, as Matrix writes one. */
+  event_id: string;
+  /** Its author's crypto user ID. */
+  sender: string;
+  origin_server_ts: number;
+  /** Matrix's `m.room.encrypted` content. */
+  content: unknown;
+}
+
+/** Whether someone reads what is encrypted for them, and why not. */
+export type Readiness = 'ready' | 'no-identity' | 'no-verified-device';
+
+/** People whose identity changed since this browser last saw it: nothing is shared with them before the person accepts it. */
+export class IdentityChanged extends Error {
+  constructor(readonly users: string[]) {
+    super('identity-changed');
+  }
 }
 
 /** The private keys of the account's identity, each seed in unpadded base64. */
@@ -159,6 +195,111 @@ export async function deviceKeys(subject: string, id: string, userId: string) {
         .filter((device) => device.isCrossSignedByOwner())
         .map((device) => device.deviceId.toString());
       return { master: key ?? null, signed };
+    },
+    /**
+     * Encrypts an event for a conversation's members (crypto user IDs, the account's own included):
+     * their devices asked for, sessions opened with those that have none, the room key shared with
+     * the devices their identities signed alone, then the event encrypted with it. Nothing is
+     * shared while a member's identity changed unaccepted: `IdentityChanged`. Returns the encrypted
+     * content, and those of the members who have no identity yet, who cannot read it.
+     */
+    async encryptEvent(
+      roomId: string,
+      members: string[],
+      type: string,
+      content: object,
+      calls: Pick<DeviceCalls, 'query' | 'claim' | 'send'>,
+    ): Promise<{ content: object; unreadable: string[] }> {
+      const room = new RoomId(roomId);
+      const users = () => members.map((member) => new UserId(member));
+      await machine.updateTrackedUsers(users());
+      await answer(calls, [RequestType.KeysQuery]);
+      const changed: string[] = [];
+      const unreadable: string[] = [];
+      for (const member of members) {
+        const identity = await machine.getIdentity(new UserId(member));
+        if (!identity) {
+          unreadable.push(member);
+        } else if (
+          // The account's own changes as the person makes it; another's, behind their back maybe.
+          ('identityNeedsUserApproval' in identity && identity.identityNeedsUserApproval()) ||
+          identity.hasVerificationViolation()
+        ) {
+          changed.push(member);
+        }
+      }
+      if (changed.length > 0) {
+        throw new IdentityChanged(changed);
+      }
+      const settings = new RoomSettings();
+      settings.algorithm = EncryptionAlgorithm.MegolmV1AesSha2;
+      await machine.setRoomSettings(room, settings);
+      const claim = await machine.getMissingSessions(users());
+      if (claim) {
+        const reply = await calls.claim(JSON.parse(claim.body));
+        await machine.markRequestAsSent(claim.id, claim.type, JSON.stringify(reply));
+      }
+      const encryption = new EncryptionSettings();
+      encryption.sharingStrategy = CollectStrategy.identityBasedStrategy();
+      for (const request of await machine.shareRoomKey(room, users(), encryption)) {
+        const reply = await calls.send(request.event_type, request.txn_id, JSON.parse(request.body));
+        await machine.markRequestAsSent(request.id, request.type, JSON.stringify(reply));
+      }
+      const encrypted = await machine.encryptRoomEvent(room, type, JSON.stringify(content));
+      return { content: JSON.parse(encrypted), unreadable };
+    },
+    /**
+     * Whether each of these people reads what is encrypted for them: with an identity and a device
+     * it signed; with an identity and no such device; or with no identity at all.
+     */
+    async readiness(users: string[], calls: Pick<DeviceCalls, 'query'>) {
+      await machine.updateTrackedUsers(users.map((user) => new UserId(user)));
+      await answer(calls, [RequestType.KeysQuery]);
+      const found: Record<string, Readiness> = {};
+      for (const user of users) {
+        const id = new UserId(user);
+        if (!(await machine.getIdentity(id))) {
+          found[user] = 'no-identity';
+          continue;
+        }
+        const devices = (await machine.getUserDevices(id)).devices();
+        found[user] = devices.some((device) => device.isCrossSignedByOwner()) ? 'ready' : 'no-verified-device';
+      }
+      return found;
+    },
+    /** Follows these people's devices, and asks the server for those not known yet or changed. */
+    async track(users: string[], calls: Pick<DeviceCalls, 'query'>) {
+      await machine.updateTrackedUsers(users.map((user) => new UserId(user)));
+      await answer(calls, [RequestType.KeysQuery]);
+    },
+    /**
+     * Decrypts an encrypted conversation's event: the event as its author's device made it, and
+     * whether that device is one their identity signed. Throws when this browser has not been
+     * given its key, or it is not what it claims to be.
+     */
+    async decryptEvent(roomId: string, event: RoomEvent): Promise<{ event: unknown; trusted: boolean }> {
+      const sent = { type: 'm.room.encrypted', room_id: roomId, ...event };
+      const settings = new DecryptionSettings(TrustRequirement.Untrusted);
+      const decrypted = await machine.decryptRoomEvent(JSON.stringify(sent), new RoomId(roomId), settings);
+      // Trusted: sent by a device its owner's identity signed, the one whose key the session came
+      // from. That the person has not verified its owner themselves is no warning on each message.
+      const sender = decrypted.senderDevice && (await machine.getDevice(decrypted.sender, decrypted.senderDevice));
+      const trusted =
+        !!sender &&
+        sender.curve25519Key?.toBase64() === decrypted.senderCurve25519Key &&
+        sender.isCrossSignedByOwner() &&
+        decrypted.shieldState(false).color !== ShieldColor.Red;
+      return { event: JSON.parse(decrypted.event), trusted };
+    },
+    /** Accepts a person's new identity: keys are shared with them again. */
+    async acceptIdentity(member: string) {
+      const identity = await machine.getIdentity(new UserId(member));
+      if (identity && 'pinCurrentMasterKey' in identity) {
+        if (identity.hasVerificationViolation()) {
+          await identity.withdrawVerification();
+        }
+        await identity.pinCurrentMasterKey();
+      }
     },
     /** The private keys of the account's identity this browser holds, to keep under the recovery key. */
     async privateKeys(): Promise<PrivateKeys | null> {
