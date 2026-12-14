@@ -3,6 +3,8 @@
 //! as the system's notifications.
 
 use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 
@@ -82,9 +84,126 @@ impl Herald {
     }
 }
 
+/// The unread notifications that came after the person last looked at them.
+pub fn unseen(listed: &[Notification], seen_at_ms: i64) -> usize {
+    listed.iter().filter(|notification| !notification.read && notification.created_at_ms > seen_at_ms).count()
+}
+
+/// How long ago something was, as the web client rounds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ago {
+    Now,
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+}
+
+impl Ago {
+    pub fn between(at_ms: i64, now_ms: i64) -> Self {
+        let round = |n: i64, by: i64| (n + by / 2).div_euclid(by);
+        let minutes = round(now_ms - at_ms, 60_000);
+        if minutes < 1 {
+            return Self::Now;
+        }
+        if minutes < 60 {
+            return Self::Minutes(minutes);
+        }
+        let hours = round(minutes, 60);
+        if hours < 24 { Self::Hours(hours) } else { Self::Days(round(hours, 24)) }
+    }
+}
+
+/// When the person last looked at each instance's notifications, kept
+/// between launches.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    path: Option<PathBuf>,
+}
+
+impl Seen {
+    pub fn in_config_dir() -> Self {
+        Self { path: super::server::config_dir().map(|dir| dir.join("notifications-seen")) }
+    }
+
+    pub fn at(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    /// Kept nowhere, as in tests.
+    pub fn nowhere() -> Self {
+        Self { path: None }
+    }
+
+    /// When the person last looked at `origin`'s notifications; never, 0.
+    pub fn get(&self, origin: &str) -> i64 {
+        self.all().into_iter().find(|(kept, _)| kept == origin).map_or(0, |(_, at)| at)
+    }
+
+    /// The person looks at `origin`'s notifications at `at_ms`.
+    pub fn set(&self, origin: &str, at_ms: i64) {
+        let Some(path) = &self.path else { return };
+        let mut all = self.all();
+        all.retain(|(kept, _)| kept != origin);
+        all.push((origin.to_owned(), at_ms));
+        let text: String = all.iter().map(|(origin, at)| format!("{origin}\t{at}\n")).collect();
+        let written = path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(path, text));
+        if let Err(error) = written {
+            log::warn!("keeping when notifications were seen: {error}");
+        }
+    }
+
+    fn all(&self) -> Vec<(String, i64)> {
+        let Some(path) = &self.path else { return vec![] };
+        fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (origin, at) = line.split_once('\t')?;
+                Some((origin.to_owned(), at.parse().ok()?))
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Herald, Notification, Told};
+    use super::{Ago, Herald, Notification, Seen, Told, unseen};
+
+    #[test]
+    fn counts_the_unread_ones_since_last_looked_at() {
+        let mut listed = vec![told("n1", false), told("n2", true), told("n3", false)];
+        listed[2].created_at_ms = 10;
+        assert_eq!(unseen(&listed, 0), 2);
+        assert_eq!(unseen(&listed, 1), 1);
+    }
+
+    #[test]
+    fn rounds_how_long_ago_as_the_web_client() {
+        let minute = 60_000;
+        let ago = |by: i64| Ago::between(0, by);
+        assert_eq!(ago(29_000), Ago::Now);
+        assert_eq!(ago(31_000), Ago::Minutes(1));
+        assert_eq!(ago(59 * minute), Ago::Minutes(59));
+        assert_eq!(ago(90 * minute), Ago::Hours(2));
+        assert_eq!(ago(23 * 60 * minute), Ago::Hours(23));
+        assert_eq!(ago(36 * 60 * minute), Ago::Days(2));
+        assert_eq!(Ago::between(5 * minute, 0), Ago::Now, "a clock behind");
+    }
+
+    #[test]
+    fn keeps_when_each_instance_was_looked_at() {
+        let path = std::env::temp_dir().join(format!("amana-seen-{}", std::process::id()));
+        let seen = Seen::at(path.clone());
+        assert_eq!(seen.get("https://a.example.org"), 0);
+        seen.set("https://a.example.org", 5);
+        seen.set("https://b.example.org", 7);
+        seen.set("https://a.example.org", 9);
+        let again = Seen::at(path.clone());
+        assert_eq!((again.get("https://a.example.org"), again.get("https://b.example.org")), (9, 7));
+        let _ = std::fs::remove_file(path);
+        Seen::nowhere().set("https://a.example.org", 1);
+        assert_eq!(Seen::nowhere().get("https://a.example.org"), 0);
+    }
 
     fn told(id: &str, read: bool) -> Notification {
         Notification {

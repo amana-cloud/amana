@@ -60,6 +60,8 @@ pub trait Chat: Send + Sync + 'static {
     fn notifications(&self) -> Result<Vec<Notification>, ChatFailure>;
     /// The names of the people of the organization.
     fn people(&self) -> Result<People, ChatFailure>;
+    /// Marks read the notifications `ids`, or all of them when none is named.
+    fn read_notifications(&self, ids: &[String]) -> Result<(), ChatFailure>;
     /// Everything of the conversation up to `message` is read.
     fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
     /// Timu's changes as they happen, each given to `on_event`, a `Resync`
@@ -168,6 +170,10 @@ impl Chat for Live {
 
     fn people(&self) -> Result<People, ChatFailure> {
         self.session.call(|token| self.timu.people(token)).map_err(failed)
+    }
+
+    fn read_notifications(&self, ids: &[String]) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.read_notifications(token, ids)).map_err(failed)
     }
 
     fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {

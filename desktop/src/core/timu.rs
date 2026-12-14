@@ -841,6 +841,12 @@ impl Timu {
         self.server.get("/timu/notifications", Some(token))
     }
 
+    /// Marks read the notifications `ids`, or all of them when none is named.
+    pub fn read_notifications(&self, token: &str, ids: &[String]) -> Result<()> {
+        let body = if ids.is_empty() { serde_json::json!({}) } else { serde_json::json!({ "ids": ids }) };
+        self.server.post_empty("/timu/notifications/read", token, &body)
+    }
+
     /// The organization's own emojis, by name.
     pub fn custom_emoji(&self, token: &str) -> Result<Vec<CustomEmoji>> {
         self.server.get("/timu/emoji", Some(token))
