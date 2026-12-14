@@ -2414,3 +2414,87 @@ button.file-card:hover {
   border-radius: var(--borderRadius-full);
   background: var(--bgColor-accent-emphasis);
 }
+
+/* End-to-end encryption: the mark of an encrypted conversation, the line where it was turned on,
+   messages this computer cannot read or that came from a device not verified. */
+.encrypted-mark {
+  display: inline-flex;
+  margin-left: 6px;
+  color: var(--fgColor-muted);
+  vertical-align: -2px;
+}
+
+.encrypted-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
+.encrypted-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--base-size-8);
+  margin: var(--base-size-16) auto var(--base-size-8);
+  max-width: 520px;
+  padding: var(--base-size-8) var(--base-size-12);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-muted);
+  color: var(--fgColor-muted);
+  font-size: 13px;
+  line-height: 1.45;
+  list-style: none;
+}
+
+.encrypted-note svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.message-body.deleted svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+
+.untrusted {
+  margin: 2px 0 0;
+  color: var(--fgColor-attention);
+  font-size: 12px;
+}
+
+.closed.sealed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--base-size-8);
+}
+
+.closed.sealed p {
+  margin: 0;
+}
+
+.identity-changed {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--base-size-8);
+  margin: 0 var(--base-size-16) var(--base-size-8);
+  padding: var(--base-size-8) var(--base-size-12);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--borderRadius-large);
+  background: var(--bgColor-attention-muted);
+  font-size: 13px;
+}
+
+.identity-changed p {
+  flex: 1;
+  margin: 0;
+}
+
+.cannot-read p,
+.cannot-read ul {
+  margin: 0 0 var(--base-size-4);
+  font-size: 13px;
+}

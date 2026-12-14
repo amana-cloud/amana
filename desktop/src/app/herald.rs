@@ -24,8 +24,9 @@ use super::notifier::Notifier;
 pub struct Opening {
     pub origin: String,
     pub conversation: String,
-    /// The message to show: the first one of its thread for an answer in one.
-    pub message: String,
+    /// The message to show: the first one of its thread for an answer in one; none for the
+    /// conversation itself.
+    pub message: Option<String>,
 }
 
 /// Hears an instance and shows its notifications; for the instance `shown`,
@@ -89,7 +90,7 @@ pub fn Herald(origin: String, chat: Shared, changes: Hub, shown: bool, on_open: 
                     let clicks = clicks.clone();
                     notifier.show(
                         &title(t, &notification, &names),
-                        &plain(&notification.body),
+                        &body(t, &notification),
                         t.notif_open,
                         Box::new(move || {
                             let _ = clicks.unbounded_send(opening);
@@ -108,7 +109,7 @@ pub fn Herald(origin: String, chat: Shared, changes: Hub, shown: bool, on_open: 
                     Change::Event(Event::Message { .. } | Event::Read { .. } | Event::Resync) | Change::Fallback => {
                         read.call(());
                     }
-                    Change::Event(_) => {}
+                    Change::Event(_) | Change::Keys | Change::DeviceGone => {}
                     Change::SessionOver => return,
                 }
             }
@@ -211,7 +212,7 @@ pub fn Herald(origin: String, chat: Shared, changes: Hub, shown: bool, on_open: 
                                             span { class: "notice-title", {title(t, &notification, &people.read())} }
                                             time { class: "notice-time", {(t.ago)(Ago::between(notification.created_at_ms, now))} }
                                         }
-                                        span { class: "notice-body", {plain(&notification.body)} }
+                                        span { class: "notice-body", {body(t, &notification)} }
                                     }
                                     if !notification.read {
                                         i { class: "notice-dot", role: "img", "aria-label": t.notif_unread }
@@ -232,7 +233,7 @@ fn opening(origin: &str, notification: &Notification) -> Opening {
     Opening {
         origin: origin.to_owned(),
         conversation: notification.conversation_id.clone(),
-        message: notification.shown_message().to_owned(),
+        message: notification.shown_message().map(str::to_owned),
     }
 }
 
@@ -242,6 +243,7 @@ fn kind_icon(kind: Told) -> Icon {
         Told::Mention => Icon::AtSign,
         Told::Reply => Icon::Reply,
         Told::Direct => Icon::MessagesSquare,
+        Told::Encrypted => Icon::LockKeyhole,
         Told::Message | Told::Other => Icon::Hash,
     }
 }
@@ -262,5 +264,18 @@ pub fn title(t: &Texts, notification: &Notification, people: &People) -> String 
         Told::Reply if notification.thread_id.is_some() => (t.notif_reply)(author, &place),
         Told::Reply => (t.notif_quoted_reply)(author, &place),
         Told::Message | Told::Other => (t.notif_message)(author, &place),
+        Told::Encrypted => (t.notif_encrypted)(author, &place),
+    }
+}
+
+/// What a notification says under its title: the message's beginning, or what is known of it.
+pub fn body(t: &Texts, notification: &Notification) -> String {
+    if notification.kind == Told::Encrypted {
+        t.notif_encrypted_body.to_owned()
+    } else if notification.encrypted {
+        // Only this app reads it, and only in the conversation.
+        t.encrypted_message.to_owned()
+    } else {
+        plain(&notification.body)
     }
 }

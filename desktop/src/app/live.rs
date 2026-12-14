@@ -21,6 +21,10 @@ pub enum Change {
     Fallback,
     /// The session is over: the person signs in again.
     SessionOver,
+    /// Keys came to this computer, or it was verified: encrypted messages may read now.
+    Keys,
+    /// This computer's device stopped: encrypted conversations are no longer read nor written here.
+    DeviceGone,
 }
 
 /// How often the list and the unread counts are read again without being
@@ -48,6 +52,26 @@ struct Listeners {
 impl Hub {
     pub fn new(chat: Arc<dyn Chat>) -> Self {
         Self { chat, listeners: Arc::default() }
+    }
+
+    /// Tells whoever listens that keys came, or that this computer's encryption changed.
+    pub fn keys(&self) {
+        self.tell_all(Change::Keys);
+    }
+
+    /// Tells whoever listens that the session is over, as this computer's device found.
+    pub fn session_over(&self) {
+        self.tell_all(Change::SessionOver);
+    }
+
+    /// Tells whoever listens that this computer's device stopped.
+    pub fn device_gone(&self) {
+        self.tell_all(Change::DeviceGone);
+    }
+
+    fn tell_all(&self, change: Change) {
+        let mut listeners = self.listeners.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        listeners.senders.retain(|sender| sender.unbounded_send(change.clone()).is_ok());
     }
 
     /// Starts hearing the instance's changes, if nothing does yet. A

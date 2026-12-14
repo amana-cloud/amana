@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use amana_desktop::core::events::Event;
+use amana_desktop::core::sealing::Changed;
 use amana_desktop::core::timu::{
     Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Notify, Page, People, Presence, SearchHit, Unread,
     Visibility,
@@ -20,8 +21,9 @@ use dioxus::prelude::*;
 use super::account::off_thread;
 use super::attachments::{Images, SessionOver};
 use super::avatar::{Avatar, Badge, Group, channel_icon};
-use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
+use super::chat::{ChatFailure, Encryption, Opened, SendFailure, Shared, Standing, UploadFailure, file_name};
 use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voice, sendable};
+use super::encrypt::EncryptConversation;
 use super::files::Picker;
 use super::hearing::Hearing;
 use super::herald::Opening;
@@ -67,6 +69,8 @@ struct Outgoing {
     /// The files it carries.
     files: Vec<PendingFile>,
     failed: bool,
+    /// Not sent as the identity of members changed: it goes once the person accepts it.
+    withheld: bool,
 }
 
 #[component]
@@ -77,9 +81,55 @@ pub fn TimuView(
     /// The message a notification opened, shown once this instance's.
     opening: Signal<Option<Opening>>,
     on_session_over: EventHandler<()>,
+    /// Opens this account's encryption, for this computer to read encrypted conversations.
+    #[props(default)]
+    on_set_up_encryption: EventHandler<()>,
 ) -> Element {
     let chat: Arc<_> = chat.0;
     let t = use_context::<Lang>().texts();
+    // What this computer does with encrypted conversations; whether Timu offers them.
+    let mut encryption = use_signal(Encryption::default);
+    // The conversation the person is encrypting, asked for from its header.
+    let mut encrypting = use_signal(|| None::<String>);
+    // How often keys came, or identities and devices changed: a reading begun before the last
+    // time is read again once it is shown.
+    let mut keys_came = use_signal(|| 0_u32);
+    // Which reading of this computer's encryption is the current one.
+    let mut encryption_read = use_signal(|| 0_u32);
+    // Which decrypting anew of the messages shown is the current one.
+    let mut rereads = use_signal(|| 0_u32);
+    // The members whose identity changed, unaccepted, by conversation: its messages wait.
+    let mut changed = use_signal(HashMap::<String, Vec<Changed>>::new);
+    let mut accepting = use_signal(|| false);
+    // The conversation whose changed identities were accepted: the change it held back, saved again.
+    let mut resume_edit = use_signal(|| None::<String>);
+    // The change held back as identities changed: its conversation, its message, its text.
+    let mut held_edit = use_signal(|| None::<(String, String, String)>);
+    let read_encryption = use_callback({
+        let chat = chat.clone();
+        move |()| {
+            let mine = *encryption_read.peek() + 1;
+            encryption_read.set(mine);
+            let chat = chat.clone();
+            spawn(async move {
+                let found = off_thread(move || chat.encryption()).await;
+                if found == Err(ChatFailure::SessionOver) {
+                    return on_session_over.call(());
+                }
+                // A later reading answers in its place.
+                if *encryption_read.peek() != mine {
+                    return;
+                }
+                match found {
+                    Ok(found) => encryption.set(found),
+                    // Offered as it was; this computer's standing not known: encrypted conversations
+                    // closed until it is, read again at the next resync.
+                    Err(_) => encryption.write().computer = Standing::Unknown,
+                }
+            });
+        }
+    });
+    use_hook(move || read_encryption.call(()));
     let mut opened = use_signal(|| Load::<Opened>::Loading);
     let mut selected = use_signal(|| None::<String>);
     let mut thread = use_signal(|| Load::<Thread>::Loading);
@@ -319,7 +369,13 @@ pub fn TimuView(
             spawn(async move {
                 loop {
                     let (chat, asked) = (chat.clone(), conversation.clone());
-                    match off_thread(move || chat.messages(&asked, None)).await {
+                    let keys = *keys_came.peek();
+                    let page = off_thread(move || chat.messages(&asked, None)).await;
+                    // Keys came meanwhile: read once more, with them.
+                    if *keys_came.peek() != keys {
+                        changed_again.write().insert(conversation.clone());
+                    }
+                    match page {
                         Ok(page) => {
                             let mut latest = None;
                             if let Load::Ready(shown) = &mut *thread.write()
@@ -416,6 +472,65 @@ pub fn TimuView(
         }
     });
 
+    // Decrypts anew every encrypted message shown, older pages included, from what Timu gave of
+    // them: what reads and whom to trust change as keys come. Nothing is asked of Timu.
+    let reread = use_callback({
+        let chat = chat.clone();
+        move |()| {
+            // Being read: that reading is decrypted anew once it is shown.
+            let Load::Ready(shown) = &*thread.peek() else { return };
+            if !shown
+                .messages
+                .iter()
+                .any(|it| it.encrypted.is_some() || it.quote.as_ref().is_some_and(|q| q.encrypted.is_some()))
+            {
+                return;
+            }
+            let (conversation, messages) = (shown.conversation.clone(), shown.messages.clone());
+            let mine = *rereads.peek() + 1;
+            rereads.set(mine);
+            let keys = *keys_came.peek();
+            let chat = chat.clone();
+            spawn(async move {
+                let asked = conversation.clone();
+                let read = match off_thread(move || chat.reread(&asked, messages)).await {
+                    Ok(read) => read,
+                    Err(ChatFailure::SessionOver) => return on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => return,
+                };
+                // A later one decrypts with what came since, or keys came or went meanwhile and
+                // another is under way: its answer is the one shown.
+                if *rereads.peek() != mine || *keys_came.peek() != keys {
+                    return;
+                }
+                let Load::Ready(now) = &mut *thread.write() else { return };
+                if now.conversation != conversation {
+                    return;
+                }
+                for message in now.messages.iter_mut() {
+                    let Some(again) = read.iter().find(|it| it.id == message.id) else { continue };
+                    // Only what was decrypted, of the very message decrypted: one changed or
+                    // deleted meanwhile is shown as it is now.
+                    let quoted =
+                        |it: &Message| it.quote.as_ref().map(|q| (q.id.clone(), q.encrypted.clone(), q.deleted));
+                    if again.encrypted != message.encrypted || again.deleted != message.deleted {
+                        continue;
+                    }
+                    // The files as Timu said them both times: one taken off meanwhile stays off.
+                    if message.encrypted.is_some() && again.sealed_files == message.sealed_files {
+                        message.body = again.body.clone();
+                        message.attachments = again.attachments.clone();
+                        message.sealing = again.sealing;
+                    }
+                    // An encrypted quote's excerpt alone: one in clear is as Timu gives it now.
+                    if again.quote.as_ref().is_some_and(|q| q.encrypted.is_some()) && quoted(again) == quoted(message) {
+                        message.quote = again.quote.clone();
+                    }
+                }
+            });
+        }
+    });
+
     // What changed in Timu makes stale what shows it: read again.
     let on_change = use_callback(move |change: Change| match change {
         Change::Event(Event::Message { conversation, .. }) => {
@@ -431,6 +546,7 @@ pub fn TimuView(
         Change::Event(Event::Conversation { .. }) => refresh_list.call(()),
         Change::Event(Event::Read { .. }) => refresh_unread.call(()),
         Change::Event(Event::Resync) => {
+            read_encryption.call(());
             refresh_list.call(());
             refresh_unread.call(());
             refresh_emoji.call(());
@@ -450,6 +566,9 @@ pub fn TimuView(
         }
         Change::Event(Event::Call { .. } | Event::Typing { .. }) => {}
         Change::Fallback => {
+            if encryption.peek().computer == Standing::Unknown {
+                read_encryption.call(());
+            }
             refresh_list.call(());
             refresh_unread.call(());
             refresh_emoji.call(());
@@ -457,6 +576,35 @@ pub fn TimuView(
             refresh_presence.call(touched.peek().elapsed() < IDLE);
         }
         Change::SessionOver => on_session_over.call(()),
+        // Messages unreadable until now may read, their authors trusted or not now, and this
+        // computer may be verified now.
+        Change::Keys => {
+            keys_came += 1;
+            read_encryption.call(());
+            reread.call(());
+        }
+        // Not verified from now on, whatever a reading under way says.
+        Change::DeviceGone => {
+            encryption_read += 1;
+            encryption.write().computer = Standing::Unknown;
+            // What quotes of encrypted conversations read, above a field or a message on its way, goes too.
+            let sealed: Vec<String> = match &*opened.peek() {
+                Load::Ready(it) => it.conversations.iter().filter(|c| c.encrypted).map(|c| c.id.clone()).collect(),
+                _ => Vec::new(),
+            };
+            for (conversation, quote) in quotes.write().iter_mut() {
+                if sealed.contains(conversation) {
+                    quote.excerpt = String::new();
+                }
+            }
+            for it in outgoing.write().iter_mut().filter(|it| sealed.contains(&it.conversation)) {
+                if let Some(quote) = it.quote.as_mut() {
+                    quote.excerpt = String::new();
+                }
+            }
+            keys_came += 1;
+            reread.call(());
+        }
     });
     use_hook({
         let changes = changes.clone();
@@ -489,10 +637,13 @@ pub fn TimuView(
             };
             let mine = reading() + 1;
             reading.set(mine);
+            let keys = *keys_came.peek();
             let chat = chat.clone();
             spawn(async move {
                 let asked = conversation.clone();
                 let page = off_thread(move || chat.messages(&asked, before.as_deref())).await;
+                // Keys came meanwhile: what this page shows of encrypted messages is read again.
+                let stale = *keys_came.peek() != keys;
                 // The session is over for every conversation, whichever is open now.
                 if page == Err(ChatFailure::SessionOver) {
                     return on_session_over.call(());
@@ -529,29 +680,30 @@ pub fn TimuView(
                     }
                     (Err(_), None) => thread.set(Load::Failed),
                 }
+                if stale {
+                    reread.call(());
+                }
             });
         }
     });
 
-    // Sends a message: shown on its way at once, the draft emptied, then put in
-    // the thread as Timu kept it; one that did not go waits to be taken back.
-    let send = use_callback({
+    // The identities a message found changed, told with those told already: the one first told
+    // of each member is the one accepted, should theirs change again meanwhile.
+    let tell_changed = use_callback(move |(conversation, found): (String, Vec<Changed>)| {
+        let mut all = changed.write();
+        let told = all.entry(conversation).or_default();
+        for it in found {
+            if !told.iter().any(|kept| kept.subject == it.subject) {
+                told.push(it);
+            }
+        }
+    });
+
+    // Sends a message on its way, then puts it in the thread as Timu kept it; one that did not
+    // go waits to be taken back, or, when the identity of members changed, to be accepted.
+    let deliver = use_callback({
         let chat = chat.clone();
-        move |(conversation, message): (String, NewMessage)| {
-            let key = next_key();
-            next_key.set(key + 1);
-            let quote = quotes.write().remove(&conversation);
-            let files = attached.write().remove(&conversation).unwrap_or_default();
-            too_many.write().remove(&conversation);
-            outgoing.write().push(Outgoing {
-                key,
-                conversation: conversation.clone(),
-                message: message.clone(),
-                quote,
-                files: files.into_iter().filter(|file| matches!(file.state, FileState::Ready(_))).collect(),
-                failed: false,
-            });
-            drafts.write().remove(&conversation);
+        move |(key, conversation, message): (u32, String, NewMessage)| {
             let chat = chat.clone();
             spawn(async move {
                 let asked = conversation.clone();
@@ -565,12 +717,85 @@ pub fn TimuView(
                             shown.messages.push(message);
                         }
                     }
-                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
-                    Err(ChatFailure::Unavailable) => {
+                    Err(SendFailure::SessionOver) => on_session_over.call(()),
+                    Err(SendFailure::Unavailable) => {
                         if let Some(it) = outgoing.write().iter_mut().find(|it| it.key == key) {
                             it.failed = true;
                         }
                     }
+                    Err(SendFailure::IdentityChanged(members)) => {
+                        if let Some(it) = outgoing.write().iter_mut().find(|it| it.key == key) {
+                            it.failed = true;
+                            it.withheld = true;
+                        }
+                        tell_changed.call((conversation, members));
+                    }
+                }
+            });
+        }
+    });
+
+    // Sends a message: shown on its way at once, the draft emptied.
+    let send = use_callback(move |(conversation, message): (String, NewMessage)| {
+        let key = next_key();
+        next_key.set(key + 1);
+        let quote = quotes.write().remove(&conversation);
+        let files = attached.write().remove(&conversation).unwrap_or_default();
+        too_many.write().remove(&conversation);
+        outgoing.write().push(Outgoing {
+            key,
+            conversation: conversation.clone(),
+            message: message.clone(),
+            quote,
+            files: files.into_iter().filter(|file| matches!(file.state, FileState::Ready(_))).collect(),
+            failed: false,
+            withheld: false,
+        });
+        drafts.write().remove(&conversation);
+        deliver.call((key, conversation, message));
+    });
+
+    // The new identities of a conversation's members accepted, what waited for them goes.
+    let accept = use_callback({
+        let chat = chat.clone();
+        move |conversation: String| {
+            // Those told of, as they were found.
+            let Some(told) = changed.peek().get(&conversation).cloned() else { return };
+            accepting.set(true);
+            let (chat, asked) = (chat.clone(), told.clone());
+            spawn(async move {
+                let accepted = off_thread(move || chat.accept_identities(&asked)).await;
+                accepting.set(false);
+                match accepted {
+                    Ok(()) => {
+                        // Those asked alone: one told of meanwhile stays.
+                        let mut all = changed.write();
+                        if let Some(left) = all.get_mut(&conversation) {
+                            left.retain(|it| !told.contains(it));
+                            if left.is_empty() {
+                                all.remove(&conversation);
+                            }
+                        }
+                        drop(all);
+                        let waiting: Vec<Outgoing> = outgoing
+                            .peek()
+                            .iter()
+                            .filter(|it| it.conversation == conversation && it.withheld)
+                            .cloned()
+                            .collect();
+                        // Those withheld for it alone: another that did not go may have reached Timu.
+                        for it in waiting {
+                            if let Some(kept) = outgoing.write().iter_mut().find(|kept| kept.key == it.key) {
+                                kept.failed = false;
+                                kept.withheld = false;
+                            }
+                            deliver.call((it.key, it.conversation, it.message));
+                        }
+                        // A change it held back is saved again.
+                        resume_edit.set(Some(conversation.clone()));
+                    }
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {}
                 }
             });
         }
@@ -783,12 +1008,20 @@ pub fn TimuView(
             if edit.saving || edit.text.trim().is_empty() {
                 return;
             }
+            // Nothing written to an encrypted conversation but by a computer verified.
+            let sealed = matches!(&*opened.peek(), Load::Ready(it)
+                if it.conversations.iter().any(|c| c.id == shown.conversation && c.encrypted));
+            if sealed && encryption.peek().computer != Standing::Verified {
+                return;
+            }
+            held_edit.set(None);
             editing.set(Some(Editing { saving: true, failed: false, ..edit.clone() }));
             let (chat, conversation) = (chat.clone(), shown.conversation.clone());
+            let conversation_of_edit = conversation.clone();
             spawn(async move {
                 let Editing { id, text, .. } = edit;
-                let asked = id.clone();
-                match off_thread(move || chat.edit_message(&conversation, &asked, &text)).await {
+                let (asked, said) = (id.clone(), text.clone());
+                match off_thread(move || chat.edit_message(&conversation, &asked, &said)).await {
                     Ok(changed) => {
                         if let Load::Ready(shown) = &mut *thread.write()
                             && let Some(message) = shown.messages.iter_mut().find(|message| message.id == changed.id)
@@ -799,8 +1032,13 @@ pub fn TimuView(
                             editing.set(None);
                         }
                     }
-                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
-                    Err(ChatFailure::Unavailable) => {
+                    Err(SendFailure::SessionOver) => on_session_over.call(()),
+                    Err(failure) => {
+                        // The text kept: saved again once the person accepts the identities said.
+                        if let SendFailure::IdentityChanged(members) = failure {
+                            held_edit.set(Some((conversation_of_edit.clone(), id.clone(), text.clone())));
+                            tell_changed.call((conversation_of_edit.clone(), members));
+                        }
                         if let Some(it) = editing.write().as_mut().filter(|it| it.id == id) {
                             it.saving = false;
                             it.failed = true;
@@ -808,6 +1046,18 @@ pub fn TimuView(
                     }
                 }
             });
+        }
+    });
+
+    use_effect(move || {
+        let Some(conversation) = resume_edit() else { return };
+        resume_edit.set(None);
+        // The very change held back, not typed in since: one typed further is saved by the person.
+        let Some((there, message, text)) = held_edit.peek().clone() else { return };
+        let held = there == conversation
+            && editing.peek().as_ref().is_some_and(|edit| edit.failed && edit.id == message && edit.text == text);
+        if held {
+            save_edit.call(());
         }
     });
 
@@ -865,6 +1115,8 @@ pub fn TimuView(
     let changes = Changes {
         edit: EventHandler::new(move |edit: Option<(String, String)>| match edit {
             Some((id, text)) => {
+                // Typed in since it was held back: the person saves it, not the acceptance.
+                held_edit.set(None);
                 let keep = editing().filter(|it| it.id == id);
                 editing.set(Some(Editing { id, text, saving: false, failed: keep.is_some_and(|it| it.failed) }));
             }
@@ -900,6 +1152,7 @@ pub fn TimuView(
         }
         details.set(false);
         hearing.set(false);
+        encrypting.set(None);
         editing.set(None);
         deleting.set(None);
         picking.set(None);
@@ -941,7 +1194,7 @@ pub fn TimuView(
             searching.set(false);
             let chat = chat.clone();
             spawn(async move {
-                match off_thread(move || chat.open_direct(&[subject])).await {
+                match off_thread(move || chat.open_direct(&[subject], false)).await {
                     Ok(conversation) => started.call(conversation),
                     Err(ChatFailure::SessionOver) => on_session_over.call(()),
                     Err(ChatFailure::Unavailable) => {}
@@ -960,7 +1213,8 @@ pub fn TimuView(
         opening.set(None);
         searching.set(false);
         target_pages.set(0);
-        target.set(Some((asked.conversation.clone(), asked.message)));
+        // A notification of the conversation itself opens it where it is read, no message sought.
+        target.set(asked.message.map(|message| (asked.conversation.clone(), message)));
         choose.call(asked.conversation);
     });
 
@@ -1095,13 +1349,37 @@ pub fn TimuView(
                     (Some(it), Some(conversation)) => rsx! {
                         Badge { conversation: conversation.clone(), me: it.me.clone(), people: it.people.clone(), size: 32 }
                         div { class: "content-heading",
-                            h1 { class: "content-title", {conversation.title(&it.me, &it.people)} }
+                            h1 { class: "content-title",
+                                {conversation.title(&it.me, &it.people)}
+                                if conversation.encrypted {
+                                    span {
+                                        class: "encrypted-mark",
+                                        "data-encrypted": "true",
+                                        title: t.encrypted_conversation,
+                                        "aria-label": t.encrypted_conversation,
+                                        Svg { icon: Icon::LockKeyhole }
+                                    }
+                                }
+                            }
                             p { class: "content-subtitle",
                                 {subtitle(t, conversation, &it.me, &it.people)}
                                 if conversation.kind == Kind::Direct && !conversation.is_group() {
                                     " "
                                     StatusEmoji { subject: conversation.peer(&it.me).to_owned(), words: true }
                                 }
+                            }
+                        }
+                        if encryption().offered && conversation.may_encrypt(&it.me) {
+                            button {
+                                class: "icon-action header-action",
+                                "data-action": "encrypt",
+                                title: t.encrypt,
+                                "aria-label": t.encrypt,
+                                onclick: {
+                                    let id = conversation.id.clone();
+                                    move |_| encrypting.set(Some(id.clone()))
+                                },
+                                Svg { icon: Icon::LockKeyhole }
                             }
                         }
                         button {
@@ -1178,6 +1456,7 @@ pub fn TimuView(
                             me: it.me.clone(),
                             people: it.people.clone(),
                             moderate: it.admin && conversation.kind == Kind::Channel,
+                            older: shown.older,
                             editing: editing(),
                             deleting: deleting(),
                             picking: picking(),
@@ -1213,9 +1492,44 @@ pub fn TimuView(
                         Closed::Announcements => t.announcements,
                     }
                 }
+            } else if current.as_ref().is_some_and(|c| c.encrypted && encryption().computer != Standing::Verified) {
+                // Not read, nor written, on this computer until it is verified.
+                div { class: "closed sealed", role: "status", "data-closed": "encryption",
+                    p {
+                        match encryption().computer {
+                            Standing::NoIdentity => t.encrypted_needs_identity,
+                            Standing::Unknown => t.encryption_unknown,
+                            _ => t.encrypted_needs_verification,
+                        }
+                    }
+                    button {
+                        class: "small-button primary",
+                        "data-action": "set-up-encryption",
+                        onclick: move |_| on_set_up_encryption.call(()),
+                        {t.open_encryption}
+                    }
+                }
             } else if let (Some(it), Some(conversation)) = (&ready, &current) {
+                // Keyed by the conversation: another one shown, nothing typed for this one stays.
+                Fragment { key: "{conversation.id}",
+                if let Some(members) = changed().get(&conversation.id).filter(|members| !members.is_empty()) {
+                    div { class: "identity-changed", role: "alert",
+                        p {
+                            {(t.identity_changed)(&members.iter().map(|m| it.people.name(&m.subject)).collect::<Vec<_>>().join(", "))}
+                        }
+                        button {
+                            class: "small-button primary",
+                            "data-action": "accept-identity",
+                            disabled: accepting(),
+                            onclick: {
+                                let id = conversation.id.clone();
+                                move |_| accept.call(id.clone())
+                            },
+                            {t.accept_identity}
+                        }
+                    }
+                }
                 Composer {
-                    key: "{conversation.id}",
                     draft: drafts().get(&conversation.id).cloned().unwrap_or_default(),
                     placeholder: placeholder(t, conversation, &it.me, &it.people),
                     on_input: {
@@ -1268,6 +1582,7 @@ pub fn TimuView(
                         }
                     },
                 }
+                }
             }
         }
         if let (true, Some(it)) = (searching(), &ready) {
@@ -1308,6 +1623,29 @@ pub fn TimuView(
                 on_session_over,
             }
         }
+        if let (Some(it), Some(conversation)) =
+            (&ready, current.as_ref().filter(|c| encrypting().as_deref() == Some(c.id.as_str())))
+        {
+            EncryptConversation {
+                // Its members told again should they change.
+                key: "{conversation.id} {conversation.members.join(\" \")}",
+                chat: Shared(chat.clone()),
+                conversation: conversation.clone(),
+                people: it.people.clone(),
+                on_encrypted: move |encrypted: Conversation| {
+                    encrypting.set(None);
+                    let id = encrypted.id.clone();
+                    if let Load::Ready(it) = &mut *opened.write()
+                        && let Some(kept) = it.conversations.iter_mut().find(|c| c.id == encrypted.id)
+                    {
+                        *kept = encrypted;
+                    }
+                    refresh_thread.call(id);
+                },
+                on_close: move |()| encrypting.set(None),
+                on_session_over,
+            }
+        }
         if let (true, Some(it), Some(channel)) = (details(), &ready, &current) {
             ChannelDetails {
                 chat: Shared(chat.clone()),
@@ -1338,6 +1676,7 @@ pub fn TimuView(
                 Starting::Create => rsx! {
                     CreateChannel {
                         chat: Shared(chat.clone()),
+                        offer_encryption: encryption().offered,
                         me: it.me.clone(),
                         people: it.people.clone(),
                         on_open: move |conversation| started.call(conversation),
@@ -1348,6 +1687,7 @@ pub fn TimuView(
                 Starting::Direct => rsx! {
                     NewDirect {
                         chat: Shared(chat.clone()),
+                        offer_encryption: encryption().offered,
                         me: it.me.clone(),
                         people: it.people.clone(),
                         on_open: move |conversation| started.call(conversation),
@@ -1593,6 +1933,7 @@ mod tests {
             deleted: false,
             encrypted: None,
             sealing: None,
+            sealed_files: None,
         }
     }
 
