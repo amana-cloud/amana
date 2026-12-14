@@ -13,7 +13,7 @@ mod view;
 
 use std::{env, sync::Arc, time::Duration};
 
-use axum::extract::{DefaultBodyLimit, FromRequestParts};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, State};
 use axum::http::{StatusCode, header, request::Parts};
 use axum::{
     Json, Router,
@@ -33,6 +33,9 @@ struct App {
     files: Option<attachments::Files>,
     /// Where the changes heard from the database reach the open event streams.
     events: events::Hub,
+    /// Conversations may be encrypted end to end (TIMU_ENCRYPTION): offered once every client of
+    /// the deployment reads them.
+    encryption: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -93,8 +96,17 @@ impl FromRequestParts<App> for Person {
     }
 }
 
-async fn me(person: Person) -> Json<Person> {
-    Json(person)
+/// The person, and what this Timu offers them.
+#[derive(Serialize)]
+struct Me {
+    #[serde(flatten)]
+    person: Person,
+    /// They may encrypt conversations end to end.
+    encryption: bool,
+}
+
+async fn me(person: Person, State(state): State<App>) -> Json<Me> {
+    Json(Me { person, encryption: state.encryption })
 }
 
 fn router(
@@ -103,6 +115,7 @@ fn router(
     files: Option<attachments::Files>,
     events: events::Hub,
     calls: Option<Arc<calls::LiveKit>>,
+    encryption: bool,
 ) -> Router {
     let agent = Agent::config_builder()
         .http_status_as_error(false)
@@ -110,7 +123,8 @@ fn router(
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();
-    let state = App { calls, me_url: format!("{}/api/me", sync_url.trim_end_matches('/')), agent, db, files, events };
+    let me_url = format!("{}/api/me", sync_url.trim_end_matches('/'));
+    let state = App { calls, me_url, agent, db, files, events, encryption };
     Router::new()
         .route("/timu/health", get(|| async { StatusCode::OK }))
         .route("/timu/calls/incoming", get(calls::incoming))
@@ -130,6 +144,7 @@ fn router(
             get(conversations::show).patch(conversations::manage).delete(conversations::delete),
         )
         .route("/timu/conversations/{id}/leave", post(conversations::leave))
+        .route("/timu/conversations/{id}/encryption", post(conversations::encrypt))
         .route("/timu/conversations/{id}/preferences", axum::routing::patch(conversations::preferences))
         .route("/timu/do-not-disturb", get(quiet::read).put(quiet::write))
         .route("/timu/emoji", get(emoji::list).post(emoji::add).layer(DefaultBodyLimit::max(emoji::MAX_SIZE + 1)))
@@ -179,7 +194,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(events::relay(db.clone(), hub.clone()));
     let listener = tokio::net::TcpListener::bind(listen).await?;
     eprintln!("Timu listening on {}", listener.local_addr()?);
-    Ok(axum::serve(listener, router(&sync, db, files, hub, calls)).await?)
+    let encryption = env::var("TIMU_ENCRYPTION").is_ok_and(|value| value == "on");
+    if encryption {
+        eprintln!("Timu: conversations may be encrypted end to end");
+    }
+    Ok(axum::serve(listener, router(&sync, db, files, hub, calls, encryption)).await?)
 }
 
 /// The S3 bucket attachments are kept in, from TIMU_S3_*, and the antivirus from TIMU_CLAMD.
@@ -223,7 +242,8 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let db = PgPoolOptions::new().connect_lazy("postgresql:///timu").unwrap();
-        let app = router(&format!("http://{}", listener.local_addr().unwrap()), db, None, events::Hub::new(), None);
+        let app =
+            router(&format!("http://{}", listener.local_addr().unwrap()), db, None, events::Hub::new(), None, false);
         let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
         let call = |path, token: Option<&str>| {
             let mut request = Request::get(path);
@@ -235,7 +255,10 @@ mod tests {
         assert_eq!(call("/timu/health", None).await.unwrap().status(), StatusCode::OK);
         let response = call("/timu/me", Some("Bearer active")).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(&to_bytes(response.into_body(), 100).await.unwrap()[..], br#"{"id":"u1","admin":false}"#);
+        assert_eq!(
+            &to_bytes(response.into_body(), 100).await.unwrap()[..],
+            br#"{"id":"u1","admin":false,"encryption":false}"#
+        );
         for (token, status) in [
             (None, StatusCode::UNAUTHORIZED),
             (Some("Bearer invalid"), StatusCode::UNAUTHORIZED),

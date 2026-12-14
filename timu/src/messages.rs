@@ -3,13 +3,14 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query, State};
 use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::attachments::MAX_PER_MESSAGE;
 use crate::conversations::{Kind, Page, Visibility, may_post_in, member_of, writable_by};
-use crate::domain::{self, File, Waiting};
+use crate::domain::{self, Content, File, Waiting};
 use crate::error::Error;
 use crate::events::{self, Event};
 use crate::view::{self, COLUMNS, Message, Row};
@@ -18,7 +19,13 @@ use crate::{App, Person};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewMessage {
+    /// Its text, in a conversation not encrypted.
+    #[serde(default)]
     body: String,
+    /// In an encrypted conversation, the message as its sender's device encrypted it (Megolm), and
+    /// its franking tag, for one who reads it to prove what it said when reporting it.
+    encrypted: Option<Value>,
+    franking_tag: Option<String>,
     parent_id: Option<Uuid>,
     reply_to_id: Option<Uuid>,
     /// The members the message names with @. Others, and the author, are ignored.
@@ -49,9 +56,9 @@ pub(crate) async fn send(
 ) -> Result<(StatusCode, Json<Message>), Error> {
     input.attachments.sort();
     input.attachments.dedup();
-    // Text, files, or both.
-    let empty = input.body.trim().is_empty() && input.attachments.is_empty();
-    if empty || input.body.len() > 16 * 1024 || input.body.contains('\0') {
+    // Text, files, or both; an encrypted message says something, whatever it hides.
+    let empty = input.body.trim().is_empty() && input.encrypted.is_none() && input.attachments.is_empty();
+    if empty {
         return Err(StatusCode::BAD_REQUEST.into());
     }
     if input.mentions.len() > 100 || input.attachments.len() > MAX_PER_MESSAGE {
@@ -59,16 +66,21 @@ pub(crate) async fn send(
     }
     let mut tx = state.db.begin().await?;
     let kind = may_post_in(&mut tx, id, &person, input.parent_id.is_some()).await?;
+    let sent = domain::Sent { body: input.body, encrypted: input.encrypted, franking_tag: input.franking_tag };
+    let content = domain::content(encrypted(&mut tx, id).await?, sent).ok_or(StatusCode::BAD_REQUEST)?;
+    let (body, sealed, franking_tag) = stored(&content);
     // The files it carries: in this conversation, and the author's own, not sent yet.
-    let files: Vec<(String, bool)> = sqlx::query_as(
-        "SELECT uploader_subject, message_id IS NOT NULL FROM attachment
+    let files: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT uploader_subject, message_id IS NOT NULL, encrypted FROM attachment
          WHERE id = ANY($1) AND conversation_id = $2 FOR UPDATE",
     )
     .bind(&input.attachments)
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    let carried = files.iter().all(|(uploader, sent)| domain::may_carry(&person.id, &File { uploader, sent: *sent }));
+    let carried = files.iter().all(|(uploader, sent, encrypted)| {
+        domain::may_carry(&person.id, &File { uploader, sent: *sent, encrypted: *encrypted }, sealed)
+    });
     if files.len() != input.attachments.len() || !carried {
         return Err(StatusCode::BAD_REQUEST.into());
     }
@@ -136,14 +148,16 @@ pub(crate) async fn send(
     let heard = domain::who_hears(&person.id, kind, &members, &named, &involved);
 
     let sent: Uuid = sqlx::query_scalar(
-        "INSERT INTO message (conversation_id, author_subject, body, parent_id, reply_to_id)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO message (conversation_id, author_subject, body, parent_id, reply_to_id, encrypted, franking_tag)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
     .bind(id)
     .bind(&person.id)
-    .bind(input.body.as_bytes())
+    .bind(body)
     .bind(input.parent_id)
     .bind(input.reply_to_id)
+    .bind(sealed)
+    .bind(franking_tag)
     .fetch_one(&mut *tx)
     .await
     .map_err(|error| {
@@ -184,6 +198,27 @@ pub(crate) async fn send(
     events::publish(&mut *tx, Event::message(id, sent, input.parent_id)).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(message)))
+}
+
+/// Whether a conversation is encrypted, read within the transaction that writes to it: held until
+/// it commits, so that encryption turned on meanwhile waits for it, and no text crosses it.
+pub(crate) async fn encrypted(tx: &mut PgConnection, id: Uuid) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar("SELECT encrypted_at IS NOT NULL FROM conversation WHERE id = $1 FOR SHARE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(StatusCode::NOT_FOUND)?)
+}
+
+/// A message's content as it is kept: its text, or its encrypted event, whether it is one, and its
+/// franking tag.
+fn stored(content: &Content) -> (Vec<u8>, bool, Option<&[u8]>) {
+    match content {
+        Content::Text(text) => (text.as_bytes().to_vec(), false, None),
+        Content::Encrypted { event, franking_tag } => {
+            (serde_json::to_vec(event).unwrap_or_default(), true, Some(franking_tag.as_slice()))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -236,7 +271,8 @@ pub(crate) async fn search(
     let hits: Vec<SearchHit> = sqlx::query_as(
         "SELECT m.id, m.parent_id, m.author_subject, m.created_at, m.conversation_id, m.body
          FROM conversation_member cm JOIN message m ON m.conversation_id=cm.conversation_id
-         WHERE cm.subject=$1 AND m.deleted_at IS NULL AND strpos(lower(convert_from(m.body,'UTF8')), lower($2)) > 0
+         WHERE cm.subject=$1 AND m.deleted_at IS NULL AND NOT m.encrypted
+           AND strpos(lower(convert_from(m.body,'UTF8')), lower($2)) > 0
            AND ($3::uuid IS NULL OR m.id<$3)
          ORDER BY m.id DESC LIMIT 25",
     )
@@ -350,6 +386,15 @@ pub(crate) async fn read(
         .bind(domain::read_up_to(&waiting, input.message_id))
         .execute(&mut *tx)
         .await?;
+    // Read, the conversation's own notifications are no longer news either.
+    sqlx::query(
+        "UPDATE notification SET read_at = now()
+         WHERE recipient=$1 AND conversation_id=$2 AND message_id IS NULL AND read_at IS NULL",
+    )
+    .bind(&person.id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     events::publish(&mut *tx, Event::read(&person.id, Some(id))).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -385,19 +430,22 @@ pub(crate) async fn unread(person: Person, State(state): State<App>) -> Result<J
 #[derive(Serialize, FromRow)]
 pub(crate) struct Notification {
     id: Uuid,
-    /// "mention" or "direct".
+    /// "mention", "reply", "direct" or "message"; "encrypted" when the conversation was encrypted.
     kind: String,
     conversation_id: Uuid,
     /// The conversation's own kind, "direct" or "channel", and its name.
     conversation_kind: String,
     name: Option<String>,
-    message_id: Uuid,
+    /// None for one of the conversation itself.
+    message_id: Option<Uuid>,
     /// The message the thread answers, for a reply: where to open it.
     thread_id: Option<Uuid>,
+    /// Who wrote the message; who encrypted the conversation.
     author_subject: String,
-    /// The start of the message, enough to show.
+    /// The start of the message, enough to show; none of an encrypted one, which its app reads.
     #[serde(serialize_with = "preview")]
     body: Vec<u8>,
+    encrypted: bool,
     #[serde(rename = "created_at_ms", serialize_with = "view::as_millis")]
     created_at: OffsetDateTime,
     read: bool,
@@ -415,10 +463,12 @@ pub(crate) async fn notifications(
 ) -> Result<Json<Vec<Notification>>, Error> {
     let rows = sqlx::query_as(
         "SELECT n.id, n.kind, n.conversation_id, c.kind AS conversation_kind, c.name, n.message_id,
-                m.parent_id AS thread_id, m.author_subject, m.body, m.created_at,
+                m.parent_id AS thread_id, coalesce(m.author_subject, c.encrypted_by) AS author_subject,
+                CASE WHEN coalesce(m.encrypted, true) THEN ''::bytea ELSE m.body END AS body,
+                coalesce(m.encrypted, true) AS encrypted, coalesce(m.created_at, c.encrypted_at) AS created_at,
                 n.read_at IS NOT NULL AS read
          FROM notification n
-         JOIN message m ON m.id = n.message_id
+         LEFT JOIN message m ON m.id = n.message_id
          JOIN conversation c ON c.id = n.conversation_id
          -- Someone who left a conversation no longer hears from it.
          JOIN conversation_member cm ON cm.conversation_id = n.conversation_id AND cm.subject = n.recipient
@@ -560,11 +610,17 @@ pub(crate) async fn react(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Change {
+    #[serde(default)]
     body: String,
+    /// In an encrypted conversation, the new message as its author's device encrypted it, and its
+    /// franking tag.
+    encrypted: Option<Value>,
+    franking_tag: Option<String>,
 }
 
 /// A message, as someone means to change or delete it: who wrote it, whether it is gone, its
 /// thread, and the conversation's kind, archiving and whether they are in it.
+#[derive(FromRow)]
 struct Target {
     author: String,
     deleted: bool,
@@ -572,22 +628,25 @@ struct Target {
     kind: Kind,
     archived: bool,
     member: bool,
+    /// Its conversation is encrypted.
+    encrypted: bool,
 }
 
 async fn target(tx: &mut PgConnection, id: Uuid, message: Uuid, subject: &str) -> Result<Target, Error> {
-    let found: Option<(String, bool, Option<Uuid>, Kind, bool, bool)> = sqlx::query_as(
-        "SELECT m.author_subject, m.deleted_at IS NOT NULL, m.parent_id, c.kind, c.archived_at IS NOT NULL,
-                EXISTS (SELECT FROM conversation_member WHERE conversation_id=c.id AND subject=$3)
+    let found: Option<Target> = sqlx::query_as(
+        "SELECT m.author_subject AS author, m.deleted_at IS NOT NULL AS deleted, m.parent_id, c.kind,
+                c.archived_at IS NOT NULL AS archived,
+                EXISTS (SELECT FROM conversation_member WHERE conversation_id=c.id AND subject=$3) AS member,
+                c.encrypted_at IS NOT NULL AS encrypted
          FROM message m JOIN conversation c ON c.id = m.conversation_id
-         WHERE m.id=$2 AND m.conversation_id=$1 FOR UPDATE OF m",
+         WHERE m.id=$2 AND m.conversation_id=$1 FOR UPDATE OF m FOR SHARE OF c",
     )
     .bind(id)
     .bind(message)
     .bind(subject)
     .fetch_optional(&mut *tx)
     .await?;
-    let (author, deleted, parent_id, kind, archived, member) = found.ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Target { author, deleted, parent_id, kind, archived, member })
+    Ok(found.ok_or(StatusCode::NOT_FOUND)?)
 }
 
 /// Its author changes a message's text: it shows as edited.
@@ -597,9 +656,6 @@ pub(crate) async fn change(
     Path((id, message)): Path<(Uuid, Uuid)>,
     Json(input): Json<Change>,
 ) -> Result<Json<Message>, Error> {
-    if input.body.len() > 16 * 1024 || input.body.contains('\0') {
-        return Err(StatusCode::BAD_REQUEST.into());
-    }
     let mut tx = state.db.begin().await?;
     let found = target(&mut tx, id, message, &person.id).await?;
     if !found.member {
@@ -611,17 +667,23 @@ pub(crate) async fn change(
     if !domain::may_write(found.archived) {
         return Err(StatusCode::CONFLICT.into());
     }
+    let sent = domain::Sent { body: input.body, encrypted: input.encrypted, franking_tag: input.franking_tag };
+    let content = domain::content(found.encrypted, sent).ok_or(StatusCode::BAD_REQUEST)?;
     // Emptied of its text, a message still says something with its files; else it is deleted instead.
     let files: bool = sqlx::query_scalar("SELECT EXISTS (SELECT FROM attachment WHERE message_id=$1)")
         .bind(message)
         .fetch_one(&mut *tx)
         .await?;
-    if input.body.trim().is_empty() && !files {
+    if matches!(&content, Content::Text(text) if text.trim().is_empty()) && !files {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    sqlx::query("UPDATE message SET body=$2, edited_at=now() WHERE id=$1")
+    let (body, sealed, franking_tag) = stored(&content);
+    // Changed, it is the new text that a report proves.
+    sqlx::query("UPDATE message SET body=$2, encrypted=$3, franking_tag=$4, edited_at=now() WHERE id=$1")
         .bind(message)
-        .bind(input.body.as_bytes())
+        .bind(body)
+        .bind(sealed)
+        .bind(franking_tag)
         .execute(&mut *tx)
         .await?;
     let row: Row = sqlx::query_as(&format!("SELECT {COLUMNS} FROM message WHERE id = $1"))

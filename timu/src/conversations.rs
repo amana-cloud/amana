@@ -41,6 +41,9 @@ pub(crate) enum Kind {
 pub(crate) enum Open {
     Direct {
         members: Vec<String>,
+        /// Encrypted end to end, for good; asked of a direct conversation they share, it is from now on.
+        #[serde(default)]
+        encrypted: bool,
     },
     Channel {
         name: String,
@@ -52,6 +55,9 @@ pub(crate) enum Open {
         posting: Posting,
         #[serde(default)]
         members: Vec<String>,
+        /// Encrypted end to end, from its first message and for good: a private channel only.
+        #[serde(default)]
+        encrypted: bool,
     },
 }
 
@@ -69,6 +75,11 @@ pub(crate) struct Conversation {
     archived: bool,
     /// Who posts in it.
     posting: Posting,
+    /// Encrypted end to end: its messages since are its members' devices' alone to read. Who
+    /// encrypted it, and when, for the apps to say it where it happened.
+    encrypted: bool,
+    encrypted_by: Option<String>,
+    encrypted_at_ms: Option<i64>,
     members: Vec<String>,
     /// Those of the members who manage it.
     managers: Vec<String>,
@@ -84,7 +95,8 @@ pub(crate) struct Conversation {
 
 /// A conversation's columns, its members and managers each sorted by subject.
 const COLUMNS: &str = "c.id, c.kind, c.name, c.description, c.directory_group_id, c.visibility, c.owner_subject,
-    c.archived_at IS NOT NULL AS archived, c.posting,
+    c.archived_at IS NOT NULL AS archived, c.posting, c.encrypted_at IS NOT NULL AS encrypted, c.encrypted_by,
+    (extract(epoch FROM c.encrypted_at) * 1000)::bigint AS encrypted_at_ms,
     ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id ORDER BY subject COLLATE \"C\") AS members,
     ARRAY(SELECT subject FROM conversation_member WHERE conversation_id=c.id AND manager ORDER BY subject COLLATE \"C\") AS managers";
 
@@ -186,15 +198,19 @@ pub(crate) async fn open(
     State(state): State<App>,
     Json(input): Json<Open>,
 ) -> Result<(StatusCode, Json<Conversation>), Error> {
-    let (kind, name, description, visibility, posting, owner_subject, mut members) = match input {
-        Open::Direct { members } => {
-            (Kind::Direct, None, String::new(), Visibility::Private, Posting::Everyone, None, members)
+    let (kind, name, description, visibility, posting, owner_subject, mut members, encrypted) = match input {
+        Open::Direct { members, encrypted } => {
+            (Kind::Direct, None, String::new(), Visibility::Private, Posting::Everyone, None, members, encrypted)
         }
-        Open::Channel { name, description, visibility, posting, members } => {
+        Open::Channel { name, description, visibility, posting, members, encrypted } => {
             let (name, description) = (channel_name(&name)?, channel_description(&description)?);
-            (Kind::Channel, Some(name), description, visibility, posting, Some(person.id.clone()), members)
+            (Kind::Channel, Some(name), description, visibility, posting, Some(person.id.clone()), members, encrypted)
         }
     };
+    // Offered once every app reads encrypted conversations; a public channel never is.
+    if encrypted && !(state.encryption && domain::may_encrypt(visibility, false)) {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
     members.push(person.id.clone());
     members.sort();
     members.dedup();
@@ -222,14 +238,18 @@ pub(crate) async fn open(
         .await?;
         candidates.iter_mut().for_each(|(_, members)| members.sort());
         if let Some(id) = domain::already_open(&candidates, &members) {
+            // Asked encrypted, the one they share is from now on.
+            if encrypted {
+                turn_on(&mut tx, id, &person.id).await?;
+            }
             let row = conversation(&mut tx, id, &person.id).await?;
             tx.commit().await?;
             return Ok((StatusCode::OK, Json(row)));
         }
     }
     let id = sqlx::query_scalar(
-        "INSERT INTO conversation(kind,name,description,visibility,posting,owner_subject)
-         VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+        "INSERT INTO conversation(kind,name,description,visibility,posting,owner_subject,encrypted_at,encrypted_by)
+         VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $7 THEN now() END,CASE WHEN $7 THEN $8 END) RETURNING id",
     )
     .bind(kind)
     .bind(&name)
@@ -237,6 +257,8 @@ pub(crate) async fn open(
     .bind(visibility)
     .bind(posting)
     .bind(&owner_subject)
+    .bind(encrypted)
+    .bind(&person.id)
     .fetch_one(&mut *tx)
     .await?;
     add_members(&mut tx, id, &members).await?;
@@ -443,11 +465,18 @@ impl ChannelSettings {
     }
 }
 
-/// A conversation as someone means to manage it: its kind, whether it is archived, and who they
-/// are to it. Locked until the change commits.
-async fn standing(tx: &mut PgConnection, id: Uuid, person: &Person) -> Result<(Kind, bool, Standing), Error> {
-    let found: Option<(Kind, bool, Option<bool>)> = sqlx::query_as(
-        "SELECT c.kind, c.archived_at IS NOT NULL, m.manager FROM conversation c
+/// A conversation as someone means to manage it, and who they are to it. Locked until the change
+/// commits.
+struct Managed {
+    kind: Kind,
+    archived: bool,
+    encrypted: bool,
+    standing: Standing,
+}
+
+async fn standing(tx: &mut PgConnection, id: Uuid, person: &Person) -> Result<Managed, Error> {
+    let found: Option<(Kind, bool, bool, Option<bool>)> = sqlx::query_as(
+        "SELECT c.kind, c.archived_at IS NOT NULL, c.encrypted_at IS NOT NULL, m.manager FROM conversation c
          LEFT JOIN conversation_member m ON m.conversation_id=c.id AND m.subject=$2
          WHERE c.id=$1 FOR UPDATE OF c",
     )
@@ -456,10 +485,11 @@ async fn standing(tx: &mut PgConnection, id: Uuid, person: &Person) -> Result<(K
     .fetch_optional(&mut *tx)
     .await?;
     // Not found by those who cannot see it: neither a member nor an administrator.
-    let Some((kind, archived, membership)) = found.filter(|(_, _, m)| m.is_some() || person.admin) else {
+    let Some((kind, archived, encrypted, membership)) = found.filter(|(.., m)| m.is_some() || person.admin) else {
         return Err(StatusCode::NOT_FOUND.into());
     };
-    Ok((kind, archived, Standing { manager: membership == Some(true), admin: person.admin }))
+    let standing = Standing { manager: membership == Some(true), admin: person.admin };
+    Ok(Managed { kind, archived, encrypted, standing })
 }
 
 /// One conversation, to its members, and a channel to the organization's administrators.
@@ -469,7 +499,7 @@ pub(crate) async fn show(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Conversation>, Error> {
     let mut tx = state.db.begin().await?;
-    let (kind, _, _) = standing(&mut tx, id, &person).await?;
+    let Managed { kind, .. } = standing(&mut tx, id, &person).await?;
     let member: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT FROM conversation_member WHERE conversation_id=$1 AND subject=$2)")
             .bind(id)
@@ -494,10 +524,13 @@ pub(crate) async fn manage(
     let name = input.name.as_deref().map(channel_name).transpose()?;
     let description = input.description.as_deref().map(channel_description).transpose()?;
     let mut tx = state.db.begin().await?;
-    let (kind, archived, standing) = standing(&mut tx, id, &person).await?;
-    if !domain::may_manage(kind, standing) {
+    let Managed { kind, archived, encrypted, standing } = standing(&mut tx, id, &person).await?;
+    if !domain::may_manage(kind, standing, encrypted) {
         // A member who does not manage it is told so; anyone else does not see it.
         return Err(StatusCode::NOT_FOUND.into());
+    }
+    if input.visibility.is_some_and(|visibility| !domain::may_become(visibility, encrypted)) {
+        return Err(StatusCode::CONFLICT.into());
     }
     // An archived channel is brought back before anything else changes.
     if archived && input.archived != Some(false) && input.changes_more() {
@@ -553,6 +586,73 @@ pub(crate) async fn manage(
     Ok(Json(row))
 }
 
+/// A member encrypts a private conversation end to end, for good: what was said before stays as
+/// it was, its messages and files from now on are encrypted by their senders' devices, for its
+/// members' devices alone. The apps say so where it happened, from `encrypted_by` and
+/// `encrypted_at_ms`. Encrypted already, it stays as it is.
+pub(crate) async fn encrypt(
+    person: Person,
+    State(state): State<App>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Conversation>, Error> {
+    if !state.encryption {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    let mut tx = state.db.begin().await?;
+    member_of(&mut *tx, id, &person.id).await?;
+    turn_on(&mut tx, id, &person.id).await?;
+    let row = conversation(&mut tx, id, &person.id).await?;
+    tx.commit().await?;
+    Ok(Json(row))
+}
+
+/// Encrypts a conversation, as `subject` asked, unless it is already: refused where it may not be.
+async fn turn_on(tx: &mut PgConnection, id: Uuid, subject: &str) -> Result<(), Error> {
+    let (kind, visibility, archived, encrypted, manager): (Kind, Visibility, bool, bool, bool) = sqlx::query_as(
+        "SELECT c.kind, c.visibility, c.archived_at IS NOT NULL, c.encrypted_at IS NOT NULL,
+                coalesce((SELECT manager FROM conversation_member WHERE conversation_id=c.id AND subject=$2), false)
+         FROM conversation c WHERE c.id=$1 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(subject)
+    .fetch_one(&mut *tx)
+    .await?;
+    if encrypted {
+        return Ok(());
+    }
+    if !domain::encrypts(kind, manager) {
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    if !domain::may_encrypt(visibility, archived) {
+        return Err(StatusCode::CONFLICT.into());
+    }
+    sqlx::query("UPDATE conversation SET encrypted_at=now(), encrypted_by=$2 WHERE id=$1")
+        .bind(id)
+        .bind(subject)
+        .execute(&mut *tx)
+        .await?;
+    // The others are told: those who cannot read it yet have their way to it there.
+    let others: Vec<String> =
+        sqlx::query_scalar("SELECT subject FROM conversation_member WHERE conversation_id=$1 AND subject<>$2")
+            .bind(id)
+            .bind(subject)
+            .fetch_all(&mut *tx)
+            .await?;
+    sqlx::query(
+        "INSERT INTO notification (recipient, kind, conversation_id) SELECT unnest($1::text[]), 'encrypted', $2",
+    )
+    .bind(&others)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    events::publish(&mut *tx, Event::conversation(id)).await?;
+    // Their notifications changed: their apps read them again.
+    for other in &others {
+        events::publish(&mut *tx, Event::read(other, None)).await?;
+    }
+    Ok(())
+}
+
 /// A member leaves a channel: they no longer read it, nor hear of it.
 pub(crate) async fn leave(person: Person, State(state): State<App>, Path(id): Path<Uuid>) -> Result<StatusCode, Error> {
     let mut tx = state.db.begin().await?;
@@ -574,7 +674,7 @@ pub(crate) async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, Error> {
     let mut tx = state.db.begin().await?;
-    let (kind, _, standing) = standing(&mut tx, id, &person).await?;
+    let Managed { kind, standing, .. } = standing(&mut tx, id, &person).await?;
     if !domain::may_delete(kind, standing) {
         // A direct conversation is nobody's to delete, nor to know of.
         return Err(if kind == Kind::Channel { StatusCode::FORBIDDEN } else { StatusCode::NOT_FOUND }.into());

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
+use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -13,7 +14,7 @@ use crate::attachments::Attachment;
 
 /// The columns of `message` a [`Row`] is read from.
 pub(crate) const COLUMNS: &str =
-    "id, conversation_id, author_subject, body, parent_id, reply_to_id, created_at, edited_at, deleted_at";
+    "id, conversation_id, author_subject, body, parent_id, reply_to_id, created_at, edited_at, deleted_at, encrypted";
 
 /// How many characters of the message it quotes a reply shows.
 const EXCERPT: usize = 160;
@@ -35,6 +36,20 @@ pub(crate) struct Row {
     created_at: OffsetDateTime,
     edited_at: Option<OffsetDateTime>,
     deleted_at: Option<OffsetDateTime>,
+    /// Its body is an encrypted event.
+    encrypted: bool,
+}
+
+impl Row {
+    /// Its text, empty when it is encrypted: Timu cannot read it.
+    fn text(&self) -> String {
+        if self.encrypted { String::new() } else { text(&self.body) }
+    }
+
+    /// Its encrypted event, which its members' apps read, when it is one.
+    fn sealed(&self) -> Option<Value> {
+        self.encrypted.then(|| serde_json::from_slice(&self.body).ok()).flatten()
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -43,6 +58,10 @@ pub(crate) struct Message {
     conversation_id: Uuid,
     author_subject: String,
     body: String,
+    /// The message as its sender's device encrypted it, in an encrypted conversation: its text,
+    /// and the names, types and keys of its files, are in there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encrypted: Option<Value>,
     parent_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quote: Option<Quote>,
@@ -67,6 +86,10 @@ pub(crate) struct Quote {
     id: Uuid,
     author_subject: String,
     excerpt: String,
+    /// The quoted message, encrypted: the app shows the start of it, decrypted with when it was sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encrypted: Option<Value>,
+    created_at_ms: i64,
     /// The quoted message was deleted since: nothing of it shows.
     deleted: bool,
 }
@@ -148,15 +171,23 @@ fn assemble(rows: Vec<Row>, related: Related) -> Vec<Message> {
             let quote = quote.map(|q| Quote {
                 id: q.id,
                 author_subject: q.author_subject.clone(),
-                excerpt: excerpt(&text(&q.body), files.get(&q.id).and_then(|f| f.first()).map(|f| f.name.as_str())),
+                // An encrypted file's name is in its message: the app shows it.
+                excerpt: if q.encrypted {
+                    String::new()
+                } else {
+                    excerpt(&q.text(), files.get(&q.id).and_then(|f| f.first()).map(|f| f.name.as_str()))
+                },
+                encrypted: q.sealed(),
+                created_at_ms: millis(q.created_at),
                 deleted: q.deleted_at.is_some(),
             });
             let thread = threads.get(&row.id);
             Message {
                 id: row.id,
                 conversation_id: row.conversation_id,
+                body: row.text(),
+                encrypted: row.sealed(),
                 author_subject: row.author_subject,
-                body: text(&row.body),
                 parent_id: row.parent_id,
                 quote,
                 created_at_ms: millis(row.created_at),
@@ -242,6 +273,7 @@ mod tests {
             created_at: at(1_700_000_000_000 + n as i64),
             edited_at: None,
             deleted_at: None,
+            encrypted: false,
         }
     }
 
@@ -311,7 +343,14 @@ mod tests {
         let (reply, stray, quoted) = (&shown[0], &shown[1], &shown[2]);
         assert_eq!(
             reply.quote,
-            Some(Quote { id: id(1), author_subject: "author-1".into(), excerpt: "plan.pdf".into(), deleted: false })
+            Some(Quote {
+                id: id(1),
+                author_subject: "author-1".into(),
+                excerpt: "plan.pdf".into(),
+                encrypted: None,
+                created_at_ms: 1_700_000_000_001,
+                deleted: false
+            })
         );
         assert_eq!((reply.reply_count, reply.last_reply_at_ms), (2, Some(1_700_000_000_500)));
         assert_eq!(reply.attachments, [file(12, "a.png"), file(13, "b.png")]);
@@ -337,5 +376,26 @@ mod tests {
         assert_eq!(shown[0].edited_at_ms, Some(1_700_000_000_200));
         assert_eq!(shown[0].quote.as_ref().map(|q| (q.deleted, q.excerpt.as_str())), Some((true, "")));
         assert!(shown[1].deleted);
+    }
+
+    #[test]
+    fn an_encrypted_message_shows_its_event_and_no_text_and_so_does_its_quote() {
+        let event = serde_json::json!({"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "c", "session_id": "s"});
+        let sealed = Row { encrypted: true, body: serde_json::to_vec(&event).unwrap(), ..row(1, 9, "") };
+        let reply = Row { reply_to_id: Some(id(1)), ..row(2, 9, "Oui") };
+        let file = Attachment {
+            id: id(50),
+            name: "encrypted".into(),
+            content_type: "application/octet-stream".into(),
+            size: 3,
+        };
+        let related = Related { quoted: vec![sealed.clone()], files: vec![(id(1), file)], ..Related::default() };
+        let shown = assemble(vec![sealed, reply], related);
+        assert_eq!((shown[0].body.as_str(), shown[0].encrypted.as_ref()), ("", Some(&event)));
+        let quote = shown[1].quote.as_ref().unwrap();
+        assert_eq!((quote.excerpt.as_str(), quote.encrypted.as_ref()), ("", Some(&event)));
+        // Deleted, it is emptied: nothing left to read.
+        let deleted = Row { encrypted: true, body: Vec::new(), deleted_at: Some(at(1)), ..row(3, 9, "") };
+        assert_eq!(assemble(vec![deleted], Related::default())[0].encrypted, None);
     }
 }

@@ -1,27 +1,28 @@
 # Timu HTTP API
 
 The client routes use the Amana bearer token. Health is public and the LiveKit webhook authenticates with its own signature.
-`GET /timu/me` returns the signed-in user's ID, and `admin` when they administer the organization.
+`GET /timu/me` returns the signed-in user's ID, `admin` when they administer the organization, and `encryption` when they may encrypt conversations end to end.
 
 | Method and path | Request or result |
 | --- | --- |
-| POST /timu/conversations | `{"kind":"direct","members":["user-id"]}` opens a private conversation. Returns 201 on creation or 200 when the same people already share one. |
-| POST /timu/conversations | `{"kind":"channel","name":"Support","description":"…","visibility":"private","members":["user-id"]}` creates a named channel, its creator its manager, and returns 201. |
-| GET /timu/search?q=texte | Searches the text of messages and replies in conversations the caller belongs to. Matches a literal substring regardless of case. Each result includes the conversation, message and parent IDs, author, timestamp and an excerpt. Returns up to 25 matches newest first. Pass the last message ID as `before` for the next page. |
-| GET /timu/conversations | Lists the caller's conversations with their IDs, names, `description`, `archived`, members and `managers`. |
+| POST /timu/conversations | `{"kind":"direct","members":["user-id"]}` opens a private conversation. Returns 201 on creation or 200 when the same people already share one. Add `"encrypted":true` to open it encrypted end to end, for good; asked of the one they already share, it is encrypted from now on. |
+| POST /timu/conversations | `{"kind":"channel","name":"Support","description":"…","visibility":"private","members":["user-id"]}` creates a named channel, its creator its manager, and returns 201. A private channel is created encrypted end to end, for good, with `"encrypted":true`; a public one never is: 400. |
+| GET /timu/search?q=texte | Searches the text of messages and replies in conversations the caller belongs to. Matches a literal substring regardless of case; encrypted messages, which Timu cannot read, are not searched. Each result includes the conversation, message and parent IDs, author, timestamp and an excerpt. Returns up to 25 matches newest first. Pass the last message ID as `before` for the next page. |
+| GET /timu/conversations | Lists the caller's conversations with their IDs, names, `description`, `archived`, members and `managers`, and `encrypted`, with who encrypted it (`encrypted_by`) and when (`encrypted_at_ms`), for the apps to say so where it happened. |
 | GET /timu/conversations/public | Lists public channels the caller can join, not archived, with ID, name and description. |
 | GET /timu/admin/channels | Every channel, private ones included, for the organization's administrators (403 to others): ID, name, description, visibility, `archived`, `member_count`, and whether the caller is a `member`. |
 | GET /timu/conversations/{id} | One conversation, as listed above, to its members; a channel to the organization's administrators too. |
 | POST /timu/conversations/{id}/join | Join a public channel. Repeated joins return the same membership. |
 | PATCH /timu/conversations/{id} | A channel's managers, and the organization's administrators (members or not), change `name`, `description`, `visibility` and `posting` (`everyone`, or `managers` for an announcement channel), add colleagues with `add_members`, take people out with `remove_members`, name managers among the members with `add_managers` and `remove_managers`, and archive it or bring it back with `archived`. Every field is optional. An archived channel answers 409 to any other change until `"archived":false` brings it back. A direct conversation is managed by nobody. |
 | POST /timu/conversations/{id}/leave | A member leaves a channel: 204. A direct conversation is not left: 400. |
+| POST /timu/conversations/{id}/encryption | A member encrypts a private conversation end to end, for good: what was said before stays as it was, what is said from now on is encrypted. It answers the conversation with `"encrypted":true`, `encrypted_by` and `encrypted_at_ms`, for the apps to say so where it happened; already encrypted, it stays as it is. 409 for a public channel or an archived one, 404 to anyone else and when encryption is not offered. |
 | DELETE /timu/conversations/{id} | An administrator of the organization deletes a channel, with its messages, reactions, notifications and files: 204. 403 to anyone else. |
-| POST /timu/conversations/{id}/messages | Send UTF-8 text with `{"body":"Salut Léa"}`. Add `"parent_id":"019ac8cc-7467-7de1-87e3-f137ebdf0c64"` to post in that message’s thread. Use `reply_to_id` to quote a message in the current conversation or thread. The response includes the original author and excerpt in `quote`. Add `"attachments":["…"]` to carry files sent with the route below; the text may then be empty. Returns the stored message with status 201. |
+| POST /timu/conversations/{id}/messages | Send UTF-8 text with `{"body":"Salut Léa"}`. Add `"parent_id":"019ac8cc-7467-7de1-87e3-f137ebdf0c64"` to post in that message’s thread. Use `reply_to_id` to quote a message in the current conversation or thread. The response includes the original author and excerpt in `quote`. Add `"attachments":["…"]` to carry files sent with the route below; the text may then be empty. In an encrypted conversation, send `{"encrypted":{…},"franking_tag":"…"}` instead of `body`: the message as the sender's device encrypted it, Matrix's `m.room.encrypted` content with `"algorithm":"m.megolm.v1.aes-sha2"`, at most 64 KiB, and its franking tag (below); text is refused there, as an encrypted message is in any other. Messages read back carry it as `encrypted`, with an empty `body`, and so does the `quote` of a reply to one. Returns the stored message with status 201. |
 | POST /timu/conversations/{id}/attachments?name=devis.pdf | Sends a file to the conversation: the request's body, of its `Content-Type`. Returns `{"id","name","content_type","size"}` with status 201, 413 over 25 MB, 422 when the antivirus finds a threat. |
 | GET /timu/conversations/{id}/attachments/{attachment} | A file of the conversation, to its members. PNG, JPEG, GIF and WebP images are served to be shown, other files to be downloaded, none of them run on the page's origin. |
 | GET /timu/conversations/{id}/messages | Lists the conversation's top-level messages. Each includes the author's subject, the timestamp in Unix milliseconds (`created_at_ms`), and its thread's `reply_count` and `last_reply_at_ms`. |
 | GET /timu/conversations/{id}/messages/{root}/replies | The top-level message followed by its replies, oldest first, up to 500 entries. An optional `from` reply ID starts the reply list at that ID and keeps the top-level message. |
-| PATCH /timu/conversations/{id}/messages/{message} | `{"body":"…"}`: its author changes a message's text. It answers the message, with `edited_at_ms`. 403 to anyone else. |
+| PATCH /timu/conversations/{id}/messages/{message} | `{"body":"…"}`, or `{"encrypted":{…},"franking_tag":"…"}` in an encrypted conversation: its author changes a message's text. It answers the message, with `edited_at_ms`. 403 to anyone else. |
 | DELETE /timu/conversations/{id}/messages/{message} | Its author deletes a message, and in a channel the organization's administrators: its text, files, reactions and notifications go. It stays, emptied and marked `deleted`, while its thread has replies; otherwise it leaves the history. 204. |
 | POST /timu/conversations/{id}/messages/{root}/read | The thread was seen: clears the caller's notifications of its replies. Returns 204. |
 | POST /timu/conversations/{id}/messages/{message}/reactions | `{"emoji":"👍","active":true}` puts an emoji on a message, `"active":false` takes the caller's off. Returns 204. Messages list theirs as `reactions`: `[{"emoji","subjects"}]`. |
@@ -95,6 +96,23 @@ and uses `SYNC_URL` (default `http://127.0.0.1:8590`).
 Attachments are kept in an S3 bucket: `TIMU_S3_URL`, `TIMU_S3_BUCKET`, `TIMU_S3_REGION` (default
 `us-east-1`), `TIMU_S3_ACCESS_KEY` and `TIMU_S3_SECRET_KEY`. Without `TIMU_S3_BUCKET`, attachments are
 refused. With `TIMU_CLAMD` (clamd's `host:port`), every file is scanned before it is stored.
+
+With `TIMU_ENCRYPTION=on`, a private conversation may be encrypted end to end, at its creation or by
+a member since (Megolm, the keys shared between the members' devices through sync): what was said
+before stays as it was, the server having read it. Leave it off until every app of the deployment reads
+encrypted conversations. An encrypted conversation's messages and files are encrypted by their
+senders' devices: Timu keeps the files nameless, untyped and unscanned, shows no text of the
+messages in notifications nor quotes, and does not search them. Who wrote, when, in which thread,
+who is mentioned and the reactions stay readable, as in Matrix. An encrypted channel stays private
+and is managed by its managers alone: an administrator who added themselves would be given its keys.
+
+Each encrypted message carries a franking tag, so that one who reads it can prove what its author
+said when reporting it, and reveal nothing else of the conversation. Its sender's app puts a random
+32-byte key, in base64, as `franking_key` in the message's content before encrypting it, and sends
+the HMAC-SHA256, under that key, of the rest of the content as canonical JSON (members sorted by
+name, no spaces), in base64, as `franking_tag`. Timu keeps the tag with the message, the one of its
+latest text once changed. A report gives the decrypted content, key included: Timu recomputes the
+tag and compares.
 
 From the repository root, run `python3 script/seed-timu.py` to populate the local development accounts
 with five public and private channels, direct conversations, a long history over several days, a
