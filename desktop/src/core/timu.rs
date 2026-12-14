@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::http::{Error, Result, Server};
+use super::notifications::Notification;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -833,6 +834,11 @@ impl Timu {
     /// The conversations with unread messages.
     pub fn unread(&self, token: &str) -> Result<Vec<Unread>> {
         self.server.get("/timu/unread", Some(token))
+    }
+
+    /// The newest messages Timu tells the person of, read or not.
+    pub fn notifications(&self, token: &str) -> Result<Vec<Notification>> {
+        self.server.get("/timu/notifications", Some(token))
     }
 
     /// The organization's own emojis, by name.
