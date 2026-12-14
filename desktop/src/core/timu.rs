@@ -54,6 +54,14 @@ pub struct Conversation {
     /// What the person hears of it, when they chose; its own level otherwise.
     #[serde(default)]
     pub notify: Option<Notify>,
+    /// Encrypted end to end: what was said since, its members' devices alone read.
+    #[serde(default)]
+    pub encrypted: bool,
+    /// Who encrypted it, and when: the apps say so where it happened.
+    #[serde(default)]
+    pub encrypted_by: Option<String>,
+    #[serde(default)]
+    pub encrypted_at_ms: Option<i64>,
 }
 
 /// What the person hears of a conversation.
@@ -109,6 +117,15 @@ impl Conversation {
         (self.posting == Posting::Managers && !manages).then_some(Closed::Announcements)
     }
 
+    /// Whether `me` may encrypt it: a private one, not archived nor encrypted yet; any member of
+    /// a direct one, a channel's managers, as Timu has it.
+    pub fn may_encrypt(&self, me: &str) -> bool {
+        !self.encrypted
+            && !self.archived
+            && self.visibility == Visibility::Private
+            && (self.kind == Kind::Direct || self.managers.iter().any(|manager| manager == me))
+    }
+
     /// What the person hears of it unless they choose: every message of a
     /// direct conversation, the mentions of a channel.
     pub fn own_level(&self) -> Notify {
@@ -156,6 +173,23 @@ pub struct Quote {
     /// It was deleted since.
     #[serde(default)]
     pub deleted: bool,
+    /// Encrypted: its excerpt is read from it, as it was sent then.
+    #[serde(default)]
+    pub encrypted: Option<serde_json::Value>,
+    #[serde(default)]
+    pub created_at_ms: Option<i64>,
+}
+
+/// A message of an encrypted conversation, as this computer reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sealing {
+    /// Read, sent from a device its author's identity signed.
+    Trusted,
+    /// Read, from a device this computer could not verify as its author's: not signed by their
+    /// identity, their identity changed, or not the device the key came from.
+    Untrusted,
+    /// Its key not given to this computer, yet or ever.
+    Unreadable,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -184,6 +218,16 @@ pub struct Message {
     /// Deleted: shown as such, emptied, while its thread has replies.
     #[serde(default)]
     pub deleted: bool,
+    /// Of an encrypted conversation: the message as its sender's device encrypted it (Megolm).
+    #[serde(default)]
+    pub encrypted: Option<serde_json::Value>,
+    /// Of an encrypted conversation, once read here: whether its text could be read, and from whom.
+    #[serde(skip)]
+    pub sealing: Option<Sealing>,
+    /// Of an encrypted message once read here, the files Timu said it carries: what it is
+    /// decrypted from again, `attachments` being what could be read of them.
+    #[serde(skip)]
+    pub sealed_files: Option<Vec<Attachment>>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -260,6 +304,8 @@ pub struct NewChannel {
     pub visibility: Visibility,
     /// The colleagues added with the person.
     pub members: Vec<String>,
+    /// Encrypted end to end from the start; a private one only.
+    pub encrypted: bool,
 }
 
 /// The most bytes a channel's name holds, as Timu takes it.
@@ -555,6 +601,12 @@ pub struct NewMessage {
     /// `channel` when it names everyone in the channel, `here` those around.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub broadcast: Option<String>,
+    /// In an encrypted conversation, the message encrypted, in place of `body`, and its franking
+    /// tag: what a report proves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub franking_tag: Option<String>,
 }
 
 /// The most bytes a message's text holds, as Timu takes it.
@@ -689,6 +741,8 @@ impl Timu {
             description: &'a str,
             visibility: Visibility,
             members: &'a [String],
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            encrypted: bool,
         }
         let body = Creating {
             kind: "channel",
@@ -696,28 +750,59 @@ impl Timu {
             description: channel.description.trim(),
             visibility: channel.visibility,
             members: &channel.members,
+            encrypted: channel.encrypted && channel.visibility == Visibility::Private,
         };
         self.server.post("/timu/conversations", token, &body)
     }
 
-    /// Opens a private conversation with `members`, or the one they already share.
-    pub fn open_direct(&self, token: &str, members: &[String]) -> Result<Conversation> {
+    /// Opens a private conversation with `members`, or the one they already share; `encrypted`,
+    /// encrypted end to end from now on.
+    pub fn open_direct(&self, token: &str, members: &[String], encrypted: bool) -> Result<Conversation> {
         #[derive(Serialize)]
         struct Opening<'a> {
             kind: &'static str,
             members: &'a [String],
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            encrypted: bool,
         }
-        self.server.post("/timu/conversations", token, &Opening { kind: "direct", members })
+        self.server.post("/timu/conversations", token, &Opening { kind: "direct", members, encrypted })
     }
 
-    /// Changes the text of the person's message; the message as Timu keeps it now.
-    pub fn edit(&self, token: &str, conversation: &str, message: &str, body: &str) -> Result<Message> {
-        #[derive(Serialize)]
-        struct Edit<'a> {
-            body: &'a str,
-        }
+    /// One of the person's conversations, as it is now: its members, whether it is encrypted.
+    pub fn conversation(&self, token: &str, conversation: &str) -> Result<Conversation> {
+        self.server.get(&format!("/timu/conversations/{}", segment(conversation)?), Some(token))
+    }
+
+    /// Encrypts a private conversation end to end, for good; the conversation as it is now.
+    pub fn encrypt(&self, token: &str, conversation: &str) -> Result<Conversation> {
+        let path = format!("/timu/conversations/{}/encryption", segment(conversation)?);
+        self.server.post(&path, token, &serde_json::json!({}))
+    }
+
+    /// Whether Timu offers to encrypt conversations to the person.
+    pub fn offers_encryption(&self, token: &str) -> Result<bool> {
+        let me: serde_json::Value = self.server.get("/timu/me", Some(token))?;
+        Ok(me["encryption"].as_bool().unwrap_or(false))
+    }
+
+    /// Changes the text of the person's message; the message as Timu keeps it now. In an
+    /// encrypted conversation, `sealed` is the new text encrypted and its franking tag.
+    pub fn edit(
+        &self,
+        token: &str,
+        conversation: &str,
+        message: &str,
+        body: &str,
+        sealed: Option<(serde_json::Value, String)>,
+    ) -> Result<Message> {
         let path = format!("/timu/conversations/{}/messages/{}", segment(conversation)?, segment(message)?);
-        self.server.patch(&path, token, &Edit { body })
+        let change = match sealed {
+            Some((encrypted, franking_tag)) => {
+                serde_json::json!({ "encrypted": encrypted, "franking_tag": franking_tag })
+            }
+            None => serde_json::json!({ "body": body }),
+        };
+        self.server.patch(&path, token, &change)
     }
 
     /// The newest messages of the person's conversations whose text holds
@@ -813,9 +898,14 @@ impl Timu {
         name: &str,
         content_type: &str,
         bytes: &[u8],
+        encrypted: bool,
     ) -> Result<Attachment> {
         let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-        let path = format!("/timu/conversations/{}/attachments?name={name}", segment(conversation)?);
+        let mut path = format!("/timu/conversations/{}/attachments?name={name}", segment(conversation)?);
+        // Encrypted by the app, said so: Timu keeps it nameless and unscanned.
+        if encrypted {
+            path.push_str("&encrypted=true");
+        }
         self.server.post_bytes(&path, token, content_type, bytes)
     }
 
@@ -1261,7 +1351,7 @@ mod tests {
             (request, headers, body)
         });
         let timu = super::Timu::new(crate::core::http::Server::new(&origin));
-        let attachment = timu.upload("token", "00000001", "devis été.pdf", "application/pdf", b"PDF").unwrap();
+        let attachment = timu.upload("token", "00000001", "devis été.pdf", "application/pdf", b"PDF", false).unwrap();
         assert_eq!(attachment.id, "f1");
         let (request, headers, body) = server.join().unwrap();
         assert_eq!(

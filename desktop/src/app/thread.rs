@@ -586,6 +586,8 @@ mod tests {
             attachments: vec![],
             edited_at_ms: None,
             deleted: false,
+            encrypted: None,
+            sealing: None,
         }
     }
 

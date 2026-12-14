@@ -210,7 +210,7 @@ impl Chat for Live {
     }
 
     fn edit_message(&self, conversation: &str, message: &str, body: &str) -> Result<Message, ChatFailure> {
-        self.session.call(|token| self.timu.edit(token, conversation, message, body)).map_err(failed)
+        self.session.call(|token| self.timu.edit(token, conversation, message, body, None)).map_err(failed)
     }
 
     fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
@@ -266,7 +266,7 @@ impl Chat for Live {
     }
 
     fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure> {
-        self.session.call(|token| self.timu.open_direct(token, members)).map_err(failed)
+        self.session.call(|token| self.timu.open_direct(token, members, false)).map_err(failed)
     }
 
     fn download(&self, conversation: &str, attachment: &str) -> Result<Vec<u8>, ChatFailure> {
@@ -283,7 +283,7 @@ impl Chat for Live {
             UploadFailure::Failed
         })?;
         let content_type = mime_guess::from_path(path).first_or_octet_stream().to_string();
-        self.session.call(|token| self.timu.upload(token, conversation, &name, &content_type, &bytes)).map_err(
+        self.session.call(|token| self.timu.upload(token, conversation, &name, &content_type, &bytes, false)).map_err(
             |error| match error {
                 Error::Unauthorized => UploadFailure::SessionOver,
                 Error::Status(413) => UploadFailure::TooBig,

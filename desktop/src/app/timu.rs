@@ -619,6 +619,7 @@ pub fn TimuView(
                     _ => None,
                 })
                 .collect(),
+            ..NewMessage::default()
         };
         send.call((conversation, message));
     });
@@ -1590,6 +1591,8 @@ mod tests {
             attachments: vec![],
             edited_at_ms: None,
             deleted: false,
+            encrypted: None,
+            sealing: None,
         }
     }
 

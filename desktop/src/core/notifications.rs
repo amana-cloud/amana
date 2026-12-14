@@ -21,6 +21,8 @@ pub enum Told {
     Direct,
     /// A message of a channel where they hear every message.
     Message,
+    /// The conversation was encrypted end to end.
+    Encrypted,
     /// A reason this app does not know yet.
     #[serde(other)]
     Other,
@@ -35,13 +37,18 @@ pub struct Notification {
     /// The channel's name; none for a direct conversation.
     #[serde(default)]
     pub name: Option<String>,
-    pub message_id: String,
+    /// None for one of the conversation itself.
+    #[serde(default)]
+    pub message_id: Option<String>,
     /// The first message of the thread the message answers in.
     #[serde(default)]
     pub thread_id: Option<String>,
     pub author_subject: String,
-    /// The message's beginning, as written.
+    /// The message's beginning, as written; none of an encrypted one.
     pub body: String,
+    /// Its message is encrypted: only the person's app reads it.
+    #[serde(default)]
+    pub encrypted: bool,
     pub created_at_ms: i64,
     pub read: bool,
 }
@@ -49,8 +56,8 @@ pub struct Notification {
 impl Notification {
     /// The message to open: the thread's first one for an answer in a
     /// thread, as the conversation shows it.
-    pub fn shown_message(&self) -> &str {
-        self.thread_id.as_deref().unwrap_or(&self.message_id)
+    pub fn shown_message(&self) -> Option<&str> {
+        self.thread_id.as_deref().or(self.message_id.as_deref())
     }
 }
 
@@ -211,10 +218,11 @@ mod tests {
             kind: Told::Mention,
             conversation_id: "c1".into(),
             name: Some("produit".into()),
-            message_id: format!("m-{id}"),
+            message_id: Some(format!("m-{id}")),
             thread_id: None,
             author_subject: "u2".into(),
             body: "Bonjour".into(),
+            encrypted: false,
             created_at_ms: 1,
             read,
         }
@@ -255,9 +263,21 @@ mod tests {
                         "body": "C'est signé", "created_at_ms": 5, "read": false},
                        {"id": "n2", "kind": "reminder", "conversation_id": "c2", "conversation_kind": "direct",
                         "name": null, "message_id": "m3", "thread_id": null, "author_subject": "u3",
-                        "body": "", "created_at_ms": 4, "read": true}]"#;
+                        "body": "", "created_at_ms": 4, "read": true},
+                       {"id": "n3", "kind": "encrypted", "conversation_id": "c3", "conversation_kind": "direct",
+                        "name": null, "message_id": null, "thread_id": null, "author_subject": "u3",
+                        "body": "", "encrypted": false, "created_at_ms": 3, "read": false},
+                       {"id": "n4", "kind": "direct", "conversation_id": "c3", "conversation_kind": "direct",
+                        "name": null, "message_id": "m4", "thread_id": null, "author_subject": "u3",
+                        "body": "", "encrypted": true, "created_at_ms": 2, "read": false}]"#;
         let listed: Vec<Notification> = serde_json::from_str(json).unwrap();
-        assert_eq!((listed[0].kind, listed[0].shown_message()), (Told::Reply, "m1"));
-        assert_eq!((listed[1].kind, listed[1].shown_message(), listed[1].name.as_deref()), (Told::Other, "m3", None));
+        assert_eq!((listed[0].kind, listed[0].shown_message()), (Told::Reply, Some("m1")));
+        assert_eq!(
+            (listed[1].kind, listed[1].shown_message(), listed[1].name.as_deref()),
+            (Told::Other, Some("m3"), None)
+        );
+        // The conversation encrypted: nothing of a message to open.
+        assert_eq!((listed[2].kind, listed[2].shown_message()), (Told::Encrypted, None));
+        assert!(listed[3].encrypted && !listed[2].encrypted);
     }
 }

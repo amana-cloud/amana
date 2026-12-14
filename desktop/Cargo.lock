@@ -187,6 +187,7 @@ dependencies = [
  "keyboard-types",
  "keyring",
  "log",
+ "matrix-sdk-common",
  "matrix-sdk-crypto",
  "matrix-sdk-sqlite",
  "mime_guess",

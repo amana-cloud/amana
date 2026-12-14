@@ -196,7 +196,8 @@ fn bootstrap(device: &Device, token: &str, auth: Option<&Value>) -> Result<()> {
         body["auth"] = auth.clone();
     }
     device.post(token, "/api/me/crypto/keys/device_signing/upload", &body)?;
-    let signatures = device.wait(reset.commit()).map_err(failed)?;
+    // Taken up as nothing else changes identities meanwhile.
+    let signatures = device.exclusively(|| device.wait(reset.commit())).map_err(failed)?;
     device.upload_signatures(token, serde_json::to_value(&signatures.signed_keys).map_err(failed)?)?;
     device.refresh(token)?;
     Ok(())
@@ -294,8 +295,9 @@ pub fn recover(device: &Device, token: &str, typed: &str) -> Result<State> {
             user_signing_key: Some(seeds[2].clone()),
         };
         // The SDK takes them only if they are those of the identity the server publishes.
-        let status =
-            device.wait(device.machine().import_cross_signing_keys(export)).map_err(|_| Refusal::StorageElsewhere)?;
+        let status = device
+            .exclusively(|| device.wait(device.machine().import_cross_signing_keys(export)))
+            .map_err(|_| Refusal::StorageElsewhere)?;
         if !(status.has_master && status.has_self_signing && status.has_user_signing) {
             return Err(Refusal::StorageElsewhere);
         }

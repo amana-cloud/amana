@@ -70,6 +70,7 @@ opus = "0.4"
 # SQLite in the app's folder, built in: no system SQLite to install. The
 # crate is asynchronous: it runs on a runtime of its own, on the device's
 # thread.
+matrix-sdk-common = "0.20"
 matrix-sdk-crypto = "0.20"
 matrix-sdk-sqlite = { version = "0.20", default-features = false, features = ["crypto-store", "bundled"] }
 # Matrix's types, as the crypto SDK asks for them and answers with.

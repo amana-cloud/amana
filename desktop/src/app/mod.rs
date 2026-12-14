@@ -416,6 +416,8 @@ mod tests {
             attachments: vec![],
             edited_at_ms: None,
             deleted: false,
+            encrypted: None,
+            sealing: None,
         }
     }
 
@@ -656,6 +658,8 @@ mod tests {
                         author_subject: "u3".into(),
                         excerpt: "Et le devis ?".into(),
                         deleted: false,
+                        encrypted: None,
+                        created_at_ms: None,
                     });
                     next_day.reactions =
                         vec![Reaction { emoji: "👀".into(), subjects: vec!["u1".into(), "u3".into()] }];

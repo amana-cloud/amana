@@ -182,6 +182,12 @@ pub struct Device {
     secret: String,
     machine: OlmMachine,
     runtime: tokio::runtime::Runtime,
+    /// Held by whatever changes what the SDK knows of identities, devices and outbound sessions:
+    /// what a sync brought taken in, the answers to what the SDK asked sent and taken in, and a
+    /// message encrypted, from checking its members to sharing its key.
+    exclusive: std::sync::Mutex<()>,
+    /// Keys came or devices changed, taken in and not told yet: told once a step goes through.
+    heard: std::sync::atomic::AtomicBool,
 }
 
 /// What enrolling found of the device the server has for this computer.
@@ -318,7 +324,17 @@ impl Device {
                 .await
                 .map_err(|error| Error::Decode(error.to_string()))
         })?;
-        Ok(Self { server, place, _lock: lock, id, secret: kept.secret, machine, runtime })
+        Ok(Self {
+            server,
+            place,
+            _lock: lock,
+            id,
+            secret: kept.secret,
+            machine,
+            runtime,
+            exclusive: Default::default(),
+            heard: Default::default(),
+        })
     }
 
     /// The device's ID, as the server and its owner's other devices know it.
@@ -403,6 +419,10 @@ impl Device {
     /// Asks the server for the account's own keys now, and tells the SDK: what it knows of its
     /// identity and devices is current.
     pub(crate) fn refresh(&self, token: &str) -> Result<()> {
+        self.exclusively(|| self.refreshed(token))
+    }
+
+    fn refreshed(&self, token: &str) -> Result<()> {
         let user = self.machine.user_id().to_owned();
         let (id, query) = self.machine.query_keys_for_users([user.as_ref()]);
         let body = serde_json::json!({ "device_keys": query.device_keys });
@@ -425,6 +445,33 @@ impl Device {
         self.send(token)
     }
 
+    /// Claims one-time keys of other devices, to open sessions with them, and tells the SDK.
+    pub(crate) fn claim(&self, token: &str, id: &ruma::TransactionId, claim: &claim_keys::v3::Request) -> Result<()> {
+        let body = serde_json::json!({ "one_time_keys": claim.one_time_keys });
+        let answer = self.post(token, "/api/me/crypto/keys/claim", &body)?;
+        let bytes = serde_json::to_vec(&answer).map_err(|error| Error::Decode(error.to_string()))?;
+        self.mark(id, &response::<claim_keys::v3::Response>(&bytes)?)
+    }
+
+    /// Sends messages to other devices, as this one, and tells the SDK.
+    pub(crate) fn to_device(
+        &self,
+        token: &str,
+        id: &ruma::TransactionId,
+        to_device: &matrix_sdk_crypto::types::requests::ToDeviceRequest,
+    ) -> Result<()> {
+        let device = Some((self.id.as_str(), self.secret.as_str()));
+        let path = format!(
+            "/api/me/crypto/sendToDevice/{}/{}",
+            segment(&to_device.event_type.to_string()),
+            segment(to_device.txn_id.as_str())
+        );
+        let body = serde_json::to_vec(&serde_json::json!({ "messages": to_device.messages }))
+            .map_err(|error| Error::Decode(error.to_string()))?;
+        let bytes = self.server.as_device("PUT", &path, token, device, Some(&body), WAIT)?;
+        self.mark(id, &response::<send_event_to_device::v3::Response>(&bytes)?)
+    }
+
     /// Keeps the device in step with the server until it is forgotten or the
     /// session is over: reads what came for it (messages from other devices,
     /// whose devices changed, how many of its keys are left) and sends what
@@ -435,31 +482,11 @@ impl Device {
     pub fn sync(&self, token: &dyn Fn() -> Result<String>, heard: &dyn Fn()) -> Stopped {
         let mut failures: u32 = 0;
         loop {
-            let done = (|| -> Result<bool> {
-                let token = token()?;
-                self.send(&token)?;
-                // Where the last sync left off, kept by the SDK with what it brought.
-                let since = self
-                    .runtime
-                    .block_on(self.machine.store().next_batch_token())
-                    .map_err(|e| Error::Decode(e.to_string()))?;
-                let path = match &since {
-                    Some(since) => {
-                        format!("/api/me/devices/{}/sync?timeout={}&since={since}", self.id, WAIT.as_millis())
-                    }
-                    // The first one at once: it starts the device off.
-                    None => format!("/api/me/devices/{}/sync?timeout=0", self.id),
-                };
-                let device = Some((self.id.as_str(), self.secret.as_str()));
-                let synced: Synced = decode(&self.server.as_device("GET", &path, &token, device, None, WAIT)?)?;
-                let came = !synced.to_device.events.is_empty();
-                self.receive(synced.next_batch.clone(), synced)?;
+            let done = token().and_then(|token| self.step(&token, WAIT)).map(|came| {
                 if came {
                     heard();
                 }
-                self.send(&token)?;
-                Ok(true)
-            })();
+            });
             match done {
                 Ok(_) => failures = 0,
                 Err(Error::Unauthorized) => return Stopped::SessionOver,
@@ -472,6 +499,42 @@ impl Device {
                 }
             }
         }
+    }
+
+    /// One sync: what the SDK asks for sent, what came for the device read, waiting up to `wait`
+    /// for something to come. Whether keys came from other devices, or devices or identities changed.
+    pub fn step(&self, token: &str, wait: Duration) -> Result<bool> {
+        self.exclusively(|| self.send_requests(token))?;
+        // Where the last sync left off, kept by the SDK with what it brought.
+        let since =
+            self.runtime.block_on(self.machine.store().next_batch_token()).map_err(|e| Error::Decode(e.to_string()))?;
+        let path = match &since {
+            Some(since) => format!("/api/me/devices/{}/sync?timeout={}&since={since}", self.id, wait.as_millis()),
+            // The first one at once: it starts the device off.
+            None => format!("/api/me/devices/{}/sync?timeout=0", self.id),
+        };
+        let device = Some((self.id.as_str(), self.secret.as_str()));
+        let synced: Synced = decode(&self.server.as_device("GET", &path, token, device, None, wait)?)?;
+        // Keys from other devices, or devices and identities changed: what reads or trusts may change.
+        let came = !synced.to_device.events.is_empty()
+            || !synced.device_lists.changed.is_empty()
+            || !synced.device_lists.left.is_empty();
+        self.exclusively(|| {
+            self.receive(synced.next_batch.clone(), synced)?;
+            // Taken in, past the position kept: told even should what follows fail.
+            if came {
+                self.heard.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.send_requests(token)
+        })?;
+        Ok(self.heard.swap(false, std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// Runs `work` while nothing else changes what the SDK knows of identities, devices and
+    /// outbound sessions. Not from within itself.
+    pub(crate) fn exclusively<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _held = self.exclusive.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        work()
     }
 
     /// Takes in what a sync brought, its position with it, in one write of
@@ -492,7 +555,13 @@ impl Device {
     }
 
     /// Sends what the SDK asks for, as the device, and tells it the answers.
+    /// Sends what the SDK asks for and takes the answers in, as nothing else does meanwhile.
     fn send(&self, token: &str) -> Result<()> {
+        self.exclusively(|| self.send_requests(token))
+    }
+
+    /// `send`, for who holds `exclusively` already.
+    fn send_requests(&self, token: &str) -> Result<()> {
         let requests =
             self.runtime.block_on(self.machine.outgoing_requests()).map_err(|e| Error::Decode(e.to_string()))?;
         let device = Some((self.id.as_str(), self.secret.as_str()));
@@ -521,15 +590,9 @@ impl Device {
                     )?;
                     self.mark(request.request_id(), &response::<get_keys::v3::Response>(&bytes)?)
                 }
-                AnyOutgoingRequest::KeysClaim(claim) => {
-                    let body = serde_json::json!({ "one_time_keys": claim.one_time_keys });
-                    let bytes = call("POST", "/api/me/crypto/keys/claim", body, false)?;
-                    self.mark(request.request_id(), &response::<claim_keys::v3::Response>(&bytes)?)
-                }
+                AnyOutgoingRequest::KeysClaim(claim) => self.claim(token, request.request_id(), claim),
                 AnyOutgoingRequest::ToDeviceRequest(to_device) => {
-                    let path = format!("/api/me/crypto/sendToDevice/{}/{}", to_device.event_type, to_device.txn_id);
-                    let bytes = call("PUT", &path, serde_json::json!({ "messages": to_device.messages }), true)?;
-                    self.mark(request.request_id(), &response::<send_event_to_device::v3::Response>(&bytes)?)
+                    self.to_device(token, request.request_id(), to_device)
                 }
                 AnyOutgoingRequest::SignatureUpload(signatures) => {
                     let bytes = call(
