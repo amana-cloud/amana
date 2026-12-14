@@ -1,0 +1,25 @@
+# One address for a local instance (docker-compose.instance.yml): Timu under /timu, the sync
+# service under /api and /jmap, and the web app, built in client/dist, for the rest.
+:80 {
+	handle /timu* {
+		# Its event stream goes out as it comes.
+		reverse_proxy timu:8591 {
+			flush_interval -1
+		}
+	}
+	handle /api* {
+		reverse_proxy sync:8590 {
+			flush_interval -1
+		}
+	}
+	handle /jmap* {
+		reverse_proxy sync:8590 {
+			flush_interval -1
+		}
+	}
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}

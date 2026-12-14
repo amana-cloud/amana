@@ -5,7 +5,9 @@ history in général over several days (pages, day separators); a thread, reacti
 message; and, for moi and camille, unread messages and a mention. Run again to set the unread back.
 
 Run from the repository root with python3 script/seed-timu.py.
-Use ISSUERD_PORT or KEYCLOAK_PORT when the development identity provider uses a different port.
+Use ISSUERD_PORT or KEYCLOAK_PORT when the development identity provider uses a different port,
+and TIMU_URL when Timu answers elsewhere than http://127.0.0.1:8591 (another instance: see
+script/instance.sh).
 """
 
 import json
@@ -146,7 +148,8 @@ def subject(username):
     }).encode()
     with urlopen(token_url, data=login, timeout=15) as response:
         token = json.load(response)["access_token"]
-    request = Request("http://127.0.0.1:8591/timu/me", headers={"Authorization": f"Bearer {token}"})
+    timu = os.environ.get("TIMU_URL", "http://127.0.0.1:8591")
+    request = Request(f"{timu}/timu/me", headers={"Authorization": f"Bearer {token}"})
     with urlopen(request, timeout=15) as response:
         return json.load(response)["id"]
 
