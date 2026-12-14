@@ -19,10 +19,11 @@ use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
 use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voice, sendable};
 use super::files::Picker;
 use super::i18n::{Lang, Texts};
-use super::icons::Svg;
+use super::icons::{Icon, Svg};
 use super::live::{self, Change};
 use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
+use super::new_conversation::{BrowseChannels, CreateChannel, NewDirect, Starting};
 use super::thread::{Changes, Deleting, Editing, Messages};
 
 /// Something read from Timu, on its way or there.
@@ -718,6 +719,9 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }),
     };
 
+    // The dialog starting a conversation, if one is open.
+    let mut starting = use_signal(|| None::<Starting>);
+
     let choose = use_callback(move |conversation: String| {
         editing.set(None);
         deleting.set(None);
@@ -725,6 +729,18 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         reacting.set(None);
         selected.set(Some(conversation.clone()));
         read.call((conversation, false));
+    });
+
+    // A conversation joined, created or opened: listed, then shown.
+    let started = use_callback(move |conversation: Conversation| {
+        starting.set(None);
+        if let Load::Ready(it) = &mut *opened.write() {
+            match it.conversations.iter_mut().find(|c| c.id == conversation.id) {
+                Some(listed) => *listed = conversation.clone(),
+                None => it.conversations.insert(0, conversation.clone()),
+            }
+        }
+        choose.call(conversation.id);
     });
 
     let ready = match opened() {
@@ -764,10 +780,24 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             p { class: "sidebar-note", {t.no_conversations} }
                         }
                         nav { class: "conversations", "aria-label": t.conversations,
-                            for (label, channels) in [(t.channels, true), (t.direct_messages, false)] {
-                                if it.conversations.iter().any(|c| c.name.is_some() == channels) {
+                            for (label, channels, action, start) in [
+                                (t.channels, true, t.create_channel, Starting::Create),
+                                (t.direct_messages, false, t.new_conversation, Starting::Direct),
+                            ] {
+                                {
+                                    rsx! {
                                     section { key: "{label}", class: "section",
-                                        h3 { class: "section-heading", {label} }
+                                        div { class: "section-top",
+                                            h3 { class: "section-heading", {label} }
+                                            button {
+                                                class: "icon-action section-action",
+                                                "data-action": if channels { "create-channel" } else { "new-direct" },
+                                                title: action,
+                                                "aria-label": action,
+                                                onclick: move |_| starting.set(Some(start)),
+                                                Svg { icon: Icon::Plus }
+                                            }
+                                        }
                                         for conversation in it.conversations.iter().filter(|c| c.name.is_some() == channels) {
                                             ConversationRow {
                                                 key: "{conversation.id}",
@@ -779,6 +809,16 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                                                 on_choose: move |id| choose.call(id),
                                             }
                                         }
+                                        if channels {
+                                            button {
+                                                class: "conversation quiet",
+                                                "data-action": "browse-channels",
+                                                onclick: move |_| starting.set(Some(Starting::Browse)),
+                                                span { class: "conversation-mark", Svg { icon: Icon::Compass } }
+                                                span { class: "conversation-name", {t.browse_channels} }
+                                            }
+                                        }
+                                    }
                                     }
                                 }
                             }
@@ -926,6 +966,39 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         }
                     },
                 }
+            }
+        }
+        if let (Some(start), Some(it)) = (starting(), &ready) {
+            match start {
+                Starting::Browse => rsx! {
+                    BrowseChannels {
+                        chat: Shared(chat.clone()),
+                        on_open: move |conversation| started.call(conversation),
+                        on_create: move |()| starting.set(Some(Starting::Create)),
+                        on_close: move |()| starting.set(None),
+                        on_session_over,
+                    }
+                },
+                Starting::Create => rsx! {
+                    CreateChannel {
+                        chat: Shared(chat.clone()),
+                        me: it.me.clone(),
+                        people: it.people.clone(),
+                        on_open: move |conversation| started.call(conversation),
+                        on_close: move |()| starting.set(None),
+                        on_session_over,
+                    }
+                },
+                Starting::Direct => rsx! {
+                    NewDirect {
+                        chat: Shared(chat.clone()),
+                        me: it.me.clone(),
+                        people: it.people.clone(),
+                        on_open: move |conversation| started.call(conversation),
+                        on_close: move |()| starting.set(None),
+                        on_session_over,
+                    }
+                },
             }
         }
     }

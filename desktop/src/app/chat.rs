@@ -9,7 +9,8 @@ use amana_desktop::core::events::{self, Event};
 use amana_desktop::core::http::{Error, Server};
 use amana_desktop::core::session::Session;
 use amana_desktop::core::timu::{
-    Attachment, Conversation, MAX_FILE_SIZE, Message, NewMessage, Page, People, Settings, Timu, Unread,
+    Attachment, Conversation, MAX_FILE_SIZE, Message, NewChannel, NewMessage, Page, People, PublicChannel, Settings,
+    Timu, Unread,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -76,6 +77,14 @@ pub trait Chat: Send + Sync + 'static {
     fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
     /// Puts an emoji on a message for the person, or takes theirs off.
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure>;
+    /// The public channels the person can join.
+    fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure>;
+    /// Joins a public channel; the channel, the person in it.
+    fn join_channel(&self, channel: &str) -> Result<Conversation, ChatFailure>;
+    /// Creates a channel, the person its manager.
+    fn create_channel(&self, channel: &NewChannel) -> Result<Conversation, ChatFailure>;
+    /// Opens a private conversation with `members`, or the one they already share.
+    fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure>;
     /// Sends the file at `path` to the conversation, for a message to carry.
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure>;
 }
@@ -173,6 +182,22 @@ impl Chat for Live {
 
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure> {
         self.session.call(|token| self.timu.react(token, conversation, message, emoji, active)).map_err(failed)
+    }
+
+    fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure> {
+        self.session.call(|token| self.timu.public_channels(token)).map_err(failed)
+    }
+
+    fn join_channel(&self, channel: &str) -> Result<Conversation, ChatFailure> {
+        self.session.call(|token| self.timu.join(token, channel)).map_err(failed)
+    }
+
+    fn create_channel(&self, channel: &NewChannel) -> Result<Conversation, ChatFailure> {
+        self.session.call(|token| self.timu.create_channel(token, channel)).map_err(failed)
+    }
+
+    fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure> {
+        self.session.call(|token| self.timu.open_direct(token, members)).map_err(failed)
     }
 
     fn upload(&self, conversation: &str, path: &Path) -> Result<Attachment, UploadFailure> {

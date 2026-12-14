@@ -4,6 +4,7 @@ mod account;
 mod avatar;
 mod chat;
 mod composer;
+mod dialog;
 mod emoji_picker;
 mod files;
 pub mod i18n;
@@ -11,6 +12,7 @@ mod icons;
 mod live;
 mod markup;
 mod microphone;
+mod new_conversation;
 mod sign_in;
 mod thread;
 mod timu;
@@ -179,8 +181,8 @@ mod tests {
 
     use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Group, Kind, Message, NewMessage, Page, People, Person, Quote, Reaction, Unread,
-        Visibility,
+        Attachment, Conversation, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, PublicChannel,
+        Quote, Reaction, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -242,6 +244,8 @@ mod tests {
         deleted: Mutex<Vec<String>>,
         /// The emojis Camille put on messages since: the message, the emoji.
         reacted: Mutex<Vec<(String, String)>>,
+        /// The conversations she joined, created or opened since.
+        started: Mutex<Vec<Conversation>>,
     }
 
     impl FakeChat {
@@ -281,6 +285,7 @@ mod tests {
             if *self.joined.lock().unwrap() {
                 all.push(conversation("d4", Kind::Channel, Some("design"), &["u1", "u3"]));
             }
+            all.extend(self.started.lock().unwrap().iter().cloned());
             all
         }
     }
@@ -467,6 +472,70 @@ mod tests {
                 reacted.push((message.into(), emoji.into()));
             }
             Ok(())
+        }
+
+        /// Two: support, and compta, which fails to be joined.
+        fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure> {
+            let channel = |id: &str, name: &str, description: &str| PublicChannel {
+                id: id.into(),
+                name: name.into(),
+                description: description.into(),
+            };
+            Ok(vec![channel("e5", "support", "Les demandes des clients"), channel("f6", "compta", "")])
+        }
+
+        fn join_channel(&self, channel: &str) -> Result<Conversation, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("join {channel}"));
+            if channel == "f6" {
+                return Err(ChatFailure::Unavailable);
+            }
+            let joined = Conversation {
+                id: channel.into(),
+                kind: Kind::Channel,
+                name: Some("support".into()),
+                visibility: Visibility::Public,
+                members: vec!["u1".into(), "u3".into()],
+                muted: false,
+            };
+            self.started.lock().unwrap().push(joined.clone());
+            Ok(joined)
+        }
+
+        fn create_channel(&self, channel: &NewChannel) -> Result<Conversation, ChatFailure> {
+            let NewChannel { name, description, visibility, members } = channel;
+            self.asked.lock().unwrap().push(format!("create {name:?} {description:?} {visibility:?} {members:?}"));
+            let mut all = vec!["u1".to_owned()];
+            all.extend(members.iter().cloned());
+            let created = Conversation {
+                id: "n7".into(),
+                kind: Kind::Channel,
+                name: Some(name.trim().into()),
+                visibility: *visibility,
+                members: all,
+                muted: false,
+            };
+            self.started.lock().unwrap().push(created.clone());
+            Ok(created)
+        }
+
+        /// The one Camille shares with Hugo alone is found again.
+        fn open_direct(&self, members: &[String]) -> Result<Conversation, ChatFailure> {
+            self.asked.lock().unwrap().push(format!("direct {members:?}"));
+            if members == ["u2"] {
+                return Ok(FakeChat::conversations(self).into_iter().find(|c| c.id == "b2").unwrap());
+            }
+            let mut all = vec!["u1".to_owned()];
+            all.extend(members.iter().cloned());
+            let opened = Conversation {
+                id: "g8".into(),
+                kind: Kind::Direct,
+                name: None,
+                visibility: Visibility::Private,
+                members: all,
+                muted: false,
+            };
+            self.started.lock().unwrap().push(opened.clone());
+            Ok(opened)
         }
 
         fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
@@ -801,7 +870,7 @@ mod tests {
     /// Signed in, Timu's conversations listed.
     fn on_timu(fake: &Arc<Fake>) -> Headless {
         let mut app = open_with(fake);
-        assert!(app.wait_until(|app| app.count(".conversation") == 3), "the conversations are listed");
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3), "the conversations are listed");
         app
     }
 
@@ -1211,7 +1280,7 @@ mod tests {
         assert_eq!(app.text(".sidebar-note").unwrap(), "Timu ne répond pas. Réessayez.");
         *fake.chat.open.lock().unwrap() = None;
         app.click(r#"[data-action="retry"]"#).unwrap();
-        assert!(app.wait_until(|app| app.count(".conversation") == 3));
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3));
     }
 
     #[test]
@@ -1527,11 +1596,102 @@ mod tests {
         // A click beside the dialog closes it, nothing chosen.
         app.click(&format!("{message} [data-action=\"add-reaction\"]")).unwrap();
         assert!(app.exists(".reaction-picker"));
-        app.click(".reaction-picker-header h3").unwrap();
+        app.click(".reaction-picker .dialog-header h2").unwrap();
         assert!(app.exists(".reaction-picker"), "a click in it keeps it open");
         let reacted = fake.chat.asked().len();
         app.click_at(5.0, 5.0);
         assert!(!app.exists(".reaction-picker"));
         assert_eq!(fake.chat.asked().len(), reacted, "nothing chosen");
+    }
+
+    #[test]
+    fn offers_to_start_a_conversation_from_the_sidebar() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let app = on_timu(&fake);
+        assert_eq!(
+            app.attr(r#"[data-action="create-channel"]"#, "aria-label").unwrap().as_deref(),
+            Some("Créer un canal")
+        );
+        assert_eq!(
+            app.attr(r#"[data-action="new-direct"]"#, "aria-label").unwrap().as_deref(),
+            Some("Nouvelle discussion")
+        );
+        assert_eq!(app.text(r#"[data-action="browse-channels"]"#).unwrap(), "Parcourir les canaux");
+    }
+
+    #[test]
+    fn joins_a_public_channel() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="browse-channels"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#".browse-channels [data-join="e5"]"#)), "listed");
+        assert_eq!(app.count(".browse-channels .dialog-row"), 2);
+        app.type_into(r#"[data-field="channel-search"]"#, "SUPP").unwrap();
+        assert_eq!(app.count(".browse-channels .dialog-row"), 1, "found by name, case ignored");
+        app.click(r#"[data-join="e5"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")), "closed once joined");
+        assert!(fake.chat.asked().contains(&"join e5".to_owned()));
+        assert_eq!(app.attr(r#"[data-conversation="e5"]"#, "aria-current").unwrap().as_deref(), Some("page"), "opened");
+        assert_eq!(app.text(".content-title").unwrap(), "support");
+    }
+
+    #[test]
+    fn says_when_a_channel_could_not_be_joined() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="browse-channels"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-join="f6"]"#)));
+        app.click(r#"[data-join="f6"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(".dialog-error")));
+        assert!(app.exists(".browse-channels"), "still open");
+        app.click(r#"[data-action="close-dialog"]"#).unwrap();
+        assert!(!app.exists(".dialog"));
+    }
+
+    #[test]
+    fn creates_a_channel_with_colleagues() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="create-channel"]"#).unwrap();
+        assert!(app.attr(r#"[data-action="create"]"#, "disabled").unwrap().is_some(), "a name first");
+        assert_eq!(app.attr(r#"[data-visibility="private"]"#, "aria-checked").unwrap().as_deref(), Some("true"));
+        app.type_into(r#"[data-field="channel-name"]"#, "projet-site").unwrap();
+        app.type_into(r#"[data-field="channel-description"]"#, "Le nouveau site").unwrap();
+        app.click(r#"[data-visibility="public"]"#).unwrap();
+        app.type_into(r#"[data-field="member-search"]"#, "ines").unwrap();
+        assert_eq!(app.count(".colleague"), 1, "found without the accent");
+        app.click(r#"[data-colleague="u3"]"#).unwrap();
+        assert!(app.exists(r#"[data-chosen="u3"]"#));
+        app.click(r#"[data-action="create"]"#).unwrap();
+        assert!(app.wait_until(|app| !app.exists(".dialog")), "closed once created");
+        assert!(fake.chat.asked().contains(&r#"create "projet-site" "Le nouveau site" Public ["u3"]"#.to_owned()));
+        assert_eq!(app.attr(r#"[data-conversation="n7"]"#, "aria-current").unwrap().as_deref(), Some("page"));
+    }
+
+    #[test]
+    fn opens_a_conversation_with_one_colleague_or_several() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="new-direct"]"#).unwrap();
+        // Everyone but the person.
+        assert_eq!(app.count(".colleague"), 2);
+        assert!(!app.exists(r#"[data-colleague="u1"]"#));
+        assert!(app.attr(r#"[data-action="open-direct"]"#, "disabled").unwrap().is_some());
+        // Enter takes the first found.
+        app.type_into(r#"[data-field="recipient-search"]"#, "hug").unwrap();
+        app.press_enter();
+        assert!(app.exists(r#"[data-chosen="u2"]"#));
+        assert_eq!(app.text(r#"[data-action="open-direct"]"#).unwrap(), "Ouvrir la discussion");
+        app.click(r#"[data-colleague="u3"]"#).unwrap();
+        assert_eq!(app.text(r#"[data-action="open-direct"]"#).unwrap(), "Créer la discussion de groupe");
+        app.click(r#"[data-remove="u3"]"#).unwrap();
+        assert!(!app.exists(r#"[data-chosen="u3"]"#));
+        // Enter in the empty field opens: the conversation with Hugo, found again.
+        app.click(r#"[data-field="recipient-search"]"#).unwrap();
+        app.press_enter();
+        assert!(app.wait_until(|app| !app.exists(".dialog")));
+        assert!(fake.chat.asked().contains(&r#"direct ["u2"]"#.to_owned()));
+        assert_eq!(app.attr(r#"[data-conversation="b2"]"#, "aria-current").unwrap().as_deref(), Some("page"));
+        assert_eq!(app.count("[data-conversation]"), 3, "not listed twice");
     }
 }

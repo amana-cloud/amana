@@ -4,7 +4,10 @@ use dioxus::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    Check,
+    Compass,
     FileText,
+    Globe,
     Hash,
     LockKeyhole,
     LogOut,
@@ -16,6 +19,7 @@ pub enum Icon {
     Pencil,
     Plus,
     Reply,
+    Search,
     Send,
     Smile,
     SmilePlus,
@@ -43,6 +47,22 @@ pub fn Svg(icon: Icon) -> Element {
             stroke_linejoin: "round",
             "aria-hidden": "true",
             match icon {
+                Icon::Check => rsx! {
+                    path { d: "M20 6 9 17l-5-5" }
+                },
+                Icon::Compass => rsx! {
+                    path { d: "m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z" }
+                    circle { cx: "12", cy: "12", r: "10" }
+                },
+                Icon::Globe => rsx! {
+                    circle { cx: "12", cy: "12", r: "10" }
+                    path { d: "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" }
+                    path { d: "M2 12h20" }
+                },
+                Icon::Search => rsx! {
+                    circle { cx: "11", cy: "11", r: "8" }
+                    path { d: "m21 21-4.3-4.3" }
+                },
                 Icon::FileText => rsx! {
                     path { d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" }
                     path { d: "M14 2v4a2 2 0 0 0 2 2h4" }

@@ -9,6 +9,7 @@ use dioxus::prelude::*;
 
 use super::avatar::Avatar;
 use super::composer::Quoted;
+use super::dialog::Dialog;
 use super::emoji_picker::EmojiPicker;
 use super::i18n::{Date, Lang, Texts};
 use super::icons::{Icon, Svg};
@@ -169,24 +170,7 @@ pub fn Messages(
             }
         }
         if let Some(message) = reacting.and_then(|id| messages.iter().find(|message| message.id == id)) {
-            // Over the whole window, as the web's dialog: a click beside it closes it.
-            div { class: "reaction-overlay", onclick: move |_| changes.more.call(None),
-                div {
-                    class: "reaction-picker",
-                    role: "dialog",
-                    "aria-label": t.react,
-                    onclick: |event: MouseEvent| event.stop_propagation(),
-                    header { class: "reaction-picker-header",
-                        h3 { {t.react} }
-                        button {
-                            class: "icon-action",
-                            "data-action": "close-picker",
-                            title: t.close,
-                            "aria-label": t.close,
-                            onclick: move |_| changes.more.call(None),
-                            Svg { icon: Icon::X }
-                        }
-                    }
+            Dialog { title: t.react, class: "reaction-picker", on_close: move |()| changes.more.call(None),
                     EmojiPicker {
                         on_pick: {
                             let id = message.id.clone();
@@ -199,7 +183,6 @@ pub fn Messages(
                             }
                         },
                     }
-                }
             }
         }
     }

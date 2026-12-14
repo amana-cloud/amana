@@ -17,7 +17,7 @@ pub enum Kind {
 
 /// Who may find a channel and join it: anyone in the organization, or the
 /// people added alone. A direct conversation is private.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Visibility {
     Public,
@@ -127,6 +127,39 @@ pub struct Unread {
     pub mentions: u32,
 }
 
+/// A public channel the person can join.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct PublicChannel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// A channel to create, its creator its manager.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewChannel {
+    pub name: String,
+    pub description: String,
+    pub visibility: Visibility,
+    /// The colleagues added with the person.
+    pub members: Vec<String>,
+}
+
+/// The most bytes a channel's name holds, as Timu takes it.
+pub const MAX_CHANNEL_NAME: usize = 255;
+/// The most characters a channel's description holds.
+pub const MAX_DESCRIPTION: usize = 1000;
+
+impl NewChannel {
+    /// Whether Timu takes it: a name, neither too long, and a description
+    /// not too long.
+    pub fn valid(&self) -> bool {
+        let name = self.name.trim();
+        !name.is_empty() && name.len() <= MAX_CHANNEL_NAME && self.description.trim().chars().count() <= MAX_DESCRIPTION
+    }
+}
+
 /// One of the organization's own emojis, written `:name:`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct CustomEmoji {
@@ -227,6 +260,19 @@ impl People {
     /// the directory does not know.
     pub fn username<'a>(&'a self, subject: &'a str) -> &'a str {
         self.people.get(subject).map_or(subject, |person| person.email.split('@').next().unwrap_or_default())
+    }
+
+    /// Everyone in the directory but `me`, by name: those a conversation can
+    /// bring together.
+    pub fn colleagues(&self, me: &str) -> Vec<(String, Person)> {
+        let mut all: Vec<(String, Person)> = self
+            .people
+            .iter()
+            .filter(|(subject, _)| *subject != me)
+            .map(|(subject, person)| (subject.clone(), person.clone()))
+            .collect();
+        all.sort_by_key(|(_, person)| fold(&person.name));
+        all
     }
 
     /// A group's name, by its id.
@@ -492,6 +538,62 @@ impl Timu {
         self.server.post(&path, token, message)
     }
 
+    /// The public channels the person can join, page after page.
+    pub fn public_channels(&self, token: &str) -> Result<Vec<PublicChannel>> {
+        let mut all: Vec<PublicChannel> = Vec::new();
+        let mut before: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let path = match &before {
+                Some(id) => format!("/timu/conversations/public?before={}", segment(id)?),
+                None => "/timu/conversations/public".to_owned(),
+            };
+            let page: Vec<PublicChannel> = self.server.get(&path, Some(token))?;
+            let full = page.len() >= PAGE;
+            let last = page.last().map(|channel| channel.id.clone());
+            all.extend(page);
+            if !full || last.is_none() || last == before {
+                break;
+            }
+            before = last;
+        }
+        Ok(all)
+    }
+
+    /// Joins a public channel; the channel, the person in it.
+    pub fn join(&self, token: &str, channel: &str) -> Result<Conversation> {
+        self.server.post(&format!("/timu/conversations/{}/join", segment(channel)?), token, &serde_json::json!({}))
+    }
+
+    /// Creates a channel, the person its manager.
+    pub fn create_channel(&self, token: &str, channel: &NewChannel) -> Result<Conversation> {
+        #[derive(Serialize)]
+        struct Creating<'a> {
+            kind: &'static str,
+            name: &'a str,
+            description: &'a str,
+            visibility: Visibility,
+            members: &'a [String],
+        }
+        let body = Creating {
+            kind: "channel",
+            name: channel.name.trim(),
+            description: channel.description.trim(),
+            visibility: channel.visibility,
+            members: &channel.members,
+        };
+        self.server.post("/timu/conversations", token, &body)
+    }
+
+    /// Opens a private conversation with `members`, or the one they already share.
+    pub fn open_direct(&self, token: &str, members: &[String]) -> Result<Conversation> {
+        #[derive(Serialize)]
+        struct Opening<'a> {
+            kind: &'static str,
+            members: &'a [String],
+        }
+        self.server.post("/timu/conversations", token, &Opening { kind: "direct", members })
+    }
+
     /// Changes the text of the person's message; the message as Timu keeps it now.
     pub fn edit(&self, token: &str, conversation: &str, message: &str, body: &str) -> Result<Message> {
         #[derive(Serialize)]
@@ -743,6 +845,27 @@ mod tests {
             super::NewMessage { groups: vec!["g1".into()], broadcast: Some("here".into()), ..Default::default() };
         let sent = serde_json::to_value(&to_all).unwrap();
         assert_eq!((&sent["groups"], &sent["broadcast"]), (&serde_json::json!(["g1"]), &serde_json::json!("here")));
+    }
+
+    #[test]
+    fn checks_a_channel_before_creating_it() {
+        let named = |name: &str, description: &str| super::NewChannel {
+            name: name.into(),
+            description: description.into(),
+            ..Default::default()
+        };
+        assert!(named("projet-site", "").valid());
+        assert!(!named("   ", "").valid(), "a name");
+        assert!(!named(&"a".repeat(256), "").valid(), "too long");
+        assert!(named(&"é".repeat(127), "").valid(), "255 bytes at most");
+        assert!(!named("site", &"x".repeat(1001)).valid());
+        assert_eq!(serde_json::to_value(Visibility::Public).unwrap(), "public");
+    }
+
+    #[test]
+    fn lists_the_colleagues_by_name_without_the_person() {
+        let names: Vec<String> = people().colleagues("u3").into_iter().map(|(_, person)| person.name).collect();
+        assert_eq!(names, ["Camille Laurent", "Hugo Bernard"]);
     }
 
     #[test]
