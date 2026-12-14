@@ -65,6 +65,9 @@ png = "0.18"
 # libopus is built from source with CMake.
 ogg = "0.9"
 opus = "0.4"
+# The system's notifications: D-Bus on Linux, through the zbus the secret
+# store already uses.
+notify-rust = "4"
 # The system's file picker (XDG portal on Linux, no GTK).
 rfd = "0.17"
 serde = { version = "1", features = ["derive"] }

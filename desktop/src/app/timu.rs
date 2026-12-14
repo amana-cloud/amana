@@ -24,6 +24,7 @@ use super::chat::{ChatFailure, Opened, Shared, UploadFailure, file_name};
 use super::composer::{Composer, FileState, Mentionable, PendingFile, Quoted, Voice, sendable};
 use super::files::Picker;
 use super::hearing::Hearing;
+use super::herald::Opening;
 use super::i18n::{Lang, Texts};
 use super::icons::{Icon, Svg};
 use super::live::{Change, Hub};
@@ -69,7 +70,14 @@ struct Outgoing {
 }
 
 #[component]
-pub fn TimuView(chat: Shared, changes: Hub, on_session_over: EventHandler<()>) -> Element {
+pub fn TimuView(
+    origin: String,
+    chat: Shared,
+    changes: Hub,
+    /// The message a notification opened, shown once this instance's.
+    opening: Signal<Option<Opening>>,
+    on_session_over: EventHandler<()>,
+) -> Element {
     let chat: Arc<_> = chat.0;
     let t = use_context::<Lang>().texts();
     let mut opened = use_signal(|| Load::<Opened>::Loading);
@@ -939,6 +947,20 @@ pub fn TimuView(chat: Shared, changes: Hub, on_session_over: EventHandler<()>) -
                 }
             });
         }
+    });
+
+    // Opens the message a notification of this instance opened, once the
+    // conversations are read.
+    use_effect(move || {
+        let Some(asked) = opening() else { return };
+        if asked.origin != origin || !matches!(*opened.read(), Load::Ready(_)) {
+            return;
+        }
+        opening.set(None);
+        searching.set(false);
+        target_pages.set(0);
+        target.set(Some((asked.conversation.clone(), asked.message)));
+        choose.call(asked.conversation);
     });
 
     // Opens where a message the search found is: its thread's first message for a reply.

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use amana_desktop::core::events::{self, Event};
 use amana_desktop::core::http::{Error, Server};
+use amana_desktop::core::notifications::Notification;
 use amana_desktop::core::session::Session;
 use amana_desktop::core::timu::{
     Attachment, Conversation, MAX_FILE_SIZE, Message, NewChannel, NewMessage, Notify, Page, People, Presence,
@@ -55,6 +56,10 @@ pub trait Chat: Send + Sync + 'static {
     fn conversations(&self) -> Result<Vec<Conversation>, ChatFailure>;
     /// The conversations with unread messages.
     fn unread(&self) -> Result<Vec<Unread>, ChatFailure>;
+    /// The newest messages Timu tells the person of, read or not.
+    fn notifications(&self) -> Result<Vec<Notification>, ChatFailure>;
+    /// The names of the people of the organization.
+    fn people(&self) -> Result<People, ChatFailure>;
     /// Everything of the conversation up to `message` is read.
     fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
     /// Timu's changes as they happen, each given to `on_event`, a `Resync`
@@ -155,6 +160,14 @@ impl Chat for Live {
 
     fn unread(&self) -> Result<Vec<Unread>, ChatFailure> {
         self.session.call(|token| self.timu.unread(token)).map_err(failed)
+    }
+
+    fn notifications(&self) -> Result<Vec<Notification>, ChatFailure> {
+        self.session.call(|token| self.timu.notifications(token)).map_err(failed)
+    }
+
+    fn people(&self) -> Result<People, ChatFailure> {
+        self.session.call(|token| self.timu.people(token)).map_err(failed)
     }
 
     fn mark_read(&self, conversation: &str, message: &str) -> Result<(), ChatFailure> {
