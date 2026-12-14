@@ -10,6 +10,7 @@ mod dialog;
 mod emoji_picker;
 mod files;
 mod hearing;
+mod herald;
 pub mod i18n;
 mod icons;
 mod instance_badge;
@@ -17,6 +18,7 @@ mod live;
 mod markup;
 mod microphone;
 mod new_conversation;
+mod notifier;
 mod presence;
 mod search;
 mod sign_in;
@@ -33,10 +35,12 @@ pub use account::{Account, Live, Offline};
 use account::{Failure, Signed, off_thread};
 use avatar::Avatar;
 pub use files::{Opener, Picker, SystemOpener, SystemPicker};
+use herald::{Herald, Opening};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
 use instance_badge::InstanceBadge;
 pub use microphone::{Microphone, SystemMicrophone};
+pub use notifier::{Notifier, SystemNotifier};
 use sign_in::SignIn;
 pub use speaker::{Speaker, SystemSpeaker};
 use timu::TimuView;
@@ -66,6 +70,15 @@ pub fn root() -> Element {
         let account = try_consume_context::<Arc<dyn Account>>().unwrap_or_else(|| Arc::new(Offline));
         provide_context(account)
     });
+    // The notifications show with the notifier in the context, the system's
+    // for the app's window by default.
+    use_hook(|| {
+        let notifier = try_consume_context::<Arc<dyn Notifier>>().unwrap_or_else(|| {
+            let window = try_consume_context::<Arc<dyn dioxus_native::winit::window::Window>>();
+            Arc::new(SystemNotifier::new(window))
+        });
+        provide_context(notifier)
+    });
     // The screens below choose files with the picker in the context, the system's by default.
     use_hook(|| {
         let picker = try_consume_context::<Arc<dyn Picker>>().unwrap_or_else(|| Arc::new(SystemPicker));
@@ -94,6 +107,8 @@ pub fn root() -> Element {
     // and the one shown.
     let mut instances = use_signal(Vec::<Signed>::new);
     let mut active = use_signal(|| None::<String>);
+    // The message a notification opened, for its instance's screen to show.
+    let mut opening = use_signal(|| None::<Opening>);
     // The sign-in screen: with no server signed in to, or to add one.
     let mut signing = use_signal(|| None::<Signing>);
 
@@ -262,10 +277,27 @@ pub fn root() -> Element {
                             Svg { icon: Icon::LogOut }
                         }
                     }
+                    // Every instance tells of its messages, the one shown or not.
+                    for instance in instances() {
+                        Herald {
+                            key: "{instance.origin}",
+                            origin: instance.origin.clone(),
+                            chat: chat::Shared(instance.chat.clone()),
+                            changes: instance.changes.clone(),
+                            on_open: move |asked: Opening| {
+                                if active.peek().as_deref() != Some(asked.origin.as_str()) {
+                                    go_to.call(asked.origin.clone());
+                                }
+                                opening.set(Some(asked));
+                            },
+                        }
+                    }
                     TimuView {
                         key: "{signed.origin}",
+                        origin: signed.origin.clone(),
                         chat: chat::Shared(signed.chat.clone()),
                         changes: signed.changes.clone(),
+                        opening,
                         on_session_over: {
                             let origin = signed.origin.clone();
                             move |()| leave.call((origin.clone(), Some(Failure::SessionOver)))
@@ -327,6 +359,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use amana_desktop::core::events::Event;
+    use amana_desktop::core::notifications::{Notification, Told};
     use amana_desktop::core::timu::{
         Attachment, Conversation, FoundIn, Group, Kind, Message, NewChannel, NewMessage, Notify, Page, People, Person,
         Posting, Presence, PublicChannel, Quote, Reaction, SearchHit, Status, Unread, Visibility,
@@ -335,6 +368,7 @@ mod tests {
     use super::chat::UploadFailure;
     use super::files::{Opener, Picker};
     use super::microphone::{Microphone, Recording};
+    use super::notifier::Notifier;
     use super::speaker::{Playing, Speaker};
 
     use super::account::{Account, Failure, Found, Signed};
@@ -405,6 +439,9 @@ mod tests {
         status: Mutex<Option<Status>>,
         away: Mutex<bool>,
         seen: Mutex<u32>,
+        /// What Timu tells her of, newest first, and how often the app read it.
+        notifications: Mutex<Vec<Notification>>,
+        notifications_read: Mutex<u32>,
         /// How she hears each conversation she set: its level, muted or not.
         hearing: Mutex<Vec<(String, Notify, bool)>>,
     }
@@ -421,6 +458,40 @@ mod tests {
         /// Tells the screen of a change.
         fn tell(&self, event: Event) {
             self.events.lock().unwrap().push_back(event);
+        }
+
+        /// Timu tells her of what Hugo wrote, as `kind`, and says a message came.
+        fn tell_of(
+            &self,
+            id: &str,
+            kind: Told,
+            conversation: (&str, Option<&str>),
+            message: &str,
+            thread: Option<&str>,
+        ) {
+            let notification = Notification {
+                id: id.into(),
+                kind,
+                conversation_id: conversation.0.into(),
+                name: conversation.1.map(Into::into),
+                message_id: message.into(),
+                thread_id: thread.map(Into::into),
+                author_subject: "u2".into(),
+                body: "Le **devis** <signé>".into(),
+                created_at_ms: NOON,
+                read: false,
+            };
+            self.notifications.lock().unwrap().insert(0, notification);
+            self.tell(Event::Message {
+                conversation: conversation.0.into(),
+                message: message.into(),
+                parent: thread.map(Into::into),
+            });
+        }
+
+        /// The app read what Timu tells her of at least once.
+        fn notifications_read(&self) -> bool {
+            *self.notifications_read.lock().unwrap() > 0
         }
 
         /// Hugo writes in the conversation, and Timu tells it.
@@ -465,6 +536,16 @@ mod tests {
         }
     }
 
+    /// Camille, Hugo and Inès.
+    fn directory() -> People {
+        [("u1", "Camille Laurent", "camille"), ("u2", "Hugo Bernard", "hugo"), ("u3", "Inès Morel", "ines")]
+            .map(|(id, name, username)| {
+                (id.to_owned(), Person { name: name.into(), email: format!("{username}@amana.test") })
+            })
+            .into_iter()
+            .collect()
+    }
+
     impl Chat for FakeChat {
         fn open(&self) -> Result<Opened, ChatFailure> {
             self.asked.lock().unwrap().push("open".into());
@@ -473,17 +554,7 @@ mod tests {
             }
             Ok(Opened {
                 me: "u1".into(),
-                people: [
-                    ("u1", "Camille Laurent", "camille"),
-                    ("u2", "Hugo Bernard", "hugo"),
-                    ("u3", "Inès Morel", "ines"),
-                ]
-                .map(|(id, name, username)| {
-                    (id.to_owned(), Person { name: name.into(), email: format!("{username}@amana.test") })
-                })
-                .into_iter()
-                .collect::<People>()
-                .with_groups(vec![
+                people: directory().with_groups(vec![
                     Group { id: "g1".into(), name: "direction".into(), members: vec!["u2".into(), "u9".into()] },
                     Group { id: "g2".into(), name: "compta".into(), members: vec!["u8".into()] },
                 ]),
@@ -494,6 +565,15 @@ mod tests {
 
         fn conversations(&self) -> Result<Vec<Conversation>, ChatFailure> {
             Ok(FakeChat::conversations(self))
+        }
+
+        fn notifications(&self) -> Result<Vec<Notification>, ChatFailure> {
+            *self.notifications_read.lock().unwrap() += 1;
+            Ok(self.notifications.lock().unwrap().clone())
+        }
+
+        fn people(&self) -> Result<People, ChatFailure> {
+            Ok(directory())
         }
 
         fn unread(&self) -> Result<Vec<Unread>, ChatFailure> {
@@ -885,6 +965,50 @@ mod tests {
     #[derive(Default)]
     struct FakePicker(Mutex<Vec<PathBuf>>);
 
+    /// Notifications shown, as their title and text, and what opening each does.
+    #[derive(Default)]
+    struct FakeNotifier {
+        in_front: Mutex<bool>,
+        /// How often the app asked whether it is in front.
+        looked: Mutex<u32>,
+        shown: Mutex<Vec<(String, String)>>,
+        clicks: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+        raised: Mutex<u32>,
+    }
+
+    impl FakeNotifier {
+        fn shown(&self) -> Vec<(String, String)> {
+            self.shown.lock().unwrap().clone()
+        }
+
+        fn looked(&self) -> u32 {
+            *self.looked.lock().unwrap()
+        }
+
+        /// The person opens the notification shown `nth`.
+        fn open(&self, nth: usize) {
+            let click = self.clicks.lock().unwrap().remove(nth);
+            click();
+        }
+    }
+
+    impl Notifier for FakeNotifier {
+        fn in_front(&self) -> bool {
+            *self.looked.lock().unwrap() += 1;
+            *self.in_front.lock().unwrap()
+        }
+
+        fn show(&self, title: &str, body: &str, open: &str, on_click: Box<dyn FnOnce() + Send>) {
+            assert_eq!(open, "Ouvrir");
+            self.shown.lock().unwrap().push((title.into(), body.into()));
+            self.clicks.lock().unwrap().push(on_click);
+        }
+
+        fn raise(&self) {
+            *self.raised.lock().unwrap() += 1;
+        }
+    }
+
     impl Picker for FakePicker {
         fn pick(&self, _title: &str) -> Vec<PathBuf> {
             self.0.lock().unwrap().clone()
@@ -917,6 +1041,7 @@ mod tests {
         microphone: Arc<FakeMicrophone>,
         opener: Arc<FakeOpener>,
         speaker: Arc<FakeSpeaker>,
+        notifier: Arc<FakeNotifier>,
     }
 
     impl Default for Fake {
@@ -937,6 +1062,7 @@ mod tests {
                 microphone: Arc::default(),
                 opener: Arc::default(),
                 speaker: Arc::default(),
+                notifier: Arc::default(),
             }
         }
     }
@@ -1011,6 +1137,8 @@ mod tests {
         let opener: Arc<dyn Opener> = fake.opener.clone();
         // Nor its speaker.
         let speaker: Arc<dyn Speaker> = fake.speaker.clone();
+        // Nor its notifications.
+        let notifier: Arc<dyn Notifier> = fake.notifier.clone();
         let start = Start { lang, ..Start::default() };
         let vdom = VirtualDom::new(root)
             .with_root_context(start)
@@ -1018,7 +1146,8 @@ mod tests {
             .with_root_context(picker)
             .with_root_context(microphone)
             .with_root_context(opener)
-            .with_root_context(speaker);
+            .with_root_context(speaker)
+            .with_root_context(notifier);
         let mut app = Headless::new(vdom, 1200, 800, 1.0, fonts::shipped_only());
         assert!(app.wait_until(|app| !app.exists(".starting")), "the app is still opening");
         app
@@ -2214,6 +2343,72 @@ mod tests {
             "a direct one's own level"
         );
         assert_eq!(app.attr(r#"[data-action="mute"]"#, "aria-checked").unwrap().as_deref(), Some("false"));
+    }
+
+    #[test]
+    fn tells_of_new_messages_while_the_app_is_not_in_front() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let notifier = fake.notifier.clone();
+        fake.chat.tell_of("n0", Told::Mention, ("a1", Some("produit")), "m1", None);
+        let mut app = on_timu(&fake);
+        assert!(app.wait_until(|_| fake.chat.notifications_read()));
+        fake.chat.tell_of("n1", Told::Mention, ("a1", Some("produit")), "m2", None);
+        fake.chat.tell_of("n2", Told::Reply, ("a1", Some("produit")), "m3", Some("m1"));
+        fake.chat.tell_of("n3", Told::Reply, ("b2", None), "m4", None);
+        fake.chat.tell_of("n4", Told::Direct, ("b2", None), "m5", None);
+        assert!(app.wait_until(|_| notifier.shown().len() == 3), "three at most");
+        assert_eq!(
+            notifier.shown(),
+            [
+                ("Hugo Bernard".to_owned(), "Le devis <signé>".to_owned()),
+                (
+                    "Hugo Bernard a répondu à votre message dans une discussion".to_owned(),
+                    "Le devis <signé>".to_owned()
+                ),
+                ("Hugo Bernard a répondu dans un fil de #produit".to_owned(), "Le devis <signé>".to_owned()),
+            ],
+            "newest first, none of those there before"
+        );
+
+        *notifier.in_front.lock().unwrap() = true;
+        let looked = notifier.looked();
+        fake.chat.tell_of("n5", Told::Direct, ("b2", None), "m6", None);
+        assert!(app.wait_until(|_| notifier.looked() > looked), "whether to show it asked");
+        *notifier.in_front.lock().unwrap() = false;
+        fake.chat.tell_of("n6", Told::Message, ("a1", Some("produit")), "m7", None);
+        assert!(app.wait_until(|_| notifier.shown().len() == 4));
+        assert_eq!(notifier.shown()[3].0, "Hugo Bernard dans #produit", "none while in front");
+    }
+
+    #[test]
+    fn opens_the_message_a_notification_tells_of() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let notifier = fake.notifier.clone();
+        let mut app = on_timu(&fake);
+        assert!(app.wait_until(|_| fake.chat.notifications_read()));
+        fake.chat.tell_of("n1", Told::Reply, ("a1", Some("produit")), "m60", Some("m5"));
+        assert!(app.wait_until(|_| notifier.shown().len() == 1));
+        notifier.open(0);
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m5"].search-match"#)), "its thread's first message");
+        assert_eq!(app.attr(r#"[data-conversation="a1"]"#, "aria-current").unwrap().as_deref(), Some("page"));
+        assert_eq!(*notifier.raised.lock().unwrap(), 1, "the window brought in front");
+    }
+
+    #[test]
+    fn tells_of_another_instance_and_shows_it_once_opened() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
+        let notifier = fake.notifier.clone();
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|_| fake.chat.notifications_read() && fake.elsewhere.notifications_read()));
+        fake.chat.tell_of("n1", Told::Mention, ("a1", Some("produit")), "m5", None);
+        assert!(app.wait_until(|_| notifier.shown().len() == 1), "from the instance not shown");
+        notifier.open(0);
+        let current = |app: &Headless, origin: &str| {
+            app.attr(&format!("[data-instance=\"{origin}\"]"), "aria-current").unwrap().as_deref() == Some("true")
+        };
+        assert!(app.wait_until(|app| current(app, KEPT)), "its instance shown");
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m5"].search-match"#)));
     }
 
     #[test]
