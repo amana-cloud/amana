@@ -175,6 +175,11 @@ no longer served to the other devices, and it starts again as a new device. A de
 messages stops waiting, with nothing, once it is forgotten or its person disabled; a device being
 forgotten sends nothing more.
 
+The desktop app registers the computer as a device the same way, through the same API, and keeps
+its secret in the system's secret store. Its SDK store is in SQLite, encrypted with a passphrase
+the secret store keeps beside the secret: there, unlike in a browser profile, the passphrase lives
+apart from what it protects.
+
 The SDK's store is not encrypted with a passphrase: a passphrase would have to be kept in the
 same browser profile, where it protects nothing a script running on the origin cannot reach.
 The keys are as safe as the origin, which is what the policy below defends. A browser that cannot
