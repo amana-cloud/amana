@@ -8,6 +8,7 @@ pub mod events;
 pub mod http;
 pub mod instance;
 pub mod markup;
+pub mod notifications;
 pub mod server;
 pub mod session;
 pub mod timu;
