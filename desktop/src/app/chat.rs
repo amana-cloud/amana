@@ -10,7 +10,7 @@ use amana_desktop::core::http::{Error, Server};
 use amana_desktop::core::session::Session;
 use amana_desktop::core::timu::{
     Attachment, Conversation, MAX_FILE_SIZE, Message, NewChannel, NewMessage, Page, People, Presence, PublicChannel,
-    Settings, Status, Timu, Unread,
+    SearchHit, Settings, Status, Timu, Unread,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -77,6 +77,8 @@ pub trait Chat: Send + Sync + 'static {
     fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
     /// Puts an emoji on a message for the person, or takes theirs off.
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure>;
+    /// The newest messages whose text holds `query`.
+    fn search(&self, query: &str) -> Result<Vec<SearchHit>, ChatFailure>;
     /// Who is around, and their status.
     fn presence(&self) -> Result<Vec<Presence>, ChatFailure>;
     /// The person is using the app.
@@ -196,6 +198,10 @@ impl Chat for Live {
 
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure> {
         self.session.call(|token| self.timu.react(token, conversation, message, emoji, active)).map_err(failed)
+    }
+
+    fn search(&self, query: &str) -> Result<Vec<SearchHit>, ChatFailure> {
+        self.session.call(|token| self.timu.search(token, query)).map_err(failed)
     }
 
     fn presence(&self) -> Result<Vec<Presence>, ChatFailure> {

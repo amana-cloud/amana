@@ -16,6 +16,7 @@ mod markup;
 mod microphone;
 mod new_conversation;
 mod presence;
+mod search;
 mod sign_in;
 mod speaker;
 mod thread;
@@ -319,8 +320,8 @@ mod tests {
 
     use amana_desktop::core::events::Event;
     use amana_desktop::core::timu::{
-        Attachment, Conversation, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, Posting,
-        Presence, PublicChannel, Quote, Reaction, Status, Unread, Visibility,
+        Attachment, Conversation, FoundIn, Group, Kind, Message, NewChannel, NewMessage, Page, People, Person, Posting,
+        Presence, PublicChannel, Quote, Reaction, SearchHit, Status, Unread, Visibility,
     };
 
     use super::chat::UploadFailure;
@@ -633,6 +634,23 @@ mod tests {
         }
 
         /// Two: support, and compta, which fails to be joined.
+        /// In #produit, the messages whose number starts with what is searched, newest first.
+        fn search(&self, query: &str) -> Result<Vec<SearchHit>, ChatFailure> {
+            let query = query.to_lowercase();
+            Ok((1..=60)
+                .rev()
+                .filter(|n| format!("message {n}").starts_with(&query))
+                .map(|n| SearchHit {
+                    id: format!("m{n}"),
+                    parent_id: None,
+                    author_subject: if n % 2 == 0 { "u1".into() } else { "u2".into() },
+                    created_at_ms: NOON + n * MINUTE,
+                    snippet: format!("Message {n}"),
+                    conversation: Some(FoundIn { id: "a1".into(), name: Some("produit".into()), members: vec![] }),
+                })
+                .collect())
+        }
+
         /// Hugo around and on holiday, Inès away, Camille as she says.
         fn presence(&self) -> Result<Vec<Presence>, ChatFailure> {
             let holiday = Status { emoji: "🌴".into(), text: "En congé".into(), until_ms: None };
@@ -2275,5 +2293,48 @@ mod tests {
         // One that does not come is a card, to open with another app.
         app.click(r#"[data-voice="broken"]"#).unwrap();
         assert!(app.wait_until(|app| app.exists(r#"button.file-card[data-file="broken"]"#)));
+    }
+
+    #[test]
+    fn finds_a_colleague_and_writes_to_them() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="search"]"#).unwrap();
+        app.type_into(r#"[data-field="search"]"#, "@hug").unwrap();
+        assert_eq!(app.count("[data-person]"), 1);
+        app.press_enter();
+        assert!(app.wait_until(|app| !app.exists(".search-dialog")), "closed");
+        assert!(app.wait_until(
+            |app| app.attr(r#"[data-conversation="b2"]"#, "aria-current").unwrap().as_deref() == Some("page")
+        ));
+    }
+
+    #[test]
+    fn opens_a_message_found_among_older_ones() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="search"]"#).unwrap();
+        app.type_into(r#"[data-field="search"]"#, "Message 5").unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-hit="m5"]"#)), "found");
+        // 59 to 50, then 5: newest first.
+        assert_eq!(app.count("[data-hit]"), 11);
+        assert_eq!(app.text(r#"[data-hit="m5"] .snippet mark"#).unwrap(), "Message 5");
+        app.click(r#"[data-hit="m5"]"#).unwrap();
+        assert!(app.wait_until(|app| app.exists(r#"[data-message="m5"].search-match"#)), "read from the older ones");
+        assert!(fake.chat.asked().contains(&"messages a1 m11".to_owned()));
+        assert_eq!(app.count(".search-match"), 1);
+        // Brought into view in the list of messages, between the header and the field, which do not scroll.
+        let in_view = |app: &Headless| {
+            let (_, header_y, _, header_height) = app.rect(".content-header").unwrap();
+            let (_, field_y, _, _) = app.rect(".compose").unwrap();
+            let (_, y, _, height) = app.rect(r#"[data-message="m5"]"#).unwrap();
+            y >= header_y + header_height && y + height <= field_y
+        };
+        assert!(app.wait_until(in_view), "in view");
+        // Another conversation chosen: no longer marked.
+        app.click(r#"[data-conversation="c3"]"#).unwrap();
+        app.click(r#"[data-conversation="a1"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".message") == 50));
+        assert!(!app.exists(".search-match"));
     }
 }

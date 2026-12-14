@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use amana_desktop::core::events::Event;
 use amana_desktop::core::timu::{
-    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Presence, Unread, Visibility,
+    Closed, Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Presence, SearchHit, Unread, Visibility,
 };
 use amana_desktop::core::voice::encode as encode_voice;
 use dioxus::prelude::*;
@@ -29,7 +29,8 @@ use super::markup::CustomEmojis;
 use super::microphone::{Microphone, Recording};
 use super::new_conversation::{BrowseChannels, ChannelDetails, CreateChannel, NewDirect, Starting};
 use super::presence::{PresenceMap, StatusChange, StatusDialog, StatusEmoji, WithPresence};
-use super::thread::{Changes, Deleting, Editing, Messages};
+use super::search::SearchDialog;
+use super::thread::{Changes, Deleting, Editing, Messages, ThreadScroller};
 
 /// Something read from Timu, on its way or there.
 #[derive(Clone, PartialEq)]
@@ -122,6 +123,9 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // The list of messages, to scroll to the message a search opened.
+    let mut scroller = use_signal(|| None::<Rc<MountedData>>);
+    use_context_provider(|| ThreadScroller(scroller));
     // What the files of the messages below are read with, and their images read so far.
     use_context_provider(|| Shared(chat.clone()));
     use_context_provider(|| Images(Signal::new(HashMap::new())));
@@ -868,12 +872,20 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }),
     };
 
+    // The search dialog, and the message a search opened, to show: its
+    // conversation, and how many older pages were read to find it.
+    let mut searching = use_signal(|| false);
+    let mut target = use_signal(|| None::<(String, String)>);
+    let mut target_pages = use_signal(|| 0_u32);
     // The dialog starting a conversation, if one is open, and the open
     // channel's details.
     let mut starting = use_signal(|| None::<Starting>);
     let mut details = use_signal(|| false);
 
     let choose = use_callback(move |conversation: String| {
+        if target.peek().as_ref().is_some_and(|(open, _)| *open != conversation) {
+            target.set(None);
+        }
         details.set(false);
         editing.set(None);
         deleting.set(None);
@@ -893,6 +905,46 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             }
         }
         choose.call(conversation.id);
+    });
+
+    // A message a search found, not among those shown: older ones read until it is, twenty pages at most.
+    use_effect(move || {
+        let Some((conversation, message)) = target() else { return };
+        let Load::Ready(shown) = thread() else { return };
+        if shown.conversation != conversation || shown.messages.iter().any(|it| it.id == message) {
+            return;
+        }
+        let pages = *target_pages.peek();
+        if shown.older && !shown.loading_older && !shown.older_failed && pages < 20 {
+            target_pages.set(pages + 1);
+            read.call((conversation, true));
+        }
+    });
+
+    // Writes to a colleague found by the search: their conversation, opened or found again.
+    let write_to = use_callback({
+        let chat = chat.clone();
+        move |subject: String| {
+            searching.set(false);
+            let chat = chat.clone();
+            spawn(async move {
+                match off_thread(move || chat.open_direct(&[subject])).await {
+                    Ok(conversation) => started.call(conversation),
+                    Err(ChatFailure::SessionOver) => on_session_over.call(()),
+                    Err(ChatFailure::Unavailable) => {}
+                }
+            });
+        }
+    });
+
+    // Opens where a message the search found is: its thread's first message for a reply.
+    let open_hit = use_callback(move |hit: SearchHit| {
+        searching.set(false);
+        let Some(found_in) = hit.conversation else { return };
+        let message = hit.parent_id.unwrap_or(hit.id);
+        target_pages.set(0);
+        target.set(Some((found_in.id.clone(), message)));
+        choose.call(found_in.id);
     });
 
     let ready = match opened() {
@@ -948,6 +1000,13 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                                     {my_status(t, presence().get(&it.me))}
                                 }
                             }
+                        }
+                        button {
+                            class: "search-open",
+                            "data-action": "search",
+                            onclick: move |_| searching.set(true),
+                            Svg { icon: Icon::Search }
+                            span { {t.search_hint} }
                         }
                         if it.conversations.is_empty() {
                             p { class: "sidebar-note", {t.no_conversations} }
@@ -1035,7 +1094,9 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
             // Anchored at the bottom, as a chat is read: its newest messages show first.
-            div { class: if selected().is_some() && matches!(thread(), Load::Ready(_)) { "content-body thread" } else { "content-body" },
+            div {
+                class: if selected().is_some() && matches!(thread(), Load::Ready(_)) { "content-body thread" } else { "content-body" },
+                onmounted: move |event| scroller.set(Some(event.data())),
                 div { class: "thread-inner",
                 match (selected(), thread(), &ready, &current) {
                     (None, _, _, _) | (_, _, None, _) | (_, _, _, None) => rsx! {
@@ -1086,6 +1147,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                             deleting: deleting(),
                             picking: picking(),
                             reacting: reacting(),
+                            target: target().filter(|(id, _)| *id == shown.conversation).map(|(_, message)| message),
                             changes,
                             on_reply: {
                                 let conversation = shown.conversation.clone();
@@ -1171,6 +1233,18 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                         }
                     },
                 }
+            }
+        }
+        if let (true, Some(it)) = (searching(), &ready) {
+            SearchDialog {
+                chat: Shared(chat.clone()),
+                me: it.me.clone(),
+                people: it.people.clone(),
+                conversations: it.conversations.clone(),
+                on_person: move |subject| write_to.call(subject),
+                on_hit: move |hit| open_hit.call(hit),
+                on_close: move |()| searching.set(false),
+                on_session_over,
             }
         }
         if let (true, Some(it)) = (status_open(), &ready) {

@@ -192,6 +192,31 @@ pub struct Presence {
     pub away: bool,
 }
 
+/// A message whose text holds what the person searched.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SearchHit {
+    pub id: String,
+    /// Of a reply: the message its thread answers.
+    pub parent_id: Option<String>,
+    pub author_subject: String,
+    pub created_at_ms: i64,
+    /// Its text around what was found.
+    pub snippet: String,
+    pub conversation: Option<FoundIn>,
+}
+
+/// The conversation of a search hit, as the search tells it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct FoundIn {
+    pub id: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// The most characters a search takes.
+pub const MAX_SEARCH: usize = 200;
+
 /// A public channel the person can join.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct PublicChannel {
@@ -669,6 +694,13 @@ impl Timu {
         self.server.patch(&path, token, &Edit { body })
     }
 
+    /// The newest messages of the person's conversations whose text holds
+    /// `query`, case ignored: 25 at most.
+    pub fn search(&self, token: &str, query: &str) -> Result<Vec<SearchHit>> {
+        let query: String = url::form_urlencoded::byte_serialize(query.trim().as_bytes()).collect();
+        self.server.get(&format!("/timu/search?q={query}"), Some(token))
+    }
+
     /// Who is around among the person's colleagues, themselves included.
     pub fn presence(&self, token: &str) -> Result<Vec<Presence>> {
         self.server.get("/timu/presence", Some(token))
@@ -991,6 +1023,16 @@ mod tests {
             serde_json::to_value(&status).unwrap(),
             serde_json::json!({"emoji": "🏠", "text": "En télétravail", "until_ms": 1})
         );
+    }
+
+    #[test]
+    fn reads_what_a_search_found() {
+        let json = r#"[{"id": "m1", "parent_id": null, "author_subject": "u2", "created_at_ms": 1,
+                        "snippet": "le devis signé", "conversation": {"id": "c1", "name": "produit",
+                        "owner_subject": "u2", "visibility": "public", "members": ["u1", "u2"]}}]"#;
+        let hits: Vec<super::SearchHit> = serde_json::from_str(json).unwrap();
+        assert_eq!(hits[0].snippet, "le devis signé");
+        assert_eq!(hits[0].conversation.as_ref().map(|c| c.id.as_str()), Some("c1"));
     }
 
     #[test]
