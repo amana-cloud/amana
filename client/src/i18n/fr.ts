@@ -904,6 +904,17 @@ export const fr = {
   adminSearchSections: 'Rechercher une rubrique',
   adminDirectory: 'Annuaire',
   adminMail: 'Messagerie',
+  adminInstance: 'Instance',
+  adminSettings: 'Réglages',
+  adminInstanceName: 'Nom de l’instance',
+  adminInstanceNameHint:
+    'Le nom que les applications affichent pour ce serveur, à la place de son adresse. Laissé vide, elles affichent l’adresse.',
+  adminInstanceNameTooLong: (max: number) => `${max} caractères au plus.`,
+  adminSaved: 'Enregistré.',
+  adminLogoUrl: 'Logo',
+  adminLogoUrlHint:
+    'L’adresse HTTPS de l’image du logo de l’organisation, que les applications affichent avec son nom.',
+  adminLogoUrlInvalid: 'Une adresse qui commence par https://.',
   adminUsers: 'Utilisateurs',
   adminGroups: 'Groupes',
   adminUserCount: ['{n} utilisateur', '{n} utilisateurs'] as Forms,

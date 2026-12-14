@@ -12,6 +12,7 @@ import type { AdminDirectory, AdminDomain, AdminGroup, AdminUser, Contact } from
 import { AdminNavigation } from './AdminNavigation';
 import { CreateDomainDialog, DeleteDomainDialog, DomainDialog, DomainTable } from './Domains';
 import { CreateGroupDialog, DeleteGroupDialog, GroupDialog } from './GroupDialogs';
+import { InstanceSettings } from './InstanceSettings';
 import { createAdminQueryClient, useDirectory, useDomains } from './queries';
 import type { AdminDialog, AdminRoute, AdminSection } from './route';
 import { StorageUsage } from './Storage';
@@ -94,14 +95,18 @@ function Console({ admin, me, route, onNavigate, onClose }: Props) {
 
   const directory = listing.data ?? null;
   const forbidden = listing.error instanceof ForbiddenError;
-  const title = { users: t.adminUsers, groups: t.adminGroups, domains: t.adminDomains }[section];
+  const title = { users: t.adminUsers, groups: t.adminGroups, domains: t.adminDomains, settings: t.adminSettings }[
+    section
+  ];
   const count =
-    section === 'domains'
-      ? domains && plural(domains.length, t.adminDomainCount)
-      : directory &&
-        (section === 'users'
-          ? plural(directory.users.length, t.adminUserCount)
-          : plural(directory.groups.length, t.adminGroupCount));
+    section === 'settings'
+      ? null
+      : section === 'domains'
+        ? domains && plural(domains.length, t.adminDomainCount)
+        : directory &&
+          (section === 'users'
+            ? plural(directory.users.length, t.adminUserCount)
+            : plural(directory.groups.length, t.adminGroupCount));
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape anywhere in the console leaves it.
@@ -112,7 +117,12 @@ function Console({ admin, me, route, onNavigate, onClose }: Props) {
       <AdminNavigation
         me={me}
         section={section}
-        counts={{ users: directory?.users.length, groups: directory?.groups.length, domains: domains?.length }}
+        counts={{
+          users: directory?.users.length,
+          groups: directory?.groups.length,
+          domains: domains?.length,
+          settings: undefined,
+        }}
         onNavigate={setSection}
         onClose={onClose}
         mail={mail}
@@ -189,12 +199,13 @@ function Console({ admin, me, route, onNavigate, onClose }: Props) {
               onDelete={(id) => setDeletingDomain(id)}
             />
           )}
-          {section !== 'domains' && listing.isPending && (
+          {section === 'settings' && <InstanceSettings admin={admin} />}
+          {(section === 'users' || section === 'groups') && listing.isPending && (
             <p role="status" className="text-fg-muted p-6">
               {t.adminLoading}
             </p>
           )}
-          {section !== 'domains' && listing.isError && !directory && (
+          {(section === 'users' || section === 'groups') && listing.isError && !directory && (
             <div className="flex flex-col items-start gap-3 p-6" role="alert">
               <p>{forbidden ? t.adminForbidden : t.adminLoadFailed}</p>
               {!forbidden && (

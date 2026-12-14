@@ -208,6 +208,14 @@ export interface MailSource extends AccountSource {
  * The organization's people and groups. Every call needs the admin role (ForbiddenError otherwise);
  * a change the directory turns down throws an AdminError.
  */
+/** The instance's settings, given in the administration; null when not given. */
+export interface InstanceSettings {
+  /** What the apps call the server, in place of its address. */
+  name: string | null;
+  /** The organization's logo, an HTTPS address. */
+  logoUrl: string | null;
+}
+
 export interface AdminApi {
   directory(): Promise<AdminDirectory>;
   createUser(user: NewAdminUser): Promise<void>;
@@ -237,6 +245,10 @@ export interface AdminApi {
   createGroup(name: string): Promise<void>;
   /** Removes a group: its members lose the shared mailbox, which the mail server keeps. */
   deleteGroup(groupId: string): Promise<void>;
+  /** The instance's settings, as the apps read them. */
+  settings(): Promise<InstanceSettings>;
+  /** Changes them all; an empty one takes it away. The settings as kept. */
+  saveSettings(settings: InstanceSettings): Promise<InstanceSettings>;
 }
 
 /** The calendars of every account the person can open, their own first. */
