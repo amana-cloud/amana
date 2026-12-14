@@ -24,13 +24,17 @@ enum Waiting {
 }
 
 #[component]
-pub fn SignIn(failure: Option<Failure>, on_signed: EventHandler<Signed>) -> Element {
+pub fn SignIn(
+    failure: Option<Failure>,
+    /// The address the field starts with.
+    server: String,
+    on_signed: EventHandler<Signed>,
+    /// Going back to the servers the person is signed in to, when adding one.
+    on_cancel: Option<EventHandler<()>>,
+) -> Element {
     let account = use_context::<Arc<dyn Account>>();
     let t = use_context::<Lang>().texts();
-    let mut address = use_signal({
-        let account = account.clone();
-        move || account.last_server().unwrap_or_default()
-    });
+    let mut address = use_signal(move || server);
     // The server found at the address: the second step.
     let mut found = use_signal(|| None::<Found>);
     let mut username = use_signal(String::new);
@@ -133,7 +137,7 @@ pub fn SignIn(failure: Option<Failure>, on_signed: EventHandler<Signed>) -> Elem
     rsx! {
         main { class: "sign-in",
             div { class: "sign-in-card",
-                h1 { class: "sign-in-title", {t.your_server} }
+                h1 { class: "sign-in-title", if on_cancel.is_some() { {t.add_instance} } else { {t.your_server} } }
                 match found() {
                     None => rsx! {
                         p { class: "sign-in-intro", {t.server_intro} }
@@ -252,6 +256,14 @@ pub fn SignIn(failure: Option<Failure>, on_signed: EventHandler<Signed>) -> Elem
                                 {browser_label}
                             }
                         },
+                    }
+                    if let Some(on_cancel) = on_cancel {
+                        button {
+                            class: "sign-in-link back",
+                            "data-action": "back",
+                            onclick: move |_| on_cancel.call(()),
+                            {t.back_to_instances}
+                        }
                     }
                 }
             }

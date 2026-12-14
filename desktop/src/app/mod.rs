@@ -1,4 +1,5 @@
-//! The app: signing in, then Timu, the chat, for now the only one.
+//! The app: signing in to one Amana instance or several, then Timu, the
+//! chat, for now the only app.
 
 mod account;
 mod avatar;
@@ -24,6 +25,7 @@ use dioxus::prelude::*;
 
 pub use account::{Account, Live, Offline};
 use account::{Failure, Signed, off_thread};
+use avatar::Avatar;
 pub use files::{Picker, SystemPicker};
 use i18n::{Lang, Texts};
 use icons::{Icon, Svg};
@@ -38,13 +40,11 @@ pub struct Start {
     pub lang: Lang,
 }
 
-/// What the app shows.
-#[derive(Clone)]
-enum Screen {
-    /// Renewing the session kept from an earlier launch.
-    Starting,
-    SignIn(Option<Failure>),
-    Signed(Signed),
+/// The sign-in screen, when it shows: why, and the address it starts with.
+#[derive(Clone, PartialEq)]
+struct Signing {
+    failure: Option<Failure>,
+    server: String,
 }
 
 /// The root component; it opens as the `Start` in its context says, on the
@@ -70,17 +70,81 @@ pub fn root() -> Element {
     });
     let mut theme = use_signal(|| start.theme);
     let css = use_hook(theme::stylesheet);
-    let mut screen = use_signal(|| Screen::Starting);
+    // Renewing the sessions kept from an earlier launch.
+    let mut starting = use_signal(|| true);
+    // The servers the person is signed in to, in the order they added them,
+    // and the one shown.
+    let mut instances = use_signal(Vec::<Signed>::new);
+    let mut active = use_signal(|| None::<String>);
+    // The sign-in screen: with no server signed in to, or to add one.
+    let mut signing = use_signal(|| None::<Signing>);
 
-    use_hook(move || {
-        spawn(async move {
-            let resumed = off_thread(move || account.resume()).await;
-            screen.set(match resumed {
-                Ok(Some(signed)) => Screen::Signed(signed),
-                Ok(None) => Screen::SignIn(None),
-                Err(failure) => Screen::SignIn(Some(failure)),
+    use_hook({
+        let account = account.clone();
+        move || {
+            spawn(async move {
+                let resuming = account.clone();
+                let (resumed, last) = off_thread(move || {
+                    let last = resuming.last_server();
+                    // Each server on a thread of its own: one slow to answer holds none of the others.
+                    let threads: Vec<_> = resuming
+                        .servers()
+                        .into_iter()
+                        .map(|origin| {
+                            let account = resuming.clone();
+                            std::thread::spawn(move || account.resume(&origin))
+                        })
+                        .collect();
+                    let resumed: Vec<_> = threads.into_iter().filter_map(|thread| thread.join().ok()).collect();
+                    (resumed, last)
+                })
+                .await;
+                let failure = resumed.iter().find_map(|it| it.as_ref().err().copied());
+                let signed: Vec<Signed> = resumed.into_iter().filter_map(|it| it.ok().flatten()).collect();
+                let shown = last
+                    .filter(|origin| signed.iter().any(|it| it.origin == *origin))
+                    .or_else(|| signed.first().map(|it| it.origin.clone()));
+                if signed.is_empty() {
+                    signing.set(Some(Signing { failure, server: account.last_server().unwrap_or_default() }));
+                }
+                instances.set(signed);
+                active.set(shown);
+                starting.set(false);
             });
-        })
+        }
+    });
+
+    // Shows the server at `origin`, the app opening there next time.
+    let go_to = use_callback({
+        let account = account.clone();
+        move |origin: String| {
+            active.set(Some(origin.clone()));
+            let account = account.clone();
+            std::thread::spawn(move || account.activate(&origin));
+        }
+    });
+
+    // Takes a server out of the rail: the next one shows, or the sign-in screen.
+    let leave = use_callback({
+        let account = account.clone();
+        move |(origin, why): (String, Option<Failure>)| {
+            instances.write().retain(|it| it.origin != origin);
+            let account = account.clone();
+            let forgotten = origin.clone();
+            std::thread::spawn(move || account.forget(&forgotten));
+            let next = instances().first().map(|it| it.origin.clone());
+            match (why, next) {
+                // Its session is over: signing in again to it, the others still there.
+                (Some(failure), _) => {
+                    signing.set(Some(Signing { failure: Some(failure), server: origin }));
+                    if let Some(next) = instances().first().map(|it| it.origin.clone()) {
+                        active.set(Some(next));
+                    }
+                }
+                (None, Some(next)) => go_to.call(next),
+                (None, None) => signing.set(Some(Signing { failure: None, server: String::new() })),
+            }
+        }
     });
 
     let theme_button = rsx! {
@@ -94,29 +158,68 @@ pub fn root() -> Element {
         }
     };
 
+    if starting() {
+        return rsx! {
+            style { {css} }
+            div { class: "app starting", "data-theme": theme().name(), lang: lang_tag(lang), "aria-busy": "true",
+                p { class: "starting-text", {t.starting} }
+            }
+        };
+    }
+
+    let shown = active().and_then(|origin| instances().into_iter().find(|it| it.origin == origin));
     rsx! {
         style { {css} }
-        match screen() {
-            Screen::Starting => rsx! {
-                div { class: "app starting", "data-theme": theme().name(), lang: lang_tag(lang), "aria-busy": "true",
-                    p { class: "starting-text", {t.starting} }
-                }
-            },
-            Screen::SignIn(failure) => rsx! {
+        match (signing(), shown) {
+            (Some(Signing { failure, server }), shown) => rsx! {
                 div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang),
-                    SignIn { failure, on_signed: move |signed| screen.set(Screen::Signed(signed)) }
+                    SignIn {
+                        key: "{server}",
+                        failure,
+                        server,
+                        on_signed: move |signed: Signed| {
+                            let origin = signed.origin.clone();
+                            let mut all = instances.write();
+                            match all.iter_mut().find(|it| it.origin == origin) {
+                                Some(kept) => *kept = signed,
+                                None => all.push(signed),
+                            }
+                            drop(all);
+                            signing.set(None);
+                            active.set(Some(origin));
+                        },
+                        // Back to the servers signed in to, if there are some.
+                        on_cancel: shown.is_some().then(|| EventHandler::new(move |()| signing.set(None))),
+                    }
                 }
             },
-            Screen::Signed(signed) => rsx! {
+            (None, Some(signed)) => rsx! {
                 div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang),
                     nav { class: "rail", "aria-label": t.applications,
-                        button {
-                            class: "rail-button",
-                            "data-app": "timu",
-                            title: t.timu,
-                            "aria-label": t.timu,
-                            "aria-current": "page",
-                            Svg { icon: Icon::MessagesSquare }
+                        div { class: "rail-instances", role: "group", "aria-label": t.instances,
+                            for instance in instances() {
+                                button {
+                                    key: "{instance.origin}",
+                                    class: "rail-instance",
+                                    "data-instance": "{instance.origin}",
+                                    title: host(&instance.origin),
+                                    "aria-label": host(&instance.origin),
+                                    "aria-current": if instance.origin == signed.origin { "true" } else { "false" },
+                                    onclick: {
+                                        let origin = instance.origin.clone();
+                                        move |_| go_to.call(origin.clone())
+                                    },
+                                    Avatar { name: instance_name(&instance.origin), seed: instance.origin.clone(), size: 32 }
+                                }
+                            }
+                            button {
+                                class: "rail-button",
+                                "data-action": "add-instance",
+                                title: t.add_instance,
+                                "aria-label": t.add_instance,
+                                onclick: move |_| signing.set(Some(Signing { failure: None, server: String::new() })),
+                                Svg { icon: Icon::Plus }
+                            }
                         }
                         div { class: "rail-spacer" }
                         {theme_button}
@@ -125,11 +228,14 @@ pub fn root() -> Element {
                             "data-action": "sign-out",
                             title: "{t.sign_out_of} {host(&signed.origin)}",
                             "aria-label": t.sign_out,
-                            onclick: move |_| {
-                                // Off the interface's thread: the secret store and the server may be slow.
+                            onclick: {
                                 let signed = signed.clone();
-                                std::thread::spawn(move || signed.sign_out());
-                                screen.set(Screen::SignIn(None));
+                                move |_| {
+                                    // Off the interface's thread: the secret store and the server may be slow.
+                                    let leaving = signed.clone();
+                                    std::thread::spawn(move || leaving.sign_out());
+                                    leave.call((signed.origin.clone(), None));
+                                }
                             },
                             Svg { icon: Icon::LogOut }
                         }
@@ -137,12 +243,30 @@ pub fn root() -> Element {
                     TimuView {
                         key: "{signed.origin}",
                         chat: chat::Shared(signed.chat.clone()),
-                        on_session_over: move |()| screen.set(Screen::SignIn(Some(Failure::SessionOver))),
+                        on_session_over: {
+                            let origin = signed.origin.clone();
+                            move |()| leave.call((origin.clone(), Some(Failure::SessionOver)))
+                        },
                     }
                 }
             },
+            // Not reached: without a server shown, the sign-in screen is.
+            (None, None) => rsx! {
+                div { class: "app", "data-theme": theme().name(), lang: lang_tag(lang) }
+            },
         }
     }
+}
+
+/// What a server is called in the rail: the first part of its name, or its
+/// address for one without a name.
+fn instance_name(origin: &str) -> String {
+    let host = host(origin);
+    let name = host.split(':').next().unwrap_or(host);
+    if name.parse::<std::net::IpAddr>().is_ok() || !name.contains('.') {
+        return name.to_owned();
+    }
+    name.split('.').next().unwrap_or(name).to_owned()
 }
 
 /// The server's name, as the person would type it.
@@ -590,10 +714,15 @@ mod tests {
     }
     use super::{Start, root};
 
+    /// The server whose session the fake account kept.
+    const KEPT: &str = "https://kept.example.org";
+
     /// An account without a server, answering as told.
     struct Fake {
         last: Option<String>,
         kept: bool,
+        /// Other servers whose sessions were kept, after the first.
+        others: Vec<String>,
         /// What the server says it takes: passwords, or the browser only.
         found: Result<bool, Failure>,
         sign_in: Result<(), Failure>,
@@ -613,6 +742,7 @@ mod tests {
             Self {
                 last: None,
                 kept: false,
+                others: vec![],
                 found: Ok(true),
                 sign_in: Ok(()),
                 password: Ok(()),
@@ -641,8 +771,23 @@ mod tests {
             self.last.clone()
         }
 
-        fn resume(&self) -> Result<Option<Signed>, Failure> {
-            Ok(self.kept.then(|| Signed::without_session("https://kept.example.org", self.chat.clone())))
+        fn servers(&self) -> Vec<String> {
+            let mut all: Vec<String> = self.kept.then(|| KEPT.to_owned()).into_iter().collect();
+            all.extend(self.others.iter().cloned());
+            all
+        }
+
+        fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure> {
+            let kept = self.servers().iter().any(|it| it == origin);
+            Ok(kept.then(|| Signed::without_session(origin, self.chat.clone())))
+        }
+
+        fn activate(&self, origin: &str) {
+            self.asked.lock().unwrap().push(format!("activate {origin}"));
+        }
+
+        fn forget(&self, origin: &str) {
+            self.asked.lock().unwrap().push(format!("forget {origin}"));
         }
 
         fn discover(&self, origin: &str) -> Result<Found, Failure> {
@@ -1293,9 +1438,9 @@ mod tests {
     #[test]
     fn opens_on_timu() {
         let app = open();
-        assert_eq!(app.count(".rail [data-app]"), 1);
-        assert_eq!(app.attr(r#"[data-app="timu"]"#, "aria-current").unwrap().as_deref(), Some("page"));
-        assert_eq!(app.attr(r#"[data-app="timu"]"#, "aria-label").unwrap().as_deref(), Some("Timu"));
+        // The rail holds the instances, not the apps: Timu is the only one.
+        assert_eq!(app.count(".rail [data-app]"), 0);
+        assert_eq!(app.count(".rail-instance"), 1);
         assert_eq!(app.text(".content-title").unwrap(), "Timu");
     }
 
@@ -1693,5 +1838,76 @@ mod tests {
         assert!(fake.chat.asked().contains(&r#"direct ["u2"]"#.to_owned()));
         assert_eq!(app.attr(r#"[data-conversation="b2"]"#, "aria-current").unwrap().as_deref(), Some("page"));
         assert_eq!(app.count("[data-conversation]"), 3, "not listed twice");
+    }
+
+    const OTHER: &str = "https://autre.example.org";
+
+    #[test]
+    fn opens_on_every_kept_server_the_last_one_shown() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.count(".rail-instance") == 2), "both in the rail");
+        let current = |app: &Headless, origin: &str| {
+            app.attr(&format!("[data-instance=\"{origin}\"]"), "aria-current").unwrap().as_deref() == Some("true")
+        };
+        assert!(current(&app, OTHER) && !current(&app, KEPT), "the last one shown");
+        assert_eq!(
+            app.attr(&format!("[data-instance=\"{OTHER}\"]"), "title").unwrap().as_deref(),
+            Some("autre.example.org")
+        );
+        assert_eq!(app.text(&format!("[data-instance=\"{OTHER}\"] .avatar")).unwrap(), "AU");
+        app.click(&format!("[data-instance=\"{KEPT}\"]")).unwrap();
+        assert!(current(&app, KEPT) && !current(&app, OTHER));
+        assert!(app.wait_until(|_| fake.asked().contains(&format!("activate {KEPT}"))), "opened there next time");
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3), "its Timu shown");
+    }
+
+    #[test]
+    fn adds_a_server_or_goes_back() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = on_timu(&fake);
+        app.click(r#"[data-action="add-instance"]"#).unwrap();
+        assert_eq!(app.text(".sign-in-title").unwrap(), "Ajouter une instance Amana");
+        assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some(""), "a new one");
+        app.click(r#"[data-action="back"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count("[data-conversation]") == 3), "back on Timu");
+
+        app.click(r#"[data-action="add-instance"]"#).unwrap();
+        find(&mut app, "autre.example.org");
+        fill(&mut app);
+        app.click(r#"[data-action="sign-in"]"#).unwrap();
+        assert!(app.wait_until(|app| app.count(".rail-instance") == 2), "added to the rail");
+        assert_eq!(fake.accepted(), [OTHER]);
+        assert_eq!(
+            app.attr(&format!("[data-instance=\"{OTHER}\"]"), "aria-current").unwrap().as_deref(),
+            Some("true"),
+            "and shown"
+        );
+    }
+
+    #[test]
+    fn signs_out_of_the_server_shown_alone() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.count(".rail-instance") == 2));
+        app.click(r#"[data-action="sign-out"]"#).unwrap();
+        assert_eq!(app.count(".rail-instance"), 1, "the other stays");
+        assert!(!app.exists(".sign-in"));
+        assert_eq!(app.attr(&format!("[data-instance=\"{KEPT}\"]"), "aria-current").unwrap().as_deref(), Some("true"));
+        assert!(app.wait_until(|_| fake.asked().contains(&format!("forget {OTHER}"))), "no longer kept");
+    }
+
+    #[test]
+    fn asks_to_sign_in_again_to_a_server_whose_session_is_over() {
+        let fake =
+            Arc::new(Fake { kept: true, others: vec![OTHER.into()], last: Some(OTHER.into()), ..Fake::default() });
+        *fake.chat.open.lock().unwrap() = Some(ChatFailure::SessionOver);
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.exists(".sign-in")), "asked to sign in again");
+        assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some(OTHER));
+        assert_eq!(app.text(".sign-in-error").unwrap(), "Votre session a pris fin. Reconnectez-vous.");
+        assert!(app.exists(r#"[data-action="back"]"#), "the other server is still there");
     }
 }

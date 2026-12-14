@@ -8,7 +8,7 @@ use std::sync::Arc;
 use amana_desktop::core::auth::{BrowserPages, BrowserSignInFailed, PasswordRefused};
 use amana_desktop::core::http::Error;
 use amana_desktop::core::instance::{self, Instance};
-use amana_desktop::core::server::LastServer;
+use amana_desktop::core::server::{LastServer, Servers};
 use amana_desktop::core::session::{Keyring, Session};
 
 use super::chat::{self, Chat};
@@ -116,11 +116,15 @@ pub struct Found {
 pub trait Account: Send + Sync + 'static {
     /// The server at `origin`, if it signs people in from the app.
     fn discover(&self, origin: &str) -> Result<Found, Failure>;
-    /// The server last signed in to, to suggest.
+    /// The server last opened, to suggest and to open first.
     fn last_server(&self) -> Option<String>;
-    /// The session kept from an earlier launch, renewed; none when there is
-    /// none or it is no longer accepted.
-    fn resume(&self) -> Result<Option<Signed>, Failure>;
+    /// The servers the person signed in to and kept, in the order they added them.
+    fn servers(&self) -> Vec<String> {
+        self.last_server().into_iter().collect()
+    }
+    /// The session kept for the server at `origin` from an earlier launch,
+    /// renewed; none when there is none or it is no longer accepted.
+    fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure>;
     /// Signs in to the server at `origin` through the system's browser.
     fn sign_in(&self, origin: &str) -> Result<Signed, Failure>;
     /// Signs in to the server at `origin` with the username and password
@@ -131,19 +135,28 @@ pub trait Account: Send + Sync + 'static {
     fn accept(&self, signed: &Signed) {
         let _ = signed;
     }
+    /// The person went to the server at `origin`: the app opens there next time.
+    fn activate(&self, origin: &str) {
+        let _ = origin;
+    }
+    /// The server at `origin` is no longer kept: signed out of, or its session over.
+    fn forget(&self, origin: &str) {
+        let _ = origin;
+    }
 }
 
 /// The account on the person's own server, the session in the system's
 /// secret store.
 pub struct Live {
     last: Option<LastServer>,
+    servers: Option<Servers>,
     /// The app's language, for the page the browser shows once back.
     lang: Lang,
 }
 
 impl Live {
     pub fn new(lang: Lang) -> Self {
-        Self { last: LastServer::in_config_dir(), lang }
+        Self { last: LastServer::in_config_dir(), servers: Servers::in_config_dir(), lang }
     }
 }
 
@@ -152,17 +165,30 @@ impl Account for Live {
         self.last.as_ref()?.get()
     }
 
-    fn resume(&self) -> Result<Option<Signed>, Failure> {
-        let Some(origin) = self.last_server() else { return Ok(None) };
-        let instance = Instance::discover(&origin).map_err(discovery_failed)?;
-        match Session::resume(instance, Box::new(Keyring), &origin) {
+    fn servers(&self) -> Vec<String> {
+        let Some(servers) = &self.servers else { return self.last_server().into_iter().collect() };
+        // Kept alone by an earlier version, before it knew several.
+        if let Some(last) = self.last_server() {
+            servers.add(&last);
+        }
+        servers.all()
+    }
+
+    fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure> {
+        let instance = Instance::discover(origin).map_err(discovery_failed)?;
+        match Session::resume(instance, Box::new(Keyring), origin) {
             Ok(session) => Ok(session.map(|session| {
-                // Opened at its public address since: the app opens there next time.
+                // Opened at its public address since: kept there.
                 let opened = &session.instance().origin;
-                if *opened != origin
-                    && let Some(last) = &self.last
-                {
-                    last.set(opened);
+                if opened != origin {
+                    if let Some(servers) = &self.servers {
+                        servers.replace(origin, opened);
+                    }
+                    if let Some(last) = &self.last
+                        && last.get().as_deref() == Some(origin)
+                    {
+                        last.set(opened);
+                    }
                 }
                 self.signed(session)
             })),
@@ -180,8 +206,21 @@ impl Account for Live {
 
     fn accept(&self, signed: &Signed) {
         signed.keep();
+        if let Some(servers) = &self.servers {
+            servers.add(&signed.origin);
+        }
+        self.activate(&signed.origin);
+    }
+
+    fn activate(&self, origin: &str) {
         if let Some(last) = &self.last {
-            last.set(&signed.origin);
+            last.set(origin);
+        }
+    }
+
+    fn forget(&self, origin: &str) {
+        if let Some(servers) = &self.servers {
+            servers.remove(origin);
         }
     }
 
@@ -255,7 +294,7 @@ impl Account for Offline {
         None
     }
 
-    fn resume(&self) -> Result<Option<Signed>, Failure> {
+    fn resume(&self, _origin: &str) -> Result<Option<Signed>, Failure> {
         Ok(None)
     }
 

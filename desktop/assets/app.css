@@ -54,6 +54,41 @@ body {
   flex: 1;
 }
 
+/* The Amana servers the app is signed in to, the one shown outlined, and
+   the button to add one. */
+.rail-instances {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--base-size-6);
+}
+
+.rail-instance {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--base-size-40);
+  height: var(--base-size-40);
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: var(--borderRadius-large);
+  background: transparent;
+  cursor: pointer;
+}
+
+.rail-instance .avatar {
+  border-radius: var(--borderRadius-medium);
+}
+
+.rail-instance[aria-current="true"] {
+  border-color: var(--sidebar-fgColor-active);
+}
+
+.rail-instance:hover {
+  background: var(--sidebar-bgColor-hover);
+}
+
+
 .rail-button {
   display: flex;
   align-items: center;
