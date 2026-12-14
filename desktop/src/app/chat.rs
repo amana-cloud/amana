@@ -77,6 +77,8 @@ pub trait Chat: Send + Sync + 'static {
     fn delete_message(&self, conversation: &str, message: &str) -> Result<(), ChatFailure>;
     /// Puts an emoji on a message for the person, or takes theirs off.
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure>;
+    /// Tells the conversation's members that the person is typing, or no longer.
+    fn typing(&self, conversation: &str, active: bool) -> Result<(), ChatFailure>;
     /// The public channels the person can join.
     fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure>;
     /// Joins a public channel; the channel, the person in it.
@@ -182,6 +184,10 @@ impl Chat for Live {
 
     fn react(&self, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<(), ChatFailure> {
         self.session.call(|token| self.timu.react(token, conversation, message, emoji, active)).map_err(failed)
+    }
+
+    fn typing(&self, conversation: &str, active: bool) -> Result<(), ChatFailure> {
+        self.session.call(|token| self.timu.typing(token, conversation, active)).map_err(failed)
     }
 
     fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure> {

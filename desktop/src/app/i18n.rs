@@ -176,6 +176,9 @@ pub struct Texts {
     pub react_with: fn(&str) -> String,
     pub more_emoji: &'static str,
     pub close: &'static str,
+    /// Who is typing in the conversation open: their names, then this.
+    pub typing_one: &'static str,
+    pub typing_many: &'static str,
     /// The Amana instances the app is signed in to, in the rail.
     pub instances: &'static str,
     pub add_instance: &'static str,
@@ -345,6 +348,8 @@ static EN: Texts = Texts {
     everyone: "Everyone in the channel",
     around: "Members around",
     group: |name| format!("Group {name}"),
+    typing_one: "is typing…",
+    typing_many: "are typing…",
     instances: "Amana instances",
     add_instance: "Add an Amana instance",
     back_to_instances: "Back",
@@ -498,6 +503,8 @@ static FR: Texts = Texts {
     everyone: "Tous les membres du canal",
     around: "Les membres présents",
     group: |name| format!("Groupe {name}"),
+    typing_one: "est en train d’écrire…",
+    typing_many: "sont en train d’écrire…",
     instances: "Instances Amana",
     add_instance: "Ajouter une instance Amana",
     back_to_instances: "Retour",

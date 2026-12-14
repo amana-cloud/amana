@@ -604,6 +604,16 @@ impl Timu {
         self.server.patch(&path, token, &Edit { body })
     }
 
+    /// Tells the conversation's members that the person is typing, or no longer.
+    pub fn typing(&self, token: &str, conversation: &str, active: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Typing {
+            active: bool,
+        }
+        let path = format!("/timu/conversations/{}/typing", segment(conversation)?);
+        self.server.post_empty(&path, token, &Typing { active })
+    }
+
     /// Puts `emoji` on a message for the person, or takes theirs off.
     pub fn react(&self, token: &str, conversation: &str, message: &str, emoji: &str, active: bool) -> Result<()> {
         #[derive(Serialize)]

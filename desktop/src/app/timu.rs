@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use amana_desktop::core::events::Event;
 use amana_desktop::core::timu::{Conversation, Kind, MAX_FILES, Message, NewMessage, Page, People, Unread, Visibility};
@@ -266,6 +267,72 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
         }
     });
 
+    // Who is typing in each conversation, each with the mark of their latest
+    // signal: one not renewed within six seconds is no longer shown.
+    let mut typers = use_signal(HashMap::<String, HashMap<String, u64>>::new);
+    let mut marks = use_signal(|| 0_u64);
+    let heard_typing = use_callback(move |(conversation, typer, active): (String, String, bool)| {
+        if !active {
+            if let Some(those) = typers.write().get_mut(&conversation) {
+                those.remove(&typer);
+            }
+            return;
+        }
+        let mark = marks() + 1;
+        marks.set(mark);
+        typers.write().entry(conversation.clone()).or_default().insert(typer.clone(), mark);
+        spawn(async move {
+            off_thread(|| std::thread::sleep(TYPING_SHOWN)).await;
+            let mut all = typers.write();
+            if let Some(those) = all.get_mut(&conversation)
+                && those.get(&typer) == Some(&mark)
+            {
+                those.remove(&typer);
+            }
+        });
+    });
+
+    // The person typing: told at most every 2.5 seconds, and no longer once
+    // they stop for 3.5 seconds, send, empty the field or leave.
+    let mut told_typing = use_signal(HashMap::<String, (Instant, u64)>::new);
+    let stop_typing = use_callback({
+        let chat = chat.clone();
+        move |conversation: String| {
+            if told_typing.write().remove(&conversation).is_none() {
+                return;
+            }
+            let chat = chat.clone();
+            spawn(async move {
+                let _ = off_thread(move || chat.typing(&conversation, false)).await;
+            });
+        }
+    });
+    let typing = use_callback({
+        let chat = chat.clone();
+        move |(conversation, text): (String, String)| {
+            if text.trim().is_empty() {
+                return stop_typing.call(conversation);
+            }
+            let mark = marks() + 1;
+            marks.set(mark);
+            let renew = told_typing.peek().get(&conversation).is_none_or(|(at, _)| at.elapsed() >= TYPING_RENEWED);
+            let at = if renew { Instant::now() } else { told_typing.peek()[&conversation].0 };
+            told_typing.write().insert(conversation.clone(), (at, mark));
+            if renew {
+                let (chat, asked) = (chat.clone(), conversation.clone());
+                spawn(async move {
+                    let _ = off_thread(move || chat.typing(&asked, true)).await;
+                });
+            }
+            spawn(async move {
+                off_thread(|| std::thread::sleep(TYPING_IDLE)).await;
+                if told_typing.peek().get(&conversation).is_some_and(|(_, latest)| *latest == mark) {
+                    stop_typing.call(conversation);
+                }
+            });
+        }
+    });
+
     // What changed in Timu makes stale what shows it: read again.
     let on_change = use_callback(move |change: Change| match change {
         Change::Event(Event::Message { conversation, .. }) => {
@@ -286,6 +353,16 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             refresh_emoji.call(());
             if let Some(conversation) = selected() {
                 refresh_thread.call(conversation);
+            }
+        }
+        // In the conversation, not in a thread, and someone else.
+        Change::Event(Event::Typing { conversation, typer, active, parent: None }) => {
+            let me = match &*opened.peek() {
+                Load::Ready(it) => it.me.clone(),
+                _ => return,
+            };
+            if typer != me {
+                heard_typing.call((conversation, typer, active));
             }
         }
         Change::Event(Event::Call { .. } | Event::Typing { .. }) => {}
@@ -433,6 +510,7 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
 
     // Sends what is written in the conversation, with its quote and the files Timu took.
     let send_now = use_callback(move |conversation: String| {
+        stop_typing.call(conversation.clone());
         let Load::Ready(it) = opened() else { return };
         let Some(open) = it.conversations.iter().find(|c| c.id == conversation).cloned() else {
             return;
@@ -913,13 +991,19 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
                 }
             }
             if let (Some(it), Some(conversation)) = (&ready, &current) {
+                p { class: "typing", role: "status",
+                    {typing_line(t, typers().get(&conversation.id), &it.people)}
+                }
+            }
+            if let (Some(it), Some(conversation)) = (&ready, &current) {
                 Composer {
                     key: "{conversation.id}",
                     draft: drafts().get(&conversation.id).cloned().unwrap_or_default(),
                     placeholder: placeholder(t, conversation, &it.me, &it.people),
                     on_input: {
                         let id = conversation.id.clone();
-                        move |text| {
+                        move |text: String| {
+                            typing.call((id.clone(), text.clone()));
                             drafts.write().insert(id.clone(), text);
                         }
                     },
@@ -1002,6 +1086,22 @@ pub fn TimuView(chat: Shared, on_session_over: EventHandler<()>) -> Element {
             }
         }
     }
+}
+
+/// How long someone shows as typing after their latest signal.
+const TYPING_SHOWN: Duration = Duration::from_secs(6);
+/// How often the person tells they are still typing.
+const TYPING_RENEWED: Duration = Duration::from_millis(2500);
+/// How long without a key before they are no longer typing.
+const TYPING_IDLE: Duration = Duration::from_millis(3500);
+
+/// Who is typing, by name, and that they are; nothing when nobody is.
+fn typing_line(t: &Texts, typers: Option<&HashMap<String, u64>>, people: &People) -> String {
+    let Some(typers) = typers.filter(|typers| !typers.is_empty()) else { return String::new() };
+    let mut names: Vec<&str> = typers.keys().map(|subject| people.name(subject)).collect();
+    names.sort_unstable();
+    let doing = if names.len() == 1 { t.typing_one } else { t.typing_many };
+    format!("{} {doing}", names.join(", "))
 }
 
 /// The person's messages on their way to Timu, under the thread; one that did

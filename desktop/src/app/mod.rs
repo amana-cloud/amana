@@ -370,6 +370,8 @@ mod tests {
         reacted: Mutex<Vec<(String, String)>>,
         /// The conversations she joined, created or opened since.
         started: Mutex<Vec<Conversation>>,
+        /// Her signals that she is typing, or no longer.
+        typed: Mutex<Vec<String>>,
     }
 
     impl FakeChat {
@@ -459,7 +461,7 @@ mod tests {
         /// typing that is not shown, as the server pings a quiet stream, so
         /// that the stream ends once the screen is gone.
         fn listen(&self, on_event: &mut dyn FnMut(Event) -> bool) -> Result<(), ChatFailure> {
-            let quiet = || Event::Typing { conversation: "a1".into(), typer: "u2".into(), active: false };
+            let quiet = || Event::Typing { conversation: "z9".into(), typer: "u2".into(), active: false, parent: None };
             let mut next = Event::Resync;
             while on_event(next) {
                 let told = self.events.lock().unwrap().pop_front();
@@ -599,6 +601,11 @@ mod tests {
         }
 
         /// Two: support, and compta, which fails to be joined.
+        fn typing(&self, conversation: &str, active: bool) -> Result<(), ChatFailure> {
+            self.typed.lock().unwrap().push(format!("{conversation} {active}"));
+            Ok(())
+        }
+
         fn public_channels(&self) -> Result<Vec<PublicChannel>, ChatFailure> {
             let channel = |id: &str, name: &str, description: &str| PublicChannel {
                 id: id.into(),
@@ -1909,5 +1916,44 @@ mod tests {
         assert_eq!(app.attr(r#"[data-field="server"]"#, "value").unwrap().as_deref(), Some(OTHER));
         assert_eq!(app.text(".sign-in-error").unwrap(), "Votre session a pris fin. Reconnectez-vous.");
         assert!(app.exists(r#"[data-action="back"]"#), "the other server is still there");
+    }
+
+    #[test]
+    fn shows_who_is_typing_in_the_conversation_open() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        let typing = |typer: &str, active: bool, parent: Option<&str>| Event::Typing {
+            conversation: "a1".into(),
+            typer: typer.into(),
+            active,
+            parent: parent.map(Into::into),
+        };
+        fake.chat.tell(typing("u2", true, None));
+        assert!(app.wait_until(|app| app.text(".typing").unwrap() == "Hugo Bernard est en train d’écrire…"));
+        fake.chat.tell(typing("u3", true, None));
+        assert!(
+            app.wait_until(|app| app.text(".typing").unwrap() == "Hugo Bernard, Inès Morel sont en train d’écrire…")
+        );
+        fake.chat.tell(typing("u2", false, None));
+        fake.chat.tell(typing("u3", false, None));
+        assert!(app.wait_until(|app| app.text(".typing").unwrap().is_empty()), "stopped");
+        // In a thread, or the person themselves: not shown here.
+        fake.chat.tell(typing("u2", true, Some("m11")));
+        fake.chat.tell(typing("u1", true, None));
+        fake.chat.tell(Event::Conversation { conversation: "a1".into() });
+        assert!(app.wait_until(|_| fake.chat.events.lock().unwrap().is_empty()));
+        assert!(app.text(".typing").unwrap().is_empty());
+    }
+
+    #[test]
+    fn tells_while_the_person_types_until_they_send() {
+        let fake = Arc::new(Fake { kept: true, ..Fake::default() });
+        let mut app = in_channel(&fake);
+        app.type_into(FIELD, "Je reg").unwrap();
+        app.type_text("arde");
+        let typed = || fake.chat.typed.lock().unwrap().clone();
+        assert!(app.wait_until(|_| typed() == ["a1 true"]), "once, not at every key");
+        app.press_enter();
+        assert!(app.wait_until(|_| typed() == ["a1 true", "a1 false"]), "no longer once sent");
     }
 }
