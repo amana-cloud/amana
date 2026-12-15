@@ -23,6 +23,7 @@ import {
   activeAccount,
   cancelNewAccount,
   currentAccount,
+  describeServer,
   loadAccounts,
   prepareNewAccount,
   remember,
@@ -35,7 +36,7 @@ import {
 import { forgetSession, restoreSession, type Session } from './src/shared/auth';
 import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, setInstance } from './src/shared/instance';
-import { type Module, readModules } from './src/shared/modules';
+import { describeInstance, type Module, readModules } from './src/shared/modules';
 import { PasswordLogin } from './src/shared/PasswordLogin';
 import { applyScheme, c, currentScheme, schemeOf, type ThemeChoice } from './src/shared/theme';
 import { Action, errorText, Icon, type IconName, s, Wordmark } from './src/shared/ui';
@@ -250,16 +251,23 @@ export default function App() {
       },
     );
   }
-  /** The account signed in is kept under its address and name, for the switcher. */
+  /**
+   * The account signed in is kept under its address and name, for the switcher, with what its
+   * server is called.
+   */
   async function name(open: Session) {
     const id = currentAccount();
+    const described = await describeInstance();
     try {
-      const account = await connectAccount(open, (await readModules()).includes('mail'));
+      const account = await connectAccount(open, described.modules.includes('mail'));
       const profile = await account.profile().catch(() => null);
       const shown = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ');
       await remember(id, instance(), account.email, shown);
     } catch {
       // Named next time: the account works all the same.
+    }
+    if (described.read && currentAccount() === id) {
+      await describeServer(described.name, described.logoUrl).catch(() => undefined);
     }
     setList(savedAccounts());
   }

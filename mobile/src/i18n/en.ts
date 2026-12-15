@@ -7,6 +7,7 @@ export const en: Messages = {
   loginTitle: 'Amana Mail',
   loginIntro: 'Sign in with your organization account.',
   signInWithBrowser: 'Sign in with the browser',
+  signInWithPassword: 'Sign in with a password',
   continueInBrowser: 'Continue in the browser',
   username: 'Username',
   password: 'Password',
