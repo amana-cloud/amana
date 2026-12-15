@@ -1,5 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Image, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  AppState,
+  Dimensions,
+  Easing,
+  Image,
+  PanResponder,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  type StyleProp,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { t } from '../i18n';
 import type { Session } from '../shared/auth';
 import { instance as current, type Instance } from '../shared/instance';
@@ -38,11 +52,14 @@ export function TimuScreen({
   instance = current(),
   title = t.timuTab,
   onWaiting,
+  onDeep,
 }: {
   session: Session;
   instance?: Instance | null;
   title?: string;
   onWaiting?: (waiting: Waiting) => void;
+  /** Hears whether a conversation (or the status) is open, over the list: the column then steps aside. */
+  onDeep?: (deep: boolean) => void;
 }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: one instance for the screen's life.
   const load = useCallback(() => connectTimu(session, instance), [session]);
@@ -61,7 +78,7 @@ export function TimuScreen({
   }
   return (
     <CustomEmojiFeed source={source.value}>
-      <Chat source={source.value} title={title} onWaiting={onWaiting} />
+      <Chat source={source.value} title={title} onWaiting={onWaiting} onDeep={onDeep} />
     </CustomEmojiFeed>
   );
 }
@@ -76,16 +93,21 @@ function Chat({
   source,
   title,
   onWaiting,
+  onDeep,
 }: {
   source: TimuSource;
   title: string;
   onWaiting?: (waiting: Waiting) => void;
+  onDeep?: (deep: boolean) => void;
 }) {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [unread, setUnread] = useState<Unread[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Conversation | null>(null);
+  // The open conversation swiped aside to the right, as Discord's: the list and the column of
+  // servers show, and a swipe to the left brings it back.
+  const [aside, setAside] = useState(false);
   /** Bumped for a conversation when its messages changed: the one open reads them again. */
   const [changed, setChanged] = useState<Record<string, number>>({});
   const [typing, setTyping] = useState<Typing>({});
@@ -237,6 +259,11 @@ function Chat({
   // messages (a muted one only for a mention).
   const told = useRef(onWaiting);
   told.current = onWaiting;
+  const deep = useRef(onDeep);
+  deep.current = onDeep;
+  useEffect(() => {
+    deep.current?.((!!open && !aside) || statusOpen);
+  }, [open, aside, statusOpen]);
   useEffect(() => {
     const muted = new Set((conversations ?? []).filter((r) => r.muted).map((r) => r.id));
     told.current?.({
@@ -312,9 +339,9 @@ function Chat({
   if (open && !shown) {
     setOpen(null);
   }
-  if (open && shown) {
+  if (open && shown && !aside) {
     return (
-      <>
+      <Swipe style={{ flex: 1 }} onRight={() => setAside(true)}>
         {overlays}
         <ConversationView
           source={source}
@@ -336,12 +363,12 @@ function Chat({
           call={(video, existing) => call(open, video, existing)}
           inCall={calling?.conversation.id === open.id}
         />
-      </>
+      </Swipe>
     );
   }
 
   return (
-    <View style={styles.screen}>
+    <Swipe style={styles.screen} onLeft={open && shown ? () => setAside(false) : undefined}>
       {overlays}
       {/* Timu's own mark, as on the web and the sign-in page: a landscape at sunrise. */}
       <View style={styles.cover}>
@@ -395,7 +422,10 @@ function Chat({
                       // A muted conversation counts only what names the person.
                       unread={row.muted && !unreadOf(row.id)?.mentions ? undefined : unreadOf(row.id)}
                       typing={Object.keys(typing[row.id] ?? {}).map((id) => source.personOf(id).name)}
-                      onPress={() => setOpen(row)}
+                      onPress={() => {
+                        setOpen(row);
+                        setAside(false);
+                      }}
                     />
                   ))}
                 </View>
@@ -403,7 +433,61 @@ function Chat({
           )}
         </ScrollView>
       )}
-    </View>
+    </Swipe>
+  );
+}
+
+/** How far a swipe goes before it turns the page, in points. */
+const SWIPE_TURNS = 80;
+
+/**
+ * A page that follows a finger swiping across it, as Discord's: to the right (`onRight`) or to the
+ * left (`onLeft`), past a little way, it slides out and the other page shows; short of it, it slides
+ * back. Vertical moves stay the lists' own.
+ */
+function Swipe({
+  style,
+  onRight,
+  onLeft,
+  children,
+}: {
+  style?: StyleProp<ViewStyle>;
+  onRight?: () => void;
+  onLeft?: () => void;
+  children: ReactNode;
+}) {
+  const x = useRef(new Animated.Value(0)).current;
+  // Eased, with no bounce: back in place, or out of the screen.
+  const slide = (to: number) =>
+    Animated.timing(x, { toValue: to, duration: 160, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+  const ways = useRef({ onRight, onLeft });
+  ways.current = { onRight, onLeft };
+  const along = (dx: number) => (dx > 0 && !!ways.current.onRight) || (dx < 0 && !!ways.current.onLeft);
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 16 && Math.abs(g.dx) > 2 * Math.abs(g.dy) && along(g.dx),
+      onMoveShouldSetPanResponderCapture: (_, g) =>
+        Math.abs(g.dx) > 16 && Math.abs(g.dx) > 2 * Math.abs(g.dy) && along(g.dx),
+      onPanResponderMove: (_, g) => x.setValue(along(g.dx) ? g.dx : 0),
+      onPanResponderRelease: (_, g) => {
+        if (Math.abs(g.dx) <= SWIPE_TURNS || !along(g.dx)) {
+          slide(0).start();
+          return;
+        }
+        // Turned: the page goes on out of the screen, then the other one shows.
+        const then = g.dx > 0 ? ways.current.onRight : ways.current.onLeft;
+        slide(Math.sign(g.dx) * Dimensions.get('window').width).start(() => {
+          then?.();
+          x.setValue(0);
+        });
+      },
+      onPanResponderTerminate: () => slide(0).start(),
+    }),
+  ).current;
+  return (
+    <Animated.View style={[style, { transform: [{ translateX: x }] }]} {...pan.panHandlers}>
+      {children}
+    </Animated.View>
   );
 }
 

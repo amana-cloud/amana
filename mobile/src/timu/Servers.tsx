@@ -40,6 +40,8 @@ export function TimuServers({ session }: { session: Session }) {
   ];
   const [shown, setShown] = useState(current?.id ?? 'main');
   const [waiting, setWaiting] = useState<Record<string, Waiting>>({});
+  // The servers with a conversation open: the column steps aside for it, as Discord's.
+  const [deep, setDeep] = useState<Record<string, boolean>>({});
   const idOf = (a: SavedAccount | null) => a?.id ?? 'main';
   const visible = servers.some((s) => idOf(s.account) === shown) ? shown : idOf(servers[0]?.account ?? current);
   const several = servers.length > 1;
@@ -47,7 +49,7 @@ export function TimuServers({ session }: { session: Session }) {
     <View style={{ flex: 1, flexDirection: 'row' }}>
       <ScrollView
         accessibilityRole="tablist"
-        style={styles.rail}
+        style={[styles.rail, deep[visible] && { display: 'none' }]}
         contentContainerStyle={{ alignItems: 'center', gap: 10, paddingVertical: 12 }}
       >
         {servers.map(({ account }) => {
@@ -82,6 +84,7 @@ export function TimuServers({ session }: { session: Session }) {
                 session={open}
                 instance={account?.instance ?? null}
                 title={several && account ? serverOf(account) || t.timuTab : t.timuTab}
+                onDeep={(d) => setDeep((all) => (all[id] === d ? all : { ...all, [id]: d }))}
                 onWaiting={(w) =>
                   setWaiting((all) =>
                     all[id]?.count === w.count && all[id]?.unread === w.unread ? all : { ...all, [id]: w },
@@ -113,13 +116,16 @@ function Server({
 }) {
   const [broken, setBroken] = useState(false);
   const name = (account && serverOf(account)) || t.timuTab;
-  const initials = name
-    .split(/[\s.:-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
+  // Its words' first letters, as Discord's; an address of digits alone shows its first one.
+  const words = name.split(/[\s.:-]+/).filter((w) => /\p{L}/u.test(w));
+  const initials = (
+    words.length
+      ? words
+          .slice(0, 2)
+          .map((w) => w[0])
+          .join('')
+      : name[0]
+  ).toUpperCase();
   const said = [
     name,
     waiting?.count ? plural(waiting.count, t.mentionsCount) : waiting?.unread ? t.accountUnread : '',

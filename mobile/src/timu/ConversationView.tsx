@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   Animated,
   BackHandler,
+  Easing,
   FlatList,
   PanResponder,
   Platform,
@@ -679,7 +680,7 @@ function MessageRow({
   nameOf: (id: string) => string;
   /** Of a message that could not be sent: tries again. */
   retry?: () => void;
-  /** Answers it: swiped to the right, or asked by a screen reader. */
+  /** Answers it: swiped to the left, or asked by a screen reader. */
   reply?: () => void;
   /** Its actions (reactions, and for its author or a channel's administrator edit and delete), on a long press. */
   act?: () => void;
@@ -788,41 +789,47 @@ const SWIPE_REPLY = 56;
 const SWIPE_MAX = 84;
 
 /**
- * A message pulled to the right, as in WhatsApp: an arrow shows under it, and past a point, let go,
- * it springs back and its answer starts. Screen readers have the same as an action.
+ * A message pulled to the left, as in Discord, the right being the way back to the list: an arrow
+ * shows beside it, and past a point, let go, it springs back and its answer starts. Screen readers
+ * have the same as an action.
  */
 function SwipeToReply({ reply, children }: { reply?: () => void; children: ReactNode }) {
   const x = useRef(new Animated.Value(0)).current;
   const answer = useRef(reply);
   answer.current = reply;
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) => !!answer.current && g.dx > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, g) => {
-          // In a browser, the drag would select the text it passes over.
-          if (Platform.OS === 'web') {
-            window.getSelection?.()?.removeAllRanges();
+  const responder = useMemo(() => {
+    // Back in place, eased, with no bounce.
+    const back = () =>
+      Animated.timing(x, {
+        toValue: 0,
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: Platform.OS !== 'web',
+      }).start();
+    return PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => !!answer.current && g.dx < -12 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, g) => {
+        // In a browser, the drag would select the text it passes over.
+        if (Platform.OS === 'web') {
+          window.getSelection?.()?.removeAllRanges();
+        }
+        x.setValue(Math.min(0, Math.max(g.dx, -SWIPE_MAX)));
+      },
+      onPanResponderRelease: (_, g) => {
+        if (g.dx <= -SWIPE_REPLY) {
+          try {
+            Vibration.vibrate(12);
+          } catch {
+            // No vibrator: the answer starts all the same.
           }
-          x.setValue(Math.max(0, Math.min(g.dx, SWIPE_MAX)));
-        },
-        onPanResponderRelease: (_, g) => {
-          if (g.dx >= SWIPE_REPLY) {
-            try {
-              Vibration.vibrate(12);
-            } catch {
-              // No vibrator: the answer starts all the same.
-            }
-            answer.current?.();
-          }
-          Animated.spring(x, { toValue: 0, useNativeDriver: Platform.OS !== 'web', bounciness: 6 }).start();
-        },
-        onPanResponderTerminate: () =>
-          Animated.spring(x, { toValue: 0, useNativeDriver: Platform.OS !== 'web' }).start(),
-      }),
-    [x],
-  );
+          answer.current?.();
+        }
+        back();
+      },
+      onPanResponderTerminate: back,
+    });
+  }, [x]);
   return (
     <View
       accessibilityActions={reply ? [{ name: 'reply', label: t.reply }] : undefined}
@@ -833,9 +840,9 @@ function SwipeToReply({ reply, children }: { reply?: () => void; children: React
         style={[
           styles.swipeIcon,
           {
-            opacity: x.interpolate({ inputRange: [0, SWIPE_REPLY], outputRange: [0, 1], extrapolate: 'clamp' }),
+            opacity: x.interpolate({ inputRange: [-SWIPE_REPLY, 0], outputRange: [1, 0], extrapolate: 'clamp' }),
             transform: [
-              { scale: x.interpolate({ inputRange: [0, SWIPE_REPLY], outputRange: [0.5, 1], extrapolate: 'clamp' }) },
+              { scale: x.interpolate({ inputRange: [-SWIPE_REPLY, 0], outputRange: [1, 0.5], extrapolate: 'clamp' }) },
             ],
           },
         ]}
@@ -853,7 +860,7 @@ const styles = themed(() => ({
   screen: { flex: 1, backgroundColor: c.card },
   swipeIcon: {
     position: 'absolute',
-    left: 14,
+    right: 14,
     top: '50%',
     marginTop: -16,
     width: 32,
