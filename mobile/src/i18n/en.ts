@@ -204,6 +204,7 @@ export const en: Messages = {
   answerFor: 'Answer for:',
   thisOccurrence: 'This occurrence',
   wholeSeries: 'The whole series',
+  answerNotSent: 'The answer could not be sent.',
   answerSent: 'Answer sent.',
   organizer: 'organizer',
   you: 'you',

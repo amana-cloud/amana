@@ -7,6 +7,7 @@ import { instantOf, shownZone } from './zone';
 
 const CORE = 'urn:ietf:params:jmap:core';
 const CALENDARS = 'urn:ietf:params:jmap:calendars';
+const CALENDARS_PARSE = 'urn:ietf:params:jmap:calendars:parse';
 
 /** An answer to an invitation, for one occurrence of a repeating event or for all of it. */
 export type Scope = 'occurrence' | 'series';
@@ -48,11 +49,11 @@ export async function connectCalendar(session: Session) {
     .filter(([, a]) => CALENDARS in a.accountCapabilities)
     .map(([id, a]) => ({ id, name: a.name, own: id === own }));
 
-  async function jmap(calls: [string, Record<string, unknown>][]) {
+  async function jmap(calls: [string, Record<string, unknown>][], using = [CORE, CALENDARS]) {
     const { methodResponses } = await (
       await send('/jmap/', {
         method: 'POST',
-        body: JSON.stringify({ using: [CORE, CALENDARS], methodCalls: calls.map(([n, a], i) => [n, a, String(i)]) }),
+        body: JSON.stringify({ using, methodCalls: calls.map(([n, a], i) => [n, a, String(i)]) }),
       })
     ).json();
     return calls.map(([name], i) => {
@@ -172,6 +173,45 @@ export async function connectCalendar(session: Session) {
     await write('POST', `${path(event)}/answer`, { status, ...one(event, scope) });
   }
 
+  /**
+   * The event a message's calendar part (`blobId`) invites the person to, as their calendar keeps
+   * it (the mail server puts invitations there): null when it is not there, or the part is none.
+   */
+  async function invitation(blobId: string): Promise<{ event: CalendarEvent; scope: Scope } | null> {
+    if (!own) {
+      return null;
+    }
+    const [parsed] = await jmap(
+      [['CalendarEvent/parse', { accountId: own, blobIds: [blobId] }]],
+      [CORE, CALENDARS, CALENDARS_PARSE],
+    );
+    const invited = ((parsed?.parsed as Record<string, { uid?: string; start?: string; recurrenceId?: string }[]>)?.[
+      blobId
+    ] ?? [])[0];
+    if (!invited?.uid || !invited.start) {
+      return null;
+    }
+    const [, got] = await jmap([
+      ['CalendarEvent/query', { accountId: own, filter: { uid: invited.uid } }],
+      [
+        'CalendarEvent/get',
+        { accountId: own, '#ids': { resultOf: '0', name: 'CalendarEvent/query', path: '/ids' }, properties: ['id'] },
+      ],
+    ]);
+    const id = ((got?.list ?? []) as { id: string }[])[0]?.id;
+    if (!id) {
+      return null;
+    }
+    // Its occurrence in the days around the time the message says, as the calendar shows it.
+    const day = new Date(`${(invited.recurrenceId ?? invited.start).slice(0, 10)}T00:00:00Z`);
+    const around = (days: number) => new Date(day.getTime() + days * 864e5).toISOString().slice(0, 10);
+    const found = (await occurrences(around(-2), around(3))).filter((e) => e.accountId === own && e.id === id);
+    const wanted = invited.recurrenceId?.slice(0, 16);
+    const event = found.find((e) => !wanted || e.occurrence?.slice(0, 16) === wanted) ?? found[0];
+    // A message about one occurrence is answered for it alone; one about the series, for all of it.
+    return event ? { event, scope: wanted ? 'occurrence' : 'series' } : null;
+  }
+
   /** Calls `onChange` whenever a calendar changes on the server. Returns how to stop listening. */
   function watch(onChange: () => void) {
     const target = new URL(raw.eventSourceUrl, 'https://mail.invalid');
@@ -204,6 +244,7 @@ export async function connectCalendar(session: Session) {
     update,
     remove,
     respond,
+    invitation,
     watch,
     hasCalendars: accounts.length > 0,
   };

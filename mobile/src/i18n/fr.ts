@@ -225,6 +225,7 @@ export const fr = {
   answerFor: 'Répondre pour :',
   thisOccurrence: 'Cette occurrence',
   wholeSeries: 'Toute la série',
+  answerNotSent: 'La réponse n’a pas pu être envoyée.',
   answerSent: 'Réponse envoyée.',
   organizer: 'organise',
   you: 'vous',
