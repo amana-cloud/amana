@@ -195,7 +195,17 @@ impl Sessions {
         }
         // Any program of the device can start such a sign-in: it gets nothing until the person
         // allows it.
-        let username = claims.username.unwrap_or(claims.subject);
+        // The ID token may leave the profile to the userinfo endpoint (issuerd's does): the page
+        // names the person all the same, by their identifier at worst.
+        let username = match claims.username {
+            Some(username) => username,
+            None => {
+                let (provider, access, subject) =
+                    (self.provider.clone(), grant.tokens.access.clone(), claims.subject.clone());
+                let asked = blocking(move || provider.username(&access, &subject)).await;
+                asked.ok().flatten().unwrap_or(claims.subject)
+            }
+        };
         let app = client.redirect.clone();
         let id = random_secret();
         let sealed = self.sealer.seal(CONSENT, &serde_json::to_vec(&Consent { client, grant }).expect("JSON"));

@@ -56,7 +56,7 @@ pub fn fake_provider(expires_in: u64) -> (String, Arc<Mutex<Provided>>) {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut reader = BufReader::new(stream.unwrap());
-            let (mut line, mut length) = (String::new(), 0);
+            let (mut line, mut length, mut bearer) = (String::new(), 0, String::new());
             reader.read_line(&mut line).unwrap();
             let path = line.split_whitespace().nth(1).unwrap_or_default().to_owned();
             loop {
@@ -68,11 +68,15 @@ pub fn fake_provider(expires_in: u64) -> (String, Arc<Mutex<Provided>>) {
                 if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
+                if let Some(value) = line.strip_prefix("authorization: Bearer ") {
+                    bearer = value.trim().to_owned();
+                }
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
             let form: HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
-            let (status, answer) = answer(&state, &path, &form, expires_in);
+            let (status, answer) =
+                if path.ends_with("/userinfo") { userinfo(&bearer) } else { answer(&state, &path, &form, expires_in) };
             let mut stream = reader.into_inner();
             let _ = write!(
                 stream,
@@ -132,8 +136,9 @@ fn answer(
     if form["grant_type"] == "authorization_code" {
         state.redeemed += 1;
         state.latest_refresh = "refresh-0".into();
+        // The profile left to the userinfo endpoint, as issuerd does once an access token is given.
         let id_token = SIGNER.token(&json!({
-            "iss": ISSUER, "aud": "amana", "sub": "u1", "typ": "ID", "preferred_username": "camille",
+            "iss": ISSUER, "aud": "amana", "sub": "u1", "typ": "ID",
             "exp": *NOW as u64 + 300, "iat": *NOW as u64, "nonce": form["code"],
         }));
         let tokens = json!({
@@ -165,6 +170,14 @@ fn answer(
     std::thread::sleep(Duration::from_millis(200));
     let tokens = json!({ "access_token": access_token(n), "refresh_token": format!("refresh-{n}"), "expires_in": 300 });
     ("200 OK", tokens.to_string())
+}
+
+/// The userinfo endpoint: who holds a token of this provider.
+fn userinfo(bearer: &str) -> (&'static str, String) {
+    if bearer.is_empty() {
+        return ("401 Unauthorized", json!({ "error": "invalid_token" }).to_string());
+    }
+    ("200 OK", json!({ "sub": "u1", "preferred_username": "camille" }).to_string())
 }
 
 /// An access token of the fake provider, numbered by renewal: 0 when signing in.

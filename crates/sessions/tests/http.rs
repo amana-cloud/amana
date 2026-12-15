@@ -186,6 +186,23 @@ async fn the_desktop_app_signs_in_once_the_person_allows_it() {
 
 #[tokio::test]
 #[ignore = "requires AMANA_TEST_DATABASE_URL"]
+async fn the_mobile_app_signs_in_through_its_scheme_once_the_person_allows_it() {
+    let app = app().await;
+    let redirect = "test.amana.mobile:/auth";
+    let back = start(&app, redirect).await;
+    let page = text(get_(&app, &back, &[("accept-language", "en")]).await).await;
+    // Named as the provider's userinfo endpoint says, its ID token leaving the profile out.
+    assert!(page.contains("<strong>camille</strong>") && page.contains("on this device"), "{page}");
+    assert!(page.contains("<code>test.amana.mobile:/auth</code>"));
+    let allow = format!("consent={}&answer=allow", consent_of(&page));
+    let code = code_in(&send(&app, "POST", "/api/auth/consent", &[], &allow).await, redirect);
+    let bearer = session_token(&app, &code, redirect).await;
+    let who = get_(&app, "/api/auth/session", &[("authorization", &bearer)]).await;
+    assert_eq!(who.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires AMANA_TEST_DATABASE_URL"]
 async fn a_sign_in_goes_nowhere_but_amana_or_a_loopback_port() {
     let app = app().await;
     let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
