@@ -17,8 +17,8 @@ use ruma::events::secret_storage::key::SecretStorageKeyEventContent;
 use ruma::events::secret_storage::secret::AesHmacSha2EncryptedData as Stored;
 use serde_json::{Value, json};
 
-use super::device::Device;
-use super::http::Error;
+use crate::device::Device;
+use crate::http::Error;
 
 /// The secrets the account keeps under its recovery key, by the name Matrix gives them.
 const SECRETS: [&str; 3] = ["m.cross_signing.master", "m.cross_signing.self_signing", "m.cross_signing.user_signing"];
@@ -413,11 +413,9 @@ mod tests {
 #[cfg(test)]
 mod stack {
     use super::{Refusal, State, create, new_key, recover, reset, state};
-    use crate::core::auth;
-    use crate::core::device::{Device, Enrolled, Place};
-    use crate::core::http::Server;
-    use crate::core::instance::Instance;
-    use crate::core::session::memory::Memory;
+    use crate::device::{Device, Enrolled, Place};
+    use crate::http::Server;
+    use crate::secrets::Memory;
 
     fn device(server: &Server, config: &std::path::Path, origin: &str, token: &str, which: &str) -> Device {
         let place = Place::new(config.join(which), origin, "camille");
@@ -430,11 +428,11 @@ mod stack {
     #[test]
     #[ignore = "needs the development stack"]
     fn a_device_makes_a_new_identity_with_the_password_and_another_takes_it_up_with_the_recovery_key() {
-        let instance = Instance::discover("http://127.0.0.1:8590").unwrap();
-        let token = auth::sign_in_with_password(&instance, "camille", "amana-dev").expect("camille signs in");
-        let server = Server::new(&instance.origin);
+        let origin = &crate::testing::stack();
+        let token = crate::testing::sign_in("camille");
+        let server = Server::new(origin);
         let config = std::env::temp_dir().join(format!("amana-identity-{}", std::process::id()));
-        let first = device(&server, &config, &instance.origin, &token, "first");
+        let first = device(&server, &config, origin, &token, "first");
 
         // An identity first, whatever the account had: a reset with the password.
         reset(&first, &token, &new_key(), "amana-dev").unwrap();
@@ -447,7 +445,7 @@ mod stack {
         assert_eq!(made, State { published: true, ours: true, signed: true, stored: true, started: false });
 
         // Another device of the account: not part of it yet, and cannot make another over it.
-        let second = device(&server, &config, &instance.origin, &token, "second");
+        let second = device(&server, &config, origin, &token, "second");
         let seen = state(&second, &token).unwrap();
         assert!(seen.published && seen.stored && !seen.ours && !seen.signed);
         assert_eq!(create(&second, &token, &new_key()).err(), Some(Refusal::Elsewhere));

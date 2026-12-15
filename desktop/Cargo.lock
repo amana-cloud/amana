@@ -164,9 +164,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "amana-client-crypto"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "getrandom 0.4.4",
+ "log",
+ "matrix-sdk-common",
+ "matrix-sdk-crypto",
+ "matrix-sdk-sqlite",
+ "ruma",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "amana-desktop"
 version = "0.1.0"
 dependencies = [
+ "amana-client-crypto",
  "anyhow",
  "anyrender",
  "anyrender_vello_cpu",

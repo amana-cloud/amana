@@ -1,0 +1,31 @@
+# What Amana's native clients share of end-to-end encryption: the device of an account, its
+# identity, and Timu's encrypted conversations, over Amana's API. The desktop client builds it in;
+# the mobile app reaches it through bindings of its own.
+[package]
+name = "amana-client-crypto"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Kept out of the services' workspace, as the desktop client is: none of the services need it, and
+# its crypto dependencies are heavy.
+[workspace]
+
+[dependencies]
+base64 = "0.23"
+getrandom = "0.4"
+log = "0.4"
+# End-to-end encryption, as the web client has it in WebAssembly: the device and its keys (Olm,
+# Megolm, cross-signing), kept in SQLite in the app's folder, built in: no system SQLite to
+# install. The crate is asynchronous: it runs on a runtime of its own, on the device's thread.
+matrix-sdk-common = "0.20"
+matrix-sdk-crypto = "0.20"
+matrix-sdk-sqlite = { version = "0.20", default-features = false, features = ["crypto-store", "bundled"] }
+# Matrix's types, as the crypto SDK asks for them and answers with.
+ruma = { version = "0.18", features = ["client-api-c"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+ureq = { version = "3", features = ["json"] }

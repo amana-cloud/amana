@@ -22,8 +22,8 @@ use ruma::{OwnedRoomId, OwnedUserId};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::device::Device;
-use super::http::{Error, Result};
+use crate::device::Device;
+use crate::http::{Error, Result};
 
 /// How someone reads what is encrypted for them, and why not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -416,12 +416,10 @@ mod stack {
     use serde_json::json;
 
     use super::{Opened, Readiness, Sealed, SealedMessage, open, readiness, seal};
-    use crate::core::auth;
-    use crate::core::device::{Device, Enrolled, Place};
-    use crate::core::http::Server;
-    use crate::core::identity::{new_key, reset};
-    use crate::core::instance::Instance;
-    use crate::core::session::memory::Memory;
+    use crate::device::{Device, Enrolled, Place};
+    use crate::http::Server;
+    use crate::identity::{new_key, reset};
+    use crate::secrets::Memory;
 
     fn verified(server: &Server, config: &std::path::Path, origin: &str, token: &str, who: &str) -> Device {
         let place = Place::new(config.join(who), origin, who);
@@ -437,10 +435,10 @@ mod stack {
     #[test]
     #[ignore = "needs the development stack"]
     fn a_message_encrypted_by_one_computer_is_read_by_a_colleague_s_verified_one_alone() {
-        let instance = Instance::discover("http://127.0.0.1:8590").unwrap();
-        let server = Server::new(&instance.origin);
-        let camille_token = auth::sign_in_with_password(&instance, "camille", "amana-dev").expect("camille signs in");
-        let hugo_token = auth::sign_in_with_password(&instance, "hugo", "amana-dev").expect("hugo signs in");
+        let origin = &crate::testing::stack();
+        let server = Server::new(origin);
+        let camille_token = crate::testing::sign_in("camille");
+        let hugo_token = crate::testing::sign_in("hugo");
         // The subjects, as sync gives them to Timu.
         let subject = |token: &str| {
             let me: serde_json::Value = server.get("/api/me", Some(token)).unwrap();
@@ -448,10 +446,10 @@ mod stack {
         };
         let (camille, hugo) = (subject(&camille_token), subject(&hugo_token));
         let config = std::env::temp_dir().join(format!("amana-sealing-{}", std::process::id()));
-        let camille_device = verified(&server, &config, &instance.origin, &camille_token, "camille");
-        let hugo_device = verified(&server, &config, &instance.origin, &hugo_token, "hugo");
+        let camille_device = verified(&server, &config, origin, &camille_token, "camille");
+        let hugo_device = verified(&server, &config, origin, &hugo_token, "hugo");
         // Another computer of Hugo's, which his identity did not sign.
-        let place = Place::new(config.join("hugo-elsewhere"), &instance.origin, "hugo");
+        let place = Place::new(config.join("hugo-elsewhere"), origin, "hugo");
         let Enrolled::Device(unsigned) =
             Device::enroll(server.clone(), place, &Memory::default(), &hugo_token, "hugo elsewhere", true).unwrap()
         else {

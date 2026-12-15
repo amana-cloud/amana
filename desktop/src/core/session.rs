@@ -6,22 +6,8 @@ use super::auth;
 use super::http::{Error, Result};
 use super::instance::Instance;
 
-/// Where the session token is kept, by server.
-pub trait Secrets: Send + Sync {
-    fn get(&self, origin: &str) -> Option<String>;
-    fn set(&self, origin: &str, secret: &str);
-    fn forget(&self, origin: &str);
-    /// What is kept under `key`, none when nothing is, or why the store could not be read: what
-    /// would be lost for nothing kept is not given up for a store that is locked.
-    fn read(&self, key: &str) -> std::result::Result<Option<String>, String> {
-        Ok(self.get(key))
-    }
-    /// Keeps `value` under `key`, or says why it could not.
-    fn write(&self, key: &str, value: &str) -> std::result::Result<(), String> {
-        self.set(key, value);
-        Ok(())
-    }
-}
+/// Where the session token is kept, by server: the store the device's secrets share.
+pub use amana_client_crypto::secrets::Secrets;
 
 /// The system's store: Keychain, Credential Manager or Secret Service.
 pub struct Keyring;
@@ -160,26 +146,7 @@ impl Session {
 
 #[cfg(test)]
 pub(crate) mod memory {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex};
-
-    use super::Secrets;
-
-    /// Secrets kept in memory, shared with the test that made them.
-    #[derive(Clone, Default)]
-    pub struct Memory(pub Arc<Mutex<HashMap<String, String>>>);
-
-    impl Secrets for Memory {
-        fn get(&self, origin: &str) -> Option<String> {
-            self.0.lock().unwrap().get(origin).cloned()
-        }
-        fn set(&self, origin: &str, secret: &str) {
-            self.0.lock().unwrap().insert(origin.into(), secret.into());
-        }
-        fn forget(&self, origin: &str) {
-            self.0.lock().unwrap().remove(origin);
-        }
-    }
+    pub use amana_client_crypto::secrets::Memory;
 }
 
 #[cfg(test)]

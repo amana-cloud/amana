@@ -12,6 +12,8 @@ publish = false
 [workspace]
 
 [dependencies]
+# The device, the account's identity and Timu's encrypted conversations, shared with the mobile app.
+amana-client-crypto = { path = "../crates/client-crypto" }
 anyhow = "1"
 base64 = "0.23"
 # Dioxus and Blitz are pinned: Dioxus Native requires these exact versions,

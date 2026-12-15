@@ -13,8 +13,9 @@ paths = {
     "client": ("client/*",),
     "mobile": ("mobile/*",),
     # The desktop client is a crate of its own, outside the services' workspace,
-    # styled with the web client's token files.
-    "desktop": ("desktop/*", "client/src/styles/*", "rustfmt.toml"),
+    # styled with the web client's token files, encrypting with the crate it shares
+    # with the mobile app.
+    "desktop": ("desktop/*", "client/src/styles/*", "rustfmt.toml", "crates/client-crypto/*"),
     "stack": (
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
         "config/issuerd/*", "config/postgres/*", "config/stalwart/*", "config/livekit/*",
@@ -26,6 +27,8 @@ paths = {
     "model": ("timu/migrations/*", "timu/tests/*.sql"),
 }
 workflow = {".github/workflows/ci.yml", ".github/scripts/ci-changes.py"}
+# Paths a pattern above takes in, but a job does not use: the native clients' crate is no service's.
+unused = {"sync": ("crates/client-crypto/*",), "stack": ("crates/client-crypto/*",)}
 
 
 def selected_jobs(files):
@@ -36,7 +39,9 @@ def selected_jobs(files):
         if path.endswith(".md"):
             continue
         for job, patterns in paths.items():
-            if any(fnmatchcase(path, pattern) for pattern in patterns):
+            if any(fnmatchcase(path, pattern) for pattern in patterns) and not any(
+                fnmatchcase(path, pattern) for pattern in unused.get(job, ())
+            ):
                 jobs.add(job)
     return jobs
 
