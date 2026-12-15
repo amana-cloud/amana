@@ -1,8 +1,9 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { t } from '../i18n';
+import { plural, t } from '../i18n';
 import type { SavedAccount } from './accounts';
 import { instanceHost } from './instance';
+import { peek, type Waiting } from './peek';
 import { servingHost } from './relay';
 import { c, themed } from './theme';
 import { Avatar, Icon } from './ui';
@@ -105,6 +106,18 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
   const { current, list } = accounts;
   const others = list.filter((a) => a.id !== current?.id);
   const several = onSeveralServers(list);
+  // What waits on the other accounts, read with their kept sessions each time the sheet opens.
+  const [waiting, setWaiting] = useState<Record<string, Waiting | null>>({});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the sheet opens.
+  useEffect(() => {
+    let open = true;
+    for (const a of others) {
+      void peek(a).then((w) => open && setWaiting((all) => ({ ...all, [a.id]: w })));
+    }
+    return () => {
+      open = false;
+    };
+  }, []);
   const then = (action: () => void) => () => {
     close();
     action();
@@ -145,7 +158,9 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
               <Pressable
                 key={a.id}
                 accessibilityRole="button"
-                accessibilityLabel={t.switchToAccount(a.name || a.email)}
+                accessibilityLabel={[t.switchToAccount(a.name || a.email), waitingText(waiting[a.id])]
+                  .filter(Boolean)
+                  .join(', ')}
                 onPress={then(() => accounts.switchTo(a.id))}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}
               >
@@ -158,6 +173,7 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
                     {[a.email, serverOf(a)].filter(Boolean).join(' · ')}
                   </Text>
                 </View>
+                <WaitingMark waiting={waiting[a.id]} />
               </Pressable>
             ))}
             <Pressable
@@ -185,6 +201,18 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
       </View>
     </Modal>
   );
+}
+
+/** What waits on an account, said to a screen reader. */
+const waitingText = (w: Waiting | null | undefined) =>
+  w?.count ? plural(w.count, t.unreadCount) : w?.unread ? t.accountUnread : '';
+
+/** Beside an account, as Gmail shows it: how much waits there, or a dot for unread Timu messages. */
+function WaitingMark({ waiting }: { waiting: Waiting | null | undefined }) {
+  if (waiting?.count) {
+    return <Text style={styles.count}>{waiting.count > 99 ? '99+' : waiting.count}</Text>;
+  }
+  return waiting?.unread ? <View style={styles.dot} /> : null;
 }
 
 const styles = themed(() => ({
@@ -233,6 +261,8 @@ const styles = themed(() => ({
     backgroundColor: c.accentSoft,
   },
   pressed: { backgroundColor: c.fill },
+  count: { fontSize: 13, fontWeight: '700', color: c.accentText },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.accentText, marginRight: 4 },
   badge: {
     position: 'absolute',
     right: -4,

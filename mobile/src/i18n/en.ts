@@ -415,6 +415,7 @@ export const en: Messages = {
   signOutAccount: 'Sign out of this account',
   accountsOf: (name) => `Accounts, ${name}`,
   switchToAccount: (name) => `Switch to ${name}`,
+  accountUnread: 'Unread Timu messages',
   accountsAndServers: 'Accounts and servers',
   accountInUse: 'In use',
   removeAccount: (name) => `Remove ${name} from this device`,

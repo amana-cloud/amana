@@ -1,18 +1,18 @@
 import { t } from '../i18n';
 import type { Session } from './auth';
 import { inExpoGo } from './expoGo';
-import { instance } from './instance';
+import { type Instance, instance } from './instance';
 import { metroBase, relayed, relayOrigin } from './relay';
 
 /**
- * Where Amana's backend answers: the instance of the account in use, through Metro on the web and
- * in Expo Go (relay.ts), directly in an installed app; the local development stack without one.
+ * Where Amana's backend answers: the instance of the account in use (or `chosen`), through Metro on
+ * the web and in Expo Go (relay.ts), directly in an installed app; the local development stack
+ * without one.
  */
-export function apiOrigin() {
+export function apiOrigin(chosen: Instance | null = instance()) {
   if (process.env.EXPO_PUBLIC_API_ORIGIN) {
     return process.env.EXPO_PUBLIC_API_ORIGIN;
   }
-  const chosen = instance();
   if (chosen) {
     return relayed ? relayOrigin(chosen.origin) : chosen.origin;
   }
