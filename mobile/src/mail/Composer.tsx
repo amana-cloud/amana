@@ -355,7 +355,10 @@ export function Composer({
             placeholder={t.subject}
             placeholderTextColor={c.muted}
             value={subject}
-            onChangeText={setSubject}
+            // Wrapped whole, as Gmail shows it, not scrolled to its end: one line of text all the same.
+            multiline
+            submitBehavior="blurAndSubmit"
+            onChangeText={(text) => setSubject(text.replace(/[\r\n]+/g, ' '))}
             editable={editable}
             style={[s.fieldInput, { fontWeight: '600' }, plain]}
           />

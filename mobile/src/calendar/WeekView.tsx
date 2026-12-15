@@ -168,7 +168,11 @@ export function WeekView({
                     >
                       <Tint color={color} opacity={0.24} />
                       <Text
-                        numberOfLines={days.length > 3 ? 1 : tall ? 3 : 1}
+                        // As many lines as the block holds, as Google Calendar wraps a title.
+                        numberOfLines={Math.max(
+                          1,
+                          Math.floor(((p.height / 60) * HOUR - 6) / 14) - (tall && days.length === 1 ? 1 : 0),
+                        )}
                         style={[week.blockTitle, isOff(p.event) && { textDecorationLine: 'line-through' }]}
                       >
                         {p.event.title || t.untitled}

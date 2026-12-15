@@ -117,16 +117,13 @@ function Server({
 }) {
   const [broken, setBroken] = useState(false);
   const name = (account && serverOf(account)) || t.timuTab;
-  // Its words' first letters, as Discord's; an address of digits alone shows its first one.
+  // Its words' first letters, as Discord's; an address of digits alone, a server's mark instead.
   const words = name.split(/[\s.:-]+/).filter((w) => /\p{L}/u.test(w));
-  const initials = (
-    words.length
-      ? words
-          .slice(0, 2)
-          .map((w) => w[0])
-          .join('')
-      : name[0]
-  ).toUpperCase();
+  const initials = words
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
   const said = [
     name,
     waiting?.count ? plural(waiting.count, t.mentionsCount) : waiting?.unread ? t.accountUnread : '',
@@ -149,8 +146,10 @@ function Server({
             onError={() => setBroken(true)}
             style={{ width: '100%', height: '100%' }}
           />
-        ) : (
+        ) : initials ? (
           <Text style={[styles.initials, active && { color: c.onAccent }]}>{initials}</Text>
+        ) : (
+          <Icon name="server" size={20} color={active ? c.onAccent : c.ink} />
         )}
       </Pressable>
       {!!waiting?.count && (
