@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Image, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { t } from '../i18n';
 import type { Session } from '../shared/auth';
+import { instance as current, type Instance } from '../shared/instance';
+import type { Waiting } from '../shared/peek';
 import { c, themed } from '../shared/theme';
 import { Action, Avatar, errorText, Icon, Loading, useLoad } from '../shared/ui';
 import { ConversationView } from './ConversationView';
@@ -26,8 +28,24 @@ const CALLS_EVERY = 15_000;
 /** How long a "typing" lasts without being told again, in ms. */
 const TYPING_FOR = 6000;
 
-export function TimuScreen({ session }: { session: Session }) {
-  const load = useCallback(() => connectTimu(session), [session]);
+/**
+ * Timu on one instance: the account in use's, or `instance` for another account's, open beside it.
+ * `title` heads its list (Timu's name, or the server's among several); `onWaiting` hears what waits
+ * there, for the column of servers.
+ */
+export function TimuScreen({
+  session,
+  instance = current(),
+  title = t.timuTab,
+  onWaiting,
+}: {
+  session: Session;
+  instance?: Instance | null;
+  title?: string;
+  onWaiting?: (waiting: Waiting) => void;
+}) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one instance for the screen's life.
+  const load = useCallback(() => connectTimu(session, instance), [session]);
   const source = useLoad(load);
   if (source.error) {
     return (
@@ -43,7 +61,7 @@ export function TimuScreen({ session }: { session: Session }) {
   }
   return (
     <CustomEmojiFeed source={source.value}>
-      <Chat source={source.value} />
+      <Chat source={source.value} title={title} onWaiting={onWaiting} />
     </CustomEmojiFeed>
   );
 }
@@ -54,7 +72,15 @@ const PRESENCE_EVERY = 60_000;
 /** Who is typing where: by conversation, each typer until when. */
 type Typing = Record<string, Record<string, number>>;
 
-function Chat({ source }: { source: TimuSource }) {
+function Chat({
+  source,
+  title,
+  onWaiting,
+}: {
+  source: TimuSource;
+  title: string;
+  onWaiting?: (waiting: Waiting) => void;
+}) {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [unread, setUnread] = useState<Unread[]>([]);
   const [error, setError] = useState('');
@@ -207,6 +233,17 @@ function Chat({ source }: { source: TimuSource }) {
   }, []);
 
   const unreadOf = (id: string) => unread.find((u) => u.conversation_id === id);
+  // What waits here, as the list counts it: every mention, and the conversations heard with unread
+  // messages (a muted one only for a mention).
+  const told = useRef(onWaiting);
+  told.current = onWaiting;
+  useEffect(() => {
+    const muted = new Set((conversations ?? []).filter((r) => r.muted).map((r) => r.id));
+    told.current?.({
+      count: unread.reduce((sum, u) => sum + u.mentions, 0),
+      unread: unread.some((u) => u.unread > 0 && !muted.has(u.conversation_id)),
+    });
+  }, [conversations, unread]);
   const sections = useMemo(() => {
     const list = conversations ?? [];
     const byTitle = (a: Conversation, b: Conversation) => source.titleOf(a).localeCompare(source.titleOf(b));
@@ -313,8 +350,8 @@ function Chat({ source }: { source: TimuSource }) {
           source={require('../../public/timu-sunrise.png')}
           style={{ position: 'absolute', right: -10, top: -14, width: 180, height: 180 }}
         />
-        <Text accessibilityRole="header" style={styles.title}>
-          {t.timuTab}
+        <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { marginRight: 110 }]}>
+          {title}
         </Text>
         <Pressable
           accessibilityRole="button"

@@ -40,7 +40,7 @@ import { describeInstance, type Module, readModules } from './src/shared/modules
 import { PasswordLogin } from './src/shared/PasswordLogin';
 import { applyScheme, c, currentScheme, schemeOf, type ThemeChoice } from './src/shared/theme';
 import { Action, errorText, Icon, type IconName, s, Wordmark } from './src/shared/ui';
-import { TimuScreen } from './src/timu/Timu';
+import { TimuServers } from './src/timu/Servers';
 
 /** The card the person signs in on, under the Timu sunrise. */
 function Welcome({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
@@ -133,7 +133,13 @@ function Tabs({
       { id: 'calendar', label: t.agenda, icon: 'calendar' },
       { id: 'settings', label: t.settingsTab, icon: 'settings' },
     ] satisfies { id: AppId; label: string; icon: IconName }[]
-  ).filter(({ id }) => id === 'settings' || modules.includes(id));
+  ).filter(
+    ({ id }) =>
+      id === 'settings' ||
+      modules.includes(id) ||
+      // Timu opens the device's other accounts' too, as Discord its servers.
+      (id === 'timu' && accounts.list.some((a) => a.id !== accounts.current?.id && a.modules?.includes('timu'))),
+  );
   const offered = (id: AppId) => tabs.some((tab) => tab.id === id);
   // The tab shown last, or the first the instance offers.
   const [app, setAppState] = useState<AppId>(() => (offered(lastApp) ? lastApp : tabs[0].id));
@@ -163,7 +169,7 @@ function Tabs({
         )}
         {opened.has('timu') && (
           <View style={[{ flex: 1 }, app !== 'timu' && { display: 'none' }]}>
-            <TimuScreen session={session} />
+            <TimuServers session={session} />
           </View>
         )}
         {opened.has('calendar') && (
@@ -267,7 +273,7 @@ export default function App() {
       // Named next time: the account works all the same.
     }
     if (described.read && currentAccount() === id) {
-      await describeServer(described.name, described.logoUrl).catch(() => undefined);
+      await describeServer(described.name, described.logoUrl, described.modules).catch(() => undefined);
     }
     setList(savedAccounts());
   }
@@ -278,6 +284,15 @@ export default function App() {
       applyTheme(prefs.theme);
       setList(accounts);
       restore();
+      // What every other account's server is called and offers, read again: the switcher and
+      // Timu's column of servers show it before they are opened.
+      for (const other of accounts.slice(1)) {
+        void describeInstance(other.instance).then(async (d) => {
+          if (d.read && (await describeServer(d.name, d.logoUrl, d.modules, other).catch(() => false))) {
+            setList(savedAccounts());
+          }
+        });
+      }
     });
   }, []);
 

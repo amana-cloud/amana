@@ -173,9 +173,9 @@ export function timuOrigin(chosen: Instance | null = instance()) {
  * Timu for the signed-in person: their conversations, messages and unread counts, the people they
  * are with (from Amana's directory), and the stream of what changes. Fails when Timu is not there.
  */
-export async function connectTimu(session: Session) {
-  const origin = timuOrigin();
-  const directory = connectApi(session, t.timuServer);
+export async function connectTimu(session: Session, chosen: Instance | null = instance()) {
+  const origin = timuOrigin(chosen);
+  const directory = connectApi(session, t.timuServer, chosen);
 
   async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(`${origin}/timu${path}`, {

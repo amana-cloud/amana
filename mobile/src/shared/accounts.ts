@@ -1,5 +1,6 @@
 import { forgetAccountSession, selectAccount } from './auth';
 import { type Instance, loadInstance, setInstance } from './instance';
+import type { Module } from './modules';
 import { store } from './store';
 
 /**
@@ -16,6 +17,8 @@ export interface SavedAccount {
   serverName?: string | null;
   /** Its server's logo, an HTTPS address. */
   serverLogo?: string | null;
+  /** The apps its server offers, as it said when the account was last open; unknown before. */
+  modules?: Module[];
 }
 
 const LIST_KEY = 'amana-accounts';
@@ -102,22 +105,28 @@ export async function remember(id: string, instance: Instance | null, email: str
 }
 
 /**
- * What the server of the account in use is called and its logo, as it said when opened: kept for
- * every account on that server, so that the switcher tells the servers apart before opening them.
+ * What the server of the account in use is called, its logo and its apps, as it said when opened:
+ * kept for every account on that server, so that the switcher tells the servers apart and Timu
+ * opens theirs before they are opened.
  */
-export async function describeServer(serverName: string | null, serverLogo: string | null) {
-  const current = activeAccount();
-  if (!current) {
+export async function describeServer(
+  serverName: string | null,
+  serverLogo: string | null,
+  modules: Module[],
+  of: SavedAccount | null = activeAccount(),
+) {
+  if (!of) {
     return false;
   }
-  const origin = current.instance?.origin;
+  const origin = of.instance?.origin;
   let changed = false;
   accounts = accounts.map((a) => {
-    if (a.instance?.origin !== origin || (a.serverName === serverName && a.serverLogo === serverLogo)) {
+    const same = a.serverName === serverName && a.serverLogo === serverLogo && a.modules?.join() === modules.join();
+    if (a.instance?.origin !== origin || same) {
       return a;
     }
     changed = true;
-    return { ...a, serverName, serverLogo };
+    return { ...a, serverName, serverLogo, modules };
   });
   if (changed) {
     await persist();
