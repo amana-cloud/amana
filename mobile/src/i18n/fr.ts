@@ -440,6 +440,7 @@ export const fr = {
   accountUnread: 'Messages Timu non lus',
   mentionsCount: ['{n} mention', '{n} mentions'] as Forms,
   addServer: 'Ajouter un serveur',
+  backToConversation: (name: string) => `Revenir à ${name}`,
   accountsAndServers: 'Comptes et serveurs',
   accountInUse: 'Actif',
   removeAccount: (name: string) => `Retirer ${name} de l’appareil`,

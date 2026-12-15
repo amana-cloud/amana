@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { plural, t } from '../i18n';
 import { serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { SavedAccount } from '../shared/accounts';
@@ -40,16 +40,16 @@ export function TimuServers({ session }: { session: Session }) {
   ];
   const [shown, setShown] = useState(current?.id ?? 'main');
   const [waiting, setWaiting] = useState<Record<string, Waiting>>({});
-  // The servers with a conversation open: the column steps aside for it, as Discord's.
-  const [deep, setDeep] = useState<Record<string, boolean>>({});
   const idOf = (a: SavedAccount | null) => a?.id ?? 'main';
   const visible = servers.some((s) => idOf(s.account) === shown) ? shown : idOf(servers[0]?.account ?? current);
   const several = servers.length > 1;
   return (
-    <View style={{ flex: 1, flexDirection: 'row' }}>
+    // The column lies under the servers' pages, which leave it free on their left until a
+    // conversation is laid over the whole width.
+    <View style={{ flex: 1 }}>
       <ScrollView
         accessibilityRole="tablist"
-        style={[styles.rail, deep[visible] && { display: 'none' }]}
+        style={styles.rail}
         contentContainerStyle={{ alignItems: 'center', gap: 10, paddingVertical: 12 }}
       >
         {servers.map(({ account }) => {
@@ -75,16 +75,16 @@ export function TimuServers({ session }: { session: Session }) {
           </Pressable>
         )}
       </ScrollView>
-      <View style={{ flex: 1 }}>
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
         {servers.map(({ account, session: open }) => {
           const id = idOf(account);
           return (
-            <View key={id} style={[{ flex: 1 }, id !== visible && { display: 'none' }]}>
+            <View key={id} pointerEvents="box-none" style={[{ flex: 1 }, id !== visible && { display: 'none' }]}>
               <TimuScreen
                 session={open}
                 instance={account?.instance ?? null}
                 title={several && account ? serverOf(account) || t.timuTab : t.timuTab}
-                onDeep={(d) => setDeep((all) => (all[id] === d ? all : { ...all, [id]: d }))}
+                inset={RAIL}
                 onWaiting={(w) =>
                   setWaiting((all) =>
                     all[id]?.count === w.count && all[id]?.unread === w.unread ? all : { ...all, [id]: w },
@@ -161,8 +161,20 @@ function Server({
   );
 }
 
+/** The column's width, which the servers' lists leave free. */
+const RAIL = 72;
+
 const styles = themed(() => ({
-  rail: { flexGrow: 0, width: 72, backgroundColor: c.card, borderRightWidth: 1, borderRightColor: c.line },
+  rail: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: RAIL,
+    backgroundColor: c.card,
+    borderRightWidth: 1,
+    borderRightColor: c.line,
+  },
   slot: { width: 72, alignItems: 'center', justifyContent: 'center' },
   icon: {
     width: 48,
