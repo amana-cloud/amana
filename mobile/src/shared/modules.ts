@@ -1,3 +1,4 @@
+import { activeAccount } from './accounts';
 import { apiOrigin } from './api';
 import { type Instance, instance } from './instance';
 
@@ -39,5 +40,11 @@ export async function describeInstance(chosen: Instance | null = instance()): Pr
   }
 }
 
-/** The apps the instance of the account in use offers. */
-export const readModules = async () => (await describeInstance()).modules;
+/**
+ * The apps the instance of the account in use offers: out of reach, those it offered when last
+ * read, kept with the account.
+ */
+export async function readModules() {
+  const described = await describeInstance();
+  return (!described.read && activeAccount()?.modules) || described.modules;
+}
