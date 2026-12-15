@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { t } from '../i18n';
 import type { Session } from '../shared/auth';
+import { useFullScreen } from '../shared/fullScreen';
 import { instance as current, type Instance } from '../shared/instance';
 import type { Waiting } from '../shared/peek';
 import { c, themed } from '../shared/theme';
@@ -149,6 +150,8 @@ function Chat({
   };
   const where = useRef({ open: false, aside: false, asideAt, goAside, bringBack });
   where.current = { open: !!open, aside, asideAt, goAside, bringBack };
+  // Open, the conversation takes the whole screen, as Discord's; swiped aside, the bars come back.
+  useFullScreen(!!open && !aside);
   const pan = useMemo(() => {
     // Across, not along a list: to the right over the conversation, to the left with it aside.
     const takes = (g: PanResponderGestureState) =>
