@@ -14,6 +14,7 @@ export const en: Messages = {
   showPassword: 'Show password',
   hidePassword: 'Hide password',
   wrongCredentials: 'Wrong username or password.',
+  serverUnreachable: 'The server cannot be reached. Check your connection.',
   signInUnreachable: 'Can’t reach the Amana server. Check your connection.',
   browserNeededAccount:
     'Your account needs one more step, such as changing a temporary password. Continue in the browser.',

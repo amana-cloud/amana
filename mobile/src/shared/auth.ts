@@ -235,8 +235,8 @@ function syncSession(through: string, sessionToken: string): Session {
 
 /**
  * The session kept from an earlier launch, or null when there is none, it is another server's, or
- * the sync service ended it. Throws when the service can't be reached: the kept session stays for
- * the next try. A session from before, held with the provider's own tokens, is let go.
+ * the sync service ended it. Kept as it is while the service can't be reached. A session from before,
+ * held with the provider's own tokens, is let go.
  */
 export async function restoreSession(): Promise<Session | null> {
   let stored: Stored | null;
@@ -254,15 +254,14 @@ export async function restoreSession(): Promise<Session | null> {
     await store.remove(sessionKey());
     return null;
   }
+  // The server out of reach, or failing: the session is not known to be over, the apps open with it
+  // and say what they cannot reach, as Gmail opens offline.
   const res = await fetch(`${stored.through}/session`, {
     headers: { authorization: `Bearer ${stored.sessionToken}` },
-  });
-  if (res.status === 401) {
+  }).catch(() => null);
+  if (res?.status === 401) {
     await store.remove(sessionKey());
     return null;
-  }
-  if (!res.ok) {
-    throw new Error(t.unavailable(t.server, res.status));
   }
   return syncSession(stored.through, stored.sessionToken);
 }

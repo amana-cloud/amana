@@ -22,6 +22,7 @@ export const fr = {
   showPassword: 'Afficher le mot de passe',
   hidePassword: 'Masquer le mot de passe',
   wrongCredentials: 'Identifiant ou mot de passe incorrect.',
+  serverUnreachable: 'Serveur injoignable. Vérifiez votre connexion.',
   signInUnreachable: 'Connexion au serveur Amana impossible. Vérifiez votre connexion.',
   browserNeededAccount:
     'Votre compte demande une étape de plus, par exemple changer un mot de passe temporaire. Continuez dans le navigateur.',
