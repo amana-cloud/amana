@@ -410,7 +410,7 @@ function Chat({
             onPress={() => setStatusOpen(true)}
             style={({ pressed }) => [styles.myStatus, pressed && { opacity: 0.7 }]}
           >
-            <Text numberOfLines={1} style={{ color: c.soft, fontSize: 14 }}>
+            <Text numberOfLines={1} style={{ color: c.skyInk, opacity: 0.75, fontSize: 14 }}>
               {(() => {
                 const mine = presence.get(source.me)?.status;
                 return mine ? `${mine.emoji} ${mine.text}`.trim() : t.statusSet;
@@ -597,12 +597,13 @@ const styles = themed(() => ({
     backgroundColor: c.faint,
   },
   dotActive: { backgroundColor: '#2f9e62' },
-  myStatus: { position: 'absolute', left: 18, bottom: 10, maxWidth: '70%' },
+  // Under the title, in the cover's ink: it once lay over the title, and faded into the sky.
+  myStatus: { alignSelf: 'flex-start', maxWidth: '70%', marginTop: 2 },
   cover: {
     height: 112,
     justifyContent: 'flex-end',
     paddingHorizontal: 20,
-    paddingBottom: 14,
+    paddingBottom: 10,
     overflow: 'hidden',
     backgroundColor: c.sky,
   },
