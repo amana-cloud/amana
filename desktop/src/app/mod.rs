@@ -240,14 +240,18 @@ pub fn root() -> Element {
                                     key: "{instance.origin}",
                                     class: "rail-instance",
                                     "data-instance": "{instance.origin}",
-                                    title: host(&instance.origin),
-                                    "aria-label": host(&instance.origin),
+                                    title: instance_title(&instance),
+                                    "aria-label": instance_title(&instance),
                                     "aria-current": if instance.origin == signed.origin { "true" } else { "false" },
                                     onclick: {
                                         let origin = instance.origin.clone();
                                         move |_| go_to.call(origin.clone())
                                     },
-                                    Avatar { name: instance_name(&instance.origin), seed: instance.origin.clone(), size: 32 }
+                                    InstanceMark {
+                                        name: instance.name.clone().unwrap_or_else(|| instance_name(&instance.origin)),
+                                        seed: instance.origin.clone(),
+                                        logo: instance.logo.clone(),
+                                    }
                                     // The instance shown counts its unread in its own list.
                                     if instance.origin != signed.origin {
                                         InstanceBadge { chat: chat::Shared(instance.chat.clone()), changes: instance.changes.clone() }
@@ -294,7 +298,7 @@ pub fn root() -> Element {
                         button {
                             class: "rail-button",
                             "data-action": "sign-out",
-                            title: "{t.sign_out_of} {host(&signed.origin)}",
+                            title: "{t.sign_out_of} {instance_title(&signed)}",
                             "aria-label": t.sign_out,
                             onclick: {
                                 let signed = signed.clone();
@@ -354,6 +358,33 @@ fn instance_name(origin: &str) -> String {
         return name.to_owned();
     }
     name.split('.').next().unwrap_or(name).to_owned()
+}
+
+/// An instance in the rail: its logo once fetched, its initials until then
+/// or without one.
+#[component]
+fn InstanceMark(name: String, seed: String, logo: account::Logo) -> Element {
+    let mut image = use_signal(|| None::<std::sync::Arc<str>>);
+    use_hook(move || {
+        spawn(async move {
+            if let Some(fetched) = off_thread(move || logo.image()).await {
+                image.set(Some(fetched));
+            }
+        });
+    });
+    match image() {
+        Some(src) => rsx! { img { class: "instance-logo", src: "{src}", alt: "" } },
+        None => rsx! { Avatar { name, seed, size: 32 } },
+    }
+}
+
+/// What the rail calls a server: the name its administrators gave it,
+/// with its address, or its address alone.
+fn instance_title(instance: &Signed) -> String {
+    match &instance.name {
+        Some(name) => format!("{name} · {}", host(&instance.origin)),
+        None => host(&instance.origin).to_owned(),
+    }
 }
 
 /// The server's name, as the person would type it.
@@ -1231,7 +1262,15 @@ mod tests {
         fn resume(&self, origin: &str) -> Result<Option<Signed>, Failure> {
             let kept = self.servers().iter().any(|it| it == origin);
             let chat = if origin == KEPT { self.chat.clone() } else { self.elsewhere.clone() };
-            let signed = kept.then(|| Signed::without_session(origin, chat));
+            let signed = kept.then(|| Signed::without_session(origin, chat)).map(|mut signed| {
+                if origin == NAMED {
+                    signed.name = Some("Mairie de Lyon".into());
+                }
+                if origin == WITH_LOGO {
+                    signed.logo = super::account::Logo::given(LOGO);
+                }
+                signed
+            });
             if let Some(signed) = signed.as_ref().filter(|_| origin == KEPT) {
                 *self.hub.lock().unwrap() = Some(signed.changes.clone());
             }
@@ -2355,6 +2394,35 @@ mod tests {
     }
 
     const OTHER: &str = "https://autre.example.org";
+    const NAMED: &str = "http://127.0.0.1:8601";
+    const WITH_LOGO: &str = "http://127.0.0.1:8602";
+    /// One transparent pixel.
+    const LOGO: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    #[test]
+    fn calls_an_instance_by_the_name_and_logo_its_administrators_gave_it() {
+        let fake = Arc::new(Fake {
+            kept: true,
+            others: vec![NAMED.into(), WITH_LOGO.into()],
+            last: Some(KEPT.into()),
+            ..Fake::default()
+        });
+        let mut app = open_with(&fake);
+        assert!(app.wait_until(|app| app.count(".rail-instance") == 3), "all three in the rail");
+        let named = format!("[data-instance=\"{NAMED}\"]");
+        assert_eq!(app.attr(&named, "title").unwrap().as_deref(), Some("Mairie de Lyon · 127.0.0.1:8601"));
+        assert_eq!(app.text(&format!("{named} .avatar")).unwrap(), "ML", "its name's initials, not its address");
+        let with_logo = format!("[data-instance=\"{WITH_LOGO}\"]");
+        let logo = format!("{with_logo} .instance-logo");
+        assert!(app.wait_until(|app| app.exists(&logo)), "once fetched");
+        assert_eq!(app.attr(&logo, "src").unwrap().as_deref(), Some(LOGO));
+        assert!(!app.exists(&format!("{with_logo} .avatar")), "the logo in the avatar's place");
+        assert_eq!(
+            app.attr(&with_logo, "title").unwrap().as_deref(),
+            Some("127.0.0.1:8602"),
+            "its address without a name"
+        );
+    }
 
     #[test]
     fn opens_on_every_kept_server_the_last_one_shown() {
