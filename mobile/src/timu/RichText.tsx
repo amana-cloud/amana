@@ -158,5 +158,6 @@ const styles = themed(() => ({
   quote: { borderLeftWidth: 3, borderColor: c.edge, paddingLeft: 10, gap: 4 },
   link: { color: c.accentText, textDecorationLine: 'underline' },
   mention: { color: c.accentText, backgroundColor: c.accentSoft, fontWeight: '600' },
-  mentionMe: { color: c.ink, backgroundColor: c.warningSoft },
+  // In a message already tinted for the person: told apart by its colour.
+  mentionMe: { color: c.warning, backgroundColor: c.warningSoft, fontWeight: '700' },
 }));
