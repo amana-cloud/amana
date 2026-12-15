@@ -143,6 +143,16 @@ From `mobile/`, run `bun run android:apk` to build **dist/amana-preview.apk**
 for arm64 Android devices and x86_64 emulators. The APK includes the
 JavaScript bundle and uses the Android development signing key. The build
 requires the Android SDK/NDK for this Expo SDK, a JDK, Bun, Git and rsync.
+The end-to-end encryption is the Rust crate the desktop client uses
+(`crates/client-crypto`), built for Android through `crates/client-crypto-ffi`
+and `modules/amana-crypto`, so the build also needs Rust, its Android targets
+and `cargo-ndk`:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk
+```
+
 Prebuild and Gradle run in a temporary copy of the project.
 
 With USB debugging enabled or an emulator running, connect the device to the

@@ -98,6 +98,7 @@ jobs:
           workspaces: |
             desktop
             crates/client-crypto
+            crates/client-crypto-ffi
       # Blitz lists the system's fonts through fontconfig; Stylo generates code with Python.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig-dev pkg-config
       - run: cargo fmt --check
@@ -110,6 +111,12 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+      # The mobile app's bindings to that crate, built for Android by the APK script.
+      - name: client-crypto-ffi
+        working-directory: crates/client-crypto-ffi
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
 
   rust:
     name: ${{ matrix.service }}

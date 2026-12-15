@@ -14,8 +14,11 @@ paths = {
     "mobile": ("mobile/*",),
     # The desktop client is a crate of its own, outside the services' workspace,
     # styled with the web client's token files, encrypting with the crate it shares
-    # with the mobile app.
-    "desktop": ("desktop/*", "client/src/styles/*", "rustfmt.toml", "crates/client-crypto/*"),
+    # with the mobile app. Its job also checks the mobile app's bindings to that crate.
+    "desktop": (
+        "desktop/*", "client/src/styles/*", "rustfmt.toml",
+        "crates/client-crypto/*", "crates/client-crypto-ffi/*",
+    ),
     "stack": (
         "client/*", "compose.yaml", "docker-compose.ci.yml", ".dockerignore",
         "config/issuerd/*", "config/postgres/*", "config/stalwart/*", "config/livekit/*",
@@ -28,7 +31,8 @@ paths = {
 }
 workflow = {".github/workflows/ci.yml", ".github/scripts/ci-changes.py"}
 # Paths a pattern above takes in, but a job does not use: the native clients' crate is no service's.
-unused = {"sync": ("crates/client-crypto/*",), "stack": ("crates/client-crypto/*",)}
+native = ("crates/client-crypto/*", "crates/client-crypto-ffi/*")
+unused = {"sync": native, "stack": native}
 
 
 def selected_jobs(files):
