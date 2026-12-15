@@ -189,15 +189,14 @@ Keycloak 24 or later, for its user profile and the subgroup counts the sync read
 26.8). The realm needs:
 
 - **The web app's client**: public, standard flow with PKCE (`S256`), its address as redirect URI
-  and web origin, and as post-logout redirect URI, plus `amana://auth` for the mobile app. Its id
-  is `OIDC_AUDIENCE`. Turn on **Direct access grants** too: the mobile app signs in with the
-  password typed in it (the password grant). Without them, it sends people to the browser.
+  and web origin, and as post-logout redirect URI. Its id is `OIDC_AUDIENCE`.
 - **The sync service's client**: confidential, service accounts on, the standard flow off. Its
   service account holds these roles of the realm's `realm-management` client: `view-users`,
   `manage-users`, `view-realm`, `manage-realm`, `view-clients`, `manage-clients`. Recent Keycloak
   versions also ask the admin API's callers for the `kc-admin-api` client scope: where the realm
   has it, make it one of the client's default scopes, or the sync is refused (401).
-- **The sign-in client**, if the sync service signs people in (`OIDC_LOGIN_CLIENT_ID`):
+- **The sign-in client**, if the sync service signs people in (`OIDC_LOGIN_CLIENT_ID`), which
+  the mobile app needs, as it signs in through the sync service only:
   confidential, standard flow with PKCE (`S256`), direct access grants on (the desktop and mobile
   apps sign in with a password through it; off, the sync service sees it at start and they sign
   in on the provider's page), `PUBLIC_URL` followed

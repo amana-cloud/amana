@@ -32,8 +32,7 @@ import {
   savedAccounts,
   switchTo,
 } from './src/shared/accounts';
-import { askCredentialsNext, forgetSession, restoreSession, type Session } from './src/shared/auth';
-import { BrowserLogin } from './src/shared/BrowserLogin';
+import { forgetSession, restoreSession, type Session } from './src/shared/auth';
 import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, setInstance } from './src/shared/instance';
 import { type Module, readModules } from './src/shared/modules';
@@ -83,7 +82,6 @@ function Login({
   /** Adding an account: back to the one in use. */
   cancel?: () => void;
 }) {
-  const chosen = instance();
   return (
     <Welcome title={cancel ? t.addAccount : t.loginTitle} intro={t.loginIntro}>
       {!!notice && (
@@ -91,12 +89,7 @@ function Login({
           {notice}
         </Text>
       )}
-      {/* In the browser, the local stack signs in on its provider's page; another instance, with its password. */}
-      {Platform.OS === 'web' && !chosen ? (
-        <BrowserLogin onSession={onSession} />
-      ) : (
-        <PasswordLogin onSession={onSession} />
-      )}
+      <PasswordLogin onSession={onSession} />
       {cancel && <Action label={t.cancel} onPress={cancel} />}
     </Welcome>
   );
@@ -299,7 +292,6 @@ export default function App() {
   function addAccount() {
     setAdding(activeAccount()?.id ?? null);
     prepareNewAccount(null);
-    void askCredentialsNext();
     setNotice('');
     setSession(null);
     // Each account has its instance: asked for in every version, the local stack kept on offer

@@ -4,7 +4,10 @@ import { t } from '../i18n';
 import { prepareSignIn, type Session } from './auth';
 import { Action, errorText, Loading, s, useLoad } from './ui';
 
-/** Signing in on the provider's own page, in the system's browser, back through `amana://auth`. */
+/**
+ * Signing in on the provider's own page, in the system's browser, through the sync service, which
+ * sends it back to the app (auth.ts). Installed app only.
+ */
 export function BrowserLogin({
   onSession,
   label = t.signIn,

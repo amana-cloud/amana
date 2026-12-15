@@ -1,17 +1,16 @@
 import { type ComponentRef, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n';
-import { BrowserNeeded, type Session, signInWithPassword } from './auth';
+import { BrowserNeeded, type Session, signInWithPassword, signsInWithBrowser } from './auth';
 import { BrowserLogin } from './BrowserLogin';
-import { DeviceLogin } from './DeviceLogin';
-import { inExpoGo } from './expoGo';
 import { c, themed } from './theme';
 import { Action, errorText, IconButton, s } from './ui';
 
 /**
- * Username and password, typed in the app: no browser in between. The provider's page in the
- * browser stays one tap away, and takes over when the account or the provider needs it. Expo Go
- * can't come back from the browser: a code typed on the computer takes its place there.
+ * Username and password, typed in the app: no browser in between. In the installed app, the
+ * provider's page in the browser stays one tap away, and takes over when the account or the
+ * provider needs it. The web build and Expo Go can't be sent back from it: they say to finish in
+ * Amana's web app first.
  */
 export function PasswordLogin({ onSession }: { onSession: (session: Session) => void }) {
   const [username, setUsername] = useState('');
@@ -46,9 +45,7 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
     return (
       <>
         {!!browser.why && <Text style={s.text}>{browser.why}</Text>}
-        {inExpoGo ? (
-          <DeviceLogin onSession={onSession} />
-        ) : (
+        {signsInWithBrowser && (
           <BrowserLogin onSession={onSession} label={browser.why ? t.continueInBrowser : t.signIn} />
         )}
         <Pressable accessibilityRole="button" onPress={() => setBrowser(null)} hitSlop={8} style={form.link}>
@@ -113,9 +110,11 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
       ) : (
         <Action primary icon="log-in" label={t.signIn} onPress={submit} disabled={!ready} />
       )}
-      <Pressable accessibilityRole="button" onPress={() => setBrowser({})} hitSlop={8} style={form.link}>
-        <Text style={form.linkText}>{inExpoGo ? t.signInWithCode : t.signInWithBrowser}</Text>
-      </Pressable>
+      {signsInWithBrowser && (
+        <Pressable accessibilityRole="button" onPress={() => setBrowser({})} hitSlop={8} style={form.link}>
+          <Text style={form.linkText}>{t.signInWithBrowser}</Text>
+        </Pressable>
+      )}
     </>
   );
 }

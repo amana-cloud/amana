@@ -12,9 +12,7 @@ pub enum Kind {
     Web,
     /// The desktop app, back on a port of the computer it runs on.
     Desktop,
-    /// The mobile app. No redirect is taken for it yet: how a phone sends the browser back to the
-    /// app alone (a verified link, or the app's own scheme, which another app may claim) is still
-    /// to be settled.
+    /// The mobile app, back through its own scheme ([`MOBILE_REDIRECT`]).
     Mobile,
 }
 
@@ -34,12 +32,21 @@ impl Kind {
     }
 }
 
+/// The mobile app's way back: a private-use scheme named after the app's identifier, the reverse
+/// of a domain name (RFC 8252 §7.1). Another app of the phone may claim the same scheme, as no
+/// store checks it; what it would get is a code good only with the verifier of the PKCE challenge
+/// the app sent, and only once the person has allowed the sign-in.
+pub const MOBILE_REDIRECT: &str = "test.amana.mobile:/auth";
+
 /// Where an app may be sent back, and which app that makes it; none when it may not be sent
 /// there. `root` is Amana's own address, as the browser opens it, ending with `/`: the web app's
 /// one way back. It comes first: in development, Amana itself may answer on the loopback.
 pub fn redirect(redirect: &str, root: &str) -> Option<(String, Kind)> {
     if redirect == root {
         return Some((root.to_owned(), Kind::Web));
+    }
+    if redirect == MOBILE_REDIRECT {
+        return Some((MOBILE_REDIRECT.to_owned(), Kind::Mobile));
     }
     desktop_redirect(redirect).map(|r| (r, Kind::Desktop))
 }
@@ -187,8 +194,17 @@ mod tests {
         let local = "http://127.0.0.1:5317/";
         assert_eq!(redirect(local, local), Some((local.into(), Kind::Web)));
         assert_eq!(redirect("http://127.0.0.1:53682/", local).map(|(_, kind)| kind), Some(Kind::Desktop));
-        // The mobile app's way back is not settled yet.
-        assert_eq!(redirect("amana://auth", AMANA), None);
+        // The mobile app's, through its scheme exactly.
+        assert_eq!(redirect(MOBILE_REDIRECT, AMANA), Some((MOBILE_REDIRECT.into(), Kind::Mobile)));
+        for refused in [
+            "amana://auth",
+            "test.amana.mobile:/auth/",
+            "test.amana.mobile:/auth?x=1",
+            "test.amana.mobile://auth",
+            "TEST.amana.mobile:/auth",
+        ] {
+            assert_eq!(redirect(refused, AMANA), None, "{refused}");
+        }
     }
 
     #[test]

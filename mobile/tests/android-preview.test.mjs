@@ -51,7 +51,7 @@ test('only the Android local preview permits HTTP to the Compose loopback hosts'
   assert.match(policy, /<domain-config cleartextTrafficPermitted="true">/);
   assert.deepEqual(
     [...policy.matchAll(/<domain includeSubdomains="false">([^<]+)<\/domain>/g)].map((match) => match[1]),
-    ['127.0.0.1', 'issuerd.localhost', 'keycloak.localhost'],
+    ['127.0.0.1'],
   );
   prebuild('0');
   assert.doesNotMatch(await readFile(join(main, 'AndroidManifest.xml'), 'utf8'), /@xml\/amana_local_network/);
