@@ -1,6 +1,5 @@
 const http = require('node:http');
 const https = require('node:https');
-const { deviceAuth } = require('./dev/deviceAuth');
 const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
@@ -41,8 +40,20 @@ config.server.enhanceMiddleware = (middleware, server) => {
       !req.url.includes('..');
     const upload = req.method === 'POST' && /^\/jmap\/upload\/[^/?]+\/$/.test(req.url);
     const events = req.method === 'GET' && req.url.startsWith('/jmap/eventsource/?');
+    // Signing in, through the sync service: what the instance offers, the password, the session.
+    const signIn =
+      (req.method === 'GET' && (req.url === '/api/instance' || req.url === '/api/auth/session')) ||
+      (req.method === 'POST' && ['/api/auth/password', '/api/auth/logout'].includes(req.url));
+    if (signIn) {
+      return forward(req, res, 8590, {
+        ...(req.headers['content-type'] && { 'content-type': req.headers['content-type'] }),
+        ...(req.headers['content-length'] && { 'content-length': req.headers['content-length'] }),
+        ...(req.headers.accept && { accept: req.headers.accept }),
+        ...(req.headers.authorization && { authorization: req.headers.authorization }),
+      });
+    }
     if (!session && !api && !download && !image && !upload && !events && !calendarWrite && !profile) {
-      return deviceAuth(req, res, () => metro(req, res, next));
+      return metro(req, res, next);
     }
     const headers = events
       ? { accept: 'text/event-stream' }

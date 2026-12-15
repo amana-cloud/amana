@@ -45,15 +45,10 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
       "redirectUris": [
-        "http://127.0.0.1:5317/",
-        "http://localhost:8082/",
-        "http://127.0.0.1:8082/",
-        "amana://auth"
+        "http://127.0.0.1:5317/"
       ],
       "webOrigins": [
-        "http://127.0.0.1:5317",
-        "http://localhost:8082",
-        "http://127.0.0.1:8082"
+        "http://127.0.0.1:5317"
       ],
       "defaultClientScopes": [
         "web-origins",

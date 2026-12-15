@@ -8,8 +8,6 @@ const policy = `<?xml version="1.0" encoding="utf-8"?>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">issuerd.localhost</domain>
-        <domain includeSubdomains="false">keycloak.localhost</domain>
     </domain-config>
 </network-security-config>
 `;

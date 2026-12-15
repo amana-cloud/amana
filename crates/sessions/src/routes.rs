@@ -3,7 +3,8 @@
 //!
 //!   GET  /api/auth/authorize?redirect_uri&state&code_challenge&code_challenge_method=S256
 //!                                  an app signs in: the web app back on Amana's own address, a
-//!                                  desktop app back on its loopback port
+//!                                  desktop app back on its loopback port, the mobile app through
+//!                                  its own scheme
 //!   GET  /api/auth/callback        where the identity provider sends the browser back
 //!   POST /api/auth/consent         the person allows an installed app, or not (consent, answer)
 //!   POST /api/auth/token           the app claims its session token
@@ -271,8 +272,7 @@ struct Credentials {
 
 /// An installed app signs a person in on its own screen: their username and password, for a
 /// session token, answered as the token endpoint answers (RFC 6749 §5). `interaction_required`
-/// and `unsupported_grant_type` send the person to the provider's page: the desktop app through
-/// `/authorize`, the mobile app as it did before signing in here.
+/// and `unsupported_grant_type` send the person to the provider's page, through `/authorize`.
 async fn password(
     State(auth): State<Auth>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -472,7 +472,7 @@ fn consent_page(headers: &HeaderMap, consent: &str, username: &str, app: &str) -
         (
             "Autoriser une application ?",
             format!(
-                "Une application de cet ordinateur demande à se connecter à Amana avec le compte <strong>{username}</strong>, qui lui sera transmis à l’adresse <code>{app}</code>. \
+                "Une application de cet appareil demande à se connecter à Amana avec le compte <strong>{username}</strong>, qui lui sera transmis à l’adresse <code>{app}</code>. \
                  Autorisez-la seulement si vous venez de lancer cette connexion depuis une application Amana."
             ),
             "Autoriser",
@@ -482,7 +482,7 @@ fn consent_page(headers: &HeaderMap, consent: &str, username: &str, app: &str) -
         (
             "Allow an app?",
             format!(
-                "An app on this computer asks to sign in to Amana as <strong>{username}</strong>, sent to it at <code>{app}</code>. \
+                "An app on this device asks to sign in to Amana as <strong>{username}</strong>, sent to it at <code>{app}</code>. \
                  Allow it only if you just started this sign-in from an Amana app."
             ),
             "Allow",

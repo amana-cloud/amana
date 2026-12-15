@@ -5,12 +5,10 @@ import { follow, originOf } from './instanceAddress';
 import { throughRelay } from './relay';
 import { store } from './store';
 
-/** The Amana server the app talks to, and where its people sign in, as it describes itself. */
+/** The Amana server the app talks to, its people signing in through it. */
 export interface Instance {
   /** Where Amana answers, as the person opens it in a browser: `/api`, `/jmap` and `/timu` under it. */
   origin: string;
-  issuer: string;
-  clientId: string;
 }
 
 const INSTANCE_KEY = 'amana-instance';
@@ -57,7 +55,7 @@ export function instanceOrigin(address: string) {
 /** How long the public address a server gives is tried: the address typed works meanwhile. */
 const PUBLIC_WAIT_MS = 3000;
 
-type Described = { issuer?: unknown; clientId?: unknown; publicUrl?: unknown };
+type Described = { signIn?: { version?: unknown }; publicUrl?: unknown };
 
 /** What the server at `origin` says of itself; null when it does not answer as Amana. */
 async function describe(origin: string, waitMs?: number): Promise<Described | null> {
@@ -81,14 +79,15 @@ export async function connectInstance(address: string): Promise<Instance> {
   } catch {
     throw new Error(t.instanceUnreachable);
   }
-  if (!described || !isInstance({ origin: typed, issuer: described.issuer, clientId: described.clientId })) {
+  if (!described || typeof described !== 'object') {
     throw new Error(t.instanceNotAmana);
   }
   const { origin, described: there } = await follow(typed, described, (at) => describe(at, PUBLIC_WAIT_MS));
-  const chosen = { origin, issuer: there.issuer, clientId: there.clientId };
-  if (!isInstance(chosen)) {
-    throw new Error(t.instanceNotAmana);
+  // The app signs in through the sync service alone (auth.ts).
+  if (there.signIn?.version !== 1) {
+    throw new Error(t.noSignIn);
   }
+  const chosen = { origin };
   current = chosen;
   return chosen;
 }
@@ -98,11 +97,5 @@ export const instanceHost = (chosen: Instance) => chosen.origin.replace(/^https?
 
 function isInstance(value: unknown): value is Instance {
   const v = value as Instance | null;
-  return (
-    typeof v?.origin === 'string' &&
-    typeof v.issuer === 'string' &&
-    /^https?:\/\//.test(v.issuer) &&
-    typeof v.clientId === 'string' &&
-    v.clientId !== ''
-  );
+  return typeof v?.origin === 'string' && /^https?:\/\//.test(v.origin);
 }

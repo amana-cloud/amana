@@ -31,7 +31,7 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   it to `/api` and `/jmap`. Tokens are short-lived (five minutes in the development realm).
 - When the sync service signs people in itself (`PUBLIC_URL`, see the configuration), the apps
   that use it never hold the provider's tokens. (The web app uses it when it
-  is offered; the desktop and mobile apps are to follow.) The sync service is the provider's confidential
+  is offered, the mobile app always: it has no other way in.) The sync service is the provider's confidential
   client: the provider sends the browser back to it alone, and it redeems the code with its secret
   and the PKCE verifier and checks the ID token (signature, issuer, issue time, its own audience
   alone, expiry, nonce). Then every app gets the same thing: sent back to its own address with a
@@ -42,9 +42,11 @@ the code as they are, including what is not covered yet. To report a vulnerabili
   copied link) ends that sign-in, which the person starts again, but gives nothing, as the code it
   leads to is good only with the app's verifier.
   - The web app is sent back only to `PUBLIC_URL` itself; the desktop app only to its loopback
-    port (`http://127.0.0.1:<port>/` exactly, RFC 8252). No address is taken for the mobile app
-    yet: another app of the phone may claim its own scheme, `amana://`, so how it is sent back
-    remains to be settled.
+    port (`http://127.0.0.1:<port>/` exactly, RFC 8252); the mobile app only through its own
+    scheme (`test.amana.mobile:/auth` exactly, the reverse of a domain name, RFC 8252 §7.1).
+    Another app of the phone may claim that scheme, as no store checks it: it would get a code
+    good only with the mobile app's PKCE verifier, and only after the person allowed the sign-in
+    on the page below.
   - Before an installed app gets its code, the sync service asks the person, on a page of its own
     that no other site may frame and that shows the address the app gets it at, whether the app
     on this device may sign in to their account: any program of the device can start such a
@@ -61,8 +63,7 @@ the code as they are, including what is not covered yet. To report a vulnerabili
     the provider takes them from the service's client, as the setup reads it; otherwise no
     password is sent at all. An account the provider wants more from (a temporary password to
     change, a second factor) or a provider that refuses the grant sends the app to the provider's
-    page: the desktop app through the sign-in above, the mobile app as before, which also always
-    offers it. A request that goes away while the provider answers still opens its session, which
+    page, through the sign-in above, which the mobile app also always offers. A request that goes away while the provider answers still opens its session, which
     nobody holds and whose tokens are revoked when it expires. The web app signs in on the
     provider's page only.
   The provider's tokens are kept sealed (AES-256-GCM, under `SESSION_KEY`, which the database does

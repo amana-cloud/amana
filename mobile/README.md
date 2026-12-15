@@ -15,45 +15,40 @@ with Biome, the same rules as the web app (`bun run format` fixes what it can).
 ## Test mail on the development stack
 
 Start Amana's Compose stack from the repository root. From this directory run
-`bun run web` and open **http://localhost:8082/**. The sign-in popup uses
-the same origin. Sign in as `camille` with the development password in the
-root README, then select Camille's mailbox or `support@amana.test`.
-Replies use the identity of the selected mailbox.
+`bun run web` and open **http://localhost:8082/**. Sign in as `camille` with
+the development password in the root README, then select Camille's mailbox or
+`support@amana.test`. Replies use the identity of the selected mailbox.
 
-The app keeps its refresh token between launches (`offline_access`), in the
-device's keychain or keystore (`expo-secure-store`) on Android and iOS and in
-`localStorage` on the web, as the web client does: it opens on the mailbox
-without signing in again until the provider stops accepting the token. A
-sign-in skips the provider's form when the provider still has a session,
-except after **Se déconnecter**, which forgets the token and asks for
-credentials next time, so that another account can sign in.
+The app signs in through Amana's sync service alone (`/api/auth`, see
+[docs/security.md](../docs/security.md)), never at the identity provider
+itself: the instance must sign people in (`signIn` in `/api/instance`). With
+the password typed in the app, the service asks the provider and gives a
+session token, which the app sends as its bearer token. The installed app can
+also sign in on the provider's page, in the system's browser, from
+**Se connecter avec le navigateur**, or by itself when the provider refuses
+passwords or the account has a step to take first, such as a temporary
+password to change: the service sends the browser back through the app's
+scheme, `test.amana.mobile:/auth`, after the person allowed it. The web build
+and Expo Go can't be sent back: they ask to sign in once in Amana's web app.
 
-The default issuer is `http://issuerd.localhost:8592/realms/amana`.
-If the stack uses port 18592 or Keycloak, set `EXPO_PUBLIC_OIDC_ISSUER`
-in `.env.local` to the same issuer as the web client. The default public
-client is `amana-web`. Metro forwards web mail requests and remote message
-images to the local Amana relay on port 8590. A deployed web app needs
-equivalent same-origin routes for `/jmap` and `/api/image`.
+The app keeps the session token between launches, in the device's keychain or
+keystore (`expo-secure-store`) on Android and iOS and in `localStorage` on the
+web: it opens on the mailbox without signing in again until the service ends
+the session. **Se déconnecter** ends it.
 
-For an existing realm, add `http://localhost:8082/`, `http://127.0.0.1:8082/`
-and `amana://auth` to the allowed redirects of the development client. Add
-the two web origins without trailing slashes to its allowed origins. Restart
-issuerd after changing its CORS configuration. Fresh realms get these
-settings from the repository's provider configuration.
+Metro forwards the sign-in, web mail requests and remote message images to the
+local sync service on port 8590, and relays other instances for the web build,
+which may not call them (CORS). A deployed web app needs equivalent
+same-origin routes for `/api` and `/jmap`.
 
 To test **Expo Web in Chrome on Android** with the local HTTP stack, connect
-the device over USB with debugging enabled. Run `adb reverse tcp:8082 tcp:8082`
-and `adb reverse tcp:8592 tcp:8592` (use 18592 on both sides if configured).
-Open `http://localhost:8082/` in Chrome on the device. PKCE requires a
-secure browser context, which localhost provides.
+the device over USB with debugging enabled, run `adb reverse tcp:8082 tcp:8082`
+and open `http://localhost:8082/` in Chrome on the device.
 
 For **Expo Go on Android**, run `bun start --go --lan`. With the phone on the
-same Wi-Fi, scan the QR code in Expo Go and tap **Se connecter**. On the
-computer, open the verification URL shown in the app, enter its code, and
-approve sign-in with your development account. Expo Go then opens the
-mailboxes. This uses issuerd's OAuth device authorization grant. Both the
-token requests and JMAP go through the project's Metro server. Restart
-Metro after changing its middleware or the local issuer settings.
+same Wi-Fi, scan the QR code in Expo Go and sign in with your development
+account. The sign-in and JMAP go through the project's Metro server. Restart
+Metro after changing its middleware.
 
 ## Conversations and live updates
 
@@ -150,35 +145,25 @@ JavaScript bundle and uses the Android development signing key. The build
 requires the Android SDK/NDK for this Expo SDK, a JDK, Bun, Git and rsync.
 Prebuild and Gradle run in a temporary copy of the project.
 
-For the local Compose stack, set `EXPO_PUBLIC_OIDC_ISSUER` in `.env.local`
-before building (use the same URL as the web client). With USB debugging
-enabled or an emulator running, connect the device to the two local services
-and install the APK. Replace 8592 with the issuer port on both sides if needed.
+With USB debugging enabled or an emulator running, connect the device to the
+local sync service and install the APK.
 
 ```sh
-adb reverse tcp:8592 tcp:8592
 adb reverse tcp:8590 tcp:8590
 adb install -r dist/amana-preview.apk
 ```
 
 Open **Amana**. At first launch it asks for the Amana instance: the address
 where Amana opens in a browser (`/api`, `/jmap` and `/timu` under it). The app
-reads `/api/instance` there to learn the issuer and the client to sign in with,
-and keeps the instance; **Changer** on the sign-in screen picks another. With
-the local stack, enter `http://127.0.0.1:8590` (prefilled from
-`EXPO_PUBLIC_API_ORIGIN` when set). `EXPO_PUBLIC_*` values, when set, still win
-over what the instance tells. The local relay doesn't serve `/timu`: for Timu,
-set `EXPO_PUBLIC_TIMU_ORIGIN=http://127.0.0.1:8591` and `adb reverse tcp:8591
-tcp:8591`.
+reads `/api/instance` there to learn how to sign in, and keeps the instance.
+With the local stack, enter `http://127.0.0.1:8590` (prefilled from
+`EXPO_PUBLIC_API_ORIGIN` when set). The local relay doesn't serve `/timu`: for
+Timu, set `EXPO_PUBLIC_TIMU_ORIGIN=http://127.0.0.1:8591` and `adb reverse
+tcp:8591 tcp:8591`.
 
-Then sign in with your username and password, typed in the app: it uses the
-provider's password grant (issuerd takes it; Keycloak needs direct access
-grants on the client). The provider's page opens in the browser instead, back
-through `amana://auth`, from **Se connecter avec le navigateur**, or by itself
-when the provider refuses the grant or the account has a step to take first,
-such as a temporary password to change. USB port forwarding is needed
-while using the computer's loopback services. Expo Go and Metro are optional
-for this APK.
+Then sign in with your username and password, typed in the app, or in the
+browser as above. USB port forwarding is needed while using the computer's
+loopback services. Expo Go and Metro are optional for this APK.
 
 For an iOS development build, configure reachable HTTPS endpoints and run
 `bun expo run:ios`.

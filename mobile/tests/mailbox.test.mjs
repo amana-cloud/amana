@@ -16,13 +16,11 @@ test('Camille reads the shared inbox and replies as support', { timeout: 90000 }
   const page = await context.newPage();
   t.after(() => page.close());
   await page.goto(origin);
-  const popup = context.waitForEvent('page');
-  await page.getByRole('button', { name: 'Se connecter' }).click();
-  const provider = await popup;
-  await provider.locator('input[name=username]').fill('camille');
-  await provider.locator('input[type=password]').fill('amana-dev');
+  // Signed in through the sync service, with the password typed in the app.
+  await page.getByRole('textbox', { name: 'Identifiant' }).fill('camille');
+  await page.getByRole('textbox', { name: 'Mot de passe' }).fill('amana-dev');
   const sessionResponse = page.waitForResponse((r) => r.url().endsWith('/jmap/session'));
-  await provider.locator('input[type=password]').press('Enter');
+  await page.getByRole('button', { name: 'Se connecter', exact: true }).click();
   const response = await sessionResponse;
   assert.equal(response.status(), 200);
   const session = await response.json();
@@ -107,7 +105,7 @@ test('Camille reads the shared inbox and replies as support', { timeout: 90000 }
     await page.getByRole('button', { name: 'Réception', exact: true }).click();
     await page.getByRole('button', { name: /Changer de boîte/ }).click();
     await page.getByRole('button', { name: 'Se déconnecter' }).click();
-    await page.getByRole('button', { name: 'Se connecter' }).waitFor();
+    await page.getByRole('button', { name: 'Se connecter', exact: true }).waitFor();
   } finally {
     for (const id of [support, own]) {
       const { ids } = await jmap(id, 'Email/query', { filter: { subject } });
