@@ -137,6 +137,11 @@ extern "C" {
         /*handle*/ uint64_t handle, 
         RustCallStatus *uniffi_out_err
     );
+    /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity(
+        /*handle*/ uint64_t ptr, 
+        RustBuffer token, 
+        /*handle*/ uint64_t key
+    );
     RustBuffer uniffi_amana_client_crypto_ffi_fn_method_accountdevice_ed25519(
         /*handle*/ uint64_t ptr, 
         RustCallStatus *uniffi_out_err
@@ -145,10 +150,44 @@ extern "C" {
         /*handle*/ uint64_t ptr, 
         RustCallStatus *uniffi_out_err
     );
+    /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity(
+        /*handle*/ uint64_t ptr, 
+        RustBuffer token
+    );
+    /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity(
+        /*handle*/ uint64_t ptr, 
+        RustBuffer token, 
+        RustBuffer typed
+    );
+    /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity(
+        /*handle*/ uint64_t ptr, 
+        RustBuffer token, 
+        /*handle*/ uint64_t key, 
+        RustBuffer password
+    );
+    /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity(
+        /*handle*/ uint64_t ptr, 
+        RustBuffer token, 
+        RustBuffer typed
+    );
     /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_method_accountdevice_step(
         /*handle*/ uint64_t ptr, 
         RustBuffer token, 
         uint32_t wait_ms
+    );
+    /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_clone_recoverykey(
+        /*handle*/ uint64_t handle, 
+        RustCallStatus *uniffi_out_err
+    );
+    void uniffi_amana_client_crypto_ffi_fn_free_recoverykey(
+        /*handle*/ uint64_t handle, 
+        RustCallStatus *uniffi_out_err
+    );
+    /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new(RustCallStatus *uniffi_out_err
+    );
+    RustBuffer uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text(
+        /*handle*/ uint64_t ptr, 
+        RustCallStatus *uniffi_out_err
     );
     /*handle*/ uint64_t uniffi_amana_client_crypto_ffi_fn_func_enroll(
         RustBuffer origin, 
@@ -358,11 +397,25 @@ extern "C" {
     );
     uint16_t uniffi_amana_client_crypto_ffi_checksum_func_enroll(
     );
+    uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity(
+    );
     uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519(
     );
     uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_id(
     );
+    uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity(
+    );
+    uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity(
+    );
+    uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity(
+    );
+    uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity(
+    );
     uint16_t uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step(
+    );
+    uint16_t uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text(
+    );
+    uint16_t uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new(
     );
     uint32_t ffi_amana_client_crypto_ffi_uniffi_contract_version(
     );
@@ -1882,6 +1935,14 @@ NativeAmanaClientCryptoFfi::NativeAmanaClientCryptoFfi(
             return this->cpp_uniffi_amana_client_crypto_ffi_fn_free_accountdevice(rt, thisVal, args, count);
         }
     );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity"),
+        3,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity(rt, thisVal, args, count);
+        }
+    );
     props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_ed25519"] = jsi::Function::createFromHostFunction(
         rt,
         jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_ed25519"),
@@ -1898,12 +1959,76 @@ NativeAmanaClientCryptoFfi::NativeAmanaClientCryptoFfi(
             return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_id(rt, thisVal, args, count);
         }
     );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity"),
+        2,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity"),
+        3,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity"),
+        4,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity"),
+        3,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity(rt, thisVal, args, count);
+        }
+    );
     props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_step"] = jsi::Function::createFromHostFunction(
         rt,
         jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_step"),
         3,
         [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
             return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_step(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_clone_recoverykey"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_clone_recoverykey"),
+        1,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_clone_recoverykey(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_free_recoverykey"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_free_recoverykey"),
+        1,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_free_recoverykey(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text"),
+        1,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text(rt, thisVal, args, count);
         }
     );
     props["ubrn_uniffi_amana_client_crypto_ffi_fn_func_enroll"] = jsi::Function::createFromHostFunction(
@@ -2306,6 +2431,14 @@ NativeAmanaClientCryptoFfi::NativeAmanaClientCryptoFfi(
             return this->cpp_uniffi_amana_client_crypto_ffi_checksum_func_enroll(rt, thisVal, args, count);
         }
     );
+    props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity(rt, thisVal, args, count);
+        }
+    );
     props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519"] = jsi::Function::createFromHostFunction(
         rt,
         jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519"),
@@ -2322,12 +2455,60 @@ NativeAmanaClientCryptoFfi::NativeAmanaClientCryptoFfi(
             return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_id(rt, thisVal, args, count);
         }
     );
+    props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity(rt, thisVal, args, count);
+        }
+    );
     props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step"] = jsi::Function::createFromHostFunction(
         rt,
         jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step"),
         0,
         [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
             return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new"),
+        0,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new(rt, thisVal, args, count);
         }
     );
     props["ubrn_ffi_amana_client_crypto_ffi_uniffi_contract_version"] = jsi::Function::createFromHostFunction(
@@ -2344,6 +2525,14 @@ NativeAmanaClientCryptoFfi::NativeAmanaClientCryptoFfi(
         1,
         [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
             return this->cpp_uniffi_internal_fn_method_accountdevice_ffi__bless_pointer(rt, thisVal, args, count);
+        }
+    );
+    props["ubrn_uniffi_internal_fn_method_recoverykey_ffi__bless_pointer"] = jsi::Function::createFromHostFunction(
+        rt,
+        jsi::PropNameID::forAscii(rt, "ubrn_uniffi_internal_fn_method_recoverykey_ffi__bless_pointer"),
+        1,
+        [this](jsi::Runtime &rt, const jsi::Value &thisVal, const jsi::Value *args, size_t count) -> jsi::Value {
+            return this->cpp_uniffi_internal_fn_method_recoverykey_ffi__bless_pointer(rt, thisVal, args, count);
         }
     );
 
@@ -2508,6 +2697,15 @@ jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_internal_fn_func_ffi__read_str
     auto ptrObj = std::make_shared<uniffi_jsi::DestructibleObject>(pointer, destructor);
     auto obj = jsi::Object::createFromHostObject(rt, ptrObj);
     return jsi::Value(rt, obj);
+}jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_internal_fn_method_recoverykey_ffi__bless_pointer(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+    auto pointer = uniffi_jsi::Bridging<uint64_t>::fromJs(rt, callInvoker, args[0]);
+    auto static destructor = [](uint64_t p) {
+        RustCallStatus status = {0};
+        uniffi_amana_client_crypto_ffi_fn_free_recoverykey(p, &status);
+    };
+    auto ptrObj = std::make_shared<uniffi_jsi::DestructibleObject>(pointer, destructor);
+    auto obj = jsi::Object::createFromHostObject(rt, ptrObj);
+    return jsi::Value(rt, obj);
 }
 
 // Methods calling directly into the uniffi generated C API of the Rust crate.
@@ -2531,6 +2729,13 @@ jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_fre
         
         return jsi::Value::undefined();
 }
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[1]), uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[2])
+        );
+
+        
+        return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
 jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_ed25519(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
         RustCallStatus status = uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::rustSuccess(rt);
         auto value = uniffi_amana_client_crypto_ffi_fn_method_accountdevice_ed25519(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), 
@@ -2551,12 +2756,79 @@ jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_met
         
         return uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::toJs(rt, callInvoker, value);
 }
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[1])
+        );
+
+        
+        return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[1]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[2])
+        );
+
+        
+        return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[1]), uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[2]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[3])
+        );
+
+        
+        return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[1]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[2])
+        );
+
+        
+        return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
 jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_step(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
         auto value = uniffi_amana_client_crypto_ffi_fn_method_accountdevice_step(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[1]), uniffi_jsi::Bridging<uint32_t>::fromJs(rt, callInvoker, args[2])
         );
 
         
         return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_clone_recoverykey(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        RustCallStatus status = uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::rustSuccess(rt);
+        auto value = uniffi_amana_client_crypto_ffi_fn_clone_recoverykey(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), 
+            &status
+        );
+        uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::copyIntoJs(rt, callInvoker, status, args[count - 1]);
+
+        
+        return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_free_recoverykey(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        RustCallStatus status = uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::rustSuccess(rt);
+        uniffi_amana_client_crypto_ffi_fn_free_recoverykey(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), 
+            &status
+        );
+        uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::copyIntoJs(rt, callInvoker, status, args[count - 1]);
+
+        
+        return jsi::Value::undefined();
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        RustCallStatus status = uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::rustSuccess(rt);
+        auto value = uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new(&status
+        );
+        uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::copyIntoJs(rt, callInvoker, status, args[count - 1]);
+
+        
+        return uniffi_jsi::Bridging</*handle*/ uint64_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        RustCallStatus status = uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::rustSuccess(rt);
+        auto value = uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text(uniffi_jsi::Bridging</*handle*/ uint64_t>::fromJs(rt, callInvoker, args[0]), 
+            &status
+        );
+        uniffi::amana_client_crypto_ffi::Bridging<RustCallStatus>::copyIntoJs(rt, callInvoker, status, args[count - 1]);
+
+        
+        return uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::toJs(rt, callInvoker, value);
 }
 jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_fn_func_enroll(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
         auto value = uniffi_amana_client_crypto_ffi_fn_func_enroll(uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[0]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[1]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[2]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[3]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[4]), uniffi_jsi::Bridging<int8_t>::fromJs(rt, callInvoker, args[5]), uniffi::amana_client_crypto_ffi::Bridging<RustBuffer>::fromJs(rt, callInvoker, args[6])
@@ -2944,6 +3216,13 @@ jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checks
         
         return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
 }
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity(
+        );
+
+        
+        return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
 jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
         auto value = uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519(
         );
@@ -2958,8 +3237,50 @@ jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checks
         
         return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
 }
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity(
+        );
+
+        
+        return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity(
+        );
+
+        
+        return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity(
+        );
+
+        
+        return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity(
+        );
+
+        
+        return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
 jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
         auto value = uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step(
+        );
+
+        
+        return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text(
+        );
+
+        
+        return uniffi_jsi::Bridging<uint16_t>::toJs(rt, callInvoker, value);
+}
+jsi::Value NativeAmanaClientCryptoFfi::cpp_uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count) {
+        auto value = uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new(
         );
 
         
