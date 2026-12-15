@@ -310,6 +310,8 @@ function MessageCard({
       </Pressable>
       {open && (
         <View style={{ gap: 12, paddingTop: 12 }}>
+          {/* Above the message, as Gmail shows an invitation. */}
+          {calendarPart && <InvitationCard inbox={inbox} part={calendarPart} />}
           {m.html !== null ? (
             <HtmlBody
               inbox={inbox}
@@ -321,7 +323,6 @@ function MessageCard({
           ) : (
             <PlainBody body={m.body} />
           )}
-          {calendarPart && <InvitationCard inbox={inbox} part={calendarPart} />}
           {m.attachments.length > 0 && <Attachments inbox={inbox} list={m.attachments} />}
           {m.unsubscribe && !draft && !untrusted && (
             <UnsubscribePanel inbox={inbox} way={m.unsubscribe} write={actions.write} />
