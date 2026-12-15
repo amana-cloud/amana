@@ -301,8 +301,12 @@ mod stack {
     }
 
     fn signed_in(origin: &str, config: &std::path::Path, who: &str) -> Someone {
-        let instance =
-            Instance { origin: origin.to_owned(), sign_in: Some(SignIn { path: "/api/auth".into(), password: true }) };
+        let instance = Instance {
+            origin: origin.to_owned(),
+            sign_in: Some(SignIn { path: "/api/auth".into(), password: true }),
+            name: None,
+            logo_url: None,
+        };
         let session = Session::sign_in_with_password(instance, Box::new(Kept::default()), who, "amana-dev")
             .unwrap_or_else(|_| panic!("{who} signs in"));
         let token = session.call(|token| Ok(token.to_owned())).unwrap();

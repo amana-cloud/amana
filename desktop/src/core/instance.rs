@@ -12,6 +12,11 @@ pub struct Instance {
     /// How its sync service signs people in; none for a server that does
     /// not yet, where the app cannot sign in.
     pub sign_in: Option<SignIn>,
+    /// What its administrators call it, in place of its address; none when
+    /// they gave no name.
+    pub name: Option<String>,
+    /// Where its logo is, over HTTPS; none when they gave none.
+    pub logo_url: Option<String>,
 }
 
 /// Signing in through the sync service, as the app speaks it (version 1).
@@ -30,6 +35,8 @@ struct Described {
     sign_in: Option<DescribedSignIn>,
     /// Where Amana is opened, which may not be the address asked.
     public_url: Option<String>,
+    name: Option<String>,
+    logo_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,7 +79,26 @@ impl Instance {
         });
         // Held to the same rules as a typed address: never plain HTTP elsewhere than here.
         let public = described.public_url.as_deref().and_then(origin_of);
-        Ok((Self { origin: server.origin().to_owned(), sign_in }, public))
+        let name = described.name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+        // Fetched without the session, and never in plain HTTP.
+        let logo_url = described
+            .logo_url
+            .filter(|url| url::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some()));
+        Ok((Self { origin: server.origin().to_owned(), sign_in, name, logo_url }, public))
+    }
+
+    /// Its logo, as an image the app can show: a `data:` address. None when
+    /// it has none, or it cannot be fetched, is too large or does not decode.
+    /// Blocks.
+    pub fn logo(&self) -> Option<std::sync::Arc<str>> {
+        let url = self.logo_url.as_deref()?;
+        match fetch_logo(url) {
+            Ok(logo) => Some(logo.into()),
+            Err(error) => {
+                log::warn!("the logo of {} at {url}: {error}", self.origin);
+                None
+            }
+        }
     }
 
     /// The server's routes for signing in, under its address.
@@ -80,6 +106,45 @@ impl Instance {
         let sign_in = self.sign_in.as_ref()?;
         Some(Server::new(&format!("{}{}", self.origin, sign_in.path)))
     }
+}
+
+/// The largest logo the app takes, in bytes.
+const LOGO_LIMIT: u64 = 512 * 1024;
+
+/// The image at `url`, as a `data:` address: fetched without any token, as
+/// the logo is public and may be on another server, not waited for long.
+fn fetch_logo(url: &str) -> std::result::Result<String, String> {
+    use base64::Engine;
+    let agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(3)))
+        .timeout_global(Some(std::time::Duration::from_secs(8)))
+        // Wherever a redirect takes it, never over plain HTTP.
+        .https_only(true)
+        .max_redirects(3)
+        .build()
+        .new_agent();
+    let mut response = agent.get(url).call().map_err(|error| error.to_string())?;
+    let content_type = response.headers().get("content-type").and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let content_type = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    if !content_type.starts_with("image/") {
+        return Err(format!("not an image: {content_type:?}"));
+    }
+    let bytes = response.body_mut().with_config().limit(LOGO_LIMIT).read_to_vec().map_err(|error| error.to_string())?;
+    if !decodes(&content_type, &bytes) {
+        return Err(format!("an image that does not decode, as {content_type}"));
+    }
+    Ok(format!("data:{content_type};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// Whether `bytes` are an image the app can draw: one the person would
+/// otherwise see as nothing at all, in place of the instance's initials.
+fn decodes(content_type: &str, bytes: &[u8]) -> bool {
+    if content_type == "image/svg+xml" {
+        return usvg::Tree::from_data(bytes, &usvg::Options::default()).is_ok();
+    }
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .is_ok_and(|reader| reader.format().is_some() && reader.decode().is_ok())
 }
 
 /// The address the person typed, as an origin: `https://` when no scheme is
@@ -160,6 +225,36 @@ mod tests {
     fn public_server(password: bool) -> String {
         serving_with(|origin| describing(origin, password))
     }
+
+    #[test]
+    fn reads_the_name_and_logo_its_administrators_gave_it() {
+        let named = serving(
+            r#"{"signIn":{"version":1,"path":"/api/auth"},"name":"  Mairie de Lyon ","logoUrl":"https://example.org/logo.svg"}"#,
+        );
+        let found = super::Instance::discover(&named).unwrap();
+        assert_eq!(found.name.as_deref(), Some("Mairie de Lyon"));
+        assert_eq!(found.logo_url.as_deref(), Some("https://example.org/logo.svg"));
+        // A blank name is none, and a logo in plain HTTP is never fetched.
+        let unnamed = serving(
+            r#"{"signIn":{"version":1,"path":"/api/auth"},"name":" ","logoUrl":"http://example.org/logo.svg"}"#,
+        );
+        let found = super::Instance::discover(&unnamed).unwrap();
+        assert_eq!((found.name, found.logo_url), (None, None));
+    }
+
+    #[test]
+    fn takes_a_logo_only_once_it_decodes() {
+        let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, PIXEL).unwrap();
+        assert!(super::decodes("image/png", &png));
+        assert!(!super::decodes("image/png", &png[..png.len() / 2]), "cut short");
+        assert!(!super::decodes("image/png", b"<html>not found</html>"));
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#;
+        assert!(super::decodes("image/svg+xml", svg));
+        assert!(!super::decodes("image/svg+xml", b"<svg"));
+    }
+
+    /// One transparent pixel, in PNG.
+    const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
     #[test]
     fn goes_to_the_public_address_the_server_gives() {

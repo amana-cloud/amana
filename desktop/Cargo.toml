@@ -91,6 +91,10 @@ sys-locale = "0.3"
 # Blocking HTTP, on threads of its own: the app needs no async runtime.
 ureq = { version = "3", features = ["json"] }
 url = "2"
+# Checking an instance's logo decodes before showing it in place of its
+# initials, with the same formats Blitz takes: no feature of their own.
+image = { version = "0.25", default-features = false }
+usvg = { version = "0.50", default-features = false }
 webbrowser = "1"
 
 # Blitz 0.3.0-beta.6 with three fixes not yet released, every crate of its

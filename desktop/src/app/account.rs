@@ -79,10 +79,62 @@ impl Failure {
     }
 }
 
+/// An instance's logo, fetched the first time it is asked for, not before:
+/// signing in does not wait for it. Shared by every copy of the sign-in, the
+/// image with it.
+#[derive(Clone, Default)]
+pub struct Logo(Option<Arc<Fetched>>);
+
+struct Fetched {
+    fetch: Box<dyn Fn() -> Option<Arc<str>> + Send + Sync>,
+    kept: std::sync::OnceLock<Option<Arc<str>>>,
+}
+
+impl Logo {
+    /// The logo `instance` gives, if any.
+    fn of(instance: Instance) -> Self {
+        if instance.logo_url.is_none() {
+            return Self::default();
+        }
+        Self::fetched_by(move || instance.logo())
+    }
+
+    fn fetched_by(fetch: impl Fn() -> Option<Arc<str>> + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(Fetched { fetch: Box::new(fetch), kept: std::sync::OnceLock::new() })))
+    }
+
+    /// A logo already at hand, for tests.
+    #[cfg(test)]
+    pub fn given(image: &str) -> Self {
+        let image: Arc<str> = image.into();
+        Self::fetched_by(move || Some(image.clone()))
+    }
+
+    /// The image, as a `data:` address; none when there is none, or it could
+    /// not be had. Blocks the first time.
+    pub fn image(&self) -> Option<Arc<str>> {
+        let fetched = self.0.as_ref()?;
+        fetched.kept.get_or_init(|| (fetched.fetch)()).clone()
+    }
+}
+
+impl PartialEq for Logo {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        }
+    }
+}
+
 /// A signed-in person: on which server, with which session.
 #[derive(Clone)]
 pub struct Signed {
     pub origin: String,
+    /// What its administrators call the instance; none for one without a name.
+    pub name: Option<String>,
+    /// Its logo, fetched once shown.
+    pub logo: Logo,
     /// None in tests, which sign in without a server.
     session: Option<Arc<Session>>,
     /// Timu, with this session.
@@ -105,6 +157,8 @@ impl Signed {
     pub fn without_session(origin: &str, chat: Arc<dyn Chat>) -> Self {
         Self {
             origin: origin.to_owned(),
+            name: None,
+            logo: Logo::default(),
             session: None,
             changes: Hub::new(chat.clone()),
             chat,
@@ -312,6 +366,8 @@ impl Live {
         let identity = encryption::Shared(Arc::new(encryption::Live::new(session.clone(), slot.clone())));
         Signed {
             origin: session.instance().origin.clone(),
+            name: session.instance().name.clone(),
+            logo: Logo::of(session.instance().clone()),
             session: Some(session),
             changes: Hub::new(chat.clone()),
             chat,

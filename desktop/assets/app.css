@@ -80,6 +80,14 @@ body {
   border-radius: var(--borderRadius-medium);
 }
 
+/* An instance's logo, given in its administration, in the avatar's place. */
+.instance-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--borderRadius-medium);
+  object-fit: contain;
+}
+
 /* What waits on an instance not shown, over its badge's corner. */
 .rail-instance {
   position: relative;
