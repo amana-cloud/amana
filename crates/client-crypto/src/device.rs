@@ -29,8 +29,8 @@ use ruma::{OwnedDeviceId, OwnedUserId, UInt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::http::{Error, Result, Server};
-use super::session::Secrets;
+use crate::http::{Error, Result, Server};
+use crate::secrets::Secrets;
 
 /// How long the server holds the device's sync, waiting for something.
 const WAIT: Duration = Duration::from_secs(30);
@@ -690,10 +690,8 @@ fn new_id() -> String {
 #[cfg(test)]
 mod stack {
     use super::{Device, Enrolled, Place, Stopped};
-    use crate::core::auth;
-    use crate::core::http::Server;
-    use crate::core::instance::Instance;
-    use crate::core::session::memory::Memory;
+    use crate::http::Server;
+    use crate::secrets::Memory;
 
     #[derive(serde::Deserialize)]
     struct Listed {
@@ -717,11 +715,11 @@ mod stack {
     #[test]
     #[ignore = "needs the development stack"]
     fn registers_this_computer_finds_it_again_and_starts_over_once_forgotten_on_signing_in_only() {
-        let instance = Instance::discover("http://127.0.0.1:8590").unwrap();
-        let token = auth::sign_in_with_password(&instance, "camille", "amana-dev").expect("camille signs in");
-        let server = Server::new(&instance.origin);
+        let origin = &crate::testing::stack();
+        let token = crate::testing::sign_in("camille");
+        let server = Server::new(origin);
         let config = std::env::temp_dir().join(format!("amana-device-{}", std::process::id()));
-        let place = || Place::new(config.clone(), &instance.origin, "camille");
+        let place = || Place::new(config.clone(), origin, "camille");
         let secrets = Memory::default();
         let enroll = |signed_in| Device::enroll(server.clone(), place(), &secrets, &token, "Amana · test", signed_in);
 
@@ -762,12 +760,12 @@ mod stack {
     #[test]
     #[ignore = "needs the development stack"]
     fn keeps_in_step_with_the_server_until_forgotten_its_keys_claimed_by_a_colleague() {
-        let instance = Instance::discover("http://127.0.0.1:8590").unwrap();
-        let token = auth::sign_in_with_password(&instance, "camille", "amana-dev").expect("camille signs in");
-        let hugo = auth::sign_in_with_password(&instance, "hugo", "amana-dev").expect("hugo signs in");
-        let server = Server::new(&instance.origin);
+        let origin = &crate::testing::stack();
+        let token = crate::testing::sign_in("camille");
+        let hugo = crate::testing::sign_in("hugo");
+        let server = Server::new(origin);
         let config = std::env::temp_dir().join(format!("amana-device-sync-{}", std::process::id()));
-        let place = Place::new(config.clone(), &instance.origin, "camille");
+        let place = Place::new(config.clone(), origin, "camille");
         let enrolled = Device::enroll(server.clone(), place, &Memory::default(), &token, "Amana · sync", true);
         let device = device(enrolled.unwrap());
         let id = device.id().to_owned();
