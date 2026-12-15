@@ -15,6 +15,7 @@ export const fr = {
   loginTitle: 'Messagerie Amana',
   loginIntro: 'Connectez-vous avec votre compte d’organisation.',
   signInWithBrowser: 'Se connecter avec le navigateur',
+  signInWithPassword: 'Se connecter avec un mot de passe',
   continueInBrowser: 'Continuer dans le navigateur',
   username: 'Identifiant',
   password: 'Mot de passe',

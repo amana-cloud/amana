@@ -48,8 +48,9 @@ export function PasswordLogin({ onSession }: { onSession: (session: Session) => 
         {signsInWithBrowser && (
           <BrowserLogin onSession={onSession} label={browser.why ? t.continueInBrowser : t.signIn} />
         )}
+        {/* Back to the form: named apart from the screen's own Annuler, which leaves adding an account. */}
         <Pressable accessibilityRole="button" onPress={() => setBrowser(null)} hitSlop={8} style={form.link}>
-          <Text style={form.linkText}>{t.cancel}</Text>
+          <Text style={form.linkText}>{t.signInWithPassword}</Text>
         </Pressable>
       </>
     );
