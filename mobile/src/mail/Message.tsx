@@ -593,8 +593,13 @@ function People({ label, list }: { label: string; list: Address[] | null }) {
   );
 }
 
+/** An attachment's name: its own, or for an unnamed one what it is, as an invitation's calendar part. */
+const attachmentName = (a: Attachment) =>
+  a.name || (a.type.split(';')[0].trim().toLowerCase() === 'text/calendar' ? t.invitationFile : t.attachment);
+
 function Attachments({ inbox, list }: { inbox: Inbox; list: Attachment[] }) {
   const [error, setError] = useState('');
+  const [opening, setOpening] = useState<string | null>(null);
   const web = Platform.OS === 'web';
   return (
     <View style={{ gap: 6 }}>
@@ -602,21 +607,30 @@ function Attachments({ inbox, list }: { inbox: Inbox; list: Attachment[] }) {
       {list.map((a) => (
         <Pressable
           key={a.blobId}
-          accessibilityRole={web ? 'button' : undefined}
-          accessibilityLabel={`${a.name || t.attachment}, ${formatSize(a.size)}${web ? `, ${t.download}` : ''}`}
-          disabled={!web}
-          onPress={() => inbox.download(a).catch((e) => setError(errorText(e)))}
+          accessibilityRole="button"
+          accessibilityLabel={`${attachmentName(a)}, ${formatSize(a.size)}, ${web ? t.download : t.openFile}`}
+          disabled={opening === a.blobId}
+          onPress={() => {
+            setError('');
+            setOpening(a.blobId);
+            (web ? inbox.download({ ...a, name: attachmentName(a) }) : inbox.open({ ...a, name: attachmentName(a) }))
+              .catch((e) => setError(errorText(e)))
+              .finally(() => setOpening(null));
+          }}
           style={({ pressed }) => [s.inline, s.attachment, { paddingRight: 12 }, pressed && s.pressed]}
         >
           <Icon name="paperclip" size={16} color={c.accentText} />
           <Text numberOfLines={1} style={[s.text, { flex: 1, fontSize: 15 }]}>
-            {a.name || t.attachment}
+            {attachmentName(a)}
           </Text>
           <Text style={s.time}>{formatSize(a.size)}</Text>
-          {web && <Icon name="download" size={16} color={c.accentText} />}
+          {opening === a.blobId ? (
+            <ActivityIndicator size="small" color={c.accentText} />
+          ) : (
+            <Icon name={web ? 'download' : 'external-link'} size={16} color={c.accentText} />
+          )}
         </Pressable>
       ))}
-      {!web && <Text style={s.muted}>{t.attachmentsOnWeb}</Text>}
       {!!error && <Text style={s.error}>{error}</Text>}
     </View>
   );

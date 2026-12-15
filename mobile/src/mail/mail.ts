@@ -14,6 +14,7 @@ import {
   unsubscribeFrom,
 } from './compose';
 import { htmlToText, rasterType } from './html';
+import { openFile } from './openFile';
 
 const CORE = 'urn:ietf:params:jmap:core';
 const MAIL = 'urn:ietf:params:jmap:mail';
@@ -629,6 +630,11 @@ export async function connectMail(session: Session) {
         if (answering) {
           await mark([answering.id], answering.keyword, true).catch(() => {});
         }
+      },
+      /** Opens an attachment on the phone, with the app that shows its kind. */
+      async open(a: Attachment) {
+        const path = downloadPath(account.id, a);
+        await openFile(apiOrigin() + path, await session.authorization(), a.name || t.attachmentFile, a.type);
       },
       /** Web only: downloads an attachment through the authenticated relay and saves it. */
       async download(a: Attachment) {
