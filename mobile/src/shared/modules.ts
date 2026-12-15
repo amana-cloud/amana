@@ -1,4 +1,5 @@
 import { apiOrigin } from './api';
+import { type Instance, instance } from './instance';
 
 /** The apps an instance may offer (`modules` in /api/instance). */
 export type Module = 'mail' | 'calendar' | 'contacts' | 'timu';
@@ -15,13 +16,13 @@ export interface Described {
 }
 
 /**
- * What the instance of the account in use offers and is called. A server from before the modules
+ * What the instance of the account in use (or `chosen`) offers and is called. A server from before the modules
  * names none: all of them, as it offered then. Unreadable: all of them too, the apps saying for
  * themselves what does not answer, and no name, the one kept staying.
  */
-export async function describeInstance(): Promise<Described & { read: boolean }> {
+export async function describeInstance(chosen: Instance | null = instance()): Promise<Described & { read: boolean }> {
   try {
-    const res = await fetch(`${apiOrigin()}/api/instance`, { headers: { accept: 'application/json' } });
+    const res = await fetch(`${apiOrigin(chosen)}/api/instance`, { headers: { accept: 'application/json' } });
     const body = res.ok ? await res.json() : null;
     if (!body) {
       return { modules: KNOWN, name: null, logoUrl: null, read: false };

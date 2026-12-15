@@ -22,9 +22,12 @@ export function apiOrigin(chosen: Instance | null = instance()) {
 
 export type Api = (path: string, init?: RequestInit) => Promise<Response>;
 
-/** Requests to Amana's backend with the session's token, failing on a refusal or an unavailable server. */
-export function connectApi(session: Session, service = t.server): Api {
-  const origin = apiOrigin();
+/**
+ * Requests to Amana's backend with the session's token, failing on a refusal or an unavailable
+ * server: the instance of the account in use's, or `chosen`'s.
+ */
+export function connectApi(session: Session, service = t.server, chosen: Instance | null = instance()): Api {
+  const origin = apiOrigin(chosen);
   return async (path, init) => {
     const res = await fetch(origin + path, {
       ...init,

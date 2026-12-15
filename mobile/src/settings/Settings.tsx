@@ -49,7 +49,13 @@ export function SettingsScreen({
     );
   }
   return (
-    <Settings account={account.value} signOut={signOut} session={session} calendar={modules.includes('calendar')} />
+    <Settings
+      account={account.value}
+      signOut={signOut}
+      session={session}
+      calendar={modules.includes('calendar')}
+      timu={modules.includes('timu')}
+    />
   );
 }
 
@@ -61,17 +67,22 @@ function Settings({
   signOut,
   session,
   calendar,
+  timu,
 }: {
   account: Account;
   signOut: () => void;
   session: Session;
   calendar: boolean;
+  /** Whether the server offers Timu, whose notifications are paused here. */
+  timu: boolean;
 }) {
   const quietApi = useMemo(() => connectQuiet(session), [session]);
   const [quiet, setQuiet] = useState<DoNotDisturb | null>(null);
   useEffect(() => {
-    quietApi.read().then(setQuiet, () => undefined);
-  }, [quietApi]);
+    if (timu) {
+      quietApi.read().then(setQuiet, () => undefined);
+    }
+  }, [quietApi, timu]);
   const pause = (until: number | null) => {
     const next = { schedule: quiet?.schedule ?? null, paused_until_ms: until };
     setQuiet(next);
@@ -320,20 +331,22 @@ function Settings({
           </Section>
         )}
 
-        <Section title={t.notificationsSection}>
-          <Row
-            icon={pausedUntil ? 'bell-off' : 'bell'}
-            label={t.quietPause}
-            value={
-              pausedUntil
-                ? t.quietPausedUntil(
-                    new Date(pausedUntil).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }),
-                  )
-                : t.quietOff
-            }
-            onPress={() => setScreen('quiet')}
-          />
-        </Section>
+        {timu && (
+          <Section title={t.notificationsSection}>
+            <Row
+              icon={pausedUntil ? 'bell-off' : 'bell'}
+              label={t.quietPause}
+              value={
+                pausedUntil
+                  ? t.quietPausedUntil(
+                      new Date(pausedUntil).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }),
+                    )
+                  : t.quietOff
+              }
+              onPress={() => setScreen('quiet')}
+            />
+          </Section>
+        )}
 
         <AccountsSection />
 

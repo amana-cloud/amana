@@ -52,6 +52,19 @@ export async function keptAuthorization(id: string): Promise<string | null> {
   }
 }
 
+/**
+ * Another account's kept session, as is: for its Timu, open beside the account in use's. Null when
+ * it has none; the sync service says when it is over.
+ */
+export async function keptSession(id: string): Promise<Session | null> {
+  try {
+    const stored: Stored | null = JSON.parse((await store.get(sessionKey(id))) ?? 'null');
+    return stored?.origin === 'sync' && stored.sessionToken ? syncSession(stored.through, stored.sessionToken) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Forgets another account's kept session, as when it is removed from the app. */
 export const forgetAccountSession = (id: string) => store.remove(sessionKey(id));
 

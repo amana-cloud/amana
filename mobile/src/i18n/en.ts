@@ -416,6 +416,8 @@ export const en: Messages = {
   accountsOf: (name) => `Accounts, ${name}`,
   switchToAccount: (name) => `Switch to ${name}`,
   accountUnread: 'Unread Timu messages',
+  mentionsCount: ['{n} mention', '{n} mentions'] as Forms,
+  addServer: 'Add a server',
   accountsAndServers: 'Accounts and servers',
   accountInUse: 'In use',
   removeAccount: (name) => `Remove ${name} from this device`,

@@ -438,6 +438,8 @@ export const fr = {
   accountsOf: (name: string) => `Comptes, ${name}`,
   switchToAccount: (name: string) => `Passer au compte ${name}`,
   accountUnread: 'Messages Timu non lus',
+  mentionsCount: ['{n} mention', '{n} mentions'] as Forms,
+  addServer: 'Ajouter un serveur',
   accountsAndServers: 'Comptes et serveurs',
   accountInUse: 'Actif',
   removeAccount: (name: string) => `Retirer ${name} de l’appareil`,

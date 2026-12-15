@@ -1,7 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Image, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import {
+  Animated,
+  AppState,
+  Easing,
+  Image,
+  Keyboard,
+  PanResponder,
+  type PanResponderGestureState,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { t } from '../i18n';
 import type { Session } from '../shared/auth';
+import { instance as current, type Instance } from '../shared/instance';
+import type { Waiting } from '../shared/peek';
 import { c, themed } from '../shared/theme';
 import { Action, Avatar, errorText, Icon, Loading, useLoad } from '../shared/ui';
 import { ConversationView } from './ConversationView';
@@ -26,12 +43,36 @@ const CALLS_EVERY = 15_000;
 /** How long a "typing" lasts without being told again, in ms. */
 const TYPING_FOR = 6000;
 
-export function TimuScreen({ session }: { session: Session }) {
-  const load = useCallback(() => connectTimu(session), [session]);
+/**
+ * Timu on one instance: the account in use's, or `instance` for another account's, open beside it.
+ * `title` heads its list (Timu's name, or the server's among several); `onWaiting` hears what waits
+ * there, for the column of servers.
+ */
+export function TimuScreen({
+  session,
+  instance = current(),
+  title = t.timuTab,
+  onWaiting,
+  inset = 0,
+}: {
+  session: Session;
+  instance?: Instance | null;
+  title?: string;
+  onWaiting?: (waiting: Waiting) => void;
+  /** The width left free on the left for the column of servers, which a conversation covers. */
+  inset?: number;
+}) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one instance for the screen's life.
+  const load = useCallback(() => connectTimu(session, instance), [session]);
   const source = useLoad(load);
   if (source.error) {
     return (
-      <View style={[styles.screen, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 30 }]}>
+      <View
+        style={[
+          styles.screen,
+          { marginLeft: inset, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 30 },
+        ]}
+      >
         <Icon name="message-circle" size={32} color={c.accentText} />
         <Text style={[styles.muted, { textAlign: 'center' }]}>{t.timuUnavailable}</Text>
         <Action label={t.retry} onPress={source.retry} />
@@ -39,11 +80,15 @@ export function TimuScreen({ session }: { session: Session }) {
     );
   }
   if (!source.value) {
-    return <Loading {...source} />;
+    return (
+      <View style={{ flex: 1, marginLeft: inset }}>
+        <Loading {...source} />
+      </View>
+    );
   }
   return (
     <CustomEmojiFeed source={source.value}>
-      <Chat source={source.value} />
+      <Chat source={source.value} title={title} onWaiting={onWaiting} inset={inset} />
     </CustomEmojiFeed>
   );
 }
@@ -54,12 +99,74 @@ const PRESENCE_EVERY = 60_000;
 /** Who is typing where: by conversation, each typer until when. */
 type Typing = Record<string, Record<string, number>>;
 
-function Chat({ source }: { source: TimuSource }) {
+function Chat({
+  source,
+  title,
+  onWaiting,
+  inset,
+}: {
+  source: TimuSource;
+  title: string;
+  onWaiting?: (waiting: Waiting) => void;
+  inset: number;
+}) {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [unread, setUnread] = useState<Unread[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Conversation | null>(null);
+  // The open conversation swiped aside to the right, as Discord's: the list and the column of
+  // servers show, and a swipe to the left brings it back.
+  const [aside, setAside] = useState(false);
+  // The open conversation is a page laid over the list and the column of servers: it slides in from
+  // the right, follows the finger, and swiped aside it leaves, a swipe to the left on the list
+  // bringing it back where it was.
+  const { width } = useWindowDimensions();
+  const x = useRef(new Animated.Value(width)).current;
+  // Aside, it leaves the screen whole: the list scrolls with nothing left over it.
+  const asideAt = width;
+  const slide = (to: number, then?: () => void) =>
+    Animated.timing(x, { toValue: to, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(
+      ({ finished }) => finished && then?.(),
+    );
+  const openConversation = (row: Conversation) => {
+    setOpen(row);
+    setAside(false);
+    x.setValue(width);
+    slide(0);
+  };
+  const goAside = () => {
+    Keyboard.dismiss();
+    setAside(true);
+    slide(asideAt);
+  };
+  const bringBack = () => {
+    setAside(false);
+    slide(0);
+  };
+  const where = useRef({ open: false, aside: false, asideAt, goAside, bringBack });
+  where.current = { open: !!open, aside, asideAt, goAside, bringBack };
+  const pan = useMemo(() => {
+    // Across, not along a list: to the right over the conversation, to the left with it aside.
+    const takes = (g: PanResponderGestureState) =>
+      where.current.open &&
+      Math.abs(g.dx) > 12 &&
+      Math.abs(g.dx) > 2 * Math.abs(g.dy) &&
+      (where.current.aside ? g.dx < 0 : g.dx > 0);
+    const at = (g: PanResponderGestureState) =>
+      Math.min(where.current.asideAt, Math.max(0, (where.current.aside ? where.current.asideAt : 0) + g.dx));
+    return PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_, g) => takes(g),
+      onMoveShouldSetPanResponder: (_, g) => takes(g),
+      onPanResponderMove: (_, g) => x.setValue(at(g)),
+      onPanResponderRelease: (_, g) => {
+        // A fling goes its way; otherwise, past a third of the screen.
+        const out = g.vx > 0.3 || (g.vx > -0.3 && at(g) > where.current.asideAt / 3);
+        (out ? where.current.goAside : where.current.bringBack)();
+      },
+      onPanResponderTerminate: () => (where.current.aside ? where.current.goAside : where.current.bringBack)(),
+    });
+  }, [x]);
   /** Bumped for a conversation when its messages changed: the one open reads them again. */
   const [changed, setChanged] = useState<Record<string, number>>({});
   const [typing, setTyping] = useState<Typing>({});
@@ -207,6 +314,17 @@ function Chat({ source }: { source: TimuSource }) {
   }, []);
 
   const unreadOf = (id: string) => unread.find((u) => u.conversation_id === id);
+  // What waits here, as the list counts it: every mention, and the conversations heard with unread
+  // messages (a muted one only for a mention).
+  const told = useRef(onWaiting);
+  told.current = onWaiting;
+  useEffect(() => {
+    const muted = new Set((conversations ?? []).filter((r) => r.muted).map((r) => r.id));
+    told.current?.({
+      count: unread.reduce((sum, u) => sum + u.mentions, 0),
+      unread: unread.some((u) => u.unread > 0 && !muted.has(u.conversation_id)),
+    });
+  }, [conversations, unread]);
   const sections = useMemo(() => {
     const list = conversations ?? [];
     const byTitle = (a: Conversation, b: Conversation) => source.titleOf(a).localeCompare(source.titleOf(b));
@@ -275,96 +393,96 @@ function Chat({ source }: { source: TimuSource }) {
   if (open && !shown) {
     setOpen(null);
   }
-  if (open && shown) {
-    return (
-      <>
-        {overlays}
-        <ConversationView
-          source={source}
-          conversation={shown}
-          changedChannel={() => void readList()}
-          peerStatus={(() => {
-            const peer = shown.name ? null : shown.members.find((id) => id !== source.me);
-            return peer ? presence.get(peer) : undefined;
-          })()}
-          unreadAtOpen={unreadOf(open.id)?.unread ?? 0}
-          changed={(changed[open.id] ?? 0) + (changed['*'] ?? 0)}
-          typers={Object.keys(typing[open.id] ?? {})}
-          back={() => {
-            setOpen(null);
-            void readUnread();
-          }}
-          read={readUnread}
-          callChanged={(callChanged[open.id] ?? 0) + (callChanged['*'] ?? 0)}
-          call={(video, existing) => call(open, video, existing)}
-          inCall={calling?.conversation.id === open.id}
-        />
-      </>
-    );
-  }
-
   return (
-    <View style={styles.screen}>
+    <View style={{ flex: 1 }} pointerEvents="box-none" {...pan.panHandlers}>
       {overlays}
-      {/* Timu's own mark, as on the web and the sign-in page: a landscape at sunrise. */}
-      <View style={styles.cover}>
-        <Image
-          accessible={false}
-          source={require('../../public/timu-sunrise.png')}
-          style={{ position: 'absolute', right: -10, top: -14, width: 180, height: 180 }}
-        />
-        <Text accessibilityRole="header" style={styles.title}>
-          {t.timuTab}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setStatusOpen(true)}
-          style={({ pressed }) => [styles.myStatus, pressed && { opacity: 0.7 }]}
-        >
-          <Text numberOfLines={1} style={{ color: c.soft, fontSize: 14 }}>
-            {(() => {
-              const mine = presence.get(source.me)?.status;
-              return mine ? `${mine.emoji} ${mine.text}`.trim() : t.statusSet;
-            })()}
+      <View style={[styles.screen, { marginLeft: inset }]}>
+        {/* Timu's own mark, as on the web and the sign-in page: a landscape at sunrise. */}
+        <View style={styles.cover}>
+          <Image
+            accessible={false}
+            source={require('../../public/timu-sunrise.png')}
+            style={{ position: 'absolute', right: -10, top: -14, width: 180, height: 180 }}
+          />
+          <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, { marginRight: 110 }]}>
+            {title}
           </Text>
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setStatusOpen(true)}
+            style={({ pressed }) => [styles.myStatus, pressed && { opacity: 0.7 }]}
+          >
+            <Text numberOfLines={1} style={{ color: c.skyInk, opacity: 0.75, fontSize: 14 }}>
+              {(() => {
+                const mine = presence.get(source.me)?.status;
+                return mine ? `${mine.emoji} ${mine.text}`.trim() : t.statusSet;
+              })()}
+            </Text>
+          </Pressable>
+        </View>
+        {!conversations ? (
+          <Loading error={error} retry={() => void readList()} />
+        ) : (
+          <ScrollView
+            contentContainerStyle={{ paddingBottom: 40 }}
+            refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void readList()} tintColor={c.accent} />}
+          >
+            {!!error && <Text style={[styles.muted, { color: c.danger, paddingHorizontal: 20 }]}>{error}</Text>}
+            {conversations.length === 0 && (
+              <Text style={[styles.muted, { textAlign: 'center', padding: 40 }]}>{t.noConversations}</Text>
+            )}
+            {sections.map(
+              (section) =>
+                section.rows.length > 0 && (
+                  <View key={section.title} style={{ paddingTop: 14 }}>
+                    <Text accessibilityRole="header" style={styles.section}>
+                      {section.title}
+                    </Text>
+                    {section.rows.map((row) => (
+                      <Row
+                        key={row.id}
+                        conversation={row}
+                        title={source.titleOf(row)}
+                        peer={row.name ? null : (row.members.find((id) => id !== source.me) ?? source.me)}
+                        presence={presence}
+                        email={(id) => source.personOf(id).username}
+                        // A muted conversation counts only what names the person.
+                        unread={row.muted && !unreadOf(row.id)?.mentions ? undefined : unreadOf(row.id)}
+                        typing={Object.keys(typing[row.id] ?? {}).map((id) => source.personOf(id).name)}
+                        onPress={() => openConversation(row)}
+                      />
+                    ))}
+                  </View>
+                ),
+            )}
+          </ScrollView>
+        )}
       </View>
-      {!conversations ? (
-        <Loading error={error} retry={() => void readList()} />
-      ) : (
-        <ScrollView
-          contentContainerStyle={{ paddingBottom: 40 }}
-          refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void readList()} tintColor={c.accent} />}
-        >
-          {!!error && <Text style={[styles.muted, { color: c.danger, paddingHorizontal: 20 }]}>{error}</Text>}
-          {conversations.length === 0 && (
-            <Text style={[styles.muted, { textAlign: 'center', padding: 40 }]}>{t.noConversations}</Text>
-          )}
-          {sections.map(
-            (section) =>
-              section.rows.length > 0 && (
-                <View key={section.title} style={{ paddingTop: 14 }}>
-                  <Text accessibilityRole="header" style={styles.section}>
-                    {section.title}
-                  </Text>
-                  {section.rows.map((row) => (
-                    <Row
-                      key={row.id}
-                      conversation={row}
-                      title={source.titleOf(row)}
-                      peer={row.name ? null : (row.members.find((id) => id !== source.me) ?? source.me)}
-                      presence={presence}
-                      email={(id) => source.personOf(id).username}
-                      // A muted conversation counts only what names the person.
-                      unread={row.muted && !unreadOf(row.id)?.mentions ? undefined : unreadOf(row.id)}
-                      typing={Object.keys(typing[row.id] ?? {}).map((id) => source.personOf(id).name)}
-                      onPress={() => setOpen(row)}
-                    />
-                  ))}
-                </View>
-              ),
-          )}
-        </ScrollView>
+      {open && shown && (
+        <Animated.View style={[StyleSheet.absoluteFill, styles.page, { transform: [{ translateX: x }] }]}>
+          <ConversationView
+            source={source}
+            conversation={shown}
+            changedChannel={() => void readList()}
+            peerStatus={(() => {
+              const peer = shown.name ? null : shown.members.find((id) => id !== source.me);
+              return peer ? presence.get(peer) : undefined;
+            })()}
+            unreadAtOpen={unreadOf(open.id)?.unread ?? 0}
+            changed={(changed[open.id] ?? 0) + (changed['*'] ?? 0)}
+            typers={Object.keys(typing[open.id] ?? {})}
+            back={() =>
+              slide(width, () => {
+                setOpen(null);
+                void readUnread();
+              })
+            }
+            read={readUnread}
+            callChanged={(callChanged[open.id] ?? 0) + (callChanged['*'] ?? 0)}
+            call={(video, existing) => call(open, video, existing)}
+            inCall={calling?.conversation.id === open.id}
+          />
+        </Animated.View>
       )}
     </View>
   );
@@ -449,6 +567,14 @@ function Row({
 
 const styles = themed(() => ({
   screen: { flex: 1, backgroundColor: c.canvas },
+  page: {
+    backgroundColor: c.canvas,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: -4, height: 0 },
+    elevation: 16,
+  },
   dot: {
     position: 'absolute',
     right: -1,
@@ -461,12 +587,13 @@ const styles = themed(() => ({
     backgroundColor: c.faint,
   },
   dotActive: { backgroundColor: '#2f9e62' },
-  myStatus: { position: 'absolute', left: 18, bottom: 10, maxWidth: '70%' },
+  // Under the title, in the cover's ink: it once lay over the title, and faded into the sky.
+  myStatus: { alignSelf: 'flex-start', maxWidth: '70%', marginTop: 2 },
   cover: {
     height: 112,
     justifyContent: 'flex-end',
     paddingHorizontal: 20,
-    paddingBottom: 14,
+    paddingBottom: 10,
     overflow: 'hidden',
     backgroundColor: c.sky,
   },
