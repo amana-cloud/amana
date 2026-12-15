@@ -12,6 +12,10 @@ export interface SavedAccount {
   instance: Instance | null;
   email: string;
   name: string;
+  /** What its server is called, as its administrators named it; its address shows otherwise. */
+  serverName?: string | null;
+  /** Its server's logo, an HTTPS address. */
+  serverLogo?: string | null;
 }
 
 const LIST_KEY = 'amana-accounts';
@@ -91,9 +95,34 @@ export async function remember(id: string, instance: Instance | null, email: str
   for (const old of same) {
     await forgetAccountSession(old.id);
   }
-  accounts = [...accounts.filter((a) => a.id !== id && !same.includes(a)), { id, instance, email, name }];
+  const kept = accounts.find((a) => a.id === id);
+  accounts = [...accounts.filter((a) => a.id !== id && !same.includes(a)), { ...kept, id, instance, email, name }];
   use(accounts.at(-1) ?? null);
   await persist();
+}
+
+/**
+ * What the server of the account in use is called and its logo, as it said when opened: kept for
+ * every account on that server, so that the switcher tells the servers apart before opening them.
+ */
+export async function describeServer(serverName: string | null, serverLogo: string | null) {
+  const current = activeAccount();
+  if (!current) {
+    return false;
+  }
+  const origin = current.instance?.origin;
+  let changed = false;
+  accounts = accounts.map((a) => {
+    if (a.instance?.origin !== origin || (a.serverName === serverName && a.serverLogo === serverLogo)) {
+      return a;
+    }
+    changed = true;
+    return { ...a, serverName, serverLogo };
+  });
+  if (changed) {
+    await persist();
+  }
+  return changed;
 }
 
 /** Back to the account in use before an account was being added, if any. */

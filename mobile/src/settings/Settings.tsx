@@ -14,10 +14,9 @@ import {
 import { ZonePicker, zoneLabel } from '../calendar/ZonePicker';
 import { deviceZone } from '../calendar/zone';
 import { lang, t } from '../i18n';
-import { serverOf, useAccounts } from '../shared/AccountSwitcher';
+import { AccountFace, onSeveralServers, serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { Session } from '../shared/auth';
 import type { Module } from '../shared/modules';
-import { servingHost } from '../shared/relay';
 import { c, currentScheme, schemeOf, themed } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { connectQuiet, type DoNotDisturb } from '../timu/timu';
@@ -379,7 +378,7 @@ function AccountsSection() {
     <Section title={t.accountsAndServers}>
       {accounts.list.map((a, i) => {
         const inUse = a.id === accounts.current?.id;
-        const server = serverOf(a) || servingHost();
+        const server = serverOf(a);
         return (
           <View key={a.id} style={i > 0 && styles.divided}>
             <Pressable
@@ -393,7 +392,7 @@ function AccountsSection() {
               style={({ pressed }) => [styles.row, pressed && styles.pressed]}
             >
               <View style={{ transform: [{ scale: 0.78 }], margin: -5 }}>
-                <Avatar name={a.name} address={a.email} />
+                <AccountFace account={a} server={onSeveralServers(accounts.list)} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text numberOfLines={1} style={[styles.label, { flex: 0 }]}>

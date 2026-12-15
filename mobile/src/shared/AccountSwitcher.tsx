@@ -1,8 +1,9 @@
 import { createContext, useContext, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { t } from '../i18n';
 import type { SavedAccount } from './accounts';
 import { instanceHost } from './instance';
+import { servingHost } from './relay';
 import { c, themed } from './theme';
 import { Avatar, Icon } from './ui';
 
@@ -24,8 +25,49 @@ export const AccountsProvider = Context.Provider;
 /** The accounts of this device, for the screens that show or manage them. */
 export const useAccounts = () => useContext(Context);
 
-/** The server an account is on, as shown: its host, or none on the web and in Expo Go. */
-export const serverOf = (a: SavedAccount) => (a.instance ? instanceHost(a.instance) : '');
+/**
+ * The server an account is on, as shown: the name its administrators gave it, else its host, or
+ * the host serving the app (the web app's, Metro's in Expo Go) when it has none of its own.
+ */
+export const serverOf = (a: SavedAccount) => a.serverName || (a.instance ? instanceHost(a.instance) : servingHost());
+
+/** Whether the accounts of this device are on more than one server: each face then tells its own. */
+export const onSeveralServers = (list: SavedAccount[]) => new Set(list.map((a) => a.instance?.origin ?? '')).size > 1;
+
+/**
+ * An account's face: its initials, and, when `server` is set, its server's logo or initial at the
+ * corner, as the desktop app's rail tells its instances apart.
+ */
+export function AccountFace({ account, server }: { account: SavedAccount; server?: boolean }) {
+  return (
+    <View>
+      <Avatar name={account.name} address={account.email} />
+      {server && <ServerBadge account={account} />}
+    </View>
+  );
+}
+
+function ServerBadge({ account }: { account: SavedAccount }) {
+  const [broken, setBroken] = useState(false);
+  const label = serverOf(account) || '?';
+  const key = account.instance?.origin ?? label;
+  const hash = Array.from(key).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const [backgroundColor, color] = c.avatars[hash % c.avatars.length];
+  return (
+    <View style={[styles.badge, { backgroundColor }]}>
+      {account.serverLogo && !broken ? (
+        <Image
+          accessible={false}
+          source={{ uri: account.serverLogo }}
+          onError={() => setBroken(true)}
+          style={styles.badgeLogo}
+        />
+      ) : (
+        <Text style={{ color, fontSize: 10, fontWeight: '800' }}>{label[0].toUpperCase()}</Text>
+      )}
+    </View>
+  );
+}
 
 /**
  * The account in use, as its face at the top right of each app, as in Google's: a tap opens the
@@ -51,7 +93,7 @@ export function AccountButton({ size = 34 }: { size?: number }) {
         ]}
       >
         <View style={{ transform: [{ scale: size / 41 }] }}>
-          <Avatar name={current.name} address={current.email} />
+          <AccountFace account={current} server={onSeveralServers(accounts.list)} />
         </View>
       </Pressable>
       {open && <AccountSheet accounts={accounts} close={() => setOpen(false)} />}
@@ -62,6 +104,7 @@ export function AccountButton({ size = 34 }: { size?: number }) {
 function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => void }) {
   const { current, list } = accounts;
   const others = list.filter((a) => a.id !== current?.id);
+  const several = onSeveralServers(list);
   const then = (action: () => void) => () => {
     close();
     action();
@@ -75,7 +118,7 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
           {current && (
             <View style={styles.current}>
               <View style={{ transform: [{ scale: 1.35 }], margin: 8 }}>
-                <Avatar name={current.name} address={current.email} />
+                <AccountFace account={current} server={several} />
               </View>
               <Text numberOfLines={1} style={styles.name}>
                 {current.name || current.email}
@@ -106,7 +149,7 @@ function AccountSheet({ accounts, close }: { accounts: Accounts; close: () => vo
                 onPress={then(() => accounts.switchTo(a.id))}
                 style={({ pressed }) => [styles.row, pressed && styles.pressed]}
               >
-                <Avatar name={a.name} address={a.email} />
+                <AccountFace account={a} server={several} />
                 <View style={{ flex: 1 }}>
                   <Text numberOfLines={1} style={styles.rowName}>
                     {a.name || a.email}
@@ -190,4 +233,18 @@ const styles = themed(() => ({
     backgroundColor: c.accentSoft,
   },
   pressed: { backgroundColor: c.fill },
+  badge: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 20,
+    height: 20,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderColor: c.canvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  badgeLogo: { width: 16, height: 16, borderRadius: 5, backgroundColor: c.canvas },
 }));
