@@ -184,6 +184,7 @@ dependencies = [
  "env_logger",
  "futures-channel",
  "getrandom 0.4.4",
+ "image",
  "keyboard-types",
  "keyring",
  "log",
@@ -206,6 +207,7 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "url",
+ "usvg",
  "webbrowser",
 ]
 

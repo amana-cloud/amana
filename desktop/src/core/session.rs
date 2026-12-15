@@ -204,7 +204,12 @@ mod tests {
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
             }
         });
-        Instance { origin, sign_in: Some(SignIn { path: "/api/auth".into(), password: true }) }
+        Instance {
+            origin,
+            sign_in: Some(SignIn { path: "/api/auth".into(), password: true }),
+            name: None,
+            logo_url: None,
+        }
     }
 
     #[test]
