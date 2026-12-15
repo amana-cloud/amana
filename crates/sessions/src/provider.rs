@@ -235,6 +235,33 @@ impl Provider {
         }
     }
 
+    /// The username of the person holding this access token, as the provider's userinfo endpoint
+    /// gives it (OpenID Connect Core §5.3), for a provider whose ID tokens leave the profile out,
+    /// as issuerd's do. None when it gives none, or speaks of another person than `subject`
+    /// (§5.3.2).
+    pub fn username(&self, access: &str, subject: &str) -> Option<String> {
+        let mut response = self
+            .agent
+            .get(format!("{}/protocol/openid-connect/userinfo", self.internal))
+            .header("authorization", format!("Bearer {access}"))
+            .header("accept", "application/json")
+            .call()
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        #[derive(Deserialize)]
+        struct UserInfo {
+            sub: String,
+            preferred_username: Option<String>,
+        }
+        let info: UserInfo = response.body_mut().read_json().ok()?;
+        if info.sub != subject {
+            return None;
+        }
+        info.preferred_username.filter(|name| !name.is_empty())
+    }
+
     fn token(&self, fields: &[(&str, &str)]) -> Result<Answer, Failure> {
         self.exchange(fields).map_err(|(failure, _)| failure)
     }
