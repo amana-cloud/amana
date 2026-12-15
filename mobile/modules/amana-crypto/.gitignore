@@ -1,0 +1,2 @@
+# The Rust library, built by `ubrn build android` (scripts/android-apk.sh does), never committed.
+android/src/main/jniLibs/

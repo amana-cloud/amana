@@ -23,6 +23,8 @@
     "@livekit/react-native": "^3.2.0",
     "@livekit/react-native-expo-plugin": "^1.2.0",
     "@livekit/react-native-webrtc": "^150.2.0",
+    "@ubjs/core": "0.31.0-8",
+    "amana-crypto": "./modules/amana-crypto",
     "domhandler": "^6.0.1",
     "emojibase-data": "16",
     "expo": "~58.1.1",
@@ -47,6 +49,7 @@
     "@biomejs/biome": "2.6.8",
     "@types/react": "~19.3.0",
     "playwright": "1.65.1",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "uniffi-bindgen-react-native": "0.31.0-8"
   }
 }

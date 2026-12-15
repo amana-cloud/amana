@@ -34,6 +34,7 @@ import {
   switchTo,
 } from './src/shared/accounts';
 import { forgetSession, restoreSession, type Session } from './src/shared/auth';
+import { keepDevice } from './src/shared/device';
 import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, setInstance } from './src/shared/instance';
 import { describeInstance, type Module, readModules } from './src/shared/modules';
@@ -296,7 +297,21 @@ export default function App() {
     });
   }, []);
 
+  // Signed in just now, here: a device forgotten from elsewhere is brought back.
+  const freshSignIn = useRef(false);
+  // This phone as a device of the account in use, once it is named, kept in step with the server.
+  const inUse = activeAccount();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: by account and session.
+  useEffect(() => {
+    if (!session || !inUse?.email) {
+      return;
+    }
+    const signedInNow = freshSignIn.current;
+    freshSignIn.current = false;
+    return keepDevice(inUse, session, signedInNow);
+  }, [session, inUse?.id, inUse?.email]);
   function signedIn(open: Session) {
+    freshSignIn.current = true;
     setAdding(undefined);
     setSession(open);
     void name(open);
