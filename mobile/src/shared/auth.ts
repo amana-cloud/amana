@@ -39,6 +39,19 @@ export function selectAccount(id: string) {
   account = id;
 }
 
+/**
+ * Another account's kept session token, to read what waits there without switching to it; null when
+ * it has none.
+ */
+export async function keptAuthorization(id: string): Promise<string | null> {
+  try {
+    const stored: Stored | null = JSON.parse((await store.get(sessionKey(id))) ?? 'null');
+    return stored?.origin === 'sync' && stored.sessionToken ? `Bearer ${stored.sessionToken}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Forgets another account's kept session, as when it is removed from the app. */
 export const forgetAccountSession = (id: string) => store.remove(sessionKey(id));
 

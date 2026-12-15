@@ -3,7 +3,7 @@ import { connectApi } from '../shared/api';
 import type { Session } from '../shared/auth';
 import { watchEvents } from '../shared/events';
 import { inExpoGo } from '../shared/expoGo';
-import { instance } from '../shared/instance';
+import { type Instance, instance } from '../shared/instance';
 import { metroBase, relayed, relayOrigin } from '../shared/relay';
 import { namedIn } from './named';
 
@@ -153,17 +153,16 @@ export type TimuEvent =
 /** Lists come by pages of this many, the newest first. */
 export const PAGE_SIZE = 50;
 /** The most pages of conversations read: a thousand of them. */
-const MAX_PAGES = 20;
+export const MAX_PAGES = 20;
 
 /**
- * Where Timu answers: `/timu` under the instance of the account in use, as the web app has it
- * (through Metro on the web and in Expo Go); its own local port in the development stack.
+ * Where Timu answers: `/timu` under the instance of the account in use (or `chosen`), as the web
+ * app has it (through Metro on the web and in Expo Go); its own local port in the development stack.
  */
-export function timuOrigin() {
+export function timuOrigin(chosen: Instance | null = instance()) {
   if (process.env.EXPO_PUBLIC_TIMU_ORIGIN) {
     return process.env.EXPO_PUBLIC_TIMU_ORIGIN;
   }
-  const chosen = instance();
   if (chosen) {
     return relayed ? relayOrigin(chosen.origin) : chosen.origin;
   }

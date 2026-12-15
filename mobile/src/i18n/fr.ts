@@ -437,6 +437,7 @@ export const fr = {
   signOutAccount: 'Se déconnecter de ce compte',
   accountsOf: (name: string) => `Comptes, ${name}`,
   switchToAccount: (name: string) => `Passer au compte ${name}`,
+  accountUnread: 'Messages Timu non lus',
   accountsAndServers: 'Comptes et serveurs',
   accountInUse: 'Actif',
   removeAccount: (name: string) => `Retirer ${name} de l’appareil`,
