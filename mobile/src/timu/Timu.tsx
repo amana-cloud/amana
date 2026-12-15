@@ -119,10 +119,12 @@ function Chat({
   // servers show, and a swipe to the left brings it back.
   const [aside, setAside] = useState(false);
   // The open conversation is a page laid over the list and the column of servers: it slides in from
-  // the right, follows the finger, and swiped aside it leaves its edge showing, as Discord's.
+  // the right, follows the finger, and swiped aside it leaves, a swipe to the left on the list
+  // bringing it back where it was.
   const { width } = useWindowDimensions();
   const x = useRef(new Animated.Value(width)).current;
-  const asideAt = width - PEEK;
+  // Aside, it leaves the screen whole: the list scrolls with nothing left over it.
+  const asideAt = width;
   const slide = (to: number, then?: () => void) =>
     Animated.timing(x, { toValue: to, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(
       ({ finished }) => finished && then?.(),
@@ -480,23 +482,11 @@ function Chat({
             call={(video, existing) => call(open, video, existing)}
             inCall={calling?.conversation.id === open.id}
           />
-          {/* Aside, its edge brings it back at a touch. */}
-          {aside && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t.backToConversation(source.titleOf(shown))}
-              onPress={bringBack}
-              style={StyleSheet.absoluteFill}
-            />
-          )}
         </Animated.View>
       )}
     </View>
   );
 }
-
-/** How much of a conversation swiped aside still shows, on the right. */
-const PEEK = 56;
 
 function Row({
   conversation,
