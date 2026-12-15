@@ -1,0 +1,28 @@
+# The encryption Amana's native clients share (crates/client-crypto), as the mobile app calls it:
+# bindings made by uniffi-bindgen-react-native (mobile/modules/amana-crypto) from what this crate
+# exports.
+[package]
+name = "amana-client-crypto-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Kept out of the services' workspace, as the crate it wraps is.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+name = "amana_client_crypto_ffi"
+
+[dependencies]
+amana-client-crypto = { path = "../client-crypto" }
+# What is awaited from the app: work done on a thread of its own, its answer sent back.
+futures-channel = "0.3"
+# Within 0.31: uniffi-bindgen-react-native 0.31 reads what it makes.
+uniffi = "0.31"
+
+[profile.release]
+strip = "symbols"
+lto = true
+codegen-units = 1

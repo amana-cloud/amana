@@ -1,0 +1,25 @@
+{
+  "name": "amana-crypto",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "End-to-end encryption as Amana's native clients share it (crates/client-crypto), for the mobile app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/amana-cloud/amana.git",
+    "directory": "mobile/modules/amana-crypto"
+  },
+  "main": "src/index.tsx",
+  "react-native": "src/index.tsx",
+  "codegenConfig": {
+    "name": "RNAmanaCryptoSpec",
+    "type": "modules",
+    "jsSrcsDir": "src",
+    "android": {
+      "javaPackageName": "cloud.amana.crypto"
+    }
+  },
+  "dependencies": {
+    "@ubjs/core": "0.31.0-8"
+  }
+}

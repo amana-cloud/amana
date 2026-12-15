@@ -1,0 +1,14 @@
+# What uniffi-bindgen-react-native builds this module from: the crate wrapping the encryption the
+# native clients share, and where it writes the bindings and the turbo-module's glue.
+name: AmanaCrypto
+rust:
+  directory: ../../../crates/client-crypto-ffi
+  manifestPath: Cargo.toml
+bindings:
+  ts: src/generated
+  cpp: cpp/generated
+android:
+  # The phones in use and the emulator.
+  targets:
+    - arm64-v8a
+    - x86_64
