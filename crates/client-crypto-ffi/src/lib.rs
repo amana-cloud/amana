@@ -1,5 +1,5 @@
 //! The encryption Amana's native clients share, as the mobile app calls it: an account's device on
-//! a server, enrolled and kept in step. One device per account, open side by side, as Timu keeps
+//! a server, enrolled and kept in step, and the account's identity as that device takes part in it. One device per account, open side by side, as Timu keeps
 //! every account's conversations open at once.
 //!
 //! Everything that talks to the server or waits is asynchronous for the app: done on a thread of
@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use amana_client_crypto::device::{Device, Enrolled, Place};
 use amana_client_crypto::http::{Error, Server};
+use amana_client_crypto::identity::{self, Refusal, SecretStorageKey, State};
 use amana_client_crypto::secrets::Secrets;
 
 uniffi::setup_scaffolding!();
@@ -154,5 +155,149 @@ impl AccountDevice {
     /// `wait_ms` for something to come. Whether keys came, or devices or identities changed.
     pub async fn step(self: Arc<Self>, token: String, wait_ms: u32) -> Result<bool, CryptoError> {
         off_thread(move || self.device.step(&token, Duration::from_millis(wait_ms.into())).map_err(Into::into)).await
+    }
+}
+
+#[uniffi::export]
+impl AccountDevice {
+    /// The account's identity, as the server publishes it now and this device holds it.
+    pub async fn identity(self: Arc<Self>, token: String) -> Result<IdentityState, IdentityError> {
+        self.identity_call(move |device| identity::state(device, &token)).await
+    }
+
+    /// Makes the account's identity, signs this device with it and keeps its private keys under
+    /// `key`, which the person said they kept.
+    pub async fn create_identity(
+        self: Arc<Self>,
+        token: String,
+        key: Arc<RecoveryKey>,
+    ) -> Result<IdentityState, IdentityError> {
+        self.identity_call(move |device| identity::create(device, &token, &key.key)).await
+    }
+
+    /// Takes up the account's identity with the recovery key `typed`, and signs this device with it.
+    pub async fn recover_identity(
+        self: Arc<Self>,
+        token: String,
+        typed: String,
+    ) -> Result<IdentityState, IdentityError> {
+        self.identity_call(move |device| identity::recover(device, &token, &typed)).await
+    }
+
+    /// Finishes the identity this device began, with the recovery key chosen then, typed again.
+    pub async fn resume_identity(
+        self: Arc<Self>,
+        token: String,
+        typed: String,
+    ) -> Result<IdentityState, IdentityError> {
+        self.identity_call(move |device| identity::resume(device, &token, &typed)).await
+    }
+
+    /// Makes the account a new identity in place of the one it had, with the person's password,
+    /// its private keys kept under the new recovery key `key`.
+    pub async fn reset_identity(
+        self: Arc<Self>,
+        token: String,
+        key: Arc<RecoveryKey>,
+        password: String,
+    ) -> Result<IdentityState, IdentityError> {
+        self.identity_call(move |device| identity::reset(device, &token, &key.key, &password)).await
+    }
+}
+
+impl AccountDevice {
+    async fn identity_call(
+        self: Arc<Self>,
+        call: impl FnOnce(&Device) -> Result<State, Refusal> + Send + 'static,
+    ) -> Result<IdentityState, IdentityError> {
+        off_thread(move || call(&self.device).map(Into::into).map_err(Into::into)).await
+    }
+}
+
+/// The account's identity, as the server and this device have it.
+#[derive(uniffi::Record)]
+pub struct IdentityState {
+    /// The account has an identity: its keys are published.
+    pub published: bool,
+    /// This device holds its private keys.
+    pub ours: bool,
+    /// This device is signed by it.
+    pub signed: bool,
+    /// Its private keys are all kept under the recovery key the account uses.
+    pub stored: bool,
+    /// Some of them are, or the recovery key is chosen: only that key finishes.
+    pub started: bool,
+}
+
+impl From<State> for IdentityState {
+    fn from(State { published, ours, signed, stored, started }: State) -> Self {
+        Self { published, ours, signed, stored, started }
+    }
+}
+
+/// Why something asked of the identity was not done, as the person is told.
+#[derive(Debug, uniffi::Error)]
+pub enum IdentityError {
+    /// The account has an identity whose keys another device holds.
+    Elsewhere,
+    /// Not the recovery key the account uses.
+    OtherKey,
+    /// What was typed is not a recovery key.
+    NotAKey,
+    /// The account keeps secrets this identity does not match.
+    StorageElsewhere,
+    /// The account's keys are not kept under a recovery key: only a reset helps.
+    NotStored,
+    /// The password given is not the account's.
+    WrongPassword,
+    /// The account signs in without a password here.
+    NoPassword,
+    /// Too many passwords given lately.
+    TooMany,
+    /// The session is over, or the device forgotten, or the server unreachable.
+    Device { error: CryptoError },
+}
+
+impl std::fmt::Display for IdentityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Device { error } => write!(f, "{error}"),
+            refusal => write!(f, "{refusal:?}"),
+        }
+    }
+}
+
+impl From<Refusal> for IdentityError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Elsewhere => Self::Elsewhere,
+            Refusal::OtherKey => Self::OtherKey,
+            Refusal::NotAKey => Self::NotAKey,
+            Refusal::StorageElsewhere => Self::StorageElsewhere,
+            Refusal::NotStored => Self::NotStored,
+            Refusal::WrongPassword => Self::WrongPassword,
+            Refusal::NoPassword => Self::NoPassword,
+            Refusal::TooMany => Self::TooMany,
+            Refusal::Failed(error) => Self::Device { error: error.into() },
+        }
+    }
+}
+
+/// A new recovery key, shown once to the person, who keeps it, before it is used.
+#[derive(uniffi::Object)]
+pub struct RecoveryKey {
+    key: SecretStorageKey,
+}
+
+#[uniffi::export]
+impl RecoveryKey {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self { key: identity::new_key() })
+    }
+
+    /// The key as the person keeps it: base58, in groups of four.
+    pub fn text(&self) -> String {
+        self.key.to_base58()
     }
 }

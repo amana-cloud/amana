@@ -69,15 +69,32 @@ interface NativeModuleInterface {
     ubrn_ffi_amana_client_crypto_ffi_rust_future_free_void(handle: bigint): void;
     ubrn_uniffi_amana_client_crypto_ffi_fn_clone_accountdevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     ubrn_uniffi_amana_client_crypto_ffi_fn_free_accountdevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_clone_recoverykey(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_free_recoverykey(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     ubrn_uniffi_amana_client_crypto_ffi_fn_func_enroll(origin: Uint8Array, subject: Uint8Array, folder: Uint8Array, token: Uint8Array, name: Uint8Array, signedIn: number, kept: Uint8Array): bigint;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity(uniffiSelf: bigint, token: Uint8Array, key: bigint): bigint;
     ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_ed25519(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity(uniffiSelf: bigint, token: Uint8Array): bigint;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity(uniffiSelf: bigint, token: Uint8Array, typed: Uint8Array): bigint;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity(uniffiSelf: bigint, token: Uint8Array, key: bigint, password: Uint8Array): bigint;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity(uniffiSelf: bigint, token: Uint8Array, typed: Uint8Array): bigint;
     ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_step(uniffiSelf: bigint, token: Uint8Array, waitMs: number): bigint;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new(uniffi_out_err: UniffiRustCallStatus): bigint;
+    ubrn_uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ubrn_ffi_amana_client_crypto_ffi_uniffi_contract_version(): number;
     ubrn_uniffi_amana_client_crypto_ffi_checksum_func_enroll(): number;
+    ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity(): number;
     ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519(): number;
     ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_id(): number;
+    ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity(): number;
+    ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity(): number;
+    ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity(): number;
+    ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity(): number;
     ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step(): number;
+    ubrn_uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new(): number;
+    ubrn_uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text(): number;
+    ubrn_uniffi_internal_fn_method_recoverykey_ffi__bless_pointer(pointer: bigint, uniffi_out_err: UniffiRustCallStatus): UniffiGcObject;
     ubrn_uniffi_internal_fn_method_accountdevice_ffi__bless_pointer(pointer: bigint, uniffi_out_err: UniffiRustCallStatus): UniffiGcObject;
     // Codegen call sites use these via `nativeModule().rustbuffer_alloc(...)`
     // and `nativeModule().rustbuffer_free(...)`. The JSI host object exposes

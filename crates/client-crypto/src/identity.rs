@@ -9,7 +9,9 @@
 //! client writes and reads the same.
 
 use matrix_sdk_crypto::UserIdentity;
-use matrix_sdk_crypto::secret_storage::{AesHmacSha2EncryptedData, DecodeError, SecretStorageKey};
+/// A recovery key, as [`new_key`] makes one.
+pub use matrix_sdk_crypto::secret_storage::SecretStorageKey;
+use matrix_sdk_crypto::secret_storage::{AesHmacSha2EncryptedData, DecodeError};
 use matrix_sdk_crypto::store::types::CrossSigningKeyExport;
 use ruma::events::EventContentFromType;
 use ruma::events::secret::request::SecretName;

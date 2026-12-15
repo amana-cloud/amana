@@ -116,6 +116,209 @@ const stringConverter = (() => {
 })();
 const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
 
+/**
+ * A new recovery key, shown once to the person, who keeps it, before it is used.
+ */
+export interface RecoveryKeyLike {
+    
+/**
+ * The key as the person keeps it: base58, in groups of four.
+ */
+    text(): string;
+}
+/**
+ * @deprecated Use `RecoveryKeyLike` instead.
+ */
+export type RecoveryKeyInterface = RecoveryKeyLike;
+
+
+/**
+ * A new recovery key, shown once to the person, who keeps it, before it is used.
+ */
+export class RecoveryKey extends UniffiAbstractObject implements RecoveryKeyLike {
+
+    readonly [uniffiTypeNameSymbol] = "RecoveryKey";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    constructor() {
+        super();
+        const pointer =
+            uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_constructor_recoverykey_new(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+        this[pointerLiteralSymbol] = pointer;
+        this[destructorGuardSymbol] = uniffiTypeRecoveryKeyObjectFactory.bless(pointer);
+    }
+
+    
+
+    
+/**
+ * The key as the person keeps it: base58, in groups of four.
+ */
+    text(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_method_recoverykey_text(
+                uniffiTypeRecoveryKeyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeRecoveryKeyObjectFactory.pointer(this);
+            uniffiTypeRecoveryKeyObjectFactory.freePointer(pointer);
+            uniffiTypeRecoveryKeyObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is RecoveryKey {
+        return uniffiTypeRecoveryKeyObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeRecoveryKeyObjectFactory: UniffiObjectFactory<RecoveryKeyLike> = (() => {
+    
+    return {
+    create(pointer: UniffiHandle): RecoveryKeyLike {
+        const instance = Object.create(RecoveryKey.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "RecoveryKey";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        return uniffiCaller.rustCall(
+            /*caller:*/ (status) =>
+                nativeModule().ubrn_uniffi_internal_fn_method_recoverykey_ffi__bless_pointer(p, status),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        ptr_.markDestroyed();
+    },
+
+    pointer(obj_: RecoveryKeyLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: RecoveryKeyLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_clone_recoverykey(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_free_recoverykey(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is RecoveryKeyLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "RecoveryKey";
+    },
+}})();
+const FfiConverterTypeRecoveryKey = new FfiConverterObject(uniffiTypeRecoveryKeyObjectFactory);
+
+/**
+ * The account's identity, as the server and this device have it.
+ */
+export type IdentityState = {
+    /**
+     * The account has an identity: its keys are published.
+     */
+    published: boolean,
+    /**
+     * This device holds its private keys.
+     */
+    ours: boolean,
+    /**
+     * This device is signed by it.
+     */
+    signed: boolean,
+    /**
+     * Its private keys are all kept under the recovery key the account uses.
+     */
+    stored: boolean,
+    /**
+     * Some of them are, or the recovery key is chosen: only that key finishes.
+     */
+    started: boolean
+}
+
+/**
+ * Generated factory for {@link IdentityState} record objects.
+ */
+export const IdentityState = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<IdentityState, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<IdentityState>,
+    });
+})();
+
+const FfiConverterTypeIdentityState = (() => {
+    type TypeName = IdentityState;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                published: FfiConverterBool.readFromCursor(c), 
+                ours: FfiConverterBool.readFromCursor(c), 
+                signed: FfiConverterBool.readFromCursor(c), 
+                stored: FfiConverterBool.readFromCursor(c), 
+                started: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterBool.writeIntoCursor(value.published, c);
+            FfiConverterBool.writeIntoCursor(value.ours, c);
+            FfiConverterBool.writeIntoCursor(value.signed, c);
+            FfiConverterBool.writeIntoCursor(value.stored, c);
+            FfiConverterBool.writeIntoCursor(value.started, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterBool.allocationSize(value.published) +
+             FfiConverterBool.allocationSize(value.ours) +
+             FfiConverterBool.allocationSize(value.signed) +
+             FfiConverterBool.allocationSize(value.stored) +
+             FfiConverterBool.allocationSize(value.started);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
 
 // Error type: CryptoError
 export enum CryptoError_Tags {
@@ -360,11 +563,443 @@ const FfiConverterTypeCryptoError = (() => {
     return new FFIConverter();
 })();
 
+
+// Error type: IdentityError
+export enum IdentityError_Tags {
+    Elsewhere = "Elsewhere",
+    OtherKey = "OtherKey",
+    NotAKey = "NotAKey",
+    StorageElsewhere = "StorageElsewhere",
+    NotStored = "NotStored",
+    WrongPassword = "WrongPassword",
+    NoPassword = "NoPassword",
+    TooMany = "TooMany",
+    Device = "Device"
+}
+/**
+ * Why something asked of the identity was not done, as the person is told.
+ */
+export const IdentityError = (() => {
+
+    type Elsewhere__interface = {
+        tag: IdentityError_Tags.Elsewhere
+    };
+    /**
+     * The account has an identity whose keys another device holds.
+     */
+    class Elsewhere_ extends UniffiError implements Elsewhere__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.Elsewhere;
+        constructor() {
+            super("IdentityError", "Elsewhere");
+        }
+
+        static new(): Elsewhere_ {
+            return new Elsewhere_();
+        }
+
+        static instanceOf(obj: any): obj is Elsewhere_ {
+            return obj.tag === IdentityError_Tags.Elsewhere;
+        }
+        static hasInner(obj: any): obj is Elsewhere_ {
+            return false;
+        }
+
+    }
+
+    type OtherKey__interface = {
+        tag: IdentityError_Tags.OtherKey
+    };
+    /**
+     * Not the recovery key the account uses.
+     */
+    class OtherKey_ extends UniffiError implements OtherKey__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.OtherKey;
+        constructor() {
+            super("IdentityError", "OtherKey");
+        }
+
+        static new(): OtherKey_ {
+            return new OtherKey_();
+        }
+
+        static instanceOf(obj: any): obj is OtherKey_ {
+            return obj.tag === IdentityError_Tags.OtherKey;
+        }
+        static hasInner(obj: any): obj is OtherKey_ {
+            return false;
+        }
+
+    }
+
+    type NotAKey__interface = {
+        tag: IdentityError_Tags.NotAKey
+    };
+    /**
+     * What was typed is not a recovery key.
+     */
+    class NotAKey_ extends UniffiError implements NotAKey__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.NotAKey;
+        constructor() {
+            super("IdentityError", "NotAKey");
+        }
+
+        static new(): NotAKey_ {
+            return new NotAKey_();
+        }
+
+        static instanceOf(obj: any): obj is NotAKey_ {
+            return obj.tag === IdentityError_Tags.NotAKey;
+        }
+        static hasInner(obj: any): obj is NotAKey_ {
+            return false;
+        }
+
+    }
+
+    type StorageElsewhere__interface = {
+        tag: IdentityError_Tags.StorageElsewhere
+    };
+    /**
+     * The account keeps secrets this identity does not match.
+     */
+    class StorageElsewhere_ extends UniffiError implements StorageElsewhere__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.StorageElsewhere;
+        constructor() {
+            super("IdentityError", "StorageElsewhere");
+        }
+
+        static new(): StorageElsewhere_ {
+            return new StorageElsewhere_();
+        }
+
+        static instanceOf(obj: any): obj is StorageElsewhere_ {
+            return obj.tag === IdentityError_Tags.StorageElsewhere;
+        }
+        static hasInner(obj: any): obj is StorageElsewhere_ {
+            return false;
+        }
+
+    }
+
+    type NotStored__interface = {
+        tag: IdentityError_Tags.NotStored
+    };
+    /**
+     * The account's keys are not kept under a recovery key: only a reset helps.
+     */
+    class NotStored_ extends UniffiError implements NotStored__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.NotStored;
+        constructor() {
+            super("IdentityError", "NotStored");
+        }
+
+        static new(): NotStored_ {
+            return new NotStored_();
+        }
+
+        static instanceOf(obj: any): obj is NotStored_ {
+            return obj.tag === IdentityError_Tags.NotStored;
+        }
+        static hasInner(obj: any): obj is NotStored_ {
+            return false;
+        }
+
+    }
+
+    type WrongPassword__interface = {
+        tag: IdentityError_Tags.WrongPassword
+    };
+    /**
+     * The password given is not the account's.
+     */
+    class WrongPassword_ extends UniffiError implements WrongPassword__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.WrongPassword;
+        constructor() {
+            super("IdentityError", "WrongPassword");
+        }
+
+        static new(): WrongPassword_ {
+            return new WrongPassword_();
+        }
+
+        static instanceOf(obj: any): obj is WrongPassword_ {
+            return obj.tag === IdentityError_Tags.WrongPassword;
+        }
+        static hasInner(obj: any): obj is WrongPassword_ {
+            return false;
+        }
+
+    }
+
+    type NoPassword__interface = {
+        tag: IdentityError_Tags.NoPassword
+    };
+    /**
+     * The account signs in without a password here.
+     */
+    class NoPassword_ extends UniffiError implements NoPassword__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.NoPassword;
+        constructor() {
+            super("IdentityError", "NoPassword");
+        }
+
+        static new(): NoPassword_ {
+            return new NoPassword_();
+        }
+
+        static instanceOf(obj: any): obj is NoPassword_ {
+            return obj.tag === IdentityError_Tags.NoPassword;
+        }
+        static hasInner(obj: any): obj is NoPassword_ {
+            return false;
+        }
+
+    }
+
+    type TooMany__interface = {
+        tag: IdentityError_Tags.TooMany
+    };
+    /**
+     * Too many passwords given lately.
+     */
+    class TooMany_ extends UniffiError implements TooMany__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.TooMany;
+        constructor() {
+            super("IdentityError", "TooMany");
+        }
+
+        static new(): TooMany_ {
+            return new TooMany_();
+        }
+
+        static instanceOf(obj: any): obj is TooMany_ {
+            return obj.tag === IdentityError_Tags.TooMany;
+        }
+        static hasInner(obj: any): obj is TooMany_ {
+            return false;
+        }
+
+    }
+
+    type Device__interface = {
+        tag: IdentityError_Tags.Device;
+        inner: 
+Readonly<{error: CryptoError}>
+    };
+    /**
+     * The session is over, or the device forgotten, or the server unreachable.
+     */
+    class Device_ extends UniffiError implements Device__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "IdentityError";
+        readonly tag = IdentityError_Tags.Device;
+        readonly inner: 
+Readonly<{error: CryptoError}>;
+        constructor(
+inner: {error: CryptoError }) {
+            super("IdentityError", "Device");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {error: CryptoError }): Device_ {
+            return new Device_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Device_ {
+            return obj.tag === IdentityError_Tags.Device;
+        }
+        static hasInner(obj: any): obj is Device_ {
+            return Device_.instanceOf(obj);
+        }
+
+        static getInner(obj: Device_): 
+Readonly<{error: CryptoError}> {
+            return obj.inner;
+        }
+
+    }
+
+    function instanceOf(obj: any): obj is IdentityError {
+        return obj[uniffiTypeNameSymbol] === "IdentityError";
+    }
+
+    return Object.freeze({
+        instanceOf,
+  Elsewhere: Elsewhere_, 
+  OtherKey: OtherKey_, 
+  NotAKey: NotAKey_, 
+  StorageElsewhere: StorageElsewhere_, 
+  NotStored: NotStored_, 
+  WrongPassword: WrongPassword_, 
+  NoPassword: NoPassword_, 
+  TooMany: TooMany_, 
+  Device: Device_
+    });
+
+})();
+/**
+ * Why something asked of the identity was not done, as the person is told.
+ */
+export type IdentityError = InstanceType<
+    typeof IdentityError['Elsewhere' | 'OtherKey' | 'NotAKey' | 'StorageElsewhere' | 'NotStored' | 'WrongPassword' | 'NoPassword' | 'TooMany' | 'Device']
+>;
+
+// FfiConverter for enum IdentityError
+const FfiConverterTypeIdentityError = (() => {
+    type TypeName = IdentityError;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return new IdentityError.Elsewhere();
+                case 2: return new IdentityError.OtherKey();
+                case 3: return new IdentityError.NotAKey();
+                case 4: return new IdentityError.StorageElsewhere();
+                case 5: return new IdentityError.NotStored();
+                case 6: return new IdentityError.WrongPassword();
+                case 7: return new IdentityError.NoPassword();
+                case 8: return new IdentityError.TooMany();
+                case 9: return new IdentityError.Device({error: FfiConverterTypeCryptoError.readFromCursor(c) });
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            switch (value.tag) {
+                case IdentityError_Tags.Elsewhere: {
+                    c.writeI32(1);
+                    return;
+                }
+                case IdentityError_Tags.OtherKey: {
+                    c.writeI32(2);
+                    return;
+                }
+                case IdentityError_Tags.NotAKey: {
+                    c.writeI32(3);
+                    return;
+                }
+                case IdentityError_Tags.StorageElsewhere: {
+                    c.writeI32(4);
+                    return;
+                }
+                case IdentityError_Tags.NotStored: {
+                    c.writeI32(5);
+                    return;
+                }
+                case IdentityError_Tags.WrongPassword: {
+                    c.writeI32(6);
+                    return;
+                }
+                case IdentityError_Tags.NoPassword: {
+                    c.writeI32(7);
+                    return;
+                }
+                case IdentityError_Tags.TooMany: {
+                    c.writeI32(8);
+                    return;
+                }
+                case IdentityError_Tags.Device: {
+                    c.writeI32(9);
+                    const inner = value.inner;
+                    FfiConverterTypeCryptoError.writeIntoCursor(inner.error, c);
+                    return;
+                }
+                default:
+                    // Throwing from here means that IdentityError_Tags hasn't matched an ordinal.
+                    throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        allocationSize(value: TypeName): number {
+            switch (value.tag) {
+                case IdentityError_Tags.Elsewhere: {
+                    return 4;
+                }
+                case IdentityError_Tags.OtherKey: {
+                    return 4;
+                }
+                case IdentityError_Tags.NotAKey: {
+                    return 4;
+                }
+                case IdentityError_Tags.StorageElsewhere: {
+                    return 4;
+                }
+                case IdentityError_Tags.NotStored: {
+                    return 4;
+                }
+                case IdentityError_Tags.WrongPassword: {
+                    return 4;
+                }
+                case IdentityError_Tags.NoPassword: {
+                    return 4;
+                }
+                case IdentityError_Tags.TooMany: {
+                    return 4;
+                }
+                case IdentityError_Tags.Device: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterTypeCryptoError.allocationSize(inner.error);
+                    return size;
+                }
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+    }
+    return new FFIConverter();
+})();
+
 /**
  * An account's device on this phone, its keys open.
  */
 export interface AccountDeviceLike {
     
+/**
+ * Makes the account's identity, signs this device with it and keeps its private keys under
+ * `key`, which the person said they kept.
+ */
+    createIdentity(token: string, key: RecoveryKeyLike, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<IdentityState>;
 /**
  * Its Ed25519 key, as the person compares it to verify it.
  */
@@ -373,6 +1008,23 @@ export interface AccountDeviceLike {
  * Its ID, as the account's devices list it.
  */
     id(): string;
+/**
+ * The account's identity, as the server publishes it now and this device holds it.
+ */
+    identity(token: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<IdentityState>;
+/**
+ * Takes up the account's identity with the recovery key `typed`, and signs this device with it.
+ */
+    recoverIdentity(token: string, typed: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<IdentityState>;
+/**
+ * Makes the account a new identity in place of the one it had, with the person's password,
+ * its private keys kept under the new recovery key `key`.
+ */
+    resetIdentity(token: string, key: RecoveryKeyLike, password: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<IdentityState>;
+/**
+ * Finishes the identity this device began, with the recovery key chosen then, typed again.
+ */
+    resumeIdentity(token: string, typed: string, asyncOpts_?: { signal: AbortSignal }) /*throws*/: Promise<IdentityState>;
 /**
  * One sync: what the device owes the server sent, what came for it read, waiting up to
  * `wait_ms` for something to come. Whether keys came, or devices or identities changed.
@@ -402,6 +1054,49 @@ private constructor(pointer: UniffiHandle) {
 
     
 
+    
+/**
+ * Makes the account's identity, signs this device with it and keeps its private keys under
+ * `key`, which the person said they kept.
+ */
+    async createIdentity(token: string, key: RecoveryKeyLike, asyncOpts_?: { signal: AbortSignal }): Promise<IdentityState> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_create_identity(
+                    uniffiTypeAccountDeviceObjectFactory.clonePointer(this),FfiConverterString.lower(token, nativeModule().rustbuffer_alloc),FfiConverterTypeRecoveryKey.lower(key, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // completed future's value is deserialized here by the
+            // per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeIdentityState.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeIdentityError.lift.bind(FfiConverterTypeIdentityError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
     
 /**
  * Its Ed25519 key, as the person compares it to verify it.
@@ -438,6 +1133,175 @@ private constructor(pointer: UniffiHandle) {
         return FfiConverterString.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The account's identity, as the server publishes it now and this device holds it.
+ */
+    async identity(token: string, asyncOpts_?: { signal: AbortSignal }): Promise<IdentityState> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_identity(
+                    uniffiTypeAccountDeviceObjectFactory.clonePointer(this),FfiConverterString.lower(token, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // completed future's value is deserialized here by the
+            // per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeIdentityState.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeIdentityError.lift.bind(FfiConverterTypeIdentityError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Takes up the account's identity with the recovery key `typed`, and signs this device with it.
+ */
+    async recoverIdentity(token: string, typed: string, asyncOpts_?: { signal: AbortSignal }): Promise<IdentityState> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_recover_identity(
+                    uniffiTypeAccountDeviceObjectFactory.clonePointer(this),FfiConverterString.lower(token, nativeModule().rustbuffer_alloc),FfiConverterString.lower(typed, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // completed future's value is deserialized here by the
+            // per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeIdentityState.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeIdentityError.lift.bind(FfiConverterTypeIdentityError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Makes the account a new identity in place of the one it had, with the person's password,
+ * its private keys kept under the new recovery key `key`.
+ */
+    async resetIdentity(token: string, key: RecoveryKeyLike, password: string, asyncOpts_?: { signal: AbortSignal }): Promise<IdentityState> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_reset_identity(
+                    uniffiTypeAccountDeviceObjectFactory.clonePointer(this),FfiConverterString.lower(token, nativeModule().rustbuffer_alloc),FfiConverterTypeRecoveryKey.lower(key, nativeModule().rustbuffer_alloc),FfiConverterString.lower(password, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // completed future's value is deserialized here by the
+            // per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeIdentityState.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeIdentityError.lift.bind(FfiConverterTypeIdentityError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+    
+/**
+ * Finishes the identity this device began, with the recovery key chosen then, typed again.
+ */
+    async resumeIdentity(token: string, typed: string, asyncOpts_?: { signal: AbortSignal }): Promise<IdentityState> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().ubrn_uniffi_amana_client_crypto_ffi_fn_method_accountdevice_resume_identity(
+                    uniffiTypeAccountDeviceObjectFactory.clonePointer(this),FfiConverterString.lower(token, nativeModule().rustbuffer_alloc),FfiConverterString.lower(typed, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ubrn_ffi_amana_client_crypto_ffi_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // completed future's value is deserialized here by the
+            // per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterTypeIdentityState.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeIdentityError.lift.bind(FfiConverterTypeIdentityError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
     }
     }
     
@@ -797,14 +1661,35 @@ function uniffiEnsureInitialized() {
     if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_func_enroll() !== 21861) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_func_enroll");
     }
+    if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity() !== 9845) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_create_identity");
+    }
     if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519() !== 12433) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_ed25519");
     }
     if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_id() !== 11668) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_id");
     }
+    if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity() !== 50711) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_identity");
+    }
+    if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity() !== 12645) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_recover_identity");
+    }
+    if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity() !== 46602) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_reset_identity");
+    }
+    if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity() !== 37021) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_resume_identity");
+    }
     if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step() !== 27144) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_accountdevice_step");
+    }
+    if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new() !== 49048) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_constructor_recoverykey_new");
+    }
+    if (nativeModule().ubrn_uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text() !== 12395) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_amana_client_crypto_ffi_checksum_method_recoverykey_text");
     }
 
     }
@@ -816,5 +1701,8 @@ export default Object.freeze({
     FfiConverterTypeCryptoError,
     FfiConverterTypeEnrolling,
     FfiConverterTypeEnrollment,
+    FfiConverterTypeIdentityError,
+    FfiConverterTypeIdentityState,
+    FfiConverterTypeRecoveryKey,
   }
 });

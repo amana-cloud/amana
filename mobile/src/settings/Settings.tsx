@@ -16,17 +16,19 @@ import { deviceZone } from '../calendar/zone';
 import { lang, t } from '../i18n';
 import { AccountFace, onSeveralServers, serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { Session } from '../shared/auth';
+import { encryptsHere } from '../shared/device';
 import type { Module } from '../shared/modules';
 import { c, currentScheme, schemeOf, themed } from '../shared/theme';
 import { Avatar, errorText, Icon, IconButton, type IconName, Loading, type Notice, Toast, useLoad } from '../shared/ui';
 import { connectQuiet, type DoNotDisturb } from '../timu/timu';
 import { type Account, connectAccount, type Profile } from './account';
+import { Encryption, identitySummary, useIdentity } from './Encryption';
 import { loadPreferences, type Preferences, savePreferences } from './prefs';
 
 const plain = (Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) as TextStyle;
 const LANGUAGES = { fr: 'Français', en: 'English' };
 
-type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone' | 'theme' | 'quiet';
+type Screen = 'home' | 'profile' | 'signature' | 'calendarView' | 'timeZone' | 'theme' | 'quiet' | 'encryption';
 
 export function SettingsScreen({
   session,
@@ -98,6 +100,11 @@ function Settings({
   const [signature, setSignature] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const inUse = useAccounts()?.current ?? null;
+  // The encryption of Timu's conversations, by this phone's device: the installed app alone.
+  const encrypts = encryptsHere && timu && !!inUse;
+  const [identity, setIdentity] = useIdentity(encrypts ? inUse : null, session);
+  const [identityBusy, setIdentityBusy] = useState(false);
   const dismiss = useCallback(() => setNotice(null), []);
   useEffect(() => {
     account.profile().then(setProfile, () => setProfile({ firstName: '', lastName: '', photo: null }));
@@ -177,6 +184,20 @@ function Settings({
           })
         }
       />
+    );
+  }
+  if (screen === 'encryption' && encrypts && inUse) {
+    return (
+      <SubScreen title={t.encryption} back={() => setScreen('home')} busy={identityBusy}>
+        <Encryption
+          account={inUse}
+          session={session}
+          step={identity}
+          setStep={setIdentity}
+          busy={identityBusy}
+          setBusy={setIdentityBusy}
+        />
+      </SubScreen>
     );
   }
   if (screen === 'quiet') {
@@ -344,6 +365,17 @@ function Settings({
                   : t.quietOff
               }
               onPress={() => setScreen('quiet')}
+            />
+          </Section>
+        )}
+
+        {encrypts && (
+          <Section title={t.encryptionSection}>
+            <Row
+              icon="lock"
+              label={t.encryption}
+              value={identitySummary(identity)}
+              onPress={() => setScreen('encryption')}
             />
           </Section>
         )}
