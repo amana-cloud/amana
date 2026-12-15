@@ -83,7 +83,8 @@ export function TimuServers({ session }: { session: Session }) {
               <TimuScreen
                 session={open}
                 instance={account?.instance ?? null}
-                title={several && account ? serverOf(account) || t.timuTab : t.timuTab}
+                // Named by its server among several, or when it is another account's than the one in use.
+                title={account && (several || account.id !== current?.id) ? serverOf(account) || t.timuTab : t.timuTab}
                 inset={RAIL}
                 onWaiting={(w) =>
                   setWaiting((all) =>
