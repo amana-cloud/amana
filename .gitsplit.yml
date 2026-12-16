@@ -1,0 +1,8 @@
+cache_url: "/var/lib/gitsplit"
+
+splits:
+  - prefix: "client"
+    target: "git@github.com:amana-cloud/client.git"
+
+origins:
+  - ^main$
