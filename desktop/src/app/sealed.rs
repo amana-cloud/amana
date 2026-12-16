@@ -306,6 +306,7 @@ mod stack {
             sign_in: Some(SignIn { path: "/api/auth".into(), password: true }),
             name: None,
             logo_url: None,
+            timu_url: None,
         };
         let session = Session::sign_in_with_password(instance, Box::new(Kept::default()), who, "amana-dev")
             .unwrap_or_else(|_| panic!("{who} signs in"));

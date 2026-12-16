@@ -104,6 +104,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tokio",
+ "tower-http",
  "tower-service",
  "ureq",
 ]
@@ -125,6 +126,7 @@ dependencies = [
  "time",
  "tokio",
  "tower",
+ "tower-http",
  "ureq",
  "uuid",
 ]

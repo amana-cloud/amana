@@ -406,7 +406,7 @@ fn run_device(session: &Session, signed_in: bool, out: &AtomicBool, slot: &Slot,
     let mut failures: u32 = 0;
     let device = loop {
         let enrolled = token().and_then(|token| {
-            let subject = Timu::new(server.clone()).me(&token)?;
+            let subject = Timu::new(Server::new(session.instance().timu_origin())).me(&token)?;
             let place = Place::new(config.clone(), &origin, &subject);
             Device::enroll(server.clone(), place, &Keyring, &token, &device_name(), signed_in)
         });

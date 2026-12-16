@@ -1,3 +1,4 @@
+import { serviceUrl } from '../services';
 import type { Attachment } from '../types';
 import type { Session as AuthSession } from './oauth';
 import { AuthError, SendLimitError, UnavailableError, type Uploaded } from './source';
@@ -73,7 +74,7 @@ export function authorizedFetch(auth: AuthSession) {
   return async function authFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set('authorization', await auth.authorization());
-    const res = await fetch(url, { ...init, headers });
+    const res = await fetch(serviceUrl(url), { ...init, headers });
     // The mail server refuses a valid token once the account is disabled: signed out, as when
     // the session ends. Amana's backend answers 403 to non-admins, which is not that.
     if (res.status === 403 && !url.startsWith('/api/')) {

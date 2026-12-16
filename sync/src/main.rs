@@ -185,7 +185,9 @@ fn main() -> ExitCode {
         let domain = sync.config.domain.clone();
         let resolver = Box::new(dns::SystemResolver::new());
         let mut server = api::Api::new(verifier, directory, domain, Some(wake.clone()), mail, resolver)
-            .offering(sync.config.modules());
+            .offering(sync.config.modules())
+            .timu_at(sync.config.timu_url.clone())
+            .called_from(sync.config.web.clone());
         if let Some(sessions) = sync.config.sessions.clone() {
             server = server.sign_people_in(sessions);
         }

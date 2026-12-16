@@ -91,7 +91,8 @@ Lists return up to 50 entries, highest ID first. Pass the last ID as `?before=..
 Timu keeps its data in its own PostgreSQL database, set by `TIMU_DATABASE_URL`, whose role owns it.
 At startup it brings its tables up to date from `timu/migrations`, recording each migration it ran;
 a database set up by the former `setup.sql` is taken over as it is. The API listens on `TIMU_LISTEN` (default `127.0.0.1:8591`)
-and uses `SYNC_URL` (default `http://127.0.0.1:8590`).
+and uses `SYNC_URL` (default `http://127.0.0.1:8590`). When the web app is served at an address of its
+own, `WEB_URL` gives it, and Timu answers its calls from there (CORS).
 
 Attachments are kept in an S3 bucket: `TIMU_S3_URL`, `TIMU_S3_BUCKET`, `TIMU_S3_REGION` (default
 `us-east-1`), `TIMU_S3_ACCESS_KEY` and `TIMU_S3_SECRET_KEY`. Without `TIMU_S3_BUCKET`, attachments are

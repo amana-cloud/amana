@@ -17,6 +17,9 @@ pub struct Instance {
     pub name: Option<String>,
     /// Where its logo is, over HTTPS; none when they gave none.
     pub logo_url: Option<String>,
+    /// Where Timu answers, when the server says it is elsewhere than under
+    /// `origin`; none when it is under it.
+    pub timu_url: Option<String>,
 }
 
 /// Signing in through the sync service, as the app speaks it (version 1).
@@ -37,6 +40,7 @@ struct Described {
     public_url: Option<String>,
     name: Option<String>,
     logo_url: Option<String>,
+    timu_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +88,14 @@ impl Instance {
         let logo_url = described
             .logo_url
             .filter(|url| url::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some()));
-        Ok((Self { origin: server.origin().to_owned(), sign_in, name, logo_url }, public))
+        // Held to the same rules as Amana's own address: the session goes over it.
+        let timu_url = described.timu_url.as_deref().and_then(origin_of);
+        Ok((Self { origin: server.origin().to_owned(), sign_in, name, logo_url, timu_url }, public))
+    }
+
+    /// Where Timu answers: at the address the server gives, else under its own.
+    pub fn timu_origin(&self) -> &str {
+        self.timu_url.as_deref().unwrap_or(&self.origin)
     }
 
     /// Its logo, as an image the app can show: a `data:` address. None when
@@ -240,6 +251,21 @@ mod tests {
         );
         let found = super::Instance::discover(&unnamed).unwrap();
         assert_eq!((found.name, found.logo_url), (None, None));
+    }
+
+    #[test]
+    fn calls_timu_where_the_server_says_it_answers() {
+        let elsewhere = serving(r#"{"signIn":{"version":1,"path":"/api/auth"},"timuUrl":"https://timu.example.org/"}"#);
+        let found = super::Instance::discover(&elsewhere).unwrap();
+        assert_eq!(found.timu_origin(), "https://timu.example.org");
+        // Under its own address when it gives none, or one in plain HTTP away from this computer.
+        for body in [
+            r#"{"signIn":{"version":1,"path":"/api/auth"}}"#,
+            r#"{"signIn":{"version":1,"path":"/api/auth"},"timuUrl":"http://timu.example.org"}"#,
+        ] {
+            let server = serving(body);
+            assert_eq!(super::Instance::discover(&server).unwrap().timu_origin(), server, "{body}");
+        }
     }
 
     #[test]

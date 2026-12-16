@@ -8,6 +8,8 @@ use std::time::Duration;
 
 pub use amana_identity::config::{OidcConfig, ProviderConfig, ProviderKind};
 
+use axum::http::HeaderValue;
+
 use crate::http::Result;
 
 pub struct Config {
@@ -32,6 +34,12 @@ pub struct Config {
     pub sessions: Option<SessionsConfig>,
     /// Whether Timu is deployed beside this service.
     pub timu: bool,
+    /// Timu's address as the apps reach it (`TIMU_PUBLIC_URL`), when it is not under this
+    /// service's: told in /api/instance.
+    pub timu_url: Option<String>,
+    /// The web app's origin, from `WEB_URL`, when it is served elsewhere than this service: it may
+    /// call the API from there.
+    pub web: Option<HeaderValue>,
 }
 
 impl Config {
@@ -54,6 +62,8 @@ fn modules(mail: bool, timu: bool) -> Vec<&'static str> {
 pub struct SessionsConfig {
     /// Amana's address as the browser opens it: the provider sends people back under it.
     pub public_url: String,
+    /// The web app's address, where it is sent back once signed in: `WEB_URL`, else `PUBLIC_URL`.
+    pub web_url: String,
     /// The confidential client this service signs people in as, and its secret.
     pub client_id: String,
     pub client_secret: String,
@@ -102,6 +112,18 @@ pub struct StalwartConfig {
 pub struct Milter {
     pub host: String,
     pub port: u16,
+}
+
+/// The web app's origin, from its address (`WEB_URL`): `https://amana.example.com` for
+/// `https://amana.example.com/`, as the browser sends it in `Origin`.
+pub fn web_origin(web_url: &str) -> Result<HeaderValue> {
+    let invalid = || format!("WEB_URL must be an http(s) address, got \"{web_url}\"");
+    let uri: axum::http::Uri = web_url.parse().map_err(|_| invalid())?;
+    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else { return Err(invalid().into()) };
+    if !matches!(scheme, "http" | "https") || authority.as_str().contains('@') {
+        return Err(invalid().into());
+    }
+    Ok(HeaderValue::from_str(&format!("{scheme}://{}", authority.as_str().to_ascii_lowercase()))?)
 }
 
 fn optional(name: &str) -> Option<String> {
@@ -171,9 +193,11 @@ fn sessions(
         return Err("PUBLIC_URL: sessions are kept in Amana's database: set AMANA_DATABASE_URL".into());
     }
     let [public_url, client_id, client_secret, session_key] = values.map(Option::unwrap);
+    let public_url = public_url.trim_end_matches('/').to_owned();
     amana_sessions::seal::Sealer::from_base64(&session_key).map_err(|error| error.to_string())?;
     Ok(Some(SessionsConfig {
-        public_url: public_url.trim_end_matches('/').to_owned(),
+        web_url: optional("WEB_URL").unwrap_or_else(|| public_url.clone()),
+        public_url,
         client_id,
         client_secret,
         session_key,
@@ -208,6 +232,11 @@ pub fn load() -> Result<Config> {
     };
     let stalwart = stalwart()?;
     let sessions = sessions(&provider, &oidc, api.as_ref(), stalwart.is_some())?;
+    let web = optional("WEB_URL").as_deref().map(web_origin).transpose()?;
+    let timu_url = optional("TIMU_PUBLIC_URL");
+    if timu_url.is_some() && optional("TIMU_URL").is_none() {
+        return Err("TIMU_PUBLIC_URL: Timu's address is told only where Timu is deployed: set TIMU_URL".into());
+    }
     let milter = optional("MILTER").as_deref().map(parse_milter).transpose()?;
     if milter.is_some() && stalwart.is_none() {
         return Err(
@@ -226,12 +255,23 @@ pub fn load() -> Result<Config> {
         api,
         sessions,
         timu: optional("TIMU_URL").is_some(),
+        timu_url,
+        web,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::modules;
+    use super::{modules, web_origin};
+
+    #[test]
+    fn the_web_app_origin_is_its_address_without_path() {
+        assert_eq!(web_origin("https://Amana.example.com/").unwrap(), "https://amana.example.com");
+        assert_eq!(web_origin("http://127.0.0.1:5317/app").unwrap(), "http://127.0.0.1:5317");
+        for invalid in ["amana.example.com", "ftp://amana.example.com", "https://me@amana.example.com", ""] {
+            assert!(web_origin(invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn the_mail_server_brings_mail_calendar_and_contacts_and_timu_comes_alone() {

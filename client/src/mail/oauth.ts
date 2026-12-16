@@ -1,4 +1,5 @@
 import { APPS, type AppId } from '../apps';
+import { serviceUrl } from '../services';
 import { AuthError } from './source';
 
 /**
@@ -116,7 +117,7 @@ interface Instance {
 let instance: Promise<Instance> | null = null;
 
 function readInstance(): Promise<Instance> {
-  instance ??= fetch('/api/instance')
+  instance ??= fetch(serviceUrl('/api/instance'))
     .then((res) => {
       if (!res.ok) {
         throw new Error(`Sign-in configuration: ${res.status}`);
@@ -196,7 +197,7 @@ export async function startSignIn(lang: string): Promise<void> {
   });
   if (through) {
     // The sync service sends the browser on to the provider, and back to this app's address.
-    const url = new URL(`${through}/authorize`, location.origin);
+    const url = new URL(serviceUrl(`${through}/authorize`), location.origin);
     url.search = new URLSearchParams({
       redirect_uri: redirectUri(),
       state,
@@ -355,7 +356,7 @@ function createSyncSession(through: string, sessionToken: string): Session {
     // Nothing to renew here: refused, the session is over.
     renew: async () => over(),
     async userInfo() {
-      const res = await fetch(`${through}/session`, { headers: { authorization: await authorization() } });
+      const res = await fetch(serviceUrl(`${through}/session`), { headers: { authorization: await authorization() } });
       if (res.status === 401) {
         over();
       }
@@ -369,7 +370,7 @@ function createSyncSession(through: string, sessionToken: string): Session {
       write(localStorage, SESSION_KEY, null);
       let endSessionUrl: string | null = null;
       try {
-        const res = await fetch(`${through}/logout`, {
+        const res = await fetch(serviceUrl(`${through}/logout`), {
           method: 'POST',
           headers: { authorization: await authorization() },
         });
@@ -386,7 +387,7 @@ function createSyncSession(through: string, sessionToken: string): Session {
 
 /** Claims the sync service's code for a session token, with the verifier of the sign-in. */
 async function claim(through: string, code: string, verifier: string): Promise<Session> {
-  const res = await fetch(`${through}/token`, {
+  const res = await fetch(serviceUrl(`${through}/token`), {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({

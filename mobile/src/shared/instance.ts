@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { t } from '../i18n';
 import { inExpoGo } from './expoGo';
-import { follow, originOf } from './instanceAddress';
+import { follow, originOf, publicAddress } from './instanceAddress';
 import { throughRelay } from './relay';
 import { store } from './store';
 
@@ -9,6 +9,8 @@ import { store } from './store';
 export interface Instance {
   /** Where Amana answers, as the person opens it in a browser: `/api`, `/jmap` and `/timu` under it. */
   origin: string;
+  /** Where Timu answers, when the server says it is elsewhere than under `origin` (`timuUrl`). */
+  timu?: string;
 }
 
 const INSTANCE_KEY = 'amana-instance';
@@ -55,7 +57,7 @@ export function instanceOrigin(address: string) {
 /** How long the public address a server gives is tried: the address typed works meanwhile. */
 const PUBLIC_WAIT_MS = 3000;
 
-type Described = { signIn?: { version?: unknown }; publicUrl?: unknown };
+type Described = { signIn?: { version?: unknown }; publicUrl?: unknown; timuUrl?: unknown };
 
 /** What the server at `origin` says of itself; null when it does not answer as Amana. */
 async function describe(origin: string, waitMs?: number): Promise<Described | null> {
@@ -87,7 +89,8 @@ export async function connectInstance(address: string): Promise<Instance> {
   if (there.signIn?.version !== 1) {
     throw new Error(t.noSignIn);
   }
-  const chosen = { origin };
+  const timu = publicAddress(there.timuUrl);
+  const chosen: Instance = timu ? { origin, timu } : { origin };
   current = chosen;
   return chosen;
 }
@@ -97,5 +100,6 @@ export const instanceHost = (chosen: Instance) => chosen.origin.replace(/^https?
 
 function isInstance(value: unknown): value is Instance {
   const v = value as Instance | null;
-  return typeof v?.origin === 'string' && /^https?:\/\//.test(v.origin);
+  const address = (a: unknown) => typeof a === 'string' && /^https?:\/\//.test(a);
+  return address(v?.origin) && (v?.timu === undefined || address(v.timu));
 }

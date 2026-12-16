@@ -212,7 +212,7 @@ pub struct Live {
 
 impl Live {
     pub fn new(session: Arc<Session>, slot: Slot) -> Self {
-        let timu = Timu::new(Server::new(&session.instance().origin));
+        let timu = Timu::new(Server::new(session.instance().timu_origin()));
         Self { session, timu, sealer: Sealer::new(slot), encrypted: Mutex::default() }
     }
 
