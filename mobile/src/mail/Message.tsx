@@ -24,6 +24,7 @@ import {
 } from './compose';
 import { HtmlFrame } from './HtmlFrame';
 import { linkHost, misleadingText, prepareHtml } from './html';
+import { InvitationCard } from './Invitation';
 import type { Conversation, Folder, Inbox, OpenMessage, View as Scope } from './mail';
 
 const shortDate = (iso: string) => listDate(new Date(iso)).stamp;
@@ -265,6 +266,10 @@ function MessageCard({
   const sender = m.from?.[0];
   const draft = !!m.keywords.$draft;
   const name = m.from?.map((a) => a.name || a.email).join(', ') || t.unknownSender;
+  // An invitation's calendar part: answered from the message, as in Gmail.
+  const calendarPart = draft
+    ? undefined
+    : m.attachments.find((a) => a.type.split(';')[0].trim().toLowerCase() === 'text/calendar');
   return (
     <View style={s.card2}>
       <Pressable
@@ -305,6 +310,8 @@ function MessageCard({
       </Pressable>
       {open && (
         <View style={{ gap: 12, paddingTop: 12 }}>
+          {/* Above the message, as Gmail shows an invitation. */}
+          {calendarPart && <InvitationCard inbox={inbox} part={calendarPart} />}
           {m.html !== null ? (
             <HtmlBody
               inbox={inbox}

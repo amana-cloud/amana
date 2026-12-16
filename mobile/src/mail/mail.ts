@@ -1,3 +1,4 @@
+import { connectCalendar } from '../calendar/calendar';
 import { formatSize, t } from '../i18n';
 import { apiOrigin, connectApi } from '../shared/api';
 import type { Session } from '../shared/auth';
@@ -250,6 +251,8 @@ function opened(message: Message): OpenMessage {
 
 export async function connectMail(session: Session) {
   const send = connectApi(session, t.mailServer);
+  /** The calendar, connected the first time a message invites the person to something. */
+  let calendar: ReturnType<typeof connectCalendar> | undefined;
 
   const raw: {
     primaryAccounts: Record<string, string>;
@@ -635,6 +638,16 @@ export async function connectMail(session: Session) {
       async open(a: Attachment) {
         const path = downloadPath(account.id, a);
         await openFile(apiOrigin() + path, await session.authorization(), a.name || t.attachmentFile, a.type);
+      },
+      /**
+       * The event a message's calendar part invites the person to, as their calendar keeps it,
+       * and how to answer it: null when it is not in their calendar.
+       */
+      async invitation(part: Attachment) {
+        calendar ??= connectCalendar(session);
+        const source = await calendar;
+        const found = await source.invitation(part.blobId);
+        return found && { ...found, respond: source.respond };
       },
       /** Web only: downloads an attachment through the authenticated relay and saves it. */
       async download(a: Attachment) {
