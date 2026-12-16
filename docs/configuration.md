@@ -43,6 +43,7 @@ images, unsubscribing and `/jmap` then answer 404.
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `TIMU_URL` | when Timu is deployed | Timu's address on the private network. Set, the instance offers Timu. |
+| `TIMU_PUBLIC_URL` | no, with `TIMU_URL` | Timu's address as the apps reach it, when it is not under Amana's own (`/timu`): given to them in `/api/instance` as `timuUrl`. |
 
 ### Reconciliation
 
@@ -60,6 +61,7 @@ images, unsubscribing and `/jmap` then answer 404.
 | `API_LISTEN` | no | `address:port` of `/api` and `/jmap`. Without it, the service only reconciles. |
 | `AMANA_DATABASE_URL` | for device management and sessions | PostgreSQL connection to Amana's own database, for `/api/me/devices` and the sign-in's sessions. The service creates and updates its tables at startup, so the role must own the database. The Timu service can be offline. |
 | `API_TRUSTED_PROXIES` | no | Comma-separated addresses of the proxies in front, whose `X-Forwarded-For` is believed. |
+| `WEB_URL` | no | The web app's address, when it is served at an address of its own rather than this service's: it may call the API from there (CORS), and is sent back there after signing in. |
 
 `GET /api/instance` answers without a token with the issuer and the web app's client id
 (`OIDC_ISSUER`, `OIDC_AUDIENCE`): the mobile app, given only Amana's address, signs in with them.
@@ -72,6 +74,7 @@ administration (`PUT /api/admin/settings`): its name, in `name`, which the apps 
 the address, and its logo, in `logoUrl`, an HTTPS address.
 It also names the apps the instance offers, in `modules`: `mail`, `calendar` and `contacts` with
 the mail server, `timu` with `TIMU_URL`. An instance with Timu alone answers `"modules": ["timu"]`.
+With `TIMU_PUBLIC_URL`, it gives in `timuUrl` where the apps call Timu.
 
 ### Signing in through the sync service
 
@@ -84,7 +87,7 @@ apps. Set the four variables together, with `API_LISTEN` and `AMANA_DATABASE_URL
 
 | Variable | Meaning |
 | --- | --- |
-| `PUBLIC_URL` | Amana's address as the browser opens it, `https://` (plain `http://` only for `127.0.0.1` or `localhost`). The web app is sent back to it after signing in. |
+| `PUBLIC_URL` | Amana's address as the browser opens it, `https://` (plain `http://` only for `127.0.0.1` or `localhost`). The web app is sent back to it after signing in, or to `WEB_URL` when set. |
 | `OIDC_LOGIN_CLIENT_ID`, `OIDC_LOGIN_CLIENT_SECRET` | The confidential client the service signs people in as (`amana-sessions` in the development realm). |
 | `SESSION_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`), kept outside the database: the provider's tokens are sealed with it there. Changing it ends every session. |
 
@@ -101,6 +104,8 @@ Read by Vite when it builds or serves the app: in development from `client/.env.
 | `VITE_OIDC_ISSUER` | The identity provider's issuer, as the browser reaches it. |
 | `VITE_OIDC_CLIENT_ID` | The web app's client id in the realm (the sync service's `OIDC_AUDIENCE`). |
 | `VITE_OIDC_ACCOUNT_URL` | Optional: the provider's page where people change their password and see their sessions, linked from the account panel. |
+| `VITE_API_URL` | Optional: the sync service's address, when the app is served at an address of its own. |
+| `VITE_TIMU_URL` | Optional: Timu's address, when the app is served at an address of its own. Defaults to `VITE_API_URL`. |
 
 Without them, signing in cannot reach the identity provider. When the sync service signs people in
 itself (`signIn` in `/api/instance`), the app signs in through it instead, and needs neither its
@@ -108,7 +113,9 @@ address registered at the provider nor the provider's CORS: sessions opened befo
 until they end.
 
 The app calls `/api` and `/jmap` on its own origin. In development, Vite passes both on to the sync
-service on port 8590; in production, the TLS proxy does.
+service on port 8590; in production, the TLS proxy does. Served at an address of its own, it calls
+the sync service at `VITE_API_URL` and Timu at `VITE_TIMU_URL` instead, which then need its address
+as `WEB_URL`; the app's Content-Security-Policy allows those two addresses.
 
 ## Database
 

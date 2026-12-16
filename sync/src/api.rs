@@ -4,7 +4,7 @@
 //! with the person's own token (relay.rs): this service reads no message.
 //!
 //!   GET    /api/health                               no token needed
-//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn?, publicUrl?, modules, name?, logoUrl? }, no token needed
+//!   GET    /api/instance                             where to sign in { issuer, clientId, signIn?, publicUrl?, modules, timuUrl?, name?, logoUrl? }, no token needed
 //!   …      /api/auth/…                               signing in through this service, when offered (crates/sessions):
 //!                                                    every route below then also takes a session
 //!   PUT    /api/admin/settings                       the instance's settings { name, logoUrl }, empty or null for none
@@ -155,6 +155,10 @@ pub struct Api {
     outbound: Outbound,
     /// Signing in through this service, when offered (crates/sessions).
     sessions: Option<crate::config::SessionsConfig>,
+    /// Timu's address, when the apps reach it elsewhere than under this service's.
+    timu_url: Option<String>,
+    /// The web app's origin, when it is served elsewhere and calls this service from there.
+    web: Option<HeaderValue>,
 }
 
 #[derive(Deserialize)]
@@ -270,12 +274,26 @@ impl Api {
             resolver,
             outbound,
             sessions: None,
+            timu_url: None,
+            web: None,
         }
     }
 
     /// Tells the apps which modules this instance offers.
     pub fn offering(mut self, modules: Vec<&'static str>) -> Self {
         self.modules = modules;
+        self
+    }
+
+    /// Tells the apps where Timu answers, when not under this service's address.
+    pub fn timu_at(mut self, url: Option<String>) -> Self {
+        self.timu_url = url.map(|url| url.trim_end_matches('/').to_owned());
+        self
+    }
+
+    /// Lets the web app call the API from its own origin, when it is served elsewhere.
+    pub fn called_from(mut self, web: Option<HeaderValue>) -> Self {
+        self.web = web;
         self
     }
 
@@ -356,6 +374,10 @@ impl Api {
                     "clientId": self.gate.verifier().audience(),
                     "modules": self.modules,
                 });
+                if let Some(timu) = &self.timu_url {
+                    // The apps call Timu there rather than under this service's address.
+                    instance["timuUrl"] = json!(timu);
+                }
                 if let Some(sessions) = &self.sessions {
                     // `password`: the installed apps may sign in on their own screen, at `{path}/password`.
                     let password = sessions.passwords.load(std::sync::atomic::Ordering::Relaxed);
@@ -899,6 +921,7 @@ async fn ready(
     let gate = api.gate.clone();
     let sessions = api.sessions.clone();
     let session_gate = api.gate.clone();
+    let web = api.web.clone();
     let shared = Shared { api: Arc::new(Mutex::new(api)), gate, relay, outbound, calendar, mail };
     let mut app = Router::new().fallback(answer).with_state(shared.clone());
     // Amana's own database: the account devices and the sessions, its tables brought up to date
@@ -960,7 +983,28 @@ async fn ready(
                 .nest("/api/auth", auth.router());
         }
     }
+    // The web app, served at its own address, calls every route from there, signing in included.
+    if let Some(web) = web {
+        app = app.layer(cors(web));
+    }
     Ok((listener, app))
+}
+
+/// Lets the web app, served at its own address `web`, call the API (CORS). It sends a bearer
+/// token, never cookies: no credentials are allowed.
+fn cors(web: HeaderValue) -> tower_http::cors::CorsLayer {
+    use axum::http::HeaderName;
+    tower_http::cors::CorsLayer::new()
+        .allow_origin(web)
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            HeaderName::from_static("x-amana-device"),
+        ])
+        .expose_headers([header::RETRY_AFTER])
+        .max_age(std::time::Duration::from_secs(600))
 }
 
 /// Signing in through this service: the sessions, and their routes.
@@ -988,7 +1032,7 @@ fn sign_in(
         gate.signed_in(Some(&format!("Bearer {token}")), now())
             .map(|claims| json!({ "subject": claims.subject, "username": claims.username, "roles": claims.roles }))
     });
-    let auth = amana_sessions::routes::Auth::new(sessions, who, &config.public_url, config.trusted_proxies.clone())?
+    let auth = amana_sessions::routes::Auth::new(sessions, who, &config.web_url, config.trusted_proxies.clone())?
         .taking_passwords(config.passwords.clone());
     println!("sync: signing people in as {}, back at {}/api/auth/callback", config.client_id, config.public_url);
     Ok(auth)
@@ -2077,6 +2121,17 @@ mod tests {
     }
 
     #[test]
+    fn instance_tells_where_timu_answers_when_it_is_elsewhere() {
+        let mut setup = Setup::new(None);
+        setup.api.modules = vec!["timu"];
+        let (_, under_this_service) = setup.api.respond(&Method::GET, "/api/instance", None, b"", NOW);
+        assert!(under_this_service.get("timuUrl").is_none());
+        setup.api = setup.api.timu_at(Some("https://timu.example.com/".into()));
+        let (_, elsewhere) = setup.api.respond(&Method::GET, "/api/instance", None, b"", NOW);
+        assert_eq!(elsewhere["timuUrl"], "https://timu.example.com");
+    }
+
+    #[test]
     fn without_mail_the_identity_is_served_and_nothing_about_mailboxes() {
         let mut setup = Setup::new(Some(directory()));
         setup.api.mail = None;
@@ -2115,6 +2170,7 @@ mod tests {
         let mut setup = Setup::new(None);
         let sessions = crate::config::SessionsConfig {
             public_url: "https://amana.example.org".into(),
+            web_url: "https://amana.example.org".into(),
             client_id: "amana".into(),
             client_secret: "secret".into(),
             session_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),
@@ -2166,6 +2222,7 @@ mod tests {
         fn signing_in() -> Self {
             let sessions = crate::config::SessionsConfig {
                 public_url: "http://127.0.0.1:5317".into(),
+                web_url: "http://127.0.0.1:5317".into(),
                 client_id: "amana-sessions".into(),
                 client_secret: "secret".into(),
                 session_key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".into(),

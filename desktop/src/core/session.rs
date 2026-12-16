@@ -176,6 +176,7 @@ mod tests {
             sign_in: Some(SignIn { path: "/api/auth".into(), password: true }),
             name: None,
             logo_url: None,
+            timu_url: None,
         }
     }
 
@@ -226,7 +227,7 @@ mod stack {
                 .unwrap();
         assert!(secrets.0.lock().unwrap().is_empty(), "kept only once taken");
         session.keep();
-        let timu = Timu::new(Server::new(&instance.origin));
+        let timu = Timu::new(Server::new(instance.timu_origin()));
         assert!(!session.call(|token| timu.me(token)).unwrap().is_empty());
         assert!(secrets.0.lock().unwrap().contains_key(&instance.origin), "kept for the next launch");
     }
@@ -241,7 +242,7 @@ mod stack {
 
         let session =
             Session::resume(instance.clone(), Box::new(secrets.clone()), &instance.origin).unwrap().expect("a session");
-        let timu = Timu::new(Server::new(&instance.origin));
+        let timu = Timu::new(Server::new(instance.timu_origin()));
         assert!(!session.call(|token| timu.me(token)).unwrap().is_empty());
 
         // Signed out: over at the server too, and forgotten here.

@@ -26,6 +26,7 @@ import {
 import { ModulesContext } from '../apps';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
+import { serviceUrl } from '../services';
 import type { DoNotDisturb, IncomingCall, TimuApi, TimuNotification } from '../timu/api';
 import { TIMU_READ } from '../timu/ChatHistory';
 import { plain } from '../timu/markup';
@@ -172,7 +173,7 @@ export function NotificationProvider({ timu, names, mail, notifyChat, onOpenTimu
       if (Date.now() - checkedAt > HEALTH) {
         checkedAt = Date.now();
         try {
-          const response = await fetch('/timu/health', { cache: 'no-store' });
+          const response = await fetch(serviceUrl('/timu/health'), { cache: 'no-store' });
           available = response.status === 200 && (await response.text()) === '';
         } catch {
           available = false;

@@ -18,6 +18,7 @@ ring = "0.17"
 # The event stream: server-sent events are a stream of them.
 futures-util = { version = "0.3", default-features = false }
 # S3 storage of attachments.
+tower-http = { version = "0.6", default-features = false, features = ["cors"] }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 
 sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "derive", "macros", "migrate", "uuid", "json", "time"] }

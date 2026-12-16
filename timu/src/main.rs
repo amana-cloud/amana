@@ -198,7 +198,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if encryption {
         eprintln!("Timu: conversations may be encrypted end to end");
     }
-    Ok(axum::serve(listener, router(&sync, db, files, hub, calls, encryption)).await?)
+    let mut app = router(&sync, db, files, hub, calls, encryption);
+    // The web app, when it is served at its own address, calls Timu from there.
+    if let Some(web_url) = env::var("WEB_URL").ok().filter(|v| !v.is_empty()) {
+        app = app.layer(cors(&web_url)?);
+        eprintln!("Timu: called by the web app at {web_url}");
+    }
+    Ok(axum::serve(listener, app).await?)
+}
+
+/// Lets the web app, served at its own address `web_url` (`WEB_URL`), call Timu (CORS). It sends a
+/// bearer token, never cookies: no credentials are allowed.
+fn cors(web_url: &str) -> Result<tower_http::cors::CorsLayer, Box<dyn std::error::Error>> {
+    use axum::http::{HeaderName, HeaderValue, Method, Uri};
+    let invalid = || format!("WEB_URL must be an http(s) address, got \"{web_url}\"");
+    let uri: Uri = web_url.parse().map_err(|_| invalid())?;
+    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else { return Err(invalid().into()) };
+    if !matches!(scheme, "http" | "https") || authority.as_str().contains('@') {
+        return Err(invalid().into());
+    }
+    let origin = HeaderValue::from_str(&format!("{scheme}://{}", authority.as_str().to_ascii_lowercase()))?;
+    Ok(tower_http::cors::CorsLayer::new()
+        .allow_origin(origin)
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            HeaderName::from_static("x-amana-device"),
+        ])
+        .expose_headers([header::RETRY_AFTER])
+        .max_age(Duration::from_secs(600)))
 }
 
 /// The S3 bucket attachments are kept in, from TIMU_S3_*, and the antivirus from TIMU_CLAMD.
@@ -227,6 +257,32 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[tokio::test]
+    async fn the_web_app_at_its_own_address_may_call_and_no_other_origin() {
+        let app = Router::new()
+            .route("/timu/health", get(|| async { StatusCode::OK }))
+            .layer(cors("https://amana.example.com/").unwrap());
+        let call = |origin: &'static str, preflight: bool| {
+            let mut request = Request::builder().uri("/timu/health").header(header::ORIGIN, origin);
+            if preflight {
+                request = request
+                    .method("OPTIONS")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                    .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization");
+            }
+            app.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+        let answered = call("https://amana.example.com", false).await.unwrap();
+        assert_eq!(answered.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "https://amana.example.com");
+        let preflight = call("https://amana.example.com", true).await.unwrap();
+        assert_eq!(preflight.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "https://amana.example.com");
+        assert!(preflight.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS].to_str().unwrap().contains("authorization"));
+        let elsewhere = call("https://elsewhere.example.com", false).await.unwrap();
+        // Told the web app's origin, not its own: the browser keeps the answer from it.
+        assert_eq!(elsewhere.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "https://amana.example.com");
+        assert!(cors("amana.example.com").is_err());
+    }
 
     #[tokio::test]
     async fn health_is_public_and_me_uses_the_users_sync_session() {

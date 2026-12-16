@@ -157,14 +157,16 @@ export const MAX_PAGES = 20;
 
 /**
  * Where Timu answers: `/timu` under the instance of the account in use (or `chosen`), as the web
- * app has it (through Metro on the web and in Expo Go); its own local port in the development stack.
+ * app has it (through Metro on the web and in Expo Go), or at the address the instance gives for
+ * it; its own local port in the development stack.
  */
 export function timuOrigin(chosen: Instance | null = instance()) {
   if (process.env.EXPO_PUBLIC_TIMU_ORIGIN) {
     return process.env.EXPO_PUBLIC_TIMU_ORIGIN;
   }
   if (chosen) {
-    return relayed ? relayOrigin(chosen.origin) : chosen.origin;
+    const at = chosen.timu ?? chosen.origin;
+    return relayed ? relayOrigin(at) : at;
   }
   return relayed || inExpoGo ? metroBase() : 'http://127.0.0.1:8591';
 }

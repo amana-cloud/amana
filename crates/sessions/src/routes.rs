@@ -44,7 +44,7 @@ pub type Who = Arc<dyn Fn(&str) -> Result<Value, (u16, Value)> + Send + Sync>;
 pub struct Auth {
     sessions: Arc<Sessions>,
     who: Who,
-    /// Amana's address as the browser opens it, ending with `/`: where the web app is sent back.
+    /// The web app's address as the browser opens it, ending with `/`: where it is sent back.
     root: String,
     limits: Arc<Limits>,
     /// Proxies whose X-Forwarded-For is believed, as for the rest of the API.
@@ -55,14 +55,9 @@ pub struct Auth {
 }
 
 impl Auth {
-    /// `public_url` is Amana's address as the browser opens it.
-    pub fn new(
-        sessions: Arc<Sessions>,
-        who: Who,
-        public_url: &str,
-        trusted_proxies: Vec<IpAddr>,
-    ) -> Result<Self, String> {
-        let root = public_root(public_url)?;
+    /// `web_url` is the web app's address as the browser opens it, where it is sent back.
+    pub fn new(sessions: Arc<Sessions>, who: Who, web_url: &str, trusted_proxies: Vec<IpAddr>) -> Result<Self, String> {
+        let root = public_root(web_url)?;
         Ok(Self {
             sessions,
             who,
@@ -356,15 +351,15 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
     no_store(StatusCode::OK, json!({ "endSession": end_session }))
 }
 
-/// Amana's address from `PUBLIC_URL`, ending with `/`. It must be HTTPS, but for an address of
-/// this machine, as in development.
+/// The web app's address (`WEB_URL`, else `PUBLIC_URL`), ending with `/`. It must be HTTPS, but
+/// for an address of this machine, as in development.
 fn public_root(public_url: &str) -> Result<String, String> {
-    let url = url::Url::parse(public_url).map_err(|_| format!("PUBLIC_URL is not a URL: {public_url}"))?;
+    let url = url::Url::parse(public_url).map_err(|_| format!("the web app's address is not a URL: {public_url}"))?;
     if url.scheme() != "https" && !(url.scheme() == "http" && this_machine(&url)) {
-        return Err("PUBLIC_URL must be https (plain http only for an address of this machine)".into());
+        return Err("the web app's address must be https (plain http only for an address of this machine)".into());
     }
     if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() {
-        return Err("PUBLIC_URL must be a plain address, without query, fragment or user".into());
+        return Err("the web app's address must be plain, without query, fragment or user".into());
     }
     let root = url.as_str();
     Ok(if root.ends_with('/') { root.to_owned() } else { format!("{root}/") })
