@@ -32,7 +32,8 @@
           "cameraPermission": "Amana utilise la caméra pour les appels vidéo de Timu.",
           "microphonePermission": "Amana utilise le micro pour les appels de Timu."
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "scheme": "test.amana.mobile"
   }
