@@ -1,5 +1,5 @@
 # The images of the Rust services, published on the GitHub Container Registry:
-# ghcr.io/amana-cloud/sync and ghcr.io/amana-cloud/timu. Each push to main publishes `main` and
+# ghcr.io/amana-cloud/sync and ghcr.io/amana-cloud/timu. Each push to main publishes `dev` and
 # `sha-<commit>`; each version tag (v1.2.3) publishes `1.2.3`, `1.2` and `latest`. The build reuses
 # the layers CI cached for the same service.
 name: Images
@@ -39,7 +39,7 @@ jobs:
         with:
           images: ghcr.io/amana-cloud/${{ matrix.service }}
           tags: |
-            type=ref,event=branch
+            type=raw,value=dev,enable={{is_default_branch}}
             type=sha,format=short,prefix=sha-
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
