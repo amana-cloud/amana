@@ -4,6 +4,7 @@ import { plural, t } from '../i18n';
 import { serverOf, useAccounts } from '../shared/AccountSwitcher';
 import type { SavedAccount } from '../shared/accounts';
 import { keptSession, type Session } from '../shared/auth';
+import { Shown } from '../shared/fullScreen';
 import type { Waiting } from '../shared/peek';
 import { c, themed } from '../shared/theme';
 import { Icon } from '../shared/ui';
@@ -80,18 +81,22 @@ export function TimuServers({ session }: { session: Session }) {
           const id = idOf(account);
           return (
             <View key={id} pointerEvents="box-none" style={[{ flex: 1 }, id !== visible && { display: 'none' }]}>
-              <TimuScreen
-                session={open}
-                instance={account?.instance ?? null}
-                // Named by its server among several, or when it is another account's than the one in use.
-                title={account && (several || account.id !== current?.id) ? serverOf(account) || t.timuTab : t.timuTab}
-                inset={RAIL}
-                onWaiting={(w) =>
-                  setWaiting((all) =>
-                    all[id]?.count === w.count && all[id]?.unread === w.unread ? all : { ...all, [id]: w },
-                  )
-                }
-              />
+              <Shown shown={id === visible}>
+                <TimuScreen
+                  session={open}
+                  instance={account?.instance ?? null}
+                  // Named by its server among several, or when it is another account's than the one in use.
+                  title={
+                    account && (several || account.id !== current?.id) ? serverOf(account) || t.timuTab : t.timuTab
+                  }
+                  inset={RAIL}
+                  onWaiting={(w) =>
+                    setWaiting((all) =>
+                      all[id]?.count === w.count && all[id]?.unread === w.unread ? all : { ...all, [id]: w },
+                    )
+                  }
+                />
+              </Shown>
             </View>
           );
         })}

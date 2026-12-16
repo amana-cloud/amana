@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Appearance,
@@ -36,6 +36,7 @@ import {
 } from './src/shared/accounts';
 import { forgetSession, restoreSession, type Session } from './src/shared/auth';
 import { keepDevice } from './src/shared/device';
+import { FullScreenRoot, Shown } from './src/shared/fullScreen';
 import { InstanceForm } from './src/shared/InstanceForm';
 import { choosesInstance, type Instance, instance, setInstance } from './src/shared/instance';
 import { describeInstance, type Module, readModules } from './src/shared/modules';
@@ -153,61 +154,81 @@ function Tabs({
   // Timu opens at once: its calls ring whichever tab is shown. The calendar opens the first time it
   // is asked for. Each then stays.
   const [opened, setOpened] = useState<Set<AppId>>(() => new Set((['mail', 'timu', app] as AppId[]).filter(offered)));
+  // Pages that take the whole screen, as a Timu conversation: the bar and the tabs step aside.
+  const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
+  const ask = useCallback((id: string, on: boolean) => {
+    setWhole((all) => {
+      if (all.has(id) === on) {
+        return all;
+      }
+      const next = new Set(all);
+      if (on) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  }, []);
+  const bare = whole.size > 0;
   const manage = () => {
     setApp('settings');
     setOpened((all) => new Set([...all, 'settings']));
   };
   return (
     <AccountsProvider value={{ ...accounts, manage }}>
-      <View style={{ flex: 1 }}>
-        {/* The same bar over every app, as in Google's: the mark, and the account in use to switch. */}
-        <View style={[s.bar, s.between]}>
-          <Wordmark />
-          <AccountButton />
+      <FullScreenRoot ask={ask}>
+        <View style={{ flex: 1 }}>
+          {/* The same bar over every app, as in Google's: the mark, and the account in use to switch. */}
+          <View style={[s.bar, s.between, bare && { display: 'none' }]}>
+            <Wordmark />
+            <AccountButton />
+          </View>
+          {opened.has('mail') && (
+            <View style={[{ flex: 1 }, app !== 'mail' && { display: 'none' }]}>
+              <Mailbox session={session} signOut={accounts.signOut} />
+            </View>
+          )}
+          {opened.has('timu') && (
+            <View style={[{ flex: 1 }, app !== 'timu' && { display: 'none' }]}>
+              <Shown shown={app === 'timu'}>
+                <TimuServers session={session} />
+              </Shown>
+            </View>
+          )}
+          {opened.has('calendar') && (
+            <View style={[{ flex: 1 }, app !== 'calendar' && { display: 'none' }]}>
+              <CalendarScreen session={session} />
+            </View>
+          )}
+          {opened.has('settings') && (
+            <View style={[{ flex: 1 }, app !== 'settings' && { display: 'none' }]}>
+              <SettingsScreen session={session} signOut={accounts.signOut} modules={modules} />
+            </View>
+          )}
+          <View accessibilityRole="tablist" style={[s.tabBar, (bare || typing) && { display: 'none' }]}>
+            {tabs.map((tab) => {
+              const active = app === tab.id;
+              return (
+                <Pressable
+                  key={tab.id}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  aria-selected={active}
+                  onPress={() => {
+                    setApp(tab.id);
+                    setOpened((all) => (all.has(tab.id) ? all : new Set([...all, tab.id])));
+                  }}
+                  style={s.tabItem}
+                >
+                  <Icon name={tab.icon} size={22} color={active ? c.accentText : c.subtle} />
+                  <Text style={[s.tabLabel, active && { color: c.accentText }]}>{tab.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
-        {opened.has('mail') && (
-          <View style={[{ flex: 1 }, app !== 'mail' && { display: 'none' }]}>
-            <Mailbox session={session} signOut={accounts.signOut} />
-          </View>
-        )}
-        {opened.has('timu') && (
-          <View style={[{ flex: 1 }, app !== 'timu' && { display: 'none' }]}>
-            <TimuServers session={session} />
-          </View>
-        )}
-        {opened.has('calendar') && (
-          <View style={[{ flex: 1 }, app !== 'calendar' && { display: 'none' }]}>
-            <CalendarScreen session={session} />
-          </View>
-        )}
-        {opened.has('settings') && (
-          <View style={[{ flex: 1 }, app !== 'settings' && { display: 'none' }]}>
-            <SettingsScreen session={session} signOut={accounts.signOut} modules={modules} />
-          </View>
-        )}
-        {/* Out of the way while typing, as Android's apps do: the field stays over the keyboard. */}
-        <View accessibilityRole="tablist" style={[s.tabBar, typing && { display: 'none' }]}>
-          {tabs.map((tab) => {
-            const active = app === tab.id;
-            return (
-              <Pressable
-                key={tab.id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                aria-selected={active}
-                onPress={() => {
-                  setApp(tab.id);
-                  setOpened((all) => (all.has(tab.id) ? all : new Set([...all, tab.id])));
-                }}
-                style={s.tabItem}
-              >
-                <Icon name={tab.icon} size={22} color={active ? c.accentText : c.subtle} />
-                <Text style={[s.tabLabel, active && { color: c.accentText }]}>{tab.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
+      </FullScreenRoot>
     </AccountsProvider>
   );
 }

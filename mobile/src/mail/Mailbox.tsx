@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, BackHandler, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { composeLabels, listDate, plural, t } from '../i18n';
 import type { Session } from '../shared/auth';
+import { useFullScreen } from '../shared/fullScreen';
 import { c } from '../shared/theme';
 import {
   Action,
@@ -351,6 +352,8 @@ function AccountScreen({
   const [search, setSearch] = useState('');
   const list = useList(inbox, view, search);
   const [screen, setScreen] = useState<Screen>({ kind: 'list' });
+  // A message read or written takes the whole screen, as in Gmail: the bars step aside.
+  useFullScreen(screen.kind === 'compose' || screen.kind === 'thread');
   const [notice, setNotice] = useState<Notice | null>(null);
   // Rows chosen with a long press: while any is, a tap chooses rather than opens.
   const [selected, setSelected] = useState<Set<string>>(new Set());
