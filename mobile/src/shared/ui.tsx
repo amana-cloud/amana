@@ -109,8 +109,13 @@ export function Avatar({ name, address }: { name?: string | null; address?: stri
   );
 }
 
+/** What the person is told of an error: a failed request said plainly, not as the engine says it. */
 export function errorText(error: unknown) {
-  return error instanceof Error ? error.message : t.unknownError;
+  if (!(error instanceof Error)) {
+    return t.unknownError;
+  }
+  const unreached = /^(fetch failed|Network request failed|Failed to fetch)/i.test(error.message);
+  return unreached ? t.serverUnreachable : error.message;
 }
 
 type Load<T> = { value?: T; error?: string };
