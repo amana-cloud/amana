@@ -75,7 +75,10 @@ export function TimuScreen({
       >
         <Icon name="message-circle" size={32} color={c.accentText} />
         <Text style={[styles.muted, { textAlign: 'center' }]}>{t.timuUnavailable}</Text>
-        <Action label={t.retry} onPress={source.retry} />
+        {/* Centred under the text: an action keeps to the start of its line otherwise. */}
+        <View style={{ alignSelf: 'center' }}>
+          <Action label={t.retry} onPress={source.retry} />
+        </View>
       </View>
     );
   }
