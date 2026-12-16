@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Appearance,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -142,6 +143,7 @@ function Tabs({
       (id === 'timu' && accounts.list.some((a) => a.id !== accounts.current?.id && a.modules?.includes('timu'))),
   );
   const offered = (id: AppId) => tabs.some((tab) => tab.id === id);
+  const typing = useKeyboardShown();
   // The tab shown last, or the first the instance offers.
   const [app, setAppState] = useState<AppId>(() => (offered(lastApp) ? lastApp : tabs[0].id));
   const setApp = (next: AppId) => {
@@ -183,7 +185,8 @@ function Tabs({
             <SettingsScreen session={session} signOut={accounts.signOut} modules={modules} />
           </View>
         )}
-        <View accessibilityRole="tablist" style={s.tabBar}>
+        {/* Out of the way while typing, as Android's apps do: the field stays over the keyboard. */}
+        <View accessibilityRole="tablist" style={[s.tabBar, typing && { display: 'none' }]}>
           {tabs.map((tab) => {
             const active = app === tab.id;
             return (
@@ -207,6 +210,26 @@ function Tabs({
       </View>
     </AccountsProvider>
   );
+}
+
+/** Whether the keyboard is shown. */
+function useKeyboardShown() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return;
+    }
+    const subs = [
+      Keyboard.addListener('keyboardDidShow', () => setShown(true)),
+      Keyboard.addListener('keyboardDidHide', () => setShown(false)),
+    ];
+    return () => {
+      for (const sub of subs) {
+        sub.remove();
+      }
+    };
+  }, []);
+  return shown;
 }
 
 export default function App() {
@@ -361,7 +384,9 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={s.screen}>
         <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-        <KeyboardAvoidingView style={s.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {/* The keyboard pushes the page up on Android too: drawn under the system bars, the app is
+            not resized for it. */}
+        <KeyboardAvoidingView style={s.page} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           {!session && (
             <View style={s.bar}>
               <Wordmark />
