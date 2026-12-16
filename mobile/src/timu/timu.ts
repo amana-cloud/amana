@@ -204,6 +204,7 @@ export async function connectTimu(session: Session, chosen: Instance | null = in
     directory('/api/me').then(
       (r) =>
         r.json() as Promise<{
+          username?: string;
           colleagues: { id: string; username: string; firstName?: string; lastName?: string }[];
           groups?: { id: string; name: string; members: string[] }[];
         }>,
@@ -225,8 +226,25 @@ export async function connectTimu(session: Session, chosen: Instance | null = in
   const personOf = (id: string): Person =>
     id === me ? { id, name: myName, username: '' } : (people.get(id) ?? { id, name: t.someone, username: '' });
 
+  /**
+   * Who `@name` names, as a message shows it: the person, a group they are in, or everyone around
+   * (`me`); someone else (`other`); or nobody, the @ staying plain text.
+   */
+  const mentionOf = (name: string): 'me' | 'other' | null => {
+    const named = name.replace(/[._-]+$/, '').toLocaleLowerCase();
+    if (named === 'channel' || named === 'here' || named === settings.username?.toLocaleLowerCase()) {
+      return 'me';
+    }
+    if (settings.colleagues.some((p) => p.username.toLocaleLowerCase() === named)) {
+      return 'other';
+    }
+    const group = settings.groups?.find((g) => g.name.toLocaleLowerCase() === named);
+    return group ? (group.members.includes(me) ? 'me' : 'other') : null;
+  };
+
   return {
     me,
+    mentionOf,
     /** Administers the organization: manages every channel, and deletes them. */
     admin,
     personOf,

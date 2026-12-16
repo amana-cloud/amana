@@ -23,7 +23,7 @@ import { EmojiText } from './customEmoji';
 import { EmojiPicker } from './EmojiPicker';
 import { Hearing } from './Hearing';
 import { plain as plainText } from './markup';
-import { RichText } from './RichText';
+import { type MentionOf, namesMe, RichText } from './RichText';
 import { type Conversation, type Message, PAGE_SIZE, type Presence, type TimuSource } from './timu';
 
 /** Messages of one author this close together show as one group, under one name. */
@@ -494,6 +494,7 @@ export function ConversationView({
               author={author.name}
               email={author.username}
               me={source.me}
+              mentionOf={source.mentionOf}
               nameOf={(who) => source.personOf(who).name}
               retry={failed ? () => void send(item.message.body, item.message as Pending) : undefined}
               reply={'pending' in item.message ? undefined : () => setReplyTo(item.message)}
@@ -665,6 +666,7 @@ function MessageRow({
   author,
   email,
   me,
+  mentionOf,
   nameOf,
   retry,
   reply,
@@ -677,6 +679,7 @@ function MessageRow({
   author: string;
   email: string;
   me: string;
+  mentionOf: MentionOf;
   nameOf: (id: string) => string;
   /** Of a message that could not be sent: tries again. */
   retry?: () => void;
@@ -690,6 +693,8 @@ function MessageRow({
   const pending = 'pending' in m;
   const deleted = !pending && !!m.deleted;
   const edited = !pending && !deleted && !!m.edited_at_ms;
+  // Naming the person, as Discord marks it: tinted, a bar on its left.
+  const forMe = !deleted && !!m.body && m.author_subject !== me && namesMe(m.body, mentionOf);
   return (
     <SwipeToReply reply={deleted ? undefined : reply}>
       <Pressable
@@ -698,7 +703,12 @@ function MessageRow({
         accessibilityHint={act ? t.messageActionsHint : undefined}
         accessibilityActions={act ? [{ name: 'longpress', label: t.messageEdit }] : undefined}
         onAccessibilityAction={act}
-        style={[styles.message, first && { paddingTop: 10 }, pending && !retry && { opacity: 0.55 }]}
+        style={[
+          styles.message,
+          first && { paddingTop: 10 },
+          forMe && styles.forMe,
+          pending && !retry && { opacity: 0.55 },
+        ]}
       >
         <View style={{ width: 36 }}>
           {first && (
@@ -727,6 +737,7 @@ function MessageRow({
           {!!m.body && (
             <RichText
               body={m.body}
+              mentionOf={mentionOf}
               after={edited && !first ? <Text style={styles.time}> {t.messageEdited}</Text> : undefined}
             />
           )}
@@ -906,6 +917,7 @@ const styles = themed(() => ({
   dayLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: c.line },
   dayText: { fontSize: 12, fontWeight: '700', color: c.muted },
   message: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 2 },
+  forMe: { backgroundColor: c.warningSoft, borderLeftWidth: 2, borderColor: c.warning, paddingLeft: 14 },
   author: { fontSize: 15, fontWeight: '700', color: c.ink },
   time: { fontSize: 12, color: c.muted, fontVariant: ['tabular-nums'] },
   body: { fontSize: 16, lineHeight: 23, color: c.ink },
