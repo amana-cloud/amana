@@ -14,10 +14,11 @@ use atomic_refcell::AtomicRefCell;
 use blitz_dom::{BaseDocument, Document, DocumentConfig, FontContext, NodeId};
 use blitz_traits::events::{
     BlitzDataTransfer, BlitzDragEvent, BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, KeyState,
-    MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
+    MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent, UiEventData,
 };
 use blitz_traits::net::{NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use blitz_traits::time::Timestamp;
 use dioxus::prelude::VirtualDom;
 use dioxus_native_dom::DioxusDocument;
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
@@ -45,7 +46,9 @@ pub struct Headless {
     doc: DioxusDocument,
     width: u32,
     height: u32,
-    scale: f32,
+    /// The time of the last event, a second after the one before: two clicks
+    /// are never taken for a double click, and transitions have ended.
+    now: Timestamp,
 }
 
 impl Headless {
@@ -63,7 +66,7 @@ impl Headless {
             },
         );
         doc.initial_build();
-        let mut headless = Self { doc, width, height, scale };
+        let mut headless = Self { doc, width, height, now: Timestamp::ZERO };
         headless.settle();
         headless
     }
@@ -76,7 +79,12 @@ impl Headless {
                 break;
             }
         }
-        self.doc.inner_mut().resolve(0.0);
+        self.doc.inner_mut().resolve_frame(self.now);
+    }
+
+    fn send(&mut self, data: UiEventData) {
+        self.now = Timestamp::from_duration(self.now.since_origin() + std::time::Duration::from_secs(1));
+        self.doc.handle_ui_event(UiEvent::new(data, self.now));
     }
 
     fn with<T>(&self, f: impl FnOnce(&BaseDocument) -> T) -> T {
@@ -139,8 +147,8 @@ impl Headless {
     /// Presses and releases the main mouse button at `x`, `y` in the window,
     /// on whatever is drawn there.
     pub fn click_at(&mut self, x: f32, y: f32) {
-        for (pressed, event) in [(true, UiEvent::PointerDown as fn(_) -> _), (false, UiEvent::PointerUp)] {
-            self.doc.handle_ui_event(event(pointer(x, y, pressed)));
+        for (pressed, event) in [(true, UiEventData::PointerDown as fn(_) -> _), (false, UiEventData::PointerUp)] {
+            self.send(event(pointer(x, y, pressed)));
         }
         self.settle();
     }
@@ -157,9 +165,9 @@ impl Headless {
         }
         // One drag, its data shared: the drop does what the last `dragover` accepted.
         let drag = BlitzDragEvent::new(coords, data);
-        self.doc.handle_ui_event(UiEvent::DragOver(drag.clone()));
+        self.send(UiEventData::DragOver(drag.clone()));
         self.settle();
-        self.doc.handle_ui_event(UiEvent::Drop(drag));
+        self.send(UiEventData::Drop(drag));
         self.settle();
         Ok(())
     }
@@ -175,7 +183,7 @@ impl Headless {
     /// Types `text` in the focused field, where its caret is: a second click
     /// soon after the first would select a word.
     pub fn type_text(&mut self, text: &str) {
-        self.doc.handle_ui_event(UiEvent::Ime(BlitzImeEvent::Commit(text.to_owned())));
+        self.send(UiEventData::Ime(BlitzImeEvent::Commit(text.to_owned())));
         self.settle();
     }
 
@@ -215,7 +223,7 @@ impl Headless {
                 state,
                 text: None,
             };
-            self.doc.handle_ui_event(if state.is_pressed() { UiEvent::KeyDown(event) } else { UiEvent::KeyUp(event) });
+            self.send(if state.is_pressed() { UiEventData::KeyDown(event) } else { UiEventData::KeyUp(event) });
         }
         self.settle();
     }
@@ -236,12 +244,13 @@ impl Headless {
 
     /// The app painted: RGBA, alpha premultiplied, row after row.
     pub fn paint(&mut self) -> Vec<u8> {
-        let (width, height, scale) = (self.width, self.height, f64::from(self.scale));
+        let (width, height) = (self.width, self.height);
         let mut renderer = VelloCpuImageRenderer::new(width, height);
         let mut pixels = Vec::new();
         let mut doc = self.doc.inner_mut();
+        // The viewport's scale applies already: no zoom on top of it.
         renderer
-            .render_to_vec(|scene| blitz_paint::paint_scene(scene, &mut doc, scale, width, height, 0, 0), &mut pixels);
+            .render_to_vec(|scene| blitz_paint::paint_scene(scene, &mut doc, 1.0, width, height, 0, 0), &mut pixels);
         pixels
     }
 

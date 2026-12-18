@@ -115,13 +115,11 @@ fn Grid(choices: Vec<Choice>, on_pick: EventHandler<String>) -> Element {
                     "data-emoji": "{choice.emoji}",
                     title: "{choice.label}",
                     "aria-label": "{choice.label}",
+                    // The field keeps the focus.
+                    onmousedown: |event: MouseEvent| event.prevent_default(),
                     onclick: {
                         let emoji = choice.emoji.clone();
-                        move |event: MouseEvent| {
-                            // The field keeps the focus.
-                            event.prevent_default();
-                            on_pick.call(emoji.clone())
-                        }
+                        move |_| on_pick.call(emoji.clone())
                     },
                     EmojiText { emoji: choice.emoji.clone() }
                 }
