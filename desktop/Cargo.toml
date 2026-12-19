@@ -21,7 +21,7 @@ base64 = "0.23"
 dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"] }
 # Without `net`: nothing a page points to is fetched (remote images, tracking
 # pixels); without `hot-reload`: no development server in the app.
-dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = [
+dioxus-native = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6", default-features = false, features = [
     "accessibility",
     "apple-font-embolden",
     "complex-scripts",
@@ -36,17 +36,17 @@ dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features
     "woff",
 ] }
 # Rendering without a window, for tests and captures.
-anyrender = "=0.15.1"
-anyrender_vello_cpu = "=0.19.0"
+anyrender = "=0.16.0"
+anyrender_vello_cpu = "=0.20.0"
 atomic_refcell = "0.1"
-blitz-dom = "=0.3.0-beta.6"
-blitz-paint = "=0.3.0-beta.6"
-blitz-traits = "=0.3.0-beta.6"
+blitz-dom = "=0.3.0-beta.8"
+blitz-paint = "=0.3.0-beta.8"
+blitz-traits = "=0.3.0-beta.8"
 # The microphone, for voice messages (ALSA on Linux).
 cpal = "0.18"
 # When a message was sent, in the person's time zone.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-dioxus-native-dom = "=0.8.0-alpha.4"
+dioxus-native-dom = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
 # The system's configuration folder, where the last server is kept.
 dirs = "6"
 env_logger = "0.11"
@@ -61,7 +61,7 @@ log = "0.4"
 # A file's type from its name, sent with it to Timu.
 mime_guess = "2"
 # Blitz's text engine, to add Onest to the system's fonts.
-parley = "=0.13.0"
+parley = "=0.14.0"
 png = "0.18"
 # Voice messages in Opus, in an Ogg file, as the web client records them;
 # libopus is built from source with CMake.
@@ -99,32 +99,31 @@ image = { version = "0.25", default-features = false }
 usvg = { version = "0.50", default-features = false }
 webbrowser = "1"
 
-# Blitz 0.3.0-beta.6 with three fixes not yet released, every crate of its
-# repository taken from the same commit so that their types stay one:
-# - password inputs mask their value (DioxusLabs/blitz#1943);
-# - a form control dropped in the batch of mutations that made it no longer
-#   panics when the batch is flushed (DioxusLabs/blitz#1944);
-# - a value set by the app moves the caret to its end (DioxusLabs/blitz#1946).
-# Back to crates.io once a release has both.
+# Blitz 0.3.0-beta.8 with one fix not yet merged: a form control dropped in
+# the batch of mutations that made it no longer panics when the batch is
+# flushed (DioxusLabs/blitz#1944). Dioxus Native comes from the same commit,
+# its release on crates.io asking for Blitz 0.3.0-beta.6 exactly, and so does
+# every crate of the repository, so that their types stay one. Back to
+# crates.io once a release of Dioxus Native and Blitz has it.
 [patch.crates-io]
-accesskit_xplat = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-blitz-dom = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-blitz-html = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-blitz-paint = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-blitz-shell = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-blitz-traits = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-debug_timer = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-stylo_taffy = { git = "https://github.com/Shine-neko/blitz", rev = "8c5b8ad39c93b3e5ecdc1d6ba1bb4f527769e4b8" }
-# AnyRender 0.15.1 with the fix of DioxusLabs/anyrender#261, not yet
-# released: the window's GPU renderer drew a colour emoji (a bitmap glyph,
-# as Noto Color Emoji's) as an image it cannot take, and panicked. Every
-# crate of AnyRender the app uses comes from the same commit, so that their
-# types stay one. Back to crates.io once a release has it.
-anyrender = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
-anyrender_svg = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
-anyrender_vello_cpu = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
-anyrender_vello_gpu = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
-wgpu_context = { git = "https://github.com/Shine-neko/anyrender", rev = "da1e72422aded922066348eacc36ea5661c29390" }
+accesskit_xplat = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+blitz-dom = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+blitz-html = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+blitz-paint = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+blitz-shell = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+blitz-traits = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+debug_timer = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+stylo_taffy = { git = "https://github.com/Shine-neko/blitz", rev = "7e200a6a687d281cd3e9fb64b1470f643533f7d6" }
+# AnyRender 0.16 with the fix of DioxusLabs/anyrender#261, not yet merged:
+# the window's GPU renderer draws a colour emoji (a bitmap glyph, as Noto
+# Color Emoji's), which AnyRender 0.13.1 of anyrender_vello_gpu skips so as
+# not to panic. Every crate of AnyRender the app uses comes from the same
+# commit, so that their types stay one. Back to crates.io once a release has it.
+anyrender = { git = "https://github.com/Shine-neko/anyrender", rev = "7e9b69e1d30413cbab70839144bcec9cbfd53208" }
+anyrender_svg = { git = "https://github.com/Shine-neko/anyrender", rev = "7e9b69e1d30413cbab70839144bcec9cbfd53208" }
+anyrender_vello_cpu = { git = "https://github.com/Shine-neko/anyrender", rev = "7e9b69e1d30413cbab70839144bcec9cbfd53208" }
+anyrender_vello_gpu = { git = "https://github.com/Shine-neko/anyrender", rev = "7e9b69e1d30413cbab70839144bcec9cbfd53208" }
+wgpu_context = { git = "https://github.com/Shine-neko/anyrender", rev = "7e9b69e1d30413cbab70839144bcec9cbfd53208" }
 
 # Style, layout and painting are far too slow unoptimized, even while
 # developing: optimize dependencies in debug builds too.

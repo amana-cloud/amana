@@ -248,14 +248,12 @@ pub fn Composer(
                                 role: "option",
                                 "data-username": "{member.username}",
                                 "aria-selected": if index == current { "true" } else { "false" },
+                                // Keeps the focus in the field, which the press would take
+                                // away: the typing goes on.
+                                onmousedown: |event: MouseEvent| event.prevent_default(),
                                 onclick: {
                                     let (choose, member) = (choose.clone(), member.clone());
-                                    move |event: MouseEvent| {
-                                        // Keeps the focus in the field, which Blitz's click would
-                                        // take away: the typing goes on.
-                                        event.prevent_default();
-                                        choose(&member)
-                                    }
+                                    move |_| choose(&member)
                                 },
                                 Avatar { name: member.name.clone(), seed: member.username.clone(), size: 24 }
                                 strong { {member.name.clone()} }
@@ -346,6 +344,8 @@ pub fn Composer(
                             title: t.emoji,
                             "aria-label": t.emoji,
                             "aria-expanded": if emojis_open() { "true" } else { "false" },
+                            // The field keeps the focus, to type on after the emoji.
+                            onmousedown: |event: MouseEvent| event.prevent_default(),
                             onclick: move |event| {
                                 event.prevent_default();
                                 emojis_open.set(!emojis_open())
