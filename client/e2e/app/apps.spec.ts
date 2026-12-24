@@ -32,7 +32,8 @@ function weekTitle(offset = 0): RegExp {
   );
   const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
   const title = new Intl.DateTimeFormat('fr', { month: 'short', year: 'numeric' }).formatRange(monday, sunday);
-  return new RegExp(`^${title.replace(/[.]/g, '\\.')}$`, 'i');
+  // Node and the browser may not put the same spaces around the dash (thin or plain): any will do.
+  return new RegExp(`^${title.replace(/[.]/g, '\\.').replace(/\s/g, '\\s')}$`, 'i');
 }
 
 /** The heading of a month, `offset` months from this one. */
